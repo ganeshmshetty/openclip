@@ -145,16 +145,35 @@ public enum WebsitePattern {
         return value.isEmpty ? nil : value
     }
 
+    /// Linear-time wildcard match. Building `.*` regexes makes `*` backtrack exponentially over a
+    /// long path, and paths come from arbitrary websites, so a URL could freeze the main actor.
     private static func glob(_ value: String, _ pattern: String) -> Bool {
-        var expression = "^"
-        for character in pattern {
-            if character == "*" {
-                expression += ".*"
+        let text = Array(value)
+        let glob = Array(pattern)
+        var t = 0
+        var p = 0
+        var star = -1
+        var resume = 0
+
+        while t < text.count {
+            if p < glob.count, glob[p] == "*" {
+                star = p
+                resume = t
+                p += 1
+            } else if p < glob.count, glob[p] == text[t] {
+                p += 1
+                t += 1
+            } else if star >= 0 {
+                p = star + 1
+                resume += 1
+                t = resume
             } else {
-                expression += NSRegularExpression.escapedPattern(for: String(character))
+                return false
             }
         }
-        expression += "$"
-        return value.range(of: expression, options: .regularExpression) != nil
+        while p < glob.count, glob[p] == "*" {
+            p += 1
+        }
+        return p == glob.count
     }
 }
