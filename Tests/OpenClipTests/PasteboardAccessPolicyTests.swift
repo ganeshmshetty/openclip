@@ -30,6 +30,7 @@ final class HotkeyPasteboardDenialTests: XCTestCase {
             HotkeyManager.shared.selectionMonitor = nil
             HotkeyManager.shared.pasteboardAccess = PasteboardAccessPolicy()
             HotkeyManager.shared.didLogPasteboardDenied = false
+            HotkeyManager.shared.didLogSlowPasteboard = false
             HotkeyManager.shared.clipboardPasteboard = NSPasteboard(
                 name: NSPasteboard.Name("OpenClipTests-PasteboardAccess-\(UUID().uuidString)")
             )
@@ -39,6 +40,7 @@ final class HotkeyPasteboardDenialTests: XCTestCase {
     override func tearDown() async throws {
         HotkeyManager.shared.pasteboardAccess = PasteboardAccessPolicy()
         HotkeyManager.shared.didLogPasteboardDenied = false
+        HotkeyManager.shared.didLogSlowPasteboard = false
         HotkeyManager.shared.clipboardPasteboard = .general
         try await super.tearDown()
     }

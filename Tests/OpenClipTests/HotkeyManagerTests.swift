@@ -23,6 +23,7 @@ final class HotkeyManagerTests: XCTestCase {
             HotkeyManager.shared.clipboardPasteboard = NSPasteboard(
                 name: NSPasteboard.Name("OpenClipTests-Hotkey-\(UUID().uuidString)")
             )
+            HotkeyManager.shared.didLogSlowPasteboard = false
         }
     }
 

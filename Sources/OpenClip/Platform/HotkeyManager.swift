@@ -34,6 +34,7 @@ public final class HotkeyManager {
     /// a unique named board so they never read or overwrite the user's real clipboard.
     internal var clipboardPasteboard: NSPasteboard = .general
     internal var didLogPasteboardDenied = false
+    internal var didLogSlowPasteboard = false
     
     /// Does not consult `isAppEnabled` ("Appear Automatically" only gates the automatic popup).
     /// Pause, app exclusions, and per-app `disabled` rules still apply.
@@ -365,8 +366,13 @@ public final class HotkeyManager {
             didLogPasteboardDenied = true
             Log.selection.notice("automatic copy withheld: clipboard reads are denied by the system pasteboard access policy")
         }
+        let canSnapshotPasteboard = PasteboardCopySafety.canSnapshot(clipboardPasteboard)
+        if !canSnapshotPasteboard, !didLogSlowPasteboard {
+            didLogSlowPasteboard = true
+            Log.selection.notice("automatic copy withheld: clipboard declares a slow or lazy pasteboard type")
+        }
         let copyCapture: SelectionRetrievalCoordinator.DetailedCopyCapture = { request in
-            guard canReadPasteboard else {
+            guard canReadPasteboard, canSnapshotPasteboard else {
                 return SelectionReadResponse(status: .copyBlocked)
             }
             return await PasteboardCopyEngine(authorizationFailure: {
@@ -380,7 +386,7 @@ public final class HotkeyManager {
             for: appIdentity,
             policy: policy,
             cursor: CursorClassifier.current.asCore,
-            allowCopyFallback: canReadPasteboard,
+            allowCopyFallback: canReadPasteboard && canSnapshotPasteboard,
             requireCopyEvidence: false,
             trigger: .keyboardShortcut
         )
@@ -399,7 +405,8 @@ public final class HotkeyManager {
             return finish(.init(status: read.status))
         }
         var isClipboardFallback = false
-        if retrievedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if retrievedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           canSnapshotPasteboard {
             let pasteboard = clipboardPasteboard
             let currentChangeCount = pasteboard.changeCount
             if let clipboard = clipboardString(from: pasteboard),

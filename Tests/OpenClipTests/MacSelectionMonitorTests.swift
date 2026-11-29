@@ -432,6 +432,26 @@ final class MacSelectionMonitorTests: XCTestCase {
         XCTAssertEqual(reports, 1, "the recovery notice is one per launch, not one per selection")
     }
 
+    /// A declared RTFD/promised-file type can be fulfilled lazily. Snapshotting it has blocked for
+    /// seconds, exposing the synthetic selection and delaying the popup, so automatic copy must
+    /// stand down before the engine touches the clipboard.
+    func testSlowPasteboardTypeBlocksAutomaticCopy() async {
+        let monitor = makeMonitor()
+        let board = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-Slow-\(UUID().uuidString)"))
+        board.clearContents()
+        let item = NSPasteboardItem()
+        item.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("com.apple.flat-rtfd"))
+        board.writeObjects([item])
+        monitor.fallbackPasteboard = board
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        defer { monitor.cancelPendingSelection() }
+
+        let request = CopyRequest(trigger: { XCTFail("a slow pasteboard type must not post a synthetic copy") },
+                                  evidence: CopyEvidence("test-selection", .strong))
+        let response = await monitor.captureAutomaticCopyResponse(request)
+        XCTAssertEqual(response.status, .copyBlocked)
+    }
+
     nonisolated private static func runnerApp() -> NSRunningApplication {
         MockTestApp(bundleID: Bundle.main.bundleIdentifier, pid: ProcessInfo.processInfo.processIdentifier)
     }
