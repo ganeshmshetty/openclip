@@ -41,6 +41,16 @@ final class MacSelectionMonitorTests: XCTestCase {
         ))
     }
 
+    func testANewGestureInvalidatesTheCachedPageURL() {
+        let monitor = MacSelectionMonitor(settingsStore: MemorySettingsStore())
+        var invalidations = 0
+        monitor.invalidatePageURLCache = { invalidations += 1 }
+
+        monitor.cancelPendingSelection()
+
+        XCTAssertEqual(invalidations, 1)
+    }
+
     func testKeyboardSelectionInvalidatesCachedInputBeforeDebounce() {
         let monitor = MacSelectionMonitor(settingsStore: MemorySettingsStore())
         let source = AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit")

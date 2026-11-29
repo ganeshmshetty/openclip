@@ -171,11 +171,11 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         let siteRulesMenu = NSMenu(title: String(localized: "Site Rules"))
         siteRulesMenu.addItem(menuItem(
             title: String(localized: "Disable on This Site"),
-            action: #selector(toggleCurrentSiteDisabled)
+            action: #selector(toggleCurrentSiteDisabled(_:))
         ))
         siteRulesMenu.addItem(menuItem(
             title: String(localized: "Disable in This Section"),
-            action: #selector(toggleCurrentSectionDisabled)
+            action: #selector(toggleCurrentSectionDisabled(_:))
         ))
         self.siteRulesSubmenu = siteRulesMenu
         self.disableSiteItem = siteRulesMenu.items.first
@@ -303,6 +303,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     func menuWillOpen(_ menu: NSMenu) {
         if menu === rootMenu {
             KeyboardShortcuts.disable(.captureText)
+            BrowserDocumentURL.clearCache()
             updateRootMenuDynamicItems()
         }
     }
@@ -441,6 +442,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
             ? String(localized: "Enable on This Site")
             : String(localized: "Disable on This Site")
         disableSiteItem?.toolTip = site
+        disableSiteItem?.representedObject = url
 
         let sectionBlocked = !siteBlocked && engine.isWebsiteBlocked(url, scope: .section)
         disableSectionItem?.isHidden = siteBlocked || suggestion == site
@@ -448,13 +450,14 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
             ? String(localized: "Enable in This Section")
             : String(localized: "Disable in This Section")
         disableSectionItem?.toolTip = suggestion
+        disableSectionItem?.representedObject = url
     }
 
     /// Writes the host-only pattern. The site list has no defaults; the first entry comes from this
-    /// command or the Rules settings page.
-    @objc internal func toggleCurrentSiteDisabled() {
-        guard let app = currentTargetApp,
-              let url = documentURLProvider(app),
+    /// command or the Rules settings page. The URL comes from the menu item, not a fresh read, so a
+    /// redirect while the menu is open cannot change which site the click modifies.
+    @objc internal func toggleCurrentSiteDisabled(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL,
               let site = WebsitePattern.site(for: url) else { return }
         let engine = RuleEngine.shared
         if engine.isWebsiteBlocked(url, scope: .site) {
@@ -465,11 +468,11 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         updateRootMenuDynamicItems()
     }
 
-    @objc internal func toggleCurrentSectionDisabled() {
-        guard let app = currentTargetApp,
-              let url = documentURLProvider(app),
+    @objc internal func toggleCurrentSectionDisabled(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL,
+              let site = WebsitePattern.site(for: url),
               let suggestion = WebsitePattern.suggestion(for: url),
-              WebsitePattern.scope(of: suggestion) == .section else { return }
+              suggestion != site else { return }
         let engine = RuleEngine.shared
         if engine.isWebsiteBlocked(url, scope: .section) {
             engine.removeWebsites(matching: url, scopes: [.section], saveURL: rulesSaveURL)

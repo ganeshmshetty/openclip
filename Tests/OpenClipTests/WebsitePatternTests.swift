@@ -28,6 +28,14 @@ final class WebsitePatternTests: XCTestCase {
         XCTAssertFalse(WebsitePattern.matches(url("https://example.com/"), pattern: "example.org*"))
     }
 
+    func testSubdomainWildcardWithPathMatchesSubdomainsAndTheBareHost() {
+        let pattern = "*.example.com/docs*"
+        XCTAssertTrue(WebsitePattern.matches(url("https://help.example.com/docs/start"), pattern: pattern))
+        XCTAssertTrue(WebsitePattern.matches(url("https://example.com/docs"), pattern: pattern))
+        XCTAssertFalse(WebsitePattern.matches(url("https://example.com/other"), pattern: pattern))
+        XCTAssertFalse(WebsitePattern.matches(url("https://notexample.com/docs"), pattern: pattern))
+    }
+
     func testSchemeWWWCaseQueryAndFragmentAreIgnored() {
         XCTAssertTrue(WebsitePattern.matches(url("https://www.Example.COM/Path?q=1#top"), pattern: "HTTPS://EXAMPLE.com/path"))
         XCTAssertTrue(WebsitePattern.matches(url("http://example.com/"), pattern: "https://www.example.com/"))
@@ -93,5 +101,12 @@ final class WebsitePatternTests: XCTestCase {
         XCTAssertEqual(groups.count, 1)
         XCTAssertEqual(groups[0].pattern, "Example.com")
         XCTAssertEqual(groups[0].sections, ["example.com/path"])
+    }
+
+    func testSubdomainWildcardSectionNestsUnderTheHost() {
+        let groups = WebsitePattern.groups(["example.com", "*.Example.com/docs*"])
+
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].sections, ["*.Example.com/docs*"])
     }
 }

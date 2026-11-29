@@ -133,6 +133,12 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     internal var documentURLProvider: @MainActor (NSRunningApplication) -> URL? = { app in
         BrowserDocumentURL.focusedDocumentURL(for: app)
     }
+
+    /// A new gesture or activation starts a fresh page read. Without this, the URL cache can serve
+    /// the previous tab for one second after the user switches pages.
+    internal var invalidatePageURLCache: @MainActor () -> Void = {
+        BrowserDocumentURL.clearCache()
+    }
     
     // Delegated to OpenSelectionMonitor
     internal static let selectAllKeyCode: UInt16 = OpenSelectionMonitor.selectAllKeyCode
@@ -355,6 +361,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         selectionSourceApp = nil
         mouseDownCursor = nil
         mouseDragSawBeam = false
+        invalidatePageURLCache()
         clearSelection()
     }
 
@@ -712,20 +719,19 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             if policy.disabled {
                 return
             }
-            if self.isBlockedWebsite(policy, app: app) {
-                Log.selection.debug("monitor: website rule silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
-                self.recordRead(.init(status: .policyBlocked))
-                self.latestSelection = nil
-                return
+            let websiteBlocked = self.isBlockedWebsite(policy, app: app)
+            if websiteBlocked {
+                Log.selection.debug("monitor: website rule silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public) cached=true")
             }
             
             let appIdentity = AppIdentity(app)
             // Keep monitoring (so `latestSelection` stays warm for ⌥⌘C) but never post a synthetic
             // ⌘C when:
-            // 1. "Appear Automatically" is disabled (passive background caching must stay non-invasive)
-            // 2. The app has `hotkeyOnly` policy
-            // 3. A foreign overlay owns the key window
-            // 4. The gesture carried no text cue (see `hasTextCue` above) and the app is neither
+            // 1. A website rule blocks this page (the hotkey still reads it through AX)
+            // 2. "Appear Automatically" is disabled (passive background caching must stay non-invasive)
+            // 3. The app has `hotkeyOnly` policy
+            // 4. A foreign overlay owns the key window
+            // 5. The gesture carried no text cue (see `hasTextCue` above) and the app is neither
             //    copy-only nor a browser web-area policy. Web pages frequently override the cursor
             //    (`cursor: default`/`pointer`/custom) over selectable text while Chromium/Firefox
             //    leave AX selections unexposed; OpenSelection's copy-evidence and Copy-menu gates
@@ -733,7 +739,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             let isAutoEnabled = self.settingsStore.get(.isAppEnabled)
             let isCopyOnlyPolicy = policy.retrievalMode == .keyboardCopy
             let isWebPolicy = policy.retrievalMode == .axWebArea
-            let allowCopyFallback = isAutoEnabled && !policy.hotkeyOnly
+            let allowCopyFallback = !websiteBlocked && isAutoEnabled && !policy.hotkeyOnly
                 && !self.isOverlayPresent(cursor) && (hasTextCue || isCopyOnlyPolicy || isWebPolicy)
             if isAutoEnabled, !policy.hotkeyOnly, !hasTextCue, !isCopyOnlyPolicy, !isWebPolicy {
                 Log.selection.debug("monitor: copy fallback withheld, no text cursor cue bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
@@ -755,7 +761,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 cursor: cursor,
                 mouseDownLocation: downPoint,
                 gesture: gesture,
-                probeTask: nil
+                probeTask: nil,
+                presents: !websiteBlocked
             )
         }
     }
@@ -792,21 +799,20 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             if policy.disabled {
                 return
             }
-            if self.isBlockedWebsite(policy, app: app) {
-                Log.selection.debug("monitor: website rule silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
-                self.recordRead(.init(status: .policyBlocked))
-                return
+            let websiteBlocked = self.isBlockedWebsite(policy, app: app)
+            if websiteBlocked {
+                Log.selection.debug("monitor: website rule silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public) cached=true")
             }
             let appIdentity = AppIdentity(app)
-            let probeTask = self.preparePasteProbe?(app, policy)
             // Match the mouse-up path: passive caching stays AX-only when automatic appearance
-            // is disabled, this app is hotkey-only, or a foreign overlay owns the key window.
+            // is disabled, this app is hotkey-only, a website rule blocks the page, or a foreign
+            // overlay owns the key window.
             let response = await retriever.retrieveResponse(
                 for: appIdentity,
                 policy: policy,
                 cursor: self.currentCursorProvider(),
                 isSelectAll: isSelectAll,
-                allowCopyFallback: self.settingsStore.get(.isAppEnabled) && !policy.hotkeyOnly
+                allowCopyFallback: !websiteBlocked && self.settingsStore.get(.isAppEnabled) && !policy.hotkeyOnly
                     && !self.isOverlayPresent(self.currentMouseLocation()),
                 requireCopyEvidence: false,
                 trigger: .keyboardShortcut
@@ -825,7 +831,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 cursor: anchor,
                 mouseDownLocation: nil,
                 gesture: nil,
-                probeTask: probeTask
+                probeTask: nil,
+                presents: !websiteBlocked
             )
         }
     }
@@ -846,7 +853,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         cursor: CGPoint,
         mouseDownLocation: CGPoint?,
         gesture: SelectionGestureLocality.Gesture?,
-        probeTask: Task<Bool?, Never>?
+        probeTask: Task<Bool?, Never>?,
+        presents: Bool = true
     ) async {
         guard isSelectionSourceActive(app) else {
             recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: response.traceID))
@@ -887,25 +895,33 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         )
         // Mouse-up starts this only after the retrieval has produced valid text. Keyboard callers
         // may pass a probe started alongside retrieval; hold-to-popup keeps its separate flow.
-        let pasteProbeTask = probeTask ?? preparePasteProbe?(app, policy)
+        // A suppressed presentation keeps the text for ⌥⌘C without paying for a paste probe.
+        let pasteProbeTask = presents ? (probeTask ?? preparePasteProbe?(app, policy)) : nil
         let canPaste = await pasteProbeTask?.value
         guard isSelectionSourceActive(app) else {
             recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: response.traceID)); return
         }
         let context = capturedContext.with(pasteTargetAvailable: canPaste)
-        prewarmInlineActions(for: context)
-        await InlineResultEvaluator.shared.awaitPrewarmed(timeout: 0.025)
+        if presents {
+            prewarmInlineActions(for: context)
+            await InlineResultEvaluator.shared.awaitPrewarmed(timeout: 0.025)
+        }
         guard isSelectionSourceActive(app) else {
             recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: response.traceID)); return
         }
         latestSelection = (context, canPaste)
-        recordRead(.init(context: context, canPaste: canPaste, status: .selection, traceID: response.traceID))
+        recordRead(.init(
+            context: context,
+            canPaste: canPaste,
+            status: presents ? .selection : .policyBlocked,
+            traceID: response.traceID
+        ))
         // "Appear Automatically" (isAppEnabled) is the global form of the per-app `hotkeyOnly`
         // rule: it suppresses the passive auto-show for mouse-release and keyboard selections
         // while leaving the explicit hold gesture (delivered in `handleMouseDown`, which never
         // routes through here) and the ⌥⌘C hotkey independent. Monitoring still runs, so
         // `latestSelection` stays warm for the hotkey.
-        if !policy.hotkeyOnly, self.settingsStore.get(.isAppEnabled) {
+        if presents, !policy.hotkeyOnly, self.settingsStore.get(.isAppEnabled) {
             self.onSelection?(context, canPaste)
         } else {
             Log.selection.debug("[Trace#\(response.traceID ?? 0, privacy: .public)] presentation blocked hotkeyOnly=\(policy.hotkeyOnly, privacy: .public) enabled=\(self.settingsStore.get(.isAppEnabled), privacy: .public)")

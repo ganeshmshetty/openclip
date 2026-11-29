@@ -22,7 +22,13 @@ public enum WebsitePattern {
 
         let hostPath = host + url.path.lowercased()
         if needle.contains("*") {
-            return glob(hostPath, needle)
+            if glob(hostPath, needle) { return true }
+            // `*.example.com/docs*` also covers the bare host, matching how a host-only
+            // `*.example.com` is treated after normalization.
+            if needle.hasPrefix("*.") {
+                return glob(hostPath, String(needle.dropFirst(2)))
+            }
+            return false
         }
         return hostPath == needle || hostPath.hasPrefix(needle + "/")
     }
@@ -108,7 +114,8 @@ public enum WebsitePattern {
     }
 
     private static func host(of pattern: String) -> String {
-        key(of: pattern).split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+        let host = key(of: pattern).split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+        return host.hasPrefix("*.") ? String(host.dropFirst(2)) : host
     }
 
     private static func key(of pattern: String) -> String {
@@ -128,7 +135,10 @@ public enum WebsitePattern {
             value = String(value[..<cut])
         }
         value = stripWWW(value)
-        if value.hasPrefix("*.") {
+        // A host-only `*.example.com` keeps the host-and-subdomains meaning after the prefix is
+        // dropped. A path pattern must keep the prefix, or `*.example.com/docs*` can never match a
+        // subdomain.
+        if value.hasPrefix("*."), !value.contains("/") {
             value = String(value.dropFirst(2))
         }
         value = value.trimmingCharacters(in: CharacterSet(charactersIn: "/"))

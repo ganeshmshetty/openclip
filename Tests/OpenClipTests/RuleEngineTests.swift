@@ -52,6 +52,23 @@ final class RuleEngineTests: XCTestCase {
     }
 
     @MainActor
+    func testLoadingWebsitesDropsDuplicateEntries() async throws {
+        let json = """
+        {
+            "rules": [],
+            "websites": ["google.com", "Google.com", "youtube.com"]
+        }
+        """.data(using: .utf8)!
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("rules_website_dupe_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        try json.write(to: tempURL)
+
+        await RuleEngine.shared.loadRules(from: tempURL)
+
+        XCTAssertEqual(RuleEngine.shared.websitePatterns, ["google.com", "youtube.com"])
+    }
+
+    @MainActor
     func testWebsitesAreEmptyByDefaultAndPersist() throws {
         XCTAssertTrue(RuleEngine.shared.websitePatterns.isEmpty)
 
