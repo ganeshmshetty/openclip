@@ -273,6 +273,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         item.target = self
         if let iconName {
             item.image = menuSymbolImage(iconName)
+            item.preferVisibleImage()
         }
         return item
     }
@@ -363,6 +364,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
             menuItem.representedObject = item
             menuItem.state = item.isEnabled ? .on : .off
             menuItem.image = ActionIconImageHelper.menuImage(for: item.icon)
+            menuItem.preferVisibleImage()
             menu.addItem(menuItem)
         }
     }
@@ -663,9 +665,12 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         updateStatusIcon(isEnabled: isEnabled)
     }
 
-    /// Screen frame of the status item button; nil until it has joined a window.
+    /// Screen frame of the status item button; nil while it is hidden or has not joined a window.
     var statusItemButtonFrame: NSRect? {
-        statusItem?.button?.window?.frame
+        guard let statusItem, statusItem.isVisible,
+              let frame = statusItem.button?.window?.frame,
+              !frame.isEmpty else { return nil }
+        return frame
     }
     
     private func updateStatusIcon(isEnabled: Bool) {

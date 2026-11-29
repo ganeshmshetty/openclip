@@ -408,7 +408,7 @@ public struct PreferencesView: View {
             (GeneralSearchTarget.showMenuBarIcon, "Show Menu Bar Icon"),
             (GeneralSearchTarget.showCommandPalette, "Show Command Palette"),
             (GeneralSearchTarget.startAtLogin, "Start at Login"),
-            (GeneralSearchTarget.accessibilityAccess, "Accessibility Access"),
+            (GeneralSearchTarget.accessibilityAccess, PermissionCopy.accessTitleKey),
             (GeneralSearchTarget.screenRecordingAccess, "Screen Recording Access")
         ]
         entries.append(contentsOf: generalControls.map { control in
@@ -712,6 +712,7 @@ public struct PreferencesView: View {
                                 toolbarModel.actions.send(item.action)
                             } label: {
                                 Label(item.title, systemImage: item.symbol)
+                                    .labelStyle(.titleAndIcon)
                             }
                         }
                     } label: {
@@ -764,6 +765,7 @@ public struct PreferencesView: View {
                         } label: {
                             if storeViewModel.selectedSort == sort {
                                 Label(sort.title, systemImage: "checkmark")
+                                    .labelStyle(.titleAndIcon)
                             } else {
                                 Text(sort.title)
                             }
@@ -796,6 +798,7 @@ public struct PreferencesView: View {
                             } label: {
                                 if !item.symbol.isEmpty {
                                     Label(item.title, systemImage: item.symbol)
+                                        .labelStyle(.titleAndIcon)
                                 } else {
                                     Text(item.title)
                                 }
