@@ -920,5 +920,8 @@
   "Block Site": "サイトをブロック",
   "Unblock Site": "サイトのブロックを解除",
   "Block Section": "セクションをブロック",
-  "Unblock Section": "セクションのブロックを解除"
+  "Unblock Section": "セクションのブロックを解除",
+  "Clipboard Access": "クリップボードへのアクセス",
+  "Required to read selections in copy-only apps. Set OpenClip to Always Allow.": "コピーのみをサポートするアプリで選択範囲を読み取るために必要です。OpenClipを「常に許可」に設定してください。",
+  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "コピーのみをサポートするアプリで選択範囲を読み取るには、システム設定でクリップボードへのアクセスを許可してください。"
 }

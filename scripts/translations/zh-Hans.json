@@ -920,5 +920,8 @@
   "Block Site": "屏蔽网站",
   "Unblock Site": "取消屏蔽网站",
   "Block Section": "屏蔽此部分",
-  "Unblock Section": "取消屏蔽此部分"
+  "Unblock Section": "取消屏蔽此部分",
+  "Clipboard Access": "剪贴板访问权限",
+  "Required to read selections in copy-only apps. Set OpenClip to Always Allow.": "读取仅支持复制的应用中所选文本时需要此权限。请将 OpenClip 设为“始终允许”。",
+  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "请在系统设置中允许剪贴板访问，以读取仅支持复制的应用中所选文本。"
 }

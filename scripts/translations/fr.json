@@ -920,5 +920,8 @@
   "Block Site": "Bloquer le site",
   "Unblock Site": "Débloquer le site",
   "Block Section": "Bloquer la section",
-  "Unblock Section": "Débloquer la section"
+  "Unblock Section": "Débloquer la section",
+  "Clipboard Access": "Accès au presse-papiers",
+  "Required to read selections in copy-only apps. Set OpenClip to Always Allow.": "Nécessaire pour lire les sélections dans les apps qui ne prennent en charge que la copie. Réglez OpenClip sur « Toujours autoriser ».",
+  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "Autorisez l’accès au presse-papiers dans Réglages Système pour lire les sélections dans les apps qui ne prennent en charge que la copie."
 }
