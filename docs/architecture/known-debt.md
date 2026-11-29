@@ -20,9 +20,9 @@ areas; stale debt notes are worse than none.
 
 ## Extension automatic updates
 
-- About → Extension Updates contains a persisted toggle, enabled by default. The app checks
-  at launch and every six hours while running, and applies updates only to store-sourced
-  packages through the existing installer/trust flow. Revoked packages stay revoked.
+- About → Extension Updates contains a persisted toggle, disabled by default. When enabled,
+  the app checks at launch and every six hours while running, and applies updates only to
+  store-sourced packages through the existing installer/trust flow. Revoked packages stay revoked.
 - Turning the toggle off prevents subsequent automatic installs; an install already in progress
   finishes. Manual update controls remain available. Local and sideloaded packages are excluded.
 
@@ -896,10 +896,11 @@ lines by height interleaved multi-column text.
   delivery and is not supplied by this tracking-area path.
 - Adjacent group buttons share that corridor. While a sub-bar is open, `SubBarAim` keeps it
   when the pointer moves inside the triangle from its previous position to the open row's near
-  edge, including across the next group button (#194). That group replaces the row when the
-  pointer leaves the triangle or rests for `SubBarAim.switchDwell` (200 ms). Non-group
-  neighbors still only cancel grace; they do not open a row. The keep-or-switch decision is a
-  pure function of the pointer samples, the visible sub-bar rect, and the rest time.
+  edge, including across the next group button (#194). Leaving the triangle starts the same
+  `SubBarAim.switchDwell` (200 ms) countdown as resting on the button; the next group then replaces
+  the row. A non-group immediate neighbor uses the same triangle and dwell window, but its
+  resolution is dismissal instead of a switch. The keep/switch/dismiss decision is a pure function
+  of the pointer samples, the visible sub-bar rect, and the rest time.
 - Tooltip and sub-bar windows follow the toast Space recovery. Both panels include
   `canJoinAllApplications`. Each show schedules one 150 ms check; a reused window that is
   invisible or off the active Space is replaced once, keeping its content view and frame,
@@ -958,6 +959,13 @@ lines by height interleaved multi-column text.
   their permits until they exit, so timed-out workers cannot accumulate unbounded threads.
   Saturation fails closed (no clipboard fallback) while those workers finish. The main actor
   remains responsive throughout.
+- OpenClip's own surfaces never feed gesture probes. When OpenClip owns focus or has a visible
+  window, the palette editability probe returns unknown rather than resolve an AX focused element
+  that may be its own SwiftUI overlay; unknown editability keeps paste on its safe copy fallback.
+  A system-cancelled mouse press (`.mouseCancelled` on macOS 26+) clears the press point, gesture
+  window, chrome flag, and pending retrieval/hold, and advances the press generation, so a hold
+  that already fired but is still retrieving drops its delivery. A cancelled press never
+  surfaces a popup.
 
 ## Test isolation
 
@@ -1025,7 +1033,7 @@ Actual capacity depends on the popup display, scale, controls, and rendered acti
 
 Extension requirements now declare `content: ["url", "email", "date", "path", "phone", "address"]` (any listed type). A lazy, lock-protected cache on each immutable `SelectionContext` supplies the same ordered recognition results to applicability and JS execution; cursor/editability copies retain the cache. URL/email scans share their native link results. Content requirements classify an action as contextual while preserving user exclusions and existing input/destination/app/regex gates. JS receives deeply frozen `openclip.input.detected` arrays, and all JS HTTP/HTTPS effects preserve source-browser routing independently of content requirements. Open Link, Add Event, and Reveal in Finder share the native detector; Finder existence checks remain platform-side and bounded, with cached exact lexical candidates checked before cleaned alternatives so literal filename punctuation survives.
 
-The former expression evaluator was retired. Manifests declaring `requirements.expression` fail decoding with an actionable migration diagnostic instead of dropping their gate. No catalog manifest used it in the implementation inventory. Path detection is lexical and does not guarantee existence; native date/phone/address recognition remains dependent on system formats. URL scanning now covers the complete selection rather than the old 2,000-character prefix. Very large selections may incur synchronous native detection latency once per requested type. Colors/JSON remain deferred. Arbitrary JS applicability callbacks now ship as the narrow, file-based `requirements.predicate` gate: one CommonJS function, read-only input, package-confined `require`, a 5 ms budget, and fail-open errors/timeouts. Contextual promotion follows the uniform narrowing-requirement rule and can be overridden with the action-level `contextual` boolean; user settings still win. Packages using content requirements reserve the 1.9.0 compatibility floor and must wait for its release before store publication.
+The former expression evaluator was retired. Manifests declaring `requirements.expression` fail decoding with an actionable migration diagnostic instead of dropping their gate. No catalog manifest used it in the implementation inventory. Path detection is lexical and does not guarantee existence; native date/phone/address recognition remains dependent on system formats. URL scanning now covers the complete selection rather than the old 2,000-character prefix. Very large selections may incur synchronous native detection latency once per requested type. Colors/JSON remain deferred. Arbitrary JS applicability callbacks now ship as the narrow, file-based `requirements.predicate` gate: one CommonJS function, read-only input, package-confined `require`, a 5 ms budget, and fail-open errors/timeouts. Contextual promotion follows the uniform narrowing-requirement rule and can be overridden with the action-level `contextual` boolean; user settings still win. Destination gates such as `requiresPasteTarget` do not promote on their own. Packages using content requirements reserve the 1.9.0 compatibility floor and must wait for its release before store publication.
 
 ## URL opening
 

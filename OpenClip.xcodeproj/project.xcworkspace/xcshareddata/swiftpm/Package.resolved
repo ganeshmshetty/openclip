@@ -24,8 +24,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/ganeshmshetty/OpenSelection.git",
       "state" : {
-        "revision" : "a47f990e32df9c867841ae18aaad955fb60191d8",
-        "version" : "2.16.7"
+        "revision" : "92b912a12062642937df04ca671e83f5bdd98dc6",
+        "version" : "2.16.9"
       }
     },
     {

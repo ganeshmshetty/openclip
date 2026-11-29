@@ -82,6 +82,13 @@ All worktrees install to the same `~/Applications/OpenClip Dev.app`; an ad-hoc b
 its code requirement, and macOS then asks for Accessibility and Screen Recording again. The launcher warns when that
 is about to happen.
 
+An ad-hoc Dev build's designated requirement is its bare `cdhash`, so every changed build needs a new grant.
+Turning an existing **OpenClip Dev** row back on does not help: System Settings keeps the old build's hash,
+and the new build stays untrusted with no popup. When an ad-hoc build's hash differs from the installed copy,
+`dev_run.sh` therefore runs `tccutil reset Accessibility com.openclip.OpenClip.dev` before installing, and
+the new build adds a fresh row when it asks for Accessibility. Signed Dev builds keep their grant and are
+never reset. If a grant is already stuck, run that `tccutil` command yourself and relaunch.
+
 The dev launcher opens the `.app` through LaunchServices (`open`), as Finder does, rather than
 spawning `Contents/MacOS/OpenClip` directly. This gives permission requests the normal application
 launch context. After rebuilding, check both the app's permission status and its entry in
@@ -342,12 +349,15 @@ drift out of step with the certificate it is supposed to describe.
 
 All five are required **together**. A certificate without notary credentials would sign
 successfully and then fail minutes later at the notarization step, so the workflow checks for the
-whole set up front. If any are absent — a fork, or secrets rotated away — the release still builds
-and publishes, ad-hoc signed, with a `::warning::` naming exactly which secrets were missing.
+whole set up front. The two entry points behave differently:
 
-This keeps tagging working under any configuration, but the degradation is real: **an ad-hoc
-release is refused by Gatekeeper on every Mac except the one that built it, and must not be
-published as a real release.** Check the run's warnings before announcing a version.
+- **Tag push (`v*`)**: any missing secret fails the run before building. A tagged build is the
+  distributable release, so it must not silently become ad-hoc.
+- **Manual `workflow_dispatch`**: allowed only from `main`. Missing secrets still build an ad-hoc
+  test artifact with a `::warning::` naming exactly which secrets were missing.
+
+An ad-hoc build is refused by Gatekeeper on every Mac except the one that built it and must not be
+published as a real release. Check manual-run warnings before sharing an artifact.
 
 ### How the certificate is handled
 
