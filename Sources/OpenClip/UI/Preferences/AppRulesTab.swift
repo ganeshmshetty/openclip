@@ -155,7 +155,7 @@ public struct AppRulesTab: View {
             }
             Spacer()
             if let site {
-                Button(siteBlocked ? "Unblock Site" : "Block Site") {
+                Button(siteBlocked ? String(localized: "Unblock Site") : String(localized: "Block Site")) {
                     if siteBlocked {
                         RuleEngine.shared.removeWebsites(matching: url)
                     } else {
@@ -166,7 +166,7 @@ public struct AppRulesTab: View {
                 .help(site)
             }
             if showsSection {
-                Button(sectionBlocked ? "Unblock Section" : "Block Section") {
+                Button(sectionBlocked ? String(localized: "Unblock Section") : String(localized: "Block Section")) {
                     if sectionBlocked {
                         RuleEngine.shared.removeWebsites(matching: url, scopes: [.section])
                     } else {

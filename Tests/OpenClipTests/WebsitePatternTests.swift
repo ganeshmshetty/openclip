@@ -36,6 +36,25 @@ final class WebsitePatternTests: XCTestCase {
         XCTAssertFalse(WebsitePattern.matches(url("https://notexample.com/docs"), pattern: pattern))
     }
 
+    func testMultipleWildcardsMatchInOrder() {
+        XCTAssertTrue(WebsitePattern.matches(url("https://example.com/x/foo/y/bar"), pattern: "example.com/*/foo/*/bar"))
+        XCTAssertTrue(WebsitePattern.matches(url("https://example.com/a/b/c"), pattern: "example.com/*"))
+        XCTAssertTrue(WebsitePattern.matches(url("https://example.com/abc"), pattern: "example.com/a*c"))
+        XCTAssertFalse(WebsitePattern.matches(url("https://example.com/ab"), pattern: "example.com/a*c"))
+    }
+
+    func testLongPathWithManyWildcardsReturnsQuickly() {
+        let path = String(repeating: "a", count: 4000) + "c"
+        XCTAssertFalse(WebsitePattern.matches(
+            url("https://example.com/" + path),
+            pattern: "example.com/*a*a*a*a*b"
+        ))
+        XCTAssertTrue(WebsitePattern.matches(
+            url("https://example.com/" + path),
+            pattern: "example.com/*a*c"
+        ))
+    }
+
     func testSchemeWWWCaseQueryAndFragmentAreIgnored() {
         XCTAssertTrue(WebsitePattern.matches(url("https://www.Example.COM/Path?q=1#top"), pattern: "HTTPS://EXAMPLE.com/path"))
         XCTAssertTrue(WebsitePattern.matches(url("http://example.com/"), pattern: "https://www.example.com/"))
