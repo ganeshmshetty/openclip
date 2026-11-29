@@ -48,8 +48,15 @@ public final class RuleEngine: ObservableObject, Sendable {
         
         if let loadedConfig {
             self.userRules = loadedConfig.rules
-            self.websitePatterns = loadedConfig.websites ?? []
+            self.websitePatterns = RuleEngine.uniquePatterns(loadedConfig.websites ?? [])
         }
+    }
+
+    /// The settings list identifies rows by pattern, and `addWebsite` refuses duplicates, but a
+    /// hand-edited file can repeat one. Keep the first spelling and drop the rest.
+    private static func uniquePatterns(_ patterns: [String]) -> [String] {
+        var seen = Set<String>()
+        return patterns.filter { seen.insert($0.lowercased()).inserted }
     }
     
     public func saveRules(to url: URL) {

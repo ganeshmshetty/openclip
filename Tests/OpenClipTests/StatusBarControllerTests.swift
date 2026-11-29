@@ -318,18 +318,18 @@ final class StatusBarControllerTests: XCTestCase {
         XCTAssertEqual(controller.disableSectionItem?.title, "Disable in This Section")
         XCTAssertEqual(controller.disableSectionItem?.isHidden, false)
 
-        controller.toggleCurrentSectionDisabled()
+        controller.toggleCurrentSectionDisabled(controller.disableSectionItem!)
         XCTAssertEqual(RuleEngine.shared.websitePatterns, ["google.com/maps"])
         XCTAssertEqual(controller.disableSectionItem?.title, "Enable in This Section")
         XCTAssertEqual(controller.siteRulesItem?.state, .off)
 
-        controller.toggleCurrentSiteDisabled()
+        controller.toggleCurrentSiteDisabled(controller.disableSiteItem!)
         XCTAssertEqual(RuleEngine.shared.websitePatterns, ["google.com/maps", "google.com"])
         XCTAssertEqual(controller.siteRulesItem?.state, .on)
         XCTAssertEqual(controller.disableSiteItem?.title, "Enable on This Site")
         XCTAssertEqual(controller.disableSectionItem?.isHidden, true, "a blocked host hides the redundant section scope")
 
-        controller.toggleCurrentSiteDisabled()
+        controller.toggleCurrentSiteDisabled(controller.disableSiteItem!)
         XCTAssertTrue(RuleEngine.shared.websitePatterns.isEmpty, "enabling the site unblocks the page entirely")
         XCTAssertEqual(controller.siteRulesItem?.state, .off)
     }
@@ -346,6 +346,23 @@ final class StatusBarControllerTests: XCTestCase {
         controller.updateRootMenuDynamicItems()
         XCTAssertEqual(controller.disableSiteItem?.isHidden, false)
         XCTAssertEqual(controller.disableSectionItem?.isHidden, true)
+    }
+
+    func testSiteRuleActionUsesThePageTheMenuShowed() {
+        let controller = StatusBarController(
+            settingsStore: MemorySettingsStore(),
+            notificationCenter: NotificationCenter(),
+            rulesSaveURL: tempRulesURL
+        )
+        var page = URL(string: "https://google.com/maps")!
+        controller.currentTargetApp = MockStatusBarApp(bundleID: "com.google.Chrome", localizedName: "Chrome")
+        controller.documentURLProvider = { _ in page }
+        controller.updateRootMenuDynamicItems()
+
+        page = URL(string: "https://youtube.com/watch?v=1")!
+        controller.toggleCurrentSiteDisabled(controller.disableSiteItem!)
+
+        XCTAssertEqual(RuleEngine.shared.websitePatterns, ["google.com"], "the click must not re-read a redirected page")
     }
 
     func testSiteRulesHideWithoutAPageURL() {
