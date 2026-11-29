@@ -1,0 +1,179 @@
+// WebsitePattern.swift
+// Core
+//
+// Matches a page URL against a user-entered website pattern. Patterns are intentionally globs,
+// not regular expressions: they come from the settings UI and only need to describe a site.
+import Foundation
+
+public enum WebsitePattern {
+    /// Case-insensitive match of `url` against `pattern`.
+    ///
+    /// A pattern without a slash matches the host and its subdomains. A pattern with a slash
+    /// matches the host and path, where `*` matches any run of characters. Schemes, a leading
+    /// `www.`, query strings, and fragments are ignored on both sides.
+    public static func matches(_ url: URL, pattern: String) -> Bool {
+        guard let rawHost = url.host, !rawHost.isEmpty else { return false }
+        let host = stripWWW(rawHost.lowercased())
+        guard let needle = normalize(pattern) else { return false }
+
+        if !needle.contains("/") {
+            return host == needle || host.hasSuffix("." + needle)
+        }
+
+        let hostPath = host + url.path.lowercased()
+        if needle.contains("*") {
+            if glob(hostPath, needle) { return true }
+            // `*.example.com/docs*` also covers the bare host, matching how a host-only
+            // `*.example.com` is treated after normalization.
+            if needle.hasPrefix("*.") {
+                return glob(hostPath, String(needle.dropFirst(2)))
+            }
+            return false
+        }
+        return hostPath == needle || hostPath.hasPrefix(needle + "/")
+    }
+
+    /// What a pattern covers: the host alone, or the host and a path prefix.
+    public enum Scope: Sendable, Hashable {
+        case site
+        case section
+    }
+
+    /// The site-level pattern for `url`: the host without a leading `www.`.
+    public static func site(for url: URL) -> String? {
+        guard let rawHost = url.host, !rawHost.isEmpty else { return nil }
+        return stripWWW(rawHost.lowercased())
+    }
+
+    /// A pattern that blocks the page's host and first path segment, such as `google.com/maps`.
+    /// The path matcher already treats that as a prefix, so no wildcard is needed.
+    public static func suggestion(for url: URL) -> String? {
+        guard let host = site(for: url) else { return nil }
+        let segments = url.path.split(separator: "/", omittingEmptySubsequences: true)
+        guard let first = segments.first else { return host }
+        return host + "/" + first.lowercased()
+    }
+
+    /// A pattern with a slash is a section pattern, even when a wildcard makes it cover every path.
+    public static func scope(of pattern: String) -> Scope? {
+        guard let normalized = normalize(pattern) else { return nil }
+        return normalized.contains("/") ? .section : .site
+    }
+
+    /// The path part of a section pattern, with its leading slash, for the nested Rules list.
+    public static func path(of pattern: String) -> String? {
+        guard let normalized = normalize(pattern),
+              let slash = normalized.firstIndex(of: "/") else { return nil }
+        return String(normalized[slash...])
+    }
+
+    /// A site row with the section patterns that name it, so the Rules list shows one host instead
+    /// of repeating it in every path. Sections whose host has no row of its own stay at the top.
+    public static func groups(_ patterns: [String]) -> [Group] {
+        var sites: [String] = []
+        var sections: [String] = []
+        for pattern in patterns {
+            switch scope(of: pattern) {
+            case .site: sites.append(pattern)
+            case .section: sections.append(pattern)
+            case nil: break
+            }
+        }
+
+        let sortedSites = sites.sorted { host(of: $0) < host(of: $1) }
+        var nested: [String: [String]] = [:]
+        var orphans: [String] = []
+        for section in sections {
+            if let parent = sortedSites.first(where: { host(of: $0) == host(of: section) }) {
+                nested[parent, default: []].append(section)
+            } else {
+                orphans.append(section)
+            }
+        }
+
+        let siteGroups = sortedSites.map { site in
+            Group(pattern: site, sections: (nested[site] ?? []).sorted { key(of: $0) < key(of: $1) })
+        }
+        let orphanGroups = orphans
+            .sorted { key(of: $0) < key(of: $1) }
+            .map { Group(pattern: $0, sections: []) }
+        return siteGroups + orphanGroups
+    }
+
+    public struct Group: Equatable, Sendable, Identifiable {
+        /// The pattern shown at the row's own level: a host, or a full section with no host row.
+        public let pattern: String
+        public let sections: [String]
+
+        public var id: String { pattern }
+
+        public init(pattern: String, sections: [String]) {
+            self.pattern = pattern
+            self.sections = sections
+        }
+    }
+
+    private static func host(of pattern: String) -> String {
+        let host = key(of: pattern).split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+        return host.hasPrefix("*.") ? String(host.dropFirst(2)) : host
+    }
+
+    private static func key(of pattern: String) -> String {
+        normalize(pattern) ?? pattern.lowercased()
+    }
+
+    private static func stripWWW(_ host: String) -> String {
+        host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    private static func normalize(_ raw: String) -> String? {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let scheme = value.range(of: "://") {
+            value = String(value[scheme.upperBound...])
+        }
+        if let cut = value.firstIndex(where: { $0 == "?" || $0 == "#" }) {
+            value = String(value[..<cut])
+        }
+        value = stripWWW(value)
+        // A host-only `*.example.com` keeps the host-and-subdomains meaning after the prefix is
+        // dropped. A path pattern must keep the prefix, or `*.example.com/docs*` can never match a
+        // subdomain.
+        if value.hasPrefix("*."), !value.contains("/") {
+            value = String(value.dropFirst(2))
+        }
+        value = value.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        return value.isEmpty ? nil : value
+    }
+
+    /// Linear-time wildcard match. Building `.*` regexes makes `*` backtrack exponentially over a
+    /// long path, and paths come from arbitrary websites, so a URL could freeze the main actor.
+    private static func glob(_ value: String, _ pattern: String) -> Bool {
+        let text = Array(value)
+        let glob = Array(pattern)
+        var t = 0
+        var p = 0
+        var star = -1
+        var resume = 0
+
+        while t < text.count {
+            if p < glob.count, glob[p] == "*" {
+                star = p
+                resume = t
+                p += 1
+            } else if p < glob.count, glob[p] == text[t] {
+                p += 1
+                t += 1
+            } else if star >= 0 {
+                p = star + 1
+                resume += 1
+                t = resume
+            } else {
+                return false
+            }
+        }
+        while p < glob.count, glob[p] == "*" {
+            p += 1
+        }
+        return p == glob.count
+    }
+}
