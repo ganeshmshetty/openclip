@@ -905,6 +905,14 @@
   "Add Website": "Ajouter un site web",
   "Remove Website": "Supprimer le site web",
   "Application rules control triggers and paste behavior. Website rules keep the popup off on the sites you add.": "Les règles d’application contrôlent les déclencheurs et le comportement du collage. Les règles de site gardent le popup masqué sur les sites que vous ajoutez.",
-  "Disable on %@": "Désactiver sur %@",
-  "Enable on %@": "Activer sur %@"
+  "Site Rules": "Règles de site",
+  "Disable on This Site": "Désactiver sur ce site",
+  "Enable on This Site": "Activer sur ce site",
+  "Disable in This Section": "Désactiver dans cette section",
+  "Enable in This Section": "Activer dans cette section",
+  "Current Page": "Page actuelle",
+  "Block Site": "Bloquer le site",
+  "Unblock Site": "Débloquer le site",
+  "Block Section": "Bloquer la section",
+  "Unblock Section": "Débloquer la section"
 }

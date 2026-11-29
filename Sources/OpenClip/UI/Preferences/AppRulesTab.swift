@@ -4,11 +4,13 @@
 // Renders the Rules preferences tab: application rules and blocked websites.
 import SwiftUI
 import AppKit
+import Combine
 import Core
 
 @MainActor
 public struct AppRulesTab: View {
     @ObservedObject private var ruleEngine = RuleEngine.shared
+    @ObservedObject private var currentPage = CurrentBrowserPage.shared
     @State private var isAddingWebsite = false
 
     public init() {}
@@ -32,6 +34,10 @@ public struct AppRulesTab: View {
             WebsiteRuleEditor { patterns in
                 patterns.forEach { RuleEngine.shared.addWebsite($0) }
             }
+        }
+        .onAppear { currentPage.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            currentPage.refresh()
         }
     }
 
@@ -71,6 +77,11 @@ public struct AppRulesTab: View {
 
     private var websitesCard: some View {
         SettingsCard("Websites") {
+            if let url = currentPage.url {
+                currentPageRow(for: url)
+                SettingsDivider(insetLeading: 56)
+            }
+
             if ruleEngine.websitePatterns.isEmpty {
                 ContentUnavailableView {
                     Label("No Websites Blocked", systemImage: "globe")
@@ -83,15 +94,33 @@ public struct AppRulesTab: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
             } else {
-                ForEach(Array(ruleEngine.websitePatterns.enumerated()), id: \.element) { index, pattern in
+                let groups = WebsitePattern.groups(ruleEngine.websitePatterns)
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                     if index > 0 {
                         SettingsDivider(insetLeading: 56)
                     }
-                    WebsiteRowView(pattern: pattern) {
-                        RuleEngine.shared.removeWebsite(pattern)
+                    WebsiteRowView(
+                        pattern: group.pattern,
+                        display: WebsitePatternDisplay.capped(group.pattern),
+                        isNested: false
+                    ) {
+                        RuleEngine.shared.removeWebsite(group.pattern)
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
+
+                    ForEach(group.sections, id: \.self) { section in
+                        SettingsDivider(insetLeading: 72)
+                        WebsiteRowView(
+                            pattern: section,
+                            display: WebsitePatternDisplay.capped(WebsitePattern.path(of: section) ?? section),
+                            isNested: true
+                        ) {
+                            RuleEngine.shared.removeWebsite(section)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                    }
                 }
                 SettingsDivider(insetLeading: 56)
                 addRow("Add Website", systemImage: "globe.badge.chevron.backward") {
@@ -99,6 +128,57 @@ public struct AppRulesTab: View {
                 }
             }
         }
+    }
+
+    private func currentPageRow(for url: URL) -> some View {
+        let site = WebsitePattern.site(for: url)
+        let suggestion = WebsitePattern.suggestion(for: url) ?? site ?? url.absoluteString
+        let siteBlocked = RuleEngine.shared.isWebsiteBlocked(url, scope: .site)
+        let sectionBlocked = RuleEngine.shared.isWebsiteBlocked(url, scope: .section)
+        let showsSection = !siteBlocked && suggestion != site
+
+        return HStack(spacing: 12) {
+            Image(systemName: siteBlocked ? "checkmark.circle" : "globe")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(siteBlocked ? Color.accentColor : .secondary)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Current Page")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Text(WebsitePatternDisplay.capped(suggestion))
+                    .font(.system(.body, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(suggestion)
+                    .accessibilityLabel(suggestion)
+            }
+            Spacer()
+            if let site {
+                Button(siteBlocked ? "Unblock Site" : "Block Site") {
+                    if siteBlocked {
+                        RuleEngine.shared.removeWebsites(matching: url)
+                    } else {
+                        RuleEngine.shared.addWebsite(site)
+                    }
+                }
+                .controlSize(.small)
+                .help(site)
+            }
+            if showsSection {
+                Button(sectionBlocked ? "Unblock Section" : "Block Section") {
+                    if sectionBlocked {
+                        RuleEngine.shared.removeWebsites(matching: url, scopes: [.section])
+                    } else {
+                        RuleEngine.shared.addWebsite(suggestion)
+                    }
+                }
+                .controlSize(.small)
+                .help(suggestion)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
     private func addRow(_ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void) -> some View {
@@ -116,18 +196,28 @@ public struct AppRulesTab: View {
 @MainActor
 private struct WebsiteRowView: View {
     let pattern: String
+    let display: String
+    let isNested: Bool
     let onRemove: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: "globe")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 28)
-            Text(pattern)
+            if isNested {
+                Spacer()
+                    .frame(width: 28)
+            } else {
+                Image(systemName: "globe")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28)
+            }
+            Text(display)
                 .font(.system(.body, design: .monospaced))
+                .foregroundStyle(isNested ? .secondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
+                .help(pattern)
+                .accessibilityLabel(pattern)
             Spacer()
             Button(role: .destructive, action: onRemove) {
                 Image(systemName: "minus.circle")
@@ -137,6 +227,7 @@ private struct WebsiteRowView: View {
             .help("Remove Website")
             .accessibilityLabel("Remove Website")
         }
+        .padding(.leading, isNested ? 28 : 0)
         .padding(.vertical, 4)
     }
 }

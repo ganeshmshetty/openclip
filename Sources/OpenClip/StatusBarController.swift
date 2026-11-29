@@ -23,8 +23,10 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     internal var toggleEnabledItem: NSMenuItem?
     internal var disableAppItem: NSMenuItem?
     internal var disableAppSeparatorItem: NSMenuItem?
-    internal var disableWebsiteItem: NSMenuItem?
-    internal var disableWebsiteSeparatorItem: NSMenuItem?
+    internal var siteRulesItem: NSMenuItem?
+    internal var siteRulesSubmenu: NSMenu?
+    internal var disableSiteItem: NSMenuItem?
+    internal var disableSectionItem: NSMenuItem?
     internal var pauseSubmenu: NSMenu?
     internal var pauseParentMenuItem: NSMenuItem?
     internal var updateMenuItem: NSMenuItem?
@@ -166,20 +168,24 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         menu.addItem(disableAppSep)
         self.disableAppSeparatorItem = disableAppSep
 
-        let disableWebsite = NSMenuItem(
-            title: "",
-            action: #selector(toggleCurrentWebsiteDisabled),
-            keyEquivalent: ""
-        )
-        disableWebsite.target = self
-        disableWebsite.isHidden = true
-        menu.addItem(disableWebsite)
-        self.disableWebsiteItem = disableWebsite
+        let siteRulesMenu = NSMenu(title: String(localized: "Site Rules"))
+        siteRulesMenu.addItem(menuItem(
+            title: String(localized: "Disable on This Site"),
+            action: #selector(toggleCurrentSiteDisabled)
+        ))
+        siteRulesMenu.addItem(menuItem(
+            title: String(localized: "Disable in This Section"),
+            action: #selector(toggleCurrentSectionDisabled)
+        ))
+        self.siteRulesSubmenu = siteRulesMenu
+        self.disableSiteItem = siteRulesMenu.items.first
+        self.disableSectionItem = siteRulesMenu.items.last
 
-        let disableWebsiteSep = NSMenuItem.separator()
-        disableWebsiteSep.isHidden = true
-        menu.addItem(disableWebsiteSep)
-        self.disableWebsiteSeparatorItem = disableWebsiteSep
+        let siteRules = NSMenuItem(title: String(localized: "Site Rules"), action: nil, keyEquivalent: "")
+        siteRules.submenu = siteRulesMenu
+        siteRules.isHidden = true
+        menu.addItem(siteRules)
+        self.siteRulesItem = siteRules
 
         let pauseMenu = NSMenu(title: String(localized: "Pause"))
 
@@ -412,36 +418,63 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
             disableAppSeparatorItem?.isHidden = true
         }
 
-        updateWebsiteItem(for: frontApp)
+        updateSiteRulesItems(for: frontApp)
         updateStatusIcon(isEnabled: isEnabled)
     }
 
-    private func updateWebsiteItem(for app: NSRunningApplication?) {
+    private func updateSiteRulesItems(for app: NSRunningApplication?) {
         guard let app,
               let url = documentURLProvider(app),
+              let site = WebsitePattern.site(for: url),
               let suggestion = WebsitePattern.suggestion(for: url) else {
-            disableWebsiteItem?.isHidden = true
-            disableWebsiteSeparatorItem?.isHidden = true
+            siteRulesItem?.isHidden = true
             return
         }
-        let blocked = RuleEngine.shared.isWebsiteBlocked(url)
-        disableWebsiteItem?.isHidden = false
-        disableWebsiteSeparatorItem?.isHidden = false
-        disableWebsiteItem?.title = blocked
-            ? String(localized: "Enable on \(suggestion)")
-            : String(localized: "Disable on \(suggestion)")
-        disableWebsiteItem?.image = menuSymbolImage("globe")
+        let engine = RuleEngine.shared
+        let siteBlocked = engine.isWebsiteBlocked(url, scope: .site)
+
+        siteRulesItem?.isHidden = false
+        siteRulesItem?.state = siteBlocked ? .on : .off
+        siteRulesItem?.image = menuSymbolImage("globe")
+
+        disableSiteItem?.title = siteBlocked
+            ? String(localized: "Enable on This Site")
+            : String(localized: "Disable on This Site")
+        disableSiteItem?.toolTip = site
+
+        let sectionBlocked = !siteBlocked && engine.isWebsiteBlocked(url, scope: .section)
+        disableSectionItem?.isHidden = siteBlocked || suggestion == site
+        disableSectionItem?.title = sectionBlocked
+            ? String(localized: "Enable in This Section")
+            : String(localized: "Disable in This Section")
+        disableSectionItem?.toolTip = suggestion
     }
 
-    /// Adds or removes the current page's host and first path segment. The site list has no
-    /// defaults; the first entry comes from this command or the Rules settings page.
-    @objc internal func toggleCurrentWebsiteDisabled() {
+    /// Writes the host-only pattern. The site list has no defaults; the first entry comes from this
+    /// command or the Rules settings page.
+    @objc internal func toggleCurrentSiteDisabled() {
         guard let app = currentTargetApp,
-              let url = documentURLProvider(app) else { return }
-        if RuleEngine.shared.isWebsiteBlocked(url) {
-            RuleEngine.shared.removeWebsites(matching: url, saveURL: rulesSaveURL)
-        } else if let suggestion = WebsitePattern.suggestion(for: url) {
-            RuleEngine.shared.addWebsite(suggestion, saveURL: rulesSaveURL)
+              let url = documentURLProvider(app),
+              let site = WebsitePattern.site(for: url) else { return }
+        let engine = RuleEngine.shared
+        if engine.isWebsiteBlocked(url, scope: .site) {
+            engine.removeWebsites(matching: url, saveURL: rulesSaveURL)
+        } else {
+            engine.addWebsite(site, saveURL: rulesSaveURL)
+        }
+        updateRootMenuDynamicItems()
+    }
+
+    @objc internal func toggleCurrentSectionDisabled() {
+        guard let app = currentTargetApp,
+              let url = documentURLProvider(app),
+              let suggestion = WebsitePattern.suggestion(for: url),
+              WebsitePattern.scope(of: suggestion) == .section else { return }
+        let engine = RuleEngine.shared
+        if engine.isWebsiteBlocked(url, scope: .section) {
+            engine.removeWebsites(matching: url, scopes: [.section], saveURL: rulesSaveURL)
+        } else {
+            engine.addWebsite(suggestion, saveURL: rulesSaveURL)
         }
         updateRootMenuDynamicItems()
     }

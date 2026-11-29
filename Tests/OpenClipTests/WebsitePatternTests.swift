@@ -46,4 +46,52 @@ final class WebsitePatternTests: XCTestCase {
         XCTAssertEqual(WebsitePattern.suggestion(for: url("https://example.com/a/b?x=1")), "example.com/a")
         XCTAssertNil(WebsitePattern.suggestion(for: url("about:blank")))
     }
+
+    func testSiteIsTheNormalizedHost() {
+        XCTAssertEqual(WebsitePattern.site(for: url("https://www.LeetCode.com/problems/two-sum")), "leetcode.com")
+        XCTAssertEqual(WebsitePattern.site(for: url("https://maps.google.com/maps")), "maps.google.com")
+        XCTAssertNil(WebsitePattern.site(for: url("about:blank")))
+    }
+
+    func testScopeSplitsHostFromPath() {
+        XCTAssertEqual(WebsitePattern.scope(of: "leetcode.com"), .site)
+        XCTAssertEqual(WebsitePattern.scope(of: "https://www.leetcode.com"), .site)
+        XCTAssertEqual(WebsitePattern.scope(of: "leetcode.com/problems"), .section)
+        XCTAssertEqual(WebsitePattern.scope(of: "youtube.com/watch*"), .section)
+        XCTAssertNil(WebsitePattern.scope(of: "  "))
+    }
+
+    func testPathReturnsLeadingSlashForSectionPatterns() {
+        XCTAssertEqual(WebsitePattern.path(of: "leetcode.com/problems"), "/problems")
+        XCTAssertEqual(WebsitePattern.path(of: "https://www.Google.com/Maps/Place"), "/maps/place")
+        XCTAssertNil(WebsitePattern.path(of: "google.com"))
+    }
+
+    func testGroupsNestSectionsUnderTheirHost() {
+        let groups = WebsitePattern.groups([
+            "leetcode.com/problems",
+            "google.com/maps",
+            "leetcode.com",
+            "leetcode.com/contest",
+            "google.com/search"
+        ])
+
+        XCTAssertEqual(groups.map(\.pattern), ["leetcode.com", "google.com/maps", "google.com/search"])
+        XCTAssertEqual(groups.map(\.sections), [["leetcode.com/contest", "leetcode.com/problems"], [], []])
+    }
+
+    func testGroupsKeepSectionsWithoutAHostRowAtTheTop() {
+        let groups = WebsitePattern.groups(["a.com/one", "b.com", "c.com/two"])
+
+        XCTAssertEqual(groups.map(\.pattern), ["b.com", "a.com/one", "c.com/two"])
+        XCTAssertEqual(groups.map(\.sections), [[], [], []])
+    }
+
+    func testGroupingMatchesHostCaseInsensitively() {
+        let groups = WebsitePattern.groups(["Example.com", "example.com/path"])
+
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups[0].pattern, "Example.com")
+        XCTAssertEqual(groups[0].sections, ["example.com/path"])
+    }
 }
