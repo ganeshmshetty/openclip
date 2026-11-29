@@ -23,11 +23,20 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     internal var toggleEnabledItem: NSMenuItem?
     internal var disableAppItem: NSMenuItem?
     internal var disableAppSeparatorItem: NSMenuItem?
+    internal var siteRulesItem: NSMenuItem?
+    internal var siteRulesSubmenu: NSMenu?
+    internal var disableSiteItem: NSMenuItem?
+    internal var disableSectionItem: NSMenuItem?
     internal var pauseSubmenu: NSMenu?
     internal var pauseParentMenuItem: NSMenuItem?
     internal var updateMenuItem: NSMenuItem?
     internal var actionsSubmenu: NSMenu?
     internal var targetAppOverride: NSRunningApplication?
+    /// Page URL of the frontmost browser window. Injected so tests can drive the website item
+    /// without a live browser.
+    internal var documentURLProvider: @MainActor (NSRunningApplication) -> URL? = { app in
+        BrowserDocumentURL.focusedDocumentURL(for: app)
+    }
     var onCaptureText: ((NSRunningApplication?) -> Void)?
     private var lastActiveApp: NSRunningApplication?
     internal var currentTargetApp: NSRunningApplication? {
@@ -159,6 +168,25 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         menu.addItem(disableAppSep)
         self.disableAppSeparatorItem = disableAppSep
 
+        let siteRulesMenu = NSMenu(title: String(localized: "Site Rules"))
+        siteRulesMenu.addItem(menuItem(
+            title: String(localized: "Disable on This Site"),
+            action: #selector(toggleCurrentSiteDisabled(_:))
+        ))
+        siteRulesMenu.addItem(menuItem(
+            title: String(localized: "Disable in This Section"),
+            action: #selector(toggleCurrentSectionDisabled(_:))
+        ))
+        self.siteRulesSubmenu = siteRulesMenu
+        self.disableSiteItem = siteRulesMenu.items.first
+        self.disableSectionItem = siteRulesMenu.items.last
+
+        let siteRules = NSMenuItem(title: String(localized: "Site Rules"), action: nil, keyEquivalent: "")
+        siteRules.submenu = siteRulesMenu
+        siteRules.isHidden = true
+        menu.addItem(siteRules)
+        self.siteRulesItem = siteRules
+
         let pauseMenu = NSMenu(title: String(localized: "Pause"))
 
         let pause30 = menuItem(title: String(localized: "Pause for 30 Minutes"), action: #selector(pause30Minutes))
@@ -276,6 +304,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     func menuWillOpen(_ menu: NSMenu) {
         if menu === rootMenu {
             KeyboardShortcuts.disable(.captureText)
+            BrowserDocumentURL.clearCache()
             updateRootMenuDynamicItems()
         }
     }
@@ -392,7 +421,67 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
             disableAppSeparatorItem?.isHidden = true
         }
 
+        updateSiteRulesItems(for: frontApp)
         updateStatusIcon(isEnabled: isEnabled)
+    }
+
+    private func updateSiteRulesItems(for app: NSRunningApplication?) {
+        guard let app,
+              let url = documentURLProvider(app),
+              let site = WebsitePattern.site(for: url),
+              let suggestion = WebsitePattern.suggestion(for: url) else {
+            siteRulesItem?.isHidden = true
+            return
+        }
+        let engine = RuleEngine.shared
+        let siteBlocked = engine.isWebsiteBlocked(url, scope: .site)
+
+        siteRulesItem?.isHidden = false
+        siteRulesItem?.state = siteBlocked ? .on : .off
+        siteRulesItem?.image = menuSymbolImage("globe")
+
+        disableSiteItem?.title = siteBlocked
+            ? String(localized: "Enable on This Site")
+            : String(localized: "Disable on This Site")
+        disableSiteItem?.toolTip = site
+        disableSiteItem?.representedObject = url
+
+        let sectionBlocked = !siteBlocked && engine.isWebsiteBlocked(url, scope: .section)
+        disableSectionItem?.isHidden = siteBlocked || suggestion == site
+        disableSectionItem?.title = sectionBlocked
+            ? String(localized: "Enable in This Section")
+            : String(localized: "Disable in This Section")
+        disableSectionItem?.toolTip = suggestion
+        disableSectionItem?.representedObject = url
+    }
+
+    /// Writes the host-only pattern. The site list has no defaults; the first entry comes from this
+    /// command or the Rules settings page. The URL comes from the menu item, not a fresh read, so a
+    /// redirect while the menu is open cannot change which site the click modifies.
+    @objc internal func toggleCurrentSiteDisabled(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL,
+              let site = WebsitePattern.site(for: url) else { return }
+        let engine = RuleEngine.shared
+        if engine.isWebsiteBlocked(url, scope: .site) {
+            engine.removeWebsites(matching: url, saveURL: rulesSaveURL)
+        } else {
+            engine.addWebsite(site, saveURL: rulesSaveURL)
+        }
+        updateRootMenuDynamicItems()
+    }
+
+    @objc internal func toggleCurrentSectionDisabled(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL,
+              let site = WebsitePattern.site(for: url),
+              let suggestion = WebsitePattern.suggestion(for: url),
+              suggestion != site else { return }
+        let engine = RuleEngine.shared
+        if engine.isWebsiteBlocked(url, scope: .section) {
+            engine.removeWebsites(matching: url, scopes: [.section], saveURL: rulesSaveURL)
+        } else {
+            engine.addWebsite(suggestion, saveURL: rulesSaveURL)
+        }
+        updateRootMenuDynamicItems()
     }
 
     @objc private func handleWorkspaceAppActivated(_ notification: Notification) {

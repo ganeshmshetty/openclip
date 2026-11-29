@@ -1,51 +1,27 @@
 // AppRulesTab.swift
 // OpenClip
 //
-// Renders the application rules preferences tab for managing app exclusion rules and application-specific settings.
-// Styled with inset SettingsCards.
-
+// Renders the Rules preferences tab: application rules and blocked websites.
 import SwiftUI
 import AppKit
+import Combine
 import Core
 
 @MainActor
 public struct AppRulesTab: View {
     @ObservedObject private var ruleEngine = RuleEngine.shared
+    @ObservedObject private var currentPage = CurrentBrowserPage.shared
+    @State private var isAddingWebsite = false
 
     public init() {}
 
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                SettingsCard("Application Rules") {
-                    if ruleEngine.userRules.isEmpty {
-                        ContentUnavailableView {
-                            Label("No App Rules Configured", systemImage: "shield")
-                        } description: {
-                            Text("OpenClip works in all applications by default. Add an application to configure per-app rules or exclusions.")
-                                .multilineTextAlignment(.center)
-                        } actions: {
-                            Button("Add Application") { SettingsRouter.shared.push(.addApplication) }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 24)
-                    } else {
-                        ForEach(Array(ruleEngine.userRules.enumerated()), id: \.element.id) { index, rule in
-                            if index > 0 {
-                                SettingsDivider(insetLeading: 56)
-                            }
-                            AppRuleRowView(rule: rule) { updatedRule in
-                                RuleEngine.shared.addOrUpdateRule(updatedRule)
-                            } onDelete: {
-                                RuleEngine.shared.removeRule(id: rule.id)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 6)
-                        }
-                    }
-                }
+                applicationsCard
+                websitesCard
 
-                Text("Configure per-app trigger and paste behavior.")
+                Text("Application rules control triggers and paste behavior. Website rules keep the popup off on the sites you add.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.leading, 4)
@@ -54,6 +30,205 @@ public struct AppRulesTab: View {
             .padding(.vertical, 16)
         }
         .scrollIndicators(.hidden)
+        .sheet(isPresented: $isAddingWebsite) {
+            WebsiteRuleEditor { patterns in
+                patterns.forEach { RuleEngine.shared.addWebsite($0) }
+            }
+        }
+        .onAppear { currentPage.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            currentPage.refresh()
+        }
+    }
+
+    private var applicationsCard: some View {
+        SettingsCard("Applications") {
+            if ruleEngine.userRules.isEmpty {
+                ContentUnavailableView {
+                    Label("No App Rules Configured", systemImage: "shield")
+                } description: {
+                    Text("OpenClip works in all applications by default. Add an application to configure per-app rules or exclusions.")
+                        .multilineTextAlignment(.center)
+                } actions: {
+                    Button("Add Application") { SettingsRouter.shared.push(.addApplication) }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+            } else {
+                ForEach(Array(ruleEngine.userRules.enumerated()), id: \.element.id) { index, rule in
+                    if index > 0 {
+                        SettingsDivider(insetLeading: 56)
+                    }
+                    AppRuleRowView(rule: rule) { updatedRule in
+                        RuleEngine.shared.addOrUpdateRule(updatedRule)
+                    } onDelete: {
+                        RuleEngine.shared.removeRule(id: rule.id)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+                }
+                SettingsDivider(insetLeading: 56)
+                addRow("Add Application", systemImage: "app.badge.checkmark") {
+                    SettingsRouter.shared.push(.addApplication)
+                }
+            }
+        }
+    }
+
+    private var websitesCard: some View {
+        SettingsCard("Websites") {
+            if let url = currentPage.url {
+                currentPageRow(for: url)
+                SettingsDivider(insetLeading: 56)
+            }
+
+            if ruleEngine.websitePatterns.isEmpty {
+                ContentUnavailableView {
+                    Label("No Websites Blocked", systemImage: "globe")
+                } description: {
+                    Text("The popup stays off on these sites. The keyboard shortcut still works.")
+                        .multilineTextAlignment(.center)
+                } actions: {
+                    Button("Add Website") { isAddingWebsite = true }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 24)
+            } else {
+                let groups = WebsitePattern.groups(ruleEngine.websitePatterns)
+                ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+                    if index > 0 {
+                        SettingsDivider(insetLeading: 56)
+                    }
+                    WebsiteRowView(
+                        pattern: group.pattern,
+                        display: WebsitePatternDisplay.capped(group.pattern),
+                        isNested: false
+                    ) {
+                        RuleEngine.shared.removeWebsite(group.pattern)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 6)
+
+                    ForEach(group.sections, id: \.self) { section in
+                        SettingsDivider(insetLeading: 72)
+                        WebsiteRowView(
+                            pattern: section,
+                            display: WebsitePatternDisplay.capped(WebsitePattern.path(of: section) ?? section),
+                            isNested: true
+                        ) {
+                            RuleEngine.shared.removeWebsite(section)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                    }
+                }
+                SettingsDivider(insetLeading: 56)
+                addRow("Add Website", systemImage: "globe.badge.chevron.backward") {
+                    isAddingWebsite = true
+                }
+            }
+        }
+    }
+
+    private func currentPageRow(for url: URL) -> some View {
+        let site = WebsitePattern.site(for: url)
+        let suggestion = WebsitePattern.suggestion(for: url) ?? site ?? url.absoluteString
+        let siteBlocked = RuleEngine.shared.isWebsiteBlocked(url, scope: .site)
+        let sectionBlocked = RuleEngine.shared.isWebsiteBlocked(url, scope: .section)
+        let showsSection = !siteBlocked && suggestion != site
+
+        return HStack(spacing: 12) {
+            Image(systemName: siteBlocked ? "checkmark.circle" : "globe")
+                .font(.system(size: 18, weight: .medium))
+                .foregroundStyle(siteBlocked ? Color.accentColor : .secondary)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Current Page")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Text(WebsitePatternDisplay.capped(suggestion))
+                    .font(.system(.body, design: .monospaced))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(suggestion)
+                    .accessibilityLabel(suggestion)
+            }
+            Spacer()
+            if let site {
+                Button(siteBlocked ? String(localized: "Unblock Site") : String(localized: "Block Site")) {
+                    if siteBlocked {
+                        RuleEngine.shared.removeWebsites(matching: url)
+                    } else {
+                        RuleEngine.shared.addWebsite(site)
+                    }
+                }
+                .controlSize(.small)
+                .help(site)
+            }
+            if showsSection {
+                Button(sectionBlocked ? String(localized: "Unblock Section") : String(localized: "Block Section")) {
+                    if sectionBlocked {
+                        RuleEngine.shared.removeWebsites(matching: url, scopes: [.section])
+                    } else {
+                        RuleEngine.shared.addWebsite(suggestion)
+                    }
+                }
+                .controlSize(.small)
+                .help(suggestion)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private func addRow(_ title: LocalizedStringKey, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .foregroundStyle(Color.accentColor)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+}
+
+@MainActor
+private struct WebsiteRowView: View {
+    let pattern: String
+    let display: String
+    let isNested: Bool
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if isNested {
+                Spacer()
+                    .frame(width: 28)
+            } else {
+                Image(systemName: "globe")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 28)
+            }
+            Text(display)
+                .font(.system(.body, design: .monospaced))
+                .foregroundStyle(isNested ? .secondary : .primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(pattern)
+                .accessibilityLabel(pattern)
+            Spacer()
+            Button(role: .destructive, action: onRemove) {
+                Image(systemName: "minus.circle")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Remove Website")
+            .accessibilityLabel("Remove Website")
+        }
+        .padding(.leading, isNested ? 28 : 0)
+        .padding(.vertical, 4)
     }
 }
 

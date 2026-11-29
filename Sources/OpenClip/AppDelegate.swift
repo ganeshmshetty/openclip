@@ -83,6 +83,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         
         statusBarController = StatusBarController()
 
+        // Seed the page tracker at launch, not on first use of the Rules tab: Settings becomes
+        // frontmost, so a late first visit cannot see which browser the user came from.
+        _ = CurrentBrowserPage.shared
+
         setupMainMenu()
 
         // Deep links can open Preferences; configured before any open(_:) call can arrive.

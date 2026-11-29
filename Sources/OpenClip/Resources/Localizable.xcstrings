@@ -1597,6 +1597,34 @@
         }
       }
     },
+    "Add Website": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加网站"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加入網站"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajouter un site web"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウェブサイトを追加"
+          }
+        }
+      }
+    },
     "Add a rule for %@": {
       "localizations": {
         "zh-Hans": {
@@ -2577,6 +2605,34 @@
         }
       }
     },
+    "Application rules control triggers and paste behavior. Website rules keep the popup off on the sites you add.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用规则控制触发和粘贴行为。网站规则会在你添加的网站上隐藏弹出栏。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "應用程式規則控制觸發與貼上行為。網站規則會在你加入的網站上隱藏彈出列。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les règles d’application contrôlent les déclencheurs et le comportement du collage. Les règles de site gardent le popup masqué sur les sites que vous ajoutez."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリのルールは表示のきっかけとペーストの動作を設定します。ウェブサイトのルールは、追加したサイトでポップアップを表示しません。"
+          }
+        }
+      }
+    },
     "Applications": {
       "localizations": {
         "zh-Hans": {
@@ -3245,6 +3301,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "Bing"
+          }
+        }
+      }
+    },
+    "Block Section": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏蔽此部分"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "封鎖此區段"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloquer la section"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セクションをブロック"
+          }
+        }
+      }
+    },
+    "Block Site": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏蔽网站"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "封鎖網站"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloquer le site"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイトをブロック"
           }
         }
       }
@@ -6021,6 +6133,34 @@
         }
       }
     },
+    "Current Page": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前页面"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前頁面"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page actuelle"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のページ"
+          }
+        }
+      }
+    },
     "Custom": {
       "localizations": {
         "zh-Hans": {
@@ -7113,6 +7253,34 @@
         }
       }
     },
+    "Disable in This Section": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此部分中停用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此區段中停用"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désactiver dans cette section"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このセクションで無効にする"
+          }
+        }
+      }
+    },
     "Disable in this app": {
       "localizations": {
         "zh-Hans": {
@@ -7137,6 +7305,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "このアプリで無効にする"
+          }
+        }
+      }
+    },
+    "Disable on This Site": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此网站上停用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此網站上停用"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désactiver sur ce site"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサイトで無効にする"
           }
         }
       }
@@ -8373,6 +8569,34 @@
         }
       }
     },
+    "Enable in This Section": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此部分中启用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此區段中啟用"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activer dans cette section"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このセクションで有効にする"
+          }
+        }
+      }
+    },
     "Enable in this app": {
       "localizations": {
         "zh-Hans": {
@@ -8397,6 +8621,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "このアプリで有効にする"
+          }
+        }
+      }
+    },
+    "Enable on This Site": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此网站上启用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此網站上啟用"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activer sur ce site"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサイトで有効にする"
           }
         }
       }
@@ -12853,6 +13105,34 @@
         }
       }
     },
+    "No Websites Blocked": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有屏蔽的网站"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有封鎖的網站"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun site web bloqué"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブロック中のウェブサイトはありません"
+          }
+        }
+      }
+    },
     "No actions can be suggested yet. Extensions can add them.": {
       "localizations": {
         "zh-Hans": {
@@ -13689,6 +13969,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "テキスト選択時"
+          }
+        }
+      }
+    },
+    "One pattern per line, for example google.com/maps*. Use * as a wildcard.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行一个模式，例如 google.com/maps*。使用 * 作为通配符。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每行一個模式，例如 google.com/maps*。使用 * 作為萬用字元。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un motif par ligne, par exemple google.com/maps*. Utilisez * comme joker."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1 行に 1 つのパターン（例: google.com/maps*）。* はワイルドカードとして使えます。"
           }
         }
       }
@@ -16857,6 +17165,34 @@
         }
       }
     },
+    "Remove Website": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除网站"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除網站"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supprimer le site web"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウェブサイトを削除"
+          }
+        }
+      }
+    },
     "Remove from Group": {
       "localizations": {
         "zh-Hans": {
@@ -18029,6 +18365,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "右クリックまたは⇧クリック"
+          }
+        }
+      }
+    },
+    "Rules": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "规则"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "規則"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Règles"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルール"
           }
         }
       }
@@ -20833,6 +21197,34 @@
         }
       }
     },
+    "Site Rules": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网站规则"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "網站規則"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Règles de site"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイトルール"
+          }
+        }
+      }
+    },
     "Skip": {
       "localizations": {
         "zh-Hans": {
@@ -22005,6 +22397,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "拡張機能のアクションは、ポップアップバーのこのアイコンの中に開きます。"
+          }
+        }
+      }
+    },
+    "The popup stays off on these sites. The keyboard shortcut still works.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在这些网站上不会自动显示弹出栏。键盘快捷键仍然有效。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在這些網站上不會自動顯示彈出列。鍵盤快速鍵仍然有效。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le popup reste masqué sur ces sites. Le raccourci clavier continue de fonctionner."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これらのサイトではポップアップは自動で表示されません。キーボードショートカットは引き続き使えます。"
           }
         }
       }
@@ -23213,6 +23633,62 @@
         }
       }
     },
+    "Unblock Section": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消屏蔽此部分"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消封鎖此區段"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Débloquer la section"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セクションのブロックを解除"
+          }
+        }
+      }
+    },
+    "Unblock Site": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消屏蔽网站"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消封鎖網站"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Débloquer le site"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイトのブロックを解除"
+          }
+        }
+      }
+    },
     "Undo": {
       "localizations": {
         "zh-Hans": {
@@ -24413,6 +24889,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "WebサイトのURL（例: github.com）"
+          }
+        }
+      }
+    },
+    "Websites": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网站"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "網站"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sites web"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウェブサイト"
           }
         }
       }
