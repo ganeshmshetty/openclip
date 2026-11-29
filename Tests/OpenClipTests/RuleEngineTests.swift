@@ -82,6 +82,34 @@ final class RuleEngineTests: XCTestCase {
         XCTAssertEqual(RuleEngine.shared.websitePatterns, ["youtube.com"])
     }
 
+    @MainActor
+    func testScopedRemovalLeavesTheOtherScopeAlone() throws {
+        let url = tempRulesURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let page = URL(string: "https://www.google.com/maps/@1")!
+        RuleEngine.shared.addWebsite("google.com", saveURL: url)
+        RuleEngine.shared.addWebsite("google.com/maps", saveURL: url)
+
+        RuleEngine.shared.removeWebsites(matching: page, scopes: [.section], saveURL: url)
+
+        XCTAssertEqual(RuleEngine.shared.websitePatterns, ["google.com"])
+        XCTAssertTrue(RuleEngine.shared.isWebsiteBlocked(page, scope: .site))
+        XCTAssertFalse(RuleEngine.shared.isWebsiteBlocked(page, scope: .section))
+    }
+
+    @MainActor
+    func testScopedBlockingIgnoresTheOtherScope() throws {
+        let url = tempRulesURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let page = URL(string: "https://www.google.com/maps/@1")!
+        RuleEngine.shared.addWebsite("google.com/maps", saveURL: url)
+
+        XCTAssertTrue(RuleEngine.shared.isWebsiteBlocked(page, scope: .section))
+        XCTAssertFalse(RuleEngine.shared.isWebsiteBlocked(page, scope: .site))
+        XCTAssertTrue(RuleEngine.shared.isWebsiteBlocked(page), "the unscoped check still gates the popup")
+        XCTAssertFalse(RuleEngine.shared.isWebsiteBlocked(URL(string: "https://google.com/search")!))
+    }
+
     private func tempRulesURL() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("rules_website_\(UUID().uuidString).json")
     }

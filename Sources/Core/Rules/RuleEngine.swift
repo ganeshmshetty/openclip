@@ -102,14 +102,35 @@ public final class RuleEngine: ObservableObject, Sendable {
         matchedWebsitePattern(for: url) != nil
     }
 
+    public func isWebsiteBlocked(_ url: URL, scope: WebsitePattern.Scope) -> Bool {
+        matchedWebsitePattern(for: url, scope: scope) != nil
+    }
+
     public func matchedWebsitePattern(for url: URL) -> String? {
         websitePatterns.first { WebsitePattern.matches(url, pattern: $0) }
+    }
+
+    public func matchedWebsitePattern(for url: URL, scope: WebsitePattern.Scope) -> String? {
+        websitePatterns.first { WebsitePattern.scope(of: $0) == scope && WebsitePattern.matches(url, pattern: $0) }
     }
 
     /// Removes every pattern that matches `url`, so "Enable on this page" really unblocks it even
     /// when a broad and a specific rule overlap.
     public func removeWebsites(matching url: URL, saveURL: URL = Constants.rulesFileURL) {
-        let matching = websitePatterns.filter { WebsitePattern.matches(url, pattern: $0) }
+        removeWebsites(matching: url, scopes: Set([.site, .section]), saveURL: saveURL)
+    }
+
+    /// Removes the matching patterns in `scopes`, so unblocking a section leaves the site-level
+    /// rule alone.
+    public func removeWebsites(
+        matching url: URL,
+        scopes: Set<WebsitePattern.Scope>,
+        saveURL: URL = Constants.rulesFileURL
+    ) {
+        let matching = websitePatterns.filter { pattern in
+            guard let scope = WebsitePattern.scope(of: pattern), scopes.contains(scope) else { return false }
+            return WebsitePattern.matches(url, pattern: pattern)
+        }
         guard !matching.isEmpty else { return }
         websitePatterns.removeAll { pattern in
             matching.contains { $0.caseInsensitiveCompare(pattern) == .orderedSame }

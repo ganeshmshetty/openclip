@@ -282,7 +282,28 @@ final class StatusBarControllerTests: XCTestCase {
         XCTAssertEqual(controller.disableAppItem?.title, "Disable in UTM")
     }
 
-    func testWebsiteItemDisablesAndEnablesTheCurrentPage() {
+    func testSiteRulesSubmenuNestsTheTwoScopes() {
+        let controller = StatusBarController(
+            settingsStore: MemorySettingsStore(),
+            notificationCenter: NotificationCenter(),
+            rulesSaveURL: tempRulesURL
+        )
+
+        guard let siteRulesItem = controller.siteRulesItem,
+              let submenu = controller.siteRulesSubmenu,
+              let siteItem = controller.disableSiteItem,
+              let sectionItem = controller.disableSectionItem,
+              let rootMenu = controller.rootMenu else {
+            return XCTFail("Expected the site rules item, its submenu, and both scopes")
+        }
+
+        XCTAssertTrue(siteRulesItem.submenu === submenu)
+        XCTAssertTrue(rootMenu.items.contains(siteRulesItem))
+        XCTAssertFalse(rootMenu.items.contains(siteItem), "the scopes live in the submenu")
+        XCTAssertEqual(submenu.items, [siteItem, sectionItem])
+    }
+
+    func testSiteRulesDisableTheHostThenTheSection() {
         let controller = StatusBarController(
             settingsStore: MemorySettingsStore(),
             notificationCenter: NotificationCenter(),
@@ -292,19 +313,42 @@ final class StatusBarControllerTests: XCTestCase {
         controller.documentURLProvider = { _ in URL(string: "https://www.google.com/maps/@37.7,-122.4,15z") }
 
         controller.updateRootMenuDynamicItems()
-        XCTAssertEqual(controller.disableWebsiteItem?.isHidden, false)
-        XCTAssertEqual(controller.disableWebsiteItem?.title, "Disable on google.com/maps")
+        XCTAssertEqual(controller.siteRulesItem?.isHidden, false)
+        XCTAssertEqual(controller.disableSiteItem?.title, "Disable on This Site")
+        XCTAssertEqual(controller.disableSectionItem?.title, "Disable in This Section")
+        XCTAssertEqual(controller.disableSectionItem?.isHidden, false)
 
-        controller.toggleCurrentWebsiteDisabled()
+        controller.toggleCurrentSectionDisabled()
         XCTAssertEqual(RuleEngine.shared.websitePatterns, ["google.com/maps"])
-        XCTAssertEqual(controller.disableWebsiteItem?.title, "Enable on google.com/maps")
+        XCTAssertEqual(controller.disableSectionItem?.title, "Enable in This Section")
+        XCTAssertEqual(controller.siteRulesItem?.state, .off)
 
-        controller.toggleCurrentWebsiteDisabled()
-        XCTAssertTrue(RuleEngine.shared.websitePatterns.isEmpty)
-        XCTAssertEqual(controller.disableWebsiteItem?.title, "Disable on google.com/maps")
+        controller.toggleCurrentSiteDisabled()
+        XCTAssertEqual(RuleEngine.shared.websitePatterns, ["google.com/maps", "google.com"])
+        XCTAssertEqual(controller.siteRulesItem?.state, .on)
+        XCTAssertEqual(controller.disableSiteItem?.title, "Enable on This Site")
+        XCTAssertEqual(controller.disableSectionItem?.isHidden, true, "a blocked host hides the redundant section scope")
+
+        controller.toggleCurrentSiteDisabled()
+        XCTAssertTrue(RuleEngine.shared.websitePatterns.isEmpty, "enabling the site unblocks the page entirely")
+        XCTAssertEqual(controller.siteRulesItem?.state, .off)
     }
 
-    func testWebsiteItemHidesWithoutAPageURL() {
+    func testSectionScopeHidesOnPagesWithoutAPath() {
+        let controller = StatusBarController(
+            settingsStore: MemorySettingsStore(),
+            notificationCenter: NotificationCenter(),
+            rulesSaveURL: tempRulesURL
+        )
+        controller.currentTargetApp = MockStatusBarApp(bundleID: "com.google.Chrome", localizedName: "Chrome")
+        controller.documentURLProvider = { _ in URL(string: "https://leetcode.com/") }
+
+        controller.updateRootMenuDynamicItems()
+        XCTAssertEqual(controller.disableSiteItem?.isHidden, false)
+        XCTAssertEqual(controller.disableSectionItem?.isHidden, true)
+    }
+
+    func testSiteRulesHideWithoutAPageURL() {
         let controller = StatusBarController(
             settingsStore: MemorySettingsStore(),
             notificationCenter: NotificationCenter(),
@@ -314,8 +358,7 @@ final class StatusBarControllerTests: XCTestCase {
         controller.documentURLProvider = { _ in nil }
 
         controller.updateRootMenuDynamicItems()
-        XCTAssertEqual(controller.disableWebsiteItem?.isHidden, true)
-        XCTAssertEqual(controller.disableWebsiteSeparatorItem?.isHidden, true)
+        XCTAssertEqual(controller.siteRulesItem?.isHidden, true)
     }
 }
 

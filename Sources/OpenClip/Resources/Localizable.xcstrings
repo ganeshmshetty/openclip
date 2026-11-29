@@ -3305,6 +3305,62 @@
         }
       }
     },
+    "Block Section": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏蔽此部分"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "封鎖此區段"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloquer la section"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セクションをブロック"
+          }
+        }
+      }
+    },
+    "Block Site": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏蔽网站"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "封鎖網站"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bloquer le site"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイトをブロック"
+          }
+        }
+      }
+    },
     "Brave Search": {
       "localizations": {
         "zh-Hans": {
@@ -6077,6 +6133,34 @@
         }
       }
     },
+    "Current Page": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前页面"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前頁面"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page actuelle"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のページ"
+          }
+        }
+      }
+    },
     "Custom": {
       "localizations": {
         "zh-Hans": {
@@ -7085,6 +7169,34 @@
         }
       }
     },
+    "Disable in This Section": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此部分中停用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此區段中停用"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désactiver dans cette section"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このセクションで無効にする"
+          }
+        }
+      }
+    },
     "Disable in this app": {
       "localizations": {
         "zh-Hans": {
@@ -7113,30 +7225,30 @@
         }
       }
     },
-    "Disable on %@": {
+    "Disable on This Site": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 %@ 上停用"
+            "value": "在此网站上停用"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 %@ 上停用"
+            "value": "在此網站上停用"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Désactiver sur %@"
+            "value": "Désactiver sur ce site"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ で無効にする"
+            "value": "このサイトで無効にする"
           }
         }
       }
@@ -8373,6 +8485,34 @@
         }
       }
     },
+    "Enable in This Section": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此部分中启用"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此區段中啟用"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activer dans cette section"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このセクションで有効にする"
+          }
+        }
+      }
+    },
     "Enable in this app": {
       "localizations": {
         "zh-Hans": {
@@ -8401,30 +8541,30 @@
         }
       }
     },
-    "Enable on %@": {
+    "Enable on This Site": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 %@ 上启用"
+            "value": "在此网站上启用"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 %@ 上啟用"
+            "value": "在此網站上啟用"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Activer sur %@"
+            "value": "Activer sur ce site"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ で有効にする"
+            "value": "このサイトで有効にする"
           }
         }
       }
@@ -20917,6 +21057,34 @@
         }
       }
     },
+    "Site Rules": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网站规则"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "網站規則"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Règles de site"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイトルール"
+          }
+        }
+      }
+    },
     "Skip": {
       "localizations": {
         "zh-Hans": {
@@ -23321,6 +23489,62 @@
           "stringUnit": {
             "state": "translated",
             "value": "利用できません"
+          }
+        }
+      }
+    },
+    "Unblock Section": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消屏蔽此部分"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消封鎖此區段"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Débloquer la section"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セクションのブロックを解除"
+          }
+        }
+      }
+    },
+    "Unblock Site": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消屏蔽网站"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消封鎖網站"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Débloquer le site"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイトのブロックを解除"
           }
         }
       }

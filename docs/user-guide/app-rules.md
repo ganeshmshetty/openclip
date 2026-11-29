@@ -98,7 +98,9 @@ A pattern without a slash matches the host and its subdomains. A pattern with a 
 
 OpenClip reads the page from the focused window's Accessibility `AXDocument` attribute. Safari and the Chromium browsers expose it, so no Automation permission prompt appears. Firefox does not, and website rules have no effect there.
 
-In the app, open **Rules → Websites** and choose **Add Website**. While a browser page is frontmost, the menu bar item **Disable on <host/path>** adds the current page's host and first path segment, so `google.com/maps` and `google.com/search` can be handled separately. The item becomes **Enable on <host/path>** when the page is already blocked and removes every pattern that matches the page.
+In the app, open **Rules → Websites**. The **Current Page** row shows the last browser page you left, with **Block Site** for the host and **Block Section** for the host and first path segment. The list groups a site's paths under its host, so `leetcode.com` lists `/problems` underneath. Patterns longer than 24 characters are shortened in the list; hover shows the full pattern.
+
+The menu bar's **Site Rules** submenu offers the same two scopes while a browser page is frontmost. **Disable on This Site** writes the host, and **Disable in This Section** writes the host and first path segment, so `google.com/maps` and `google.com/search` can be handled separately. The items flip to **Enable on This Site** and **Enable in This Section** when the page is blocked. Enabling the site removes every pattern that matches the page, and the section item is hidden while the host is blocked.
 
 ## How a rule is applied
 

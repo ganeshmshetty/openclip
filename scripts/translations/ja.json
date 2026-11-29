@@ -905,6 +905,14 @@
   "Add Website": "ウェブサイトを追加",
   "Remove Website": "ウェブサイトを削除",
   "Application rules control triggers and paste behavior. Website rules keep the popup off on the sites you add.": "アプリのルールは表示のきっかけとペーストの動作を設定します。ウェブサイトのルールは、追加したサイトでポップアップを表示しません。",
-  "Disable on %@": "%@ で無効にする",
-  "Enable on %@": "%@ で有効にする"
+  "Site Rules": "サイトルール",
+  "Disable on This Site": "このサイトで無効にする",
+  "Enable on This Site": "このサイトで有効にする",
+  "Disable in This Section": "このセクションで無効にする",
+  "Enable in This Section": "このセクションで有効にする",
+  "Current Page": "現在のページ",
+  "Block Site": "サイトをブロック",
+  "Unblock Site": "サイトのブロックを解除",
+  "Block Section": "セクションをブロック",
+  "Unblock Section": "セクションのブロックを解除"
 }

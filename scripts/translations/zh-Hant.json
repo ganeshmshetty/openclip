@@ -905,6 +905,14 @@
   "Add Website": "加入網站",
   "Remove Website": "移除網站",
   "Application rules control triggers and paste behavior. Website rules keep the popup off on the sites you add.": "應用程式規則控制觸發與貼上行為。網站規則會在你加入的網站上隱藏彈出列。",
-  "Disable on %@": "在 %@ 上停用",
-  "Enable on %@": "在 %@ 上啟用"
+  "Site Rules": "網站規則",
+  "Disable on This Site": "在此網站上停用",
+  "Enable on This Site": "在此網站上啟用",
+  "Disable in This Section": "在此區段中停用",
+  "Enable in This Section": "在此區段中啟用",
+  "Current Page": "目前頁面",
+  "Block Site": "封鎖網站",
+  "Unblock Site": "取消封鎖網站",
+  "Block Section": "封鎖此區段",
+  "Unblock Section": "取消封鎖此區段"
 }

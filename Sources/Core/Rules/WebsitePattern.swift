@@ -27,14 +27,92 @@ public enum WebsitePattern {
         return hostPath == needle || hostPath.hasPrefix(needle + "/")
     }
 
+    /// What a pattern covers: the host alone, or the host and a path prefix.
+    public enum Scope: Sendable, Hashable {
+        case site
+        case section
+    }
+
+    /// The site-level pattern for `url`: the host without a leading `www.`.
+    public static func site(for url: URL) -> String? {
+        guard let rawHost = url.host, !rawHost.isEmpty else { return nil }
+        return stripWWW(rawHost.lowercased())
+    }
+
     /// A pattern that blocks the page's host and first path segment, such as `google.com/maps`.
     /// The path matcher already treats that as a prefix, so no wildcard is needed.
     public static func suggestion(for url: URL) -> String? {
-        guard let rawHost = url.host, !rawHost.isEmpty else { return nil }
-        let host = stripWWW(rawHost.lowercased())
+        guard let host = site(for: url) else { return nil }
         let segments = url.path.split(separator: "/", omittingEmptySubsequences: true)
         guard let first = segments.first else { return host }
         return host + "/" + first.lowercased()
+    }
+
+    /// A pattern with a slash is a section pattern, even when a wildcard makes it cover every path.
+    public static func scope(of pattern: String) -> Scope? {
+        guard let normalized = normalize(pattern) else { return nil }
+        return normalized.contains("/") ? .section : .site
+    }
+
+    /// The path part of a section pattern, with its leading slash, for the nested Rules list.
+    public static func path(of pattern: String) -> String? {
+        guard let normalized = normalize(pattern),
+              let slash = normalized.firstIndex(of: "/") else { return nil }
+        return String(normalized[slash...])
+    }
+
+    /// A site row with the section patterns that name it, so the Rules list shows one host instead
+    /// of repeating it in every path. Sections whose host has no row of its own stay at the top.
+    public static func groups(_ patterns: [String]) -> [Group] {
+        var sites: [String] = []
+        var sections: [String] = []
+        for pattern in patterns {
+            switch scope(of: pattern) {
+            case .site: sites.append(pattern)
+            case .section: sections.append(pattern)
+            case nil: break
+            }
+        }
+
+        let sortedSites = sites.sorted { host(of: $0) < host(of: $1) }
+        var nested: [String: [String]] = [:]
+        var orphans: [String] = []
+        for section in sections {
+            if let parent = sortedSites.first(where: { host(of: $0) == host(of: section) }) {
+                nested[parent, default: []].append(section)
+            } else {
+                orphans.append(section)
+            }
+        }
+
+        let siteGroups = sortedSites.map { site in
+            Group(pattern: site, sections: (nested[site] ?? []).sorted { key(of: $0) < key(of: $1) })
+        }
+        let orphanGroups = orphans
+            .sorted { key(of: $0) < key(of: $1) }
+            .map { Group(pattern: $0, sections: []) }
+        return siteGroups + orphanGroups
+    }
+
+    public struct Group: Equatable, Sendable, Identifiable {
+        /// The pattern shown at the row's own level: a host, or a full section with no host row.
+        public let pattern: String
+        public let sections: [String]
+
+        public var id: String { pattern }
+
+        public init(pattern: String, sections: [String]) {
+            self.pattern = pattern
+            self.sections = sections
+        }
+    }
+
+    private static func host(of pattern: String) -> String {
+        key(of: pattern).split(separator: "/", maxSplits: 1).first.map(String.init) ?? ""
+    }
+
+    private static func key(of pattern: String) -> String {
+        normalize(pattern) ?? pattern.lowercased()
     }
 
     private static func stripWWW(_ host: String) -> String {
