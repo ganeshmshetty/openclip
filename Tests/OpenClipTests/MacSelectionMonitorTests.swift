@@ -410,6 +410,48 @@ final class MacSelectionMonitorTests: XCTestCase {
         return monitor
     }
 
+    /// A denied general pasteboard is not readable or restorable: posting a synthetic copy would
+    /// leave the selection behind and then fail to capture it. The monitor must stand down before
+    /// the copy engine runs, and report the recovery exactly once.
+    func testDeniedPasteboardBlocksAutomaticCopyAndReportsOnce() async {
+        let monitor = makeMonitor()
+        monitor.pasteboardAccess = PasteboardAccessPolicy(read: { .denied })
+        var reports = 0
+        monitor.onPasteboardAccessDenied = { reports += 1 }
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        defer { monitor.cancelPendingSelection() }
+
+        let request = CopyRequest(trigger: { XCTFail("a denied pasteboard must not post a synthetic copy") },
+                                  evidence: CopyEvidence("test-selection", .strong))
+        let first = await monitor.captureAutomaticCopyResponse(request)
+        XCTAssertEqual(first.status, .copyBlocked)
+        XCTAssertEqual(reports, 1)
+
+        let second = await monitor.captureAutomaticCopyResponse(request)
+        XCTAssertEqual(second.status, .copyBlocked)
+        XCTAssertEqual(reports, 1, "the recovery notice is one per launch, not one per selection")
+    }
+
+    /// A declared RTFD/promised-file type can be fulfilled lazily. Snapshotting it has blocked for
+    /// seconds, exposing the synthetic selection and delaying the popup, so automatic copy must
+    /// stand down before the engine touches the clipboard.
+    func testSlowPasteboardTypeBlocksAutomaticCopy() async {
+        let monitor = makeMonitor()
+        let board = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-Slow-\(UUID().uuidString)"))
+        board.clearContents()
+        let item = NSPasteboardItem()
+        item.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("com.apple.flat-rtfd"))
+        board.writeObjects([item])
+        monitor.fallbackPasteboard = board
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        defer { monitor.cancelPendingSelection() }
+
+        let request = CopyRequest(trigger: { XCTFail("a slow pasteboard type must not post a synthetic copy") },
+                                  evidence: CopyEvidence("test-selection", .strong))
+        let response = await monitor.captureAutomaticCopyResponse(request)
+        XCTAssertEqual(response.status, .copyBlocked)
+    }
+
     nonisolated private static func runnerApp() -> NSRunningApplication {
         MockTestApp(bundleID: Bundle.main.bundleIdentifier, pid: ProcessInfo.processInfo.processIdentifier)
     }

@@ -920,5 +920,8 @@
   "Block Site": "封鎖網站",
   "Unblock Site": "取消封鎖網站",
   "Block Section": "封鎖此區段",
-  "Unblock Section": "取消封鎖此區段"
+  "Unblock Section": "取消封鎖此區段",
+  "Clipboard Access": "剪貼簿存取權限",
+  "Required to read selections in copy-only apps. Set OpenClip to Always Allow.": "讀取僅支援複製的應用程式中所選文字時需要此權限。請將 OpenClip 設為「永遠允許」。",
+  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "請在系統設定中允許剪貼簿存取，以讀取僅支援複製的應用程式中所選文字。"
 }
