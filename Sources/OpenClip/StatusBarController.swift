@@ -439,6 +439,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         siteRulesItem?.isHidden = false
         siteRulesItem?.state = siteBlocked ? .on : .off
         siteRulesItem?.image = menuSymbolImage("globe")
+        siteRulesItem?.preferVisibleImage()
 
         disableSiteItem?.title = siteBlocked
             ? String(localized: "Enable on This Site")

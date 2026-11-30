@@ -247,7 +247,12 @@ public struct AIConfigureForm: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    .onChange(of: aiManager.cloudCustomURL) { _ in
+                    .onChange(of: CloudEndpointKey(
+                        provider: aiManager.cloudServiceProvider,
+                        customURL: aiManager.cloudCustomURL
+                    )) { oldValue, newValue in
+                        // Switching providers changes the computed `cloudCustomURL`; only user edits on the same provider should debounce-refetch.
+                        guard oldValue.provider == newValue.provider else { return }
                         cloudURLDebounceTask?.cancel()
                         fetchedCloudModels = []
                         cloudFetchError = nil
@@ -721,5 +726,10 @@ public struct AIConfigureForm: View {
             return (label, type.rawValue)
         }
     }
+}
+
+private struct CloudEndpointKey: Equatable {
+    let provider: CloudServiceProvider
+    let customURL: String
 }
 
