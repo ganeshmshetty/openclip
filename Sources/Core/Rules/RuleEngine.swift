@@ -89,18 +89,22 @@ public final class RuleEngine: ObservableObject, Sendable {
 
     // MARK: - Websites
 
+    private static func samePattern(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.lowercased() == rhs.lowercased()
+    }
+
     /// Adds a page pattern unless it duplicates an existing entry. Users configure this list; there
     /// are no built-in entries.
     public func addWebsite(_ pattern: String, saveURL: URL = Constants.rulesFileURL) {
         let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
-              !websitePatterns.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) else { return }
+              !websitePatterns.contains(where: { Self.samePattern($0, trimmed) }) else { return }
         websitePatterns.append(trimmed)
         saveRules(to: saveURL)
     }
 
     public func removeWebsite(_ pattern: String, saveURL: URL = Constants.rulesFileURL) {
-        guard let index = websitePatterns.firstIndex(where: { $0.caseInsensitiveCompare(pattern) == .orderedSame }) else { return }
+        guard let index = websitePatterns.firstIndex(where: { Self.samePattern($0, pattern) }) else { return }
         websitePatterns.remove(at: index)
         saveRules(to: saveURL)
     }
@@ -140,7 +144,7 @@ public final class RuleEngine: ObservableObject, Sendable {
         }
         guard !matching.isEmpty else { return }
         websitePatterns.removeAll { pattern in
-            matching.contains { $0.caseInsensitiveCompare(pattern) == .orderedSame }
+            matching.contains { Self.samePattern($0, pattern) }
         }
         saveRules(to: saveURL)
     }
