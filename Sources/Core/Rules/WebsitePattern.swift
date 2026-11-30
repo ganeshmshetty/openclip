@@ -134,8 +134,14 @@ public enum WebsitePattern {
         return host.hasPrefix("*.") ? String(host.dropFirst(2)) : host
     }
 
+    /// Canonical lowercase key used for rule identity and case-insensitive deduplication.
+    public static func normalizedKey(_ pattern: String) -> String {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        return normalize(trimmed) ?? trimmed.lowercased()
+    }
+
     private static func key(of pattern: String) -> String {
-        normalize(pattern) ?? pattern.lowercased()
+        normalizedKey(pattern)
     }
 
     private static func stripWWW(_ host: String) -> String {

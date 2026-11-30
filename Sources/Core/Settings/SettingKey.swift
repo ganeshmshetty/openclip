@@ -79,6 +79,25 @@ public enum UpdateChannel: String, Codable, CaseIterable, Sendable {
     case beta
 }
 
+/// Modifier key whose double-tap opens the popup ("none" | "option" | "command" | "control" | "shift").
+public enum DoubleTapModifier: String, Codable, CaseIterable, Sendable {
+    case none
+    case option
+    case command
+    case control
+    case shift
+
+    public var modifierFlag: ModifierFlags? {
+        switch self {
+        case .none: return nil
+        case .option: return .option
+        case .command: return .command
+        case .control: return .control
+        case .shift: return .shift
+        }
+    }
+}
+
 public extension SettingKey where Value == [String] {
     static var actionOrder: SettingKey<[String]> { SettingKey<[String]>("action.order", defaultValue: []) }
 }
@@ -196,6 +215,8 @@ public extension SettingKey where Value == String {
 
     /// Which update feed the app follows: `UpdateChannel.stable` (default) or `UpdateChannel.beta`.
     static var updateChannel: SettingKey<String> { SettingKey<String>("updates.channel", defaultValue: UpdateChannel.stable.rawValue) }
+    /// `DoubleTapModifier` raw value for triggering the popup via modifier double-tap.
+    static var doubleTapModifier: SettingKey<String> { SettingKey<String>("doubleTapModifier", defaultValue: DoubleTapModifier.none.rawValue) }
 
     /// Matches the legacy `action.<id>.option.<optID>` key so stored values migrate unchanged.
     static func actionOption(actionID: String, optionID: String, default defaultValue: String = "") -> SettingKey<String> {
