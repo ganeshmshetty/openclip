@@ -3,6 +3,7 @@
 //
 // Downloads and unpacks remote extension packages from the extension store into the local Application Support directory.
 import Foundation
+import os
 import Core
 
 @MainActor
@@ -42,11 +43,12 @@ public final class RemoteExtensionInstaller: Sendable {
             throw NSError(domain: "RemoteExtensionInstaller", code: 400, userInfo: [NSLocalizedDescriptionKey: "Download source is not allowed"])
         }
         let allowsGitHubAssets = Self.isOfficialGitHubReleaseURL(downloadURL)
+        let redirectDelegate = AllowlistRedirectDelegate(allowsGitHubAssets: allowsGitHubAssets)
 
         // Redirect delegate enforces the allowlist on every hop; URLSession follows redirects silently.
         let session = URLSession(
             configuration: .ephemeral,
-            delegate: AllowlistRedirectDelegate(allowsGitHubAssets: allowsGitHubAssets),
+            delegate: redirectDelegate,
             delegateQueue: nil
         )
         defer { session.invalidateAndCancel() }
@@ -63,7 +65,7 @@ public final class RemoteExtensionInstaller: Sendable {
             }
             throw NSError(domain: "RemoteExtensionInstaller", code: httpResponse.statusCode, userInfo: [NSLocalizedDescriptionKey: "Server returned status \(httpResponse.statusCode)"])
         }
-        guard Self.isAllowedResponse(response, allowsGitHubAssets: allowsGitHubAssets) else {
+        guard Self.isAllowedResponse(response, allowsGitHubAssets: redirectDelegate.currentAllowsGitHubAssets) else {
             throw NSError(domain: "RemoteExtensionInstaller", code: 403, userInfo: [NSLocalizedDescriptionKey: "Download redirected to an untrusted host"])
         }
         
@@ -98,7 +100,7 @@ public final class RemoteExtensionInstaller: Sendable {
 
     /// Rejects dot segments after repeated percent-decoding, so `..`, `%2e%2e`, and double-encoded
     /// variants cannot escape the official release path before the server normalizes them.
-    nonisolated private static func isOfficialGitHubReleaseURL(_ url: URL) -> Bool {
+    nonisolated static func isOfficialGitHubReleaseURL(_ url: URL) -> Bool {
         guard url.host?.lowercased() == githubReleaseHost else { return false }
 
         var decodedPath = url.path
@@ -151,11 +153,15 @@ public final class RemoteExtensionInstaller: Sendable {
 }
 
 /// Refuses redirects that leave the HTTPS allowlist.
-private final class AllowlistRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let allowsGitHubAssets: Bool
+final class AllowlistRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let allowsGitHubAssets: OSAllocatedUnfairLock<Bool>
+
+    var currentAllowsGitHubAssets: Bool {
+        allowsGitHubAssets.withLock { $0 }
+    }
 
     init(allowsGitHubAssets: Bool) {
-        self.allowsGitHubAssets = allowsGitHubAssets
+        self.allowsGitHubAssets = OSAllocatedUnfairLock(initialState: allowsGitHubAssets)
     }
 
     func urlSession(
@@ -165,12 +171,19 @@ private final class AllowlistRedirectDelegate: NSObject, URLSessionTaskDelegate,
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        guard let url = request.url,
-              RemoteExtensionInstaller.isAllowedRedirect(url, allowsGitHubAssets: allowsGitHubAssets) else {
-            // Refusing the redirect cancels the task and fails the install.
+        guard let url = request.url else {
             completionHandler(nil)
             return
         }
-        completionHandler(request)
+        let allowed = allowsGitHubAssets.withLock { canFollowAssets in
+            guard RemoteExtensionInstaller.isAllowedRedirect(url, allowsGitHubAssets: canFollowAssets) else {
+                return false
+            }
+            if RemoteExtensionInstaller.isOfficialGitHubReleaseURL(url) {
+                canFollowAssets = true
+            }
+            return true
+        }
+        completionHandler(allowed ? request : nil)
     }
 }

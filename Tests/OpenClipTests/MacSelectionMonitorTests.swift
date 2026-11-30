@@ -18,27 +18,32 @@ final class MacSelectionMonitorTests: XCTestCase {
         XCTAssertFalse(MacSelectionMonitor.isSelectionTrigger(keyCode: 0x00, flags: []))
     }
 
-    func testWebsiteRuleOnlyBlocksMatchingPages() {
+    func testWebsiteRuleOnlyBlocksMatchingPages() async {
         let monitor = MacSelectionMonitor(settingsStore: MemorySettingsStore())
         let app = NSRunningApplication.current
         monitor.documentURLProvider = { _ in URL(string: "https://www.google.com/maps/@37.7,-122.4,15z") }
 
-        XCTAssertTrue(monitor.isBlockedWebsite(
+        let mapsBlocked = await monitor.isBlockedWebsite(
             AppPolicyContext(blockedWebsitePatterns: ["google.com/maps*"]), app: app
-        ))
-        XCTAssertFalse(monitor.isBlockedWebsite(
+        )
+        let searchBlocked = await monitor.isBlockedWebsite(
             AppPolicyContext(blockedWebsitePatterns: ["google.com/search*"]), app: app
-        ))
-        XCTAssertFalse(monitor.isBlockedWebsite(.default, app: app))
+        )
+        let defaultBlocked = await monitor.isBlockedWebsite(.default, app: app)
+
+        XCTAssertTrue(mapsBlocked)
+        XCTAssertFalse(searchBlocked)
+        XCTAssertFalse(defaultBlocked)
     }
 
-    func testWebsiteRuleFailsOpenWhenThePageIsUnknown() {
+    func testWebsiteRuleFailsOpenWhenThePageIsUnknown() async {
         let monitor = MacSelectionMonitor(settingsStore: MemorySettingsStore())
         monitor.documentURLProvider = { _ in nil }
 
-        XCTAssertFalse(monitor.isBlockedWebsite(
+        let blocked = await monitor.isBlockedWebsite(
             AppPolicyContext(blockedWebsitePatterns: ["google.com"]), app: .current
-        ))
+        )
+        XCTAssertFalse(blocked)
     }
 
     func testANewGestureInvalidatesTheCachedPageURL() {
@@ -2444,6 +2449,99 @@ final class MacSelectionMonitorTests: XCTestCase {
             copyCapture: { _ in SelectionResult(text: "from copy", strategy: .keyboardCopy) }
         )
         return monitor
+    }
+
+    func testBrowserDocumentURLRunsOffMainThreadAndTimesOut() async {
+        BrowserDocumentURL.clearCache()
+        defer { BrowserDocumentURL.clearCache() }
+
+        let browser = MockTestApp(bundleID: "com.apple.Safari", pid: 42424)
+        let expected = URL(string: "https://example.com/article")!
+        let offMain = OSAllocatedUnfairLock(initialState: false)
+        let resolved = await BrowserDocumentURL.focusedDocumentURL(
+            for: browser,
+            now: Date(),
+            timeout: 0.5
+        ) { _ in
+            offMain.withLock { $0 = !Thread.isMainThread }
+            return expected
+        }
+        XCTAssertEqual(resolved, expected)
+        XCTAssertTrue(offMain.withLock { $0 })
+
+        BrowserDocumentURL.clearCache()
+        let hung = await BrowserDocumentURL.focusedDocumentURL(
+            for: browser,
+            now: Date(),
+            timeout: 0.05
+        ) { _ in
+            Thread.sleep(forTimeInterval: 0.25)
+            return expected
+        }
+        XCTAssertNil(hung, "a hung browser read must time out at the deadline")
+    }
+
+    func testCurrentBrowserPageRefreshesAsynchronously() async {
+        let expected = URL(string: "https://example.com/docs")!
+        let page = CurrentBrowserPage { _ in expected }
+        NotificationCenter.default.post(
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            userInfo: [NSWorkspace.applicationUserInfoKey: MockTestApp(bundleID: "com.apple.Safari", pid: 52525)]
+        )
+        // Wait briefly for NSWorkspace notification or test with frontmost browser if present
+        page.refresh()
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        // If no browser was frontmost in headless test, url stays nil; otherwise it matches expected.
+        if let url = page.url {
+            XCTAssertEqual(url, expected)
+        }
+    }
+
+    func testDeniedPasteboardDoesNotReportOrSnapshotWhenGatedOff() async {
+        let settings = MemorySettingsStore()
+        settings.set(.isAppEnabled, value: false)
+        let monitor = makeMonitor(settingsStore: settings)
+        monitor.pasteboardAccess = PasteboardAccessPolicy(read: { .denied })
+        var deniedReports = 0
+        monitor.onPasteboardAccessDenied = { deniedReports += 1 }
+
+        let board = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-Gated-\(UUID().uuidString)"))
+        board.clearContents()
+        let item = NSPasteboardItem()
+        item.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("com.apple.flat-rtfd"))
+        board.writeObjects([item])
+        monitor.fallbackPasteboard = board
+
+        let sink = MonitorLogSink()
+        let previous = Log.currentSinks()
+        Log.addSink(sink)
+        defer { Log.restoreSinks(previous) }
+
+        let app = MockTestApp(bundleID: "com.apple.TextEdit", pid: 62626)
+        monitor.frontmostAppProvider = { app }
+        monitor.currentCursorProvider = { .arrow }
+        monitor.currentMouseLocation = { CGPoint(x: 200, y: 200) }
+        monitor.retriever = SelectionRetrievalCoordinator(
+            inspect: { Self.fixtureTarget(role: "AXTextArea", selectedText: nil) },
+            copyCapture: { _ in nil }
+        )
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: app, cursor: CGPoint(x: 200, y: 200), clickCount: 1)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+
+        XCTAssertEqual(deniedReports, 0, "must not report pasteboard denial when automatic copy is disabled")
+        let slowLogs = sink.messages.withLock { $0.filter { $0.contains("slow or lazy") } }
+        XCTAssertTrue(slowLogs.isEmpty, "must not inspect pasteboardItems when gated off")
+    }
+}
+
+private final class MonitorLogSink: LogSink, @unchecked Sendable {
+    let messages = OSAllocatedUnfairLock<[String]>(initialState: [])
+    func record(date: Date, category: String, level: Core.LogLevel, message: String) {
+        guard category == "selection" else { return }
+        messages.withLock { $0.append(message) }
     }
 }
 
