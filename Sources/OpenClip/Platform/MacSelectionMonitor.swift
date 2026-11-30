@@ -129,11 +129,9 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         isSuppressed() || isSuppressedForApp(bundleID ?? frontmostAppProvider()?.bundleIdentifier)
     }
 
-    /// Website rules silence the automatic popup only. The explicit hotkey path never reaches this
-    /// gate, matching `hotkeyOnly`: the user asked for that read.
-    internal func isBlockedWebsite(_ policy: AppPolicyContext, app: NSRunningApplication) async -> Bool {
-        guard !policy.blockedWebsitePatterns.isEmpty, let url = await documentURLProvider(app) else { return false }
-        return policy.blockedWebsitePatterns.contains { WebsitePattern.matches(url, pattern: $0) }
+    internal func websiteMode(for policy: AppPolicyContext, app: NSRunningApplication) async -> WebsiteRuleMode? {
+        guard !policy.websiteRules.isEmpty, let url = await documentURLProvider(app) else { return nil }
+        return policy.websiteMode(for: url)
     }
 
     private var canReadPasteboard: Bool { !pasteboardAccess.deniesReads }
@@ -161,7 +159,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     /// Page URL of the frontmost browser window, used by website rules. Injected so tests can
     /// exercise suppression without a live browser.
     internal var documentURLProvider: @MainActor (NSRunningApplication) async -> URL? = { app in
-        await BrowserDocumentURL.focusedDocumentURL(for: app)
+        guard BrowserDetector.isBrowser(bundleIdentifier: app.bundleIdentifier) else { return nil }
+        return await BrowserDocumentURL.focusedDocumentURL(for: app)
     }
 
     /// A new gesture or activation starts a fresh page read. Without this, the URL cache can serve
@@ -536,9 +535,13 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             if policy.disabled || policy.hotkeyOnly {
                 return
             }
-            if await self.isBlockedWebsite(policy, app: app) {
-                Log.selection.debug("monitor: website rule silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
+            if let siteMode = await self.websiteMode(for: policy, app: app) {
+                Log.selection.debug("monitor: website rule (\(siteMode.rawValue, privacy: .public)) silenced hold popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
                 self.recordRead(.init(status: .policyBlocked))
+                return
+            }
+            guard self.isSelectionSourceActive(app) else {
+                self.recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
                 return
             }
             let appIdentity = AppIdentity(app)
@@ -805,15 +808,26 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             if policy.disabled {
                 return
             }
-            let websiteBlocked = await self.isBlockedWebsite(policy, app: app)
-            if websiteBlocked {
-                Log.selection.debug("monitor: website rule silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public) cached=true")
+            let siteMode = await self.websiteMode(for: policy, app: app)
+            if siteMode == .disabled {
+                Log.selection.debug("monitor: website rule (disabled) blocked passive selection bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
+                self.clearSelection()
+                self.recordRead(.init(status: .policyBlocked))
+                return
+            }
+            guard self.isSelectionSourceActive(app) else {
+                self.recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
+                return
+            }
+            let siteHotkeyOnly = siteMode == .hotkeyOnly
+            if siteHotkeyOnly {
+                Log.selection.debug("monitor: website rule (hotkeyOnly) silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public) cached=true")
             }
             
             let appIdentity = AppIdentity(app)
-            // Keep monitoring (so `latestSelection` stays warm for ⌥⌘C) but never post a synthetic
-            // ⌘C when:
-            // 1. A website rule blocks this page (the hotkey still reads it through AX)
+            // Keep monitoring (so `latestSelection` stays warm for explicit triggers) but never post
+            // a synthetic ⌘C when:
+            // 1. A hotkey-only website rule applies to this page (explicit triggers still read it)
             // 2. "Appear Automatically" is disabled (passive background caching must stay non-invasive)
             // 3. The app has `hotkeyOnly` policy
             // 4. A foreign overlay owns the key window
@@ -825,7 +839,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             let isAutoEnabled = self.settingsStore.get(.isAppEnabled)
             let isCopyOnlyPolicy = policy.retrievalMode == .keyboardCopy
             let isWebPolicy = policy.retrievalMode == .axWebArea
-            let copyFallbackEligible = !websiteBlocked && isAutoEnabled && !policy.hotkeyOnly
+            let copyFallbackEligible = !siteHotkeyOnly && isAutoEnabled && !policy.hotkeyOnly
                 && !self.isOverlayPresent(cursor) && (hasTextCue || isCopyOnlyPolicy || isWebPolicy)
             var allowCopyFallback = false
             if copyFallbackEligible {
@@ -837,7 +851,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                     allowCopyFallback = true
                 }
             }
-            if isAutoEnabled, !policy.hotkeyOnly, !hasTextCue, !isCopyOnlyPolicy, !isWebPolicy {
+            if isAutoEnabled, !policy.hotkeyOnly, !siteHotkeyOnly, !hasTextCue, !isCopyOnlyPolicy, !isWebPolicy {
                 Log.selection.debug("monitor: copy fallback withheld, no text cursor cue bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
             }
             // Direct AX check executed IMMEDIATELY (0ms delay) for instant smooth opening
@@ -858,7 +872,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 mouseDownLocation: downPoint,
                 gesture: gesture,
                 probeTask: nil,
-                presents: !websiteBlocked
+                presents: !siteHotkeyOnly
             )
         }
     }
@@ -895,12 +909,23 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             if policy.disabled {
                 return
             }
-            let websiteBlocked = await self.isBlockedWebsite(policy, app: app)
-            if websiteBlocked {
-                Log.selection.debug("monitor: website rule silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public) cached=true")
+            let siteMode = await self.websiteMode(for: policy, app: app)
+            if siteMode == .disabled {
+                Log.selection.debug("monitor: website rule (disabled) blocked passive keyboard selection bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
+                self.clearSelection()
+                self.recordRead(.init(status: .policyBlocked))
+                return
+            }
+            guard self.isSelectionSourceActive(app) else {
+                self.recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
+                return
+            }
+            let siteHotkeyOnly = siteMode == .hotkeyOnly
+            if siteHotkeyOnly {
+                Log.selection.debug("monitor: website rule (hotkeyOnly) silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public) cached=true")
             }
             let appIdentity = AppIdentity(app)
-            let copyFallbackEligible = !websiteBlocked && self.settingsStore.get(.isAppEnabled)
+            let copyFallbackEligible = !siteHotkeyOnly && self.settingsStore.get(.isAppEnabled)
                 && !policy.hotkeyOnly && !self.isOverlayPresent(self.currentMouseLocation())
             var allowCopyFallback = false
             if copyFallbackEligible {
@@ -913,9 +938,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 }
             }
             // Match the mouse-up path: passive caching stays AX-only when automatic appearance
-            // is disabled, this app is hotkey-only, a website rule blocks the page, a foreign
-            // overlay owns the key window, the system denies clipboard reads, or the clipboard
-            // holds a slow/lazy type.
+            // is disabled, this app or website is hotkey-only, a foreign overlay owns the key
+            // window, the system denies clipboard reads, or the clipboard holds a slow/lazy type.
             let response = await retriever.retrieveResponse(
                 for: appIdentity,
                 policy: policy,
@@ -940,7 +964,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 mouseDownLocation: nil,
                 gesture: nil,
                 probeTask: nil,
-                presents: !websiteBlocked
+                presents: !siteHotkeyOnly
             )
         }
     }

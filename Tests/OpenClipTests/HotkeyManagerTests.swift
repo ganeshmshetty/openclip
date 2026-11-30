@@ -17,13 +17,18 @@ final class HotkeyManagerTests: XCTestCase {
             .appendingPathComponent("rules-\(UUID().uuidString).json")
         await MainActor.run {
             TestIsolation.reset()
+            BrowserDocumentURL.clearCache()
             HotkeyManager.shared.selectionMonitor = nil
             HotkeyManager.shared.retriever = nil
             HotkeyManager.shared.frontmostPIDProvider = { 1001 }
             HotkeyManager.shared.clipboardPasteboard = NSPasteboard(
                 name: NSPasteboard.Name("OpenClipTests-Hotkey-\(UUID().uuidString)")
             )
+            HotkeyManager.shared.pasteboardAccess = PasteboardAccessPolicy()
+            HotkeyManager.shared.didLogPasteboardDenied = false
             HotkeyManager.shared.didLogSlowPasteboard = false
+            HotkeyManager.shared.togglePopupTask?.cancel()
+            HotkeyManager.shared.resetDocumentURLProviders()
         }
     }
 
@@ -31,6 +36,12 @@ final class HotkeyManagerTests: XCTestCase {
         HotkeyManager.shared.clipboardPasteboard = .general
         HotkeyManager.shared.frontmostPIDProvider = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
         HotkeyManager.shared.retriever = nil
+        HotkeyManager.shared.pasteboardAccess = PasteboardAccessPolicy()
+        HotkeyManager.shared.didLogPasteboardDenied = false
+        HotkeyManager.shared.didLogSlowPasteboard = false
+        HotkeyManager.shared.togglePopupTask?.cancel()
+        HotkeyManager.shared.resetDocumentURLProviders()
+        BrowserDocumentURL.clearCache()
         try? FileManager.default.removeItem(at: tempRulesURL)
         try await super.tearDown()
     }
@@ -704,6 +715,125 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertEqual(resolved.context.html, "<p>Fresh text</p>")
         XCTAssertEqual(resolved.context.rtf, "{\\rtf1 Fresh text}")
         XCTAssertEqual(resolved.context.flavors, sampleFlavors)
+    }
+
+    func testCollectTriggerBlockedOnDisabledWebsiteEvenWithCachedSelection() async {
+        let manager = HotkeyManager.shared
+        RuleEngine.shared.setWebsite("claude.ai", mode: .disabled, saveURL: tempRulesURL)
+        let safari = MockFrontmostApp(bundleID: "com.apple.Safari")
+        let monitor = MockSelectionMonitor()
+        monitor.latestSelection = (
+            SelectionContext(text: "cached text", sourceApp: AppIdentity(safari)),
+            true
+        )
+        manager.selectionMonitor = monitor
+        manager.documentURLProvider = { _ in URL(string: "https://claude.ai/chat/1") }
+        manager.retriever = SelectionRetrievalCoordinator(inspect: {
+            XCTFail("Disabled website must block action hotkey before retrieval")
+            return AXElementInspector.Target()
+        })
+
+        let response = await manager.collectTriggerResponse(frontmostApp: safari)
+        XCTAssertEqual(response.status, .policyBlocked)
+        XCTAssertNil(response.context)
+    }
+
+    func testCollectTriggerAllowedOnHotkeyOnlyWebsiteAndSectionOverride() async throws {
+        let manager = HotkeyManager.shared
+        let safari = MockFrontmostApp(bundleID: "com.apple.Safari")
+
+        // Only a .hotkeyOnly rule: skips document URL inspection and allows retrieval.
+        RuleEngine.shared.setWebsite("claude.ai", mode: .hotkeyOnly, saveURL: tempRulesURL)
+        manager.documentURLProvider = { _ in
+            XCTFail("URL lookup is skipped when no disabled website rule exists")
+            return nil
+        }
+        manager.retriever = SelectionRetrievalCoordinator(
+            inspect: { AXElementInspector.Target(role: "AXTextArea", selectedText: "site hotkey text") },
+            copyCapture: { _ in nil }
+        )
+        let first = await manager.collectTriggerResponse(frontmostApp: safari)
+        XCTAssertEqual(first.status, .selection)
+        XCTAssertEqual(first.context?.text, "site hotkey text")
+
+        // Site .disabled + section .hotkeyOnly: inspects URL and allows the matching section.
+        RuleEngine.shared.setWebsite("claude.ai", mode: .disabled, saveURL: tempRulesURL)
+        RuleEngine.shared.setWebsite("claude.ai/artifacts/*", mode: .hotkeyOnly, saveURL: tempRulesURL)
+        manager.documentURLProvider = { _ in URL(string: "https://claude.ai/artifacts/123") }
+
+        let second = await manager.collectTriggerResponse(frontmostApp: safari)
+        XCTAssertEqual(second.status, .selection)
+        XCTAssertEqual(second.context?.text, "site hotkey text")
+    }
+
+    func testTogglePopupBlockedOnDisabledWebsiteViaSyncCacheAndAsyncFallback() async {
+        let manager = HotkeyManager.shared
+        let controller = PopupWindowController(pasteProbe: ImmediateSearchPasteProbe())
+        manager.setup(popupController: controller)
+        let board = HotkeyManager.shared.clipboardPasteboard
+        let snapshot = PasteboardSnapshot.capture(board)
+        defer { controller.hide(); snapshot.restore(to: board) }
+        board.clearContents()
+        board.setString("clipboard text", forType: .string)
+
+        RuleEngine.shared.setWebsite("claude.ai", mode: .disabled, saveURL: tempRulesURL)
+        let safari = MockFrontmostApp(bundleID: "com.apple.Safari")
+        let store = MemorySettingsStore()
+
+        // 1. Synchronous cache hit blocks immediately.
+        manager.cachedDocumentURLProvider = { _ in .some(URL(string: "https://claude.ai/chat/1")) }
+        manager.handleTogglePopup(frontmostApp: safari, settingsStore: store)
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertNil(manager.togglePopupTask)
+
+        // 2. Cache miss resolves asynchronously and still blocks.
+        manager.documentURLProvider = { _ in URL(string: "https://claude.ai/chat/2") }
+        manager.handleTogglePopup(frontmostApp: safari, settingsStore: store)
+        await manager.togglePopupTask?.value
+        XCTAssertFalse(controller.isVisible)
+    }
+
+    func testTogglePopupAllowsHotkeyOnlyWebsiteAndNonBrowserApps() async {
+        let manager = HotkeyManager.shared
+        let controller = PopupWindowController(pasteProbe: ImmediateSearchPasteProbe())
+        manager.setup(popupController: controller)
+        let board = HotkeyManager.shared.clipboardPasteboard
+        let snapshot = PasteboardSnapshot.capture(board)
+        defer { controller.hide(); snapshot.restore(to: board) }
+        board.clearContents()
+        board.setString("clipboard text", forType: .string)
+        let store = MemorySettingsStore()
+
+        // 1. Hotkey-only site opens synchronously without URL lookup.
+        RuleEngine.shared.setWebsite("claude.ai", mode: .hotkeyOnly, saveURL: tempRulesURL)
+        manager.documentURLProvider = { _ in
+            XCTFail("URL lookup is skipped when no disabled website rule exists")
+            return nil
+        }
+        let safari = MockFrontmostApp(bundleID: "com.apple.Safari")
+        manager.handleTogglePopup(frontmostApp: safari, settingsStore: store)
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.modeStore.mode, .search)
+        controller.hide()
+
+        // 2. Disabled site + hotkey-only section resolves async and opens palette.
+        RuleEngine.shared.setWebsite("claude.ai", mode: .disabled, saveURL: tempRulesURL)
+        RuleEngine.shared.setWebsite("claude.ai/code/*", mode: .hotkeyOnly, saveURL: tempRulesURL)
+        manager.documentURLProvider = { _ in URL(string: "https://claude.ai/code/abc") }
+        manager.handleTogglePopup(frontmostApp: safari, settingsStore: store)
+        await manager.togglePopupTask?.value
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.modeStore.mode, .search)
+        controller.hide()
+
+        // 3. Non-browser skips website check even when a disabled website rule exists.
+        manager.documentURLProvider = { _ in
+            XCTFail("Non-browser must not inspect document URL")
+            return URL(string: "https://claude.ai")
+        }
+        manager.handleTogglePopup(frontmostApp: MockFrontmostApp(bundleID: "com.apple.TextEdit"), settingsStore: store)
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.modeStore.mode, .search)
     }
 }
 

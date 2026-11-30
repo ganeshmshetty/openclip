@@ -70,6 +70,18 @@ enum BrowserDocumentURL {
         return url
     }
 
+    /// Non-blocking cache peek for synchronous callers; `.none` means cache miss, `.some(url)` is a cached result.
+    static func cachedDocumentURL(for app: NSRunningApplication, now: Date = Date()) -> URL?? {
+        guard BrowserDetector.isBrowser(bundleIdentifier: app.bundleIdentifier) else {
+            return .some(nil)
+        }
+        let pid = app.processIdentifier
+        if let entry = cache.withLock({ $0[pid] }), now.timeIntervalSince(entry.at) < cacheLifetime {
+            return .some(entry.url)
+        }
+        return .none
+    }
+
     /// Non-blocking cache lookup for synchronous AppKit callers (e.g. menu validation);
     /// triggers a background refresh on cache miss without performing AX IPC on the main actor.
     static func focusedDocumentURL(for app: NSRunningApplication, now: Date = Date()) -> URL? {

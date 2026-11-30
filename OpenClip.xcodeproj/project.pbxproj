@@ -287,6 +287,7 @@
 		8AA40165FA1BF2E026ED4C1A /* AIProviderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7FF20DB76BDB47222A26CBAC /* AIProviderTests.swift */; };
 		8AB5DA8220E66C8D77EA64FA /* GroupSubActionBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFEB96F8C47927BF0E4EF7FD /* GroupSubActionBarView.swift */; };
 		8B884D4135324DC919D8941A /* PopupSpaceRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC483BDCE6EE16D011D865E8 /* PopupSpaceRecoveryTests.swift */; };
+		8BF5CE0178D20058329C7958 /* DoubleTapModifierMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9014CCA3F041F938594D5F6A /* DoubleTapModifierMonitor.swift */; };
 		8C2E4BA3A05F994AFC60F063 /* ActionSelectionCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 463D68764560F056BEE26517 /* ActionSelectionCaptureTests.swift */; };
 		8CABBF132C8D96FB5362D7E1 /* PasteboardCopyEngineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40068DD0346E93060C2DE55A /* PasteboardCopyEngineTests.swift */; };
 		8D26F2D7A7F2388B28EF7E03 /* DeepLinkHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFE7151632E620F610F28030 /* DeepLinkHandlerTests.swift */; };
@@ -409,6 +410,7 @@
 		C63E6C48A533FAF5D6C89CA6 /* ActionUsageStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE52A2746613B843A8CD5AB5 /* ActionUsageStoreTests.swift */; };
 		C85F042BF73B07FCBDEC234A /* BuiltinActionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4F2434073F85AB2FC61E746 /* BuiltinActionsTests.swift */; };
 		C9F6A7E626AF049B5BBEEEDF /* LogExporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83107D1DC88F388F201AE1D2 /* LogExporterTests.swift */; };
+		CA47F2BB65DA9EF68E3DC4AB /* DoubleTapModifierMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 520447C2C385BD102DA5E1F3 /* DoubleTapModifierMonitorTests.swift */; };
 		CAF7B627CF0EC54F25F12850 /* CustomGroupAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2743FB4C51D500429A462F33 /* CustomGroupAction.swift */; };
 		CB0F2118E3D0E7195D500A5D /* OpenClipSnippetParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3359F30EB7FC15DFC02A4D9B /* OpenClipSnippetParserTests.swift */; };
 		CB1DDD42F8CFEBA4535BF2A6 /* ActionOptionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E8782CDF24448F374DA0038 /* ActionOptionStore.swift */; };
@@ -738,6 +740,7 @@
 		5056C8C6C08BF8DC3FFAAC3C /* SubBarState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubBarState.swift; sourceTree = "<group>"; };
 		50ED885195ED5F0480BB0606 /* RecognizedTextLayoutTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecognizedTextLayoutTests.swift; sourceTree = "<group>"; };
 		514AAE798179C26690E075FF /* CocoaWindowFrameIndexTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CocoaWindowFrameIndexTests.swift; sourceTree = "<group>"; };
+		520447C2C385BD102DA5E1F3 /* DoubleTapModifierMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoubleTapModifierMonitorTests.swift; sourceTree = "<group>"; };
 		535B6891DB044AC163B4E2CF /* RotatingFileLogSink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RotatingFileLogSink.swift; sourceTree = "<group>"; };
 		5403DA3AA5ED80810759AB76 /* ActionIconView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionIconView.swift; sourceTree = "<group>"; };
 		5462DE3FBF349954799E6C00 /* AIProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIProvider.swift; sourceTree = "<group>"; };
@@ -849,6 +852,7 @@
 		8F42164562BB216042F728BB /* ExtensionPackageInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionPackageInfo.swift; sourceTree = "<group>"; };
 		8F42563F32925B645DA795E6 /* SmartCopyPaste.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartCopyPaste.swift; sourceTree = "<group>"; };
 		8F741E6F7B6D8F5B61A13F0F /* SelectionContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionContext.swift; sourceTree = "<group>"; };
+		9014CCA3F041F938594D5F6A /* DoubleTapModifierMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoubleTapModifierMonitor.swift; sourceTree = "<group>"; };
 		905AC1128EFCA584DF52AD70 /* CalculateAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalculateAction.swift; sourceTree = "<group>"; };
 		90681F12034F867BDA2A960F /* AIPresetDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIPresetDraftTests.swift; sourceTree = "<group>"; };
 		90B84517D03AB3D9A5BB0D1D /* AIServiceManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIServiceManager.swift; sourceTree = "<group>"; };
@@ -1260,6 +1264,7 @@
 				AB483298675E80C088DA1A8B /* AppUpdateManager.swift */,
 				779C30C6F007900D4BDA416F /* BrowserTabOpener.swift */,
 				250FCC2706D32E4D7564603C /* DeepLinkRouter.swift */,
+				9014CCA3F041F938594D5F6A /* DoubleTapModifierMonitor.swift */,
 				2AD592EFBCC2B308D93F4E50 /* EditabilityProbe.swift */,
 				4D47BAB3F6C14A0AB8D0B870 /* HotkeyManager.swift */,
 				86C9A6B8F1602DED59E0237E /* InstalledAppsScanner.swift */,
@@ -1830,6 +1835,7 @@
 				301144A424F615703BABA2D0 /* DefaultActionFactoryTests.swift */,
 				6BCD81A735F9A377FDE4DB32 /* DefineActionTests.swift */,
 				358DA14FD67EB1417BA9A171 /* DefinitionFormatterTests.swift */,
+				520447C2C385BD102DA5E1F3 /* DoubleTapModifierMonitorTests.swift */,
 				DF6149D3EFD0E46A9BCECFB4 /* DoubleTapModifierStateMachineTests.swift */,
 				CAF4E2C5E04391EE62481CFB /* ElectronAccessibilityEnablerTests.swift */,
 				D33B3004A90DD3BE1E64DD30 /* ExtensionManagerTests.swift */,
@@ -2168,6 +2174,7 @@
 				CE759FD419A671CB23C175B8 /* DefaultActionFactoryTests.swift in Sources */,
 				EB0DB3A8EC936D90D0D35D98 /* DefineActionTests.swift in Sources */,
 				C6185FF74ED2443CC9DDFCFB /* DefinitionFormatterTests.swift in Sources */,
+				CA47F2BB65DA9EF68E3DC4AB /* DoubleTapModifierMonitorTests.swift in Sources */,
 				3BB98B6DD026131EF4FF5F64 /* DoubleTapModifierStateMachineTests.swift in Sources */,
 				A7E82FF079C421CFC34B859B /* ElectronAccessibilityEnablerTests.swift in Sources */,
 				B4F498590B58B62BA693B72C /* ExtensionManagerTests.swift in Sources */,
@@ -2469,6 +2476,7 @@
 				EDCABB261A2A0C66A266B841 /* DeepLinkRouter.swift in Sources */,
 				9582FE0FF3EC9B0A9756B790 /* DefaultActionFactory.swift in Sources */,
 				E453F32D7A7554D4A1180065 /* DefaultCustomActionJSRunner.swift in Sources */,
+				8BF5CE0178D20058329C7958 /* DoubleTapModifierMonitor.swift in Sources */,
 				A4B07F7C0AA32D61F32510D5 /* DynamicActionConfigView.swift in Sources */,
 				FDAFD9DB72CEE03E7AE0AFCF /* EditabilityProbe.swift in Sources */,
 				0205C660FDC570C0E39AE4DA /* ElectronAccessibilityEnabler.swift in Sources */,
