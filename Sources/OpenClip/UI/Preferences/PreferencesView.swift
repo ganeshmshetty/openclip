@@ -400,6 +400,7 @@ public struct PreferencesView: View {
         let generalControls: [(String, String)] = [
             (GeneralSearchTarget.appearAutomatically, "Appear Automatically"),
             (GeneralSearchTarget.holdMouseToTrigger, "Hold Mouse to Trigger"),
+            (GeneralSearchTarget.doubleTapModifier, "Double-Tap Modifier"),
             (GeneralSearchTarget.commandPalette, "Command Palette"),
             (GeneralSearchTarget.captureText, "Capture Text"),
             (GeneralSearchTarget.captureTextAutoCopy, "Copy to Clipboard Automatically"),

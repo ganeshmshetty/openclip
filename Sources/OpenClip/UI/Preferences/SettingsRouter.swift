@@ -135,7 +135,7 @@ public enum SettingsPage: Hashable, Identifiable, Sendable {
     /// "api key" finds AI. Extension rows add their own keywords from the manifest.
     var searchKeywords: [String] {
         switch self {
-        case .general: return ["startup", "launch", "login", "menu bar", "trigger", "hotkey", "permission", "accessibility", "paste", "copy", "preview", "command palette", "show command palette", "search button"]
+        case .general: return ["startup", "launch", "login", "menu bar", "trigger", "hotkey", "double-tap", "modifier", "permission", "accessibility", "paste", "copy", "preview", "command palette", "show command palette", "search button"]
         case .appearance:
             return ["appearance", "theme", "dark", "light", "glass", "popup", "preview", "customize", "behavior", "scale", "position", "suggested", "suggested actions", "action suggestions", "suggestions", "contextual", "contextual actions", "placement", "bar position", "suggestion position", "pill"]
                 + Self.localizedLabels(["Suggestions", "Action Suggestions", "Suggestion Position"])

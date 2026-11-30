@@ -345,14 +345,22 @@ final class StatusBarControllerTests: XCTestCase {
               let submenu = controller.siteRulesSubmenu,
               let siteItem = controller.disableSiteItem,
               let sectionItem = controller.disableSectionItem,
+              let hotkeySiteItem = controller.hotkeyOnlySiteItem,
+              let hotkeySectionItem = controller.hotkeyOnlySectionItem,
               let rootMenu = controller.rootMenu else {
-            return XCTFail("Expected the site rules item, its submenu, and both scopes")
+            return XCTFail("Expected the site rules item, its submenu, and all scope items")
         }
 
         XCTAssertTrue(siteRulesItem.submenu === submenu)
         XCTAssertTrue(rootMenu.items.contains(siteRulesItem))
         XCTAssertFalse(rootMenu.items.contains(siteItem), "the scopes live in the submenu")
-        XCTAssertEqual(submenu.items, [siteItem, sectionItem])
+        XCTAssertFalse(rootMenu.items.contains(hotkeySiteItem), "the scopes live in the submenu")
+        XCTAssertEqual(submenu.items.count, 5)
+        XCTAssertTrue(submenu.items[0] === siteItem)
+        XCTAssertTrue(submenu.items[1] === sectionItem)
+        XCTAssertTrue(submenu.items[2].isSeparatorItem)
+        XCTAssertTrue(submenu.items[3] === hotkeySiteItem)
+        XCTAssertTrue(submenu.items[4] === hotkeySectionItem)
     }
 
     func testSiteRulesDisableTheHostThenTheSection() {
@@ -402,6 +410,93 @@ final class StatusBarControllerTests: XCTestCase {
         controller.updateRootMenuDynamicItems()
         XCTAssertEqual(controller.disableSiteItem?.isHidden, false)
         XCTAssertEqual(controller.disableSectionItem?.isHidden, true)
+        XCTAssertEqual(controller.hotkeyOnlySiteItem?.isHidden, false)
+        XCTAssertEqual(controller.hotkeyOnlySectionItem?.isHidden, true)
+    }
+
+    func testSiteRulesHotkeyOnlyForSiteAndSection() {
+        let controller = StatusBarController(
+            settingsStore: MemorySettingsStore(),
+            notificationCenter: NotificationCenter(),
+            rulesSaveURL: tempRulesURL
+        )
+        let pageURL = URL(string: "https://claude.ai/chat/123")!
+        controller.currentTargetApp = MockStatusBarApp(bundleID: "com.google.Chrome", localizedName: "Chrome")
+        controller.documentURLProvider = { _ in pageURL }
+
+        controller.updateRootMenuDynamicItems()
+        XCTAssertEqual(controller.hotkeyOnlySiteItem?.title, "Hotkey Only on This Site")
+        XCTAssertEqual(controller.hotkeyOnlySiteItem?.state, .off)
+        XCTAssertEqual(controller.hotkeyOnlySectionItem?.title, "Hotkey Only in This Section")
+        XCTAssertEqual(controller.hotkeyOnlySectionItem?.state, .off)
+        XCTAssertEqual(controller.hotkeyOnlySectionItem?.isHidden, false)
+
+        controller.toggleCurrentSectionHotkeyOnly(controller.hotkeyOnlySectionItem!)
+        XCTAssertEqual(RuleEngine.shared.websiteRules, [WebsiteRule(pattern: "claude.ai/chat", mode: .hotkeyOnly)])
+        XCTAssertEqual(controller.hotkeyOnlySectionItem?.state, .on)
+        XCTAssertEqual(controller.siteRulesItem?.state, .off)
+
+        controller.toggleCurrentSiteHotkeyOnly(controller.hotkeyOnlySiteItem!)
+        XCTAssertEqual(
+            RuleEngine.shared.websiteRules,
+            [
+                WebsiteRule(pattern: "claude.ai/chat", mode: .hotkeyOnly),
+                WebsiteRule(pattern: "claude.ai", mode: .hotkeyOnly)
+            ]
+        )
+        XCTAssertEqual(controller.siteRulesItem?.state, .on)
+        XCTAssertEqual(controller.hotkeyOnlySiteItem?.state, .on)
+        XCTAssertEqual(controller.hotkeyOnlySectionItem?.isHidden, true)
+        XCTAssertEqual(controller.disableSiteItem?.title, "Disable on This Site")
+        XCTAssertEqual(controller.disableSectionItem?.isHidden, false)
+
+        controller.toggleCurrentSiteHotkeyOnly(controller.hotkeyOnlySiteItem!)
+        XCTAssertEqual(RuleEngine.shared.websiteRules, [WebsiteRule(pattern: "claude.ai/chat", mode: .hotkeyOnly)])
+        XCTAssertEqual(controller.siteRulesItem?.state, .off)
+        XCTAssertEqual(controller.hotkeyOnlySiteItem?.state, .off)
+        XCTAssertEqual(controller.hotkeyOnlySectionItem?.isHidden, false)
+        XCTAssertEqual(controller.hotkeyOnlySectionItem?.state, .on)
+
+        controller.toggleCurrentSectionHotkeyOnly(controller.hotkeyOnlySectionItem!)
+        XCTAssertTrue(RuleEngine.shared.websiteRules.isEmpty)
+        XCTAssertEqual(controller.hotkeyOnlySectionItem?.state, .off)
+    }
+
+    func testSiteRulesSwitchBetweenDisabledAndHotkeyOnly() {
+        let controller = StatusBarController(
+            settingsStore: MemorySettingsStore(),
+            notificationCenter: NotificationCenter(),
+            rulesSaveURL: tempRulesURL
+        )
+        let pageURL = URL(string: "https://chatgpt.com/c/1")!
+        controller.currentTargetApp = MockStatusBarApp(bundleID: "com.google.Chrome", localizedName: "Chrome")
+        controller.documentURLProvider = { _ in pageURL }
+
+        controller.updateRootMenuDynamicItems()
+        controller.toggleCurrentSiteHotkeyOnly(controller.hotkeyOnlySiteItem!)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: pageURL), .hotkeyOnly)
+        XCTAssertEqual(controller.siteRulesItem?.state, .on)
+        XCTAssertEqual(controller.hotkeyOnlySiteItem?.state, .on)
+        XCTAssertEqual(controller.disableSiteItem?.title, "Disable on This Site")
+
+        controller.toggleCurrentSiteDisabled(controller.disableSiteItem!)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: pageURL), .disabled)
+        XCTAssertEqual(controller.siteRulesItem?.state, .on)
+        XCTAssertEqual(controller.hotkeyOnlySiteItem?.state, .off)
+        XCTAssertEqual(controller.disableSiteItem?.title, "Enable on This Site")
+        XCTAssertEqual(controller.disableSectionItem?.isHidden, true)
+
+        controller.toggleCurrentSiteHotkeyOnly(controller.hotkeyOnlySiteItem!)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: pageURL), .hotkeyOnly)
+        XCTAssertEqual(controller.siteRulesItem?.state, .on)
+        XCTAssertEqual(controller.hotkeyOnlySiteItem?.state, .on)
+        XCTAssertEqual(controller.disableSiteItem?.title, "Disable on This Site")
+        XCTAssertEqual(controller.disableSectionItem?.isHidden, false)
+
+        controller.toggleCurrentSectionDisabled(controller.disableSectionItem!)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: pageURL), .disabled)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: pageURL, scope: .site), .hotkeyOnly)
+        XCTAssertEqual(controller.disableSectionItem?.title, "Enable in This Section")
     }
 
     func testSiteRuleActionUsesThePageTheMenuShowed() {

@@ -3,6 +3,7 @@ import Foundation
 enum GeneralSearchTarget {
     static let appearAutomatically = "general.appearAutomatically"
     static let holdMouseToTrigger = "general.holdMouseToTrigger"
+    static let doubleTapModifier = "general.doubleTapModifier"
     static let commandPalette = "general.commandPalette"
     static let showCommandPalette = "general.showCommandPalette"
     static let captureText = "general.captureText"
@@ -14,7 +15,7 @@ enum GeneralSearchTarget {
     static let accessibilityAccess = "general.accessibilityAccess"
     static let screenRecordingAccess = "general.screenRecordingAccess"
     static let all = [
-        appearAutomatically, holdMouseToTrigger, commandPalette, captureText,
+        appearAutomatically, holdMouseToTrigger, doubleTapModifier, commandPalette, captureText,
         captureTextAutoCopy, saveLocation, playActionSound, showMenuBarIcon, showCommandPalette, startAtLogin, accessibilityAccess, screenRecordingAccess
     ]
 }

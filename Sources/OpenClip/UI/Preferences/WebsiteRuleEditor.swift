@@ -1,22 +1,23 @@
 // WebsiteRuleEditor.swift
 // OpenClip
 //
-// Adds the page patterns that silence the automatic popup.
+// Adds page patterns to the website rules list.
 import SwiftUI
 import Core
 
 @MainActor
 struct WebsiteRuleEditor: View {
-    let onAdd: ([String]) -> Void
+    let onAdd: ([String], WebsiteRuleMode) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
+    @State private var mode: WebsiteRuleMode = .disabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Add Website")
                 .font(.headline)
-            Text("The popup stays off on these sites. The keyboard shortcut still works.")
+            Text("Disable OpenClip completely or switch sites to hotkey-only mode.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -34,6 +35,14 @@ struct WebsiteRuleEditor: View {
                 .foregroundStyle(.secondary)
 
             HStack {
+                Picker("Website Rule Mode", selection: $mode) {
+                    Text("Disabled").tag(WebsiteRuleMode.disabled)
+                    Text("Hotkey Only").tag(WebsiteRuleMode.hotkeyOnly)
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
@@ -53,7 +62,7 @@ struct WebsiteRuleEditor: View {
     }
 
     private func add() {
-        onAdd(patterns)
+        onAdd(patterns, mode)
         dismiss()
     }
 }
