@@ -127,6 +127,19 @@ final class RuleEngineTests: XCTestCase {
         XCTAssertFalse(RuleEngine.shared.isWebsiteBlocked(URL(string: "https://google.com/search")!))
     }
 
+    @MainActor
+    func testAddAndRemoveWebsiteDeduplicateCaseInsensitively() throws {
+        let url = tempRulesURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        RuleEngine.shared.addWebsite("Google.com", saveURL: url)
+        RuleEngine.shared.addWebsite("google.com", saveURL: url)
+        XCTAssertEqual(RuleEngine.shared.websitePatterns, ["Google.com"])
+
+        RuleEngine.shared.removeWebsite("GOOGLE.COM", saveURL: url)
+        XCTAssertTrue(RuleEngine.shared.websitePatterns.isEmpty)
+    }
+
     private func tempRulesURL() -> URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("rules_website_\(UUID().uuidString).json")
     }

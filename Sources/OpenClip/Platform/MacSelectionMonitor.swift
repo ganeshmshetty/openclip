@@ -131,8 +131,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
 
     /// Website rules silence the automatic popup only. The explicit hotkey path never reaches this
     /// gate, matching `hotkeyOnly`: the user asked for that read.
-    internal func isBlockedWebsite(_ policy: AppPolicyContext, app: NSRunningApplication) -> Bool {
-        guard !policy.blockedWebsitePatterns.isEmpty, let url = documentURLProvider(app) else { return false }
+    internal func isBlockedWebsite(_ policy: AppPolicyContext, app: NSRunningApplication) async -> Bool {
+        guard !policy.blockedWebsitePatterns.isEmpty, let url = await documentURLProvider(app) else { return false }
         return policy.blockedWebsitePatterns.contains { WebsitePattern.matches(url, pattern: $0) }
     }
 
@@ -160,8 +160,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
 
     /// Page URL of the frontmost browser window, used by website rules. Injected so tests can
     /// exercise suppression without a live browser.
-    internal var documentURLProvider: @MainActor (NSRunningApplication) -> URL? = { app in
-        BrowserDocumentURL.focusedDocumentURL(for: app)
+    internal var documentURLProvider: @MainActor (NSRunningApplication) async -> URL? = { app in
+        await BrowserDocumentURL.focusedDocumentURL(for: app)
     }
 
     /// A new gesture or activation starts a fresh page read. Without this, the URL cache can serve
@@ -536,7 +536,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             if policy.disabled || policy.hotkeyOnly {
                 return
             }
-            if self.isBlockedWebsite(policy, app: app) {
+            if await self.isBlockedWebsite(policy, app: app) {
                 Log.selection.debug("monitor: website rule silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
                 self.recordRead(.init(status: .policyBlocked))
                 return
@@ -805,7 +805,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             if policy.disabled {
                 return
             }
-            let websiteBlocked = self.isBlockedWebsite(policy, app: app)
+            let websiteBlocked = await self.isBlockedWebsite(policy, app: app)
             if websiteBlocked {
                 Log.selection.debug("monitor: website rule silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public) cached=true")
             }
@@ -825,15 +825,18 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             let isAutoEnabled = self.settingsStore.get(.isAppEnabled)
             let isCopyOnlyPolicy = policy.retrievalMode == .keyboardCopy
             let isWebPolicy = policy.retrievalMode == .axWebArea
-            if !self.canReadPasteboard {
-                self.notePasteboardAccessDenied()
-            }
-            if !self.canSnapshotPasteboard {
-                self.noteSlowPasteboard()
-            }
-            let allowCopyFallback = !websiteBlocked && self.canReadPasteboard && self.canSnapshotPasteboard
-                && isAutoEnabled && !policy.hotkeyOnly
+            let copyFallbackEligible = !websiteBlocked && isAutoEnabled && !policy.hotkeyOnly
                 && !self.isOverlayPresent(cursor) && (hasTextCue || isCopyOnlyPolicy || isWebPolicy)
+            var allowCopyFallback = false
+            if copyFallbackEligible {
+                if !self.canReadPasteboard {
+                    self.notePasteboardAccessDenied()
+                } else if !self.canSnapshotPasteboard {
+                    self.noteSlowPasteboard()
+                } else {
+                    allowCopyFallback = true
+                }
+            }
             if isAutoEnabled, !policy.hotkeyOnly, !hasTextCue, !isCopyOnlyPolicy, !isWebPolicy {
                 Log.selection.debug("monitor: copy fallback withheld, no text cursor cue bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
             }
@@ -892,16 +895,22 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             if policy.disabled {
                 return
             }
-            let websiteBlocked = self.isBlockedWebsite(policy, app: app)
+            let websiteBlocked = await self.isBlockedWebsite(policy, app: app)
             if websiteBlocked {
                 Log.selection.debug("monitor: website rule silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public) cached=true")
             }
             let appIdentity = AppIdentity(app)
-            if !self.canReadPasteboard {
-                self.notePasteboardAccessDenied()
-            }
-            if !self.canSnapshotPasteboard {
-                self.noteSlowPasteboard()
+            let copyFallbackEligible = !websiteBlocked && self.settingsStore.get(.isAppEnabled)
+                && !policy.hotkeyOnly && !self.isOverlayPresent(self.currentMouseLocation())
+            var allowCopyFallback = false
+            if copyFallbackEligible {
+                if !self.canReadPasteboard {
+                    self.notePasteboardAccessDenied()
+                } else if !self.canSnapshotPasteboard {
+                    self.noteSlowPasteboard()
+                } else {
+                    allowCopyFallback = true
+                }
             }
             // Match the mouse-up path: passive caching stays AX-only when automatic appearance
             // is disabled, this app is hotkey-only, a website rule blocks the page, a foreign
@@ -912,9 +921,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 policy: policy,
                 cursor: self.currentCursorProvider(),
                 isSelectAll: isSelectAll,
-                allowCopyFallback: !websiteBlocked && self.canReadPasteboard && self.canSnapshotPasteboard
-                    && self.settingsStore.get(.isAppEnabled) && !policy.hotkeyOnly
-                    && !self.isOverlayPresent(self.currentMouseLocation()),
+                allowCopyFallback: allowCopyFallback,
                 requireCopyEvidence: false,
                 trigger: .keyboardShortcut
             )

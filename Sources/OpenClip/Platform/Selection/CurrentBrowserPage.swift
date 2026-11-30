@@ -15,11 +15,12 @@ final class CurrentBrowserPage: NSObject, ObservableObject {
     @Published private(set) var url: URL?
 
     private var lastBrowser: NSRunningApplication?
-    private let documentURLProvider: @MainActor (NSRunningApplication) -> URL?
+    private var refreshTask: Task<Void, Never>?
+    private let documentURLProvider: @MainActor (NSRunningApplication) async -> URL?
 
     init(
-        documentURLProvider: @escaping @MainActor (NSRunningApplication) -> URL? = { app in
-            BrowserDocumentURL.focusedDocumentURL(for: app)
+        documentURLProvider: @escaping @MainActor (NSRunningApplication) async -> URL? = { app in
+            await BrowserDocumentURL.focusedDocumentURL(for: app)
         }
     ) {
         self.documentURLProvider = documentURLProvider
@@ -37,11 +38,22 @@ final class CurrentBrowserPage: NSObject, ObservableObject {
     }
 
     deinit {
+        refreshTask?.cancel()
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
     func refresh() {
-        url = lastBrowser.flatMap(documentURLProvider)
+        refreshTask?.cancel()
+        guard let browser = lastBrowser else {
+            url = nil
+            return
+        }
+        refreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let resolved = await self.documentURLProvider(browser)
+            guard !Task.isCancelled, self.lastBrowser === browser else { return }
+            self.url = resolved
+        }
     }
 
     @objc private func handleAppActivated(_ notification: Notification) {
