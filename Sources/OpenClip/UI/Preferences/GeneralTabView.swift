@@ -19,6 +19,7 @@ struct GeneralTab: View {
     @State private var isMouseHoldEnabled: Bool
     @Setting(SettingKey.captureTextAutoCopy) private var captureTextAutoCopy
     @Setting(SettingKey.showSearchAllActions) private var showSearchAllActions
+    @Setting(SettingKey.doubleTapModifier) private var doubleTapModifier
     @Setting(SettingKey.playActionSound) private var playActionSound
     @Setting(SettingKey.actionSoundName) private var actionSoundName
     @State private var fileSaveLocation: String
@@ -73,6 +74,34 @@ struct GeneralTab: View {
                     .onChange(of: isMouseHoldEnabled) { _, newValue in
                         DefaultSettingsStore.shared.set(.isMouseHoldEnabled, value: newValue)
                     }
+
+                    SettingsDivider()
+
+                    SettingsRow(
+                        title: "Double-Tap Modifier",
+                        info: "Press a modifier key twice to show the popup, even when Appear Automatically is off.",
+                        systemImage: "command.square",
+                        plainIcon: true
+                    ) {
+                        Picker(
+                            "Double-Tap Modifier",
+                            selection: Binding(
+                                get: { DoubleTapModifier(rawValue: doubleTapModifier)?.rawValue ?? DoubleTapModifier.none.rawValue },
+                                set: { doubleTapModifier = $0 }
+                            )
+                        ) {
+                            Text("Off").tag(DoubleTapModifier.none.rawValue)
+                            Text("⌥ Option").tag(DoubleTapModifier.option.rawValue)
+                            Text("⌘ Command").tag(DoubleTapModifier.command.rawValue)
+                            Text("⌃ Control").tag(DoubleTapModifier.control.rawValue)
+                            Text("⇧ Shift").tag(DoubleTapModifier.shift.rawValue)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                    }
+                    .id(GeneralSearchTarget.doubleTapModifier)
+                    .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.doubleTapModifier))
                 }
                 .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenClipEnabledStateChanged"))) { notification in
                     isAppEnabled = (notification.object as? Bool) ?? DefaultSettingsStore.shared.get(.isAppEnabled)

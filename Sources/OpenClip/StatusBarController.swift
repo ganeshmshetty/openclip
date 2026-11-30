@@ -27,6 +27,8 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     internal var siteRulesSubmenu: NSMenu?
     internal var disableSiteItem: NSMenuItem?
     internal var disableSectionItem: NSMenuItem?
+    internal var hotkeyOnlySiteItem: NSMenuItem?
+    internal var hotkeyOnlySectionItem: NSMenuItem?
     internal var pauseSubmenu: NSMenu?
     internal var pauseParentMenuItem: NSMenuItem?
     internal var updateMenuItem: NSMenuItem?
@@ -169,17 +171,32 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         self.disableAppSeparatorItem = disableAppSep
 
         let siteRulesMenu = NSMenu(title: String(localized: "Site Rules"))
-        siteRulesMenu.addItem(menuItem(
+        let disableSite = menuItem(
             title: String(localized: "Disable on This Site"),
             action: #selector(toggleCurrentSiteDisabled(_:))
-        ))
-        siteRulesMenu.addItem(menuItem(
+        )
+        let disableSection = menuItem(
             title: String(localized: "Disable in This Section"),
             action: #selector(toggleCurrentSectionDisabled(_:))
-        ))
+        )
+        let hotkeyOnlySite = menuItem(
+            title: String(localized: "Hotkey Only on This Site"),
+            action: #selector(toggleCurrentSiteHotkeyOnly(_:))
+        )
+        let hotkeyOnlySection = menuItem(
+            title: String(localized: "Hotkey Only in This Section"),
+            action: #selector(toggleCurrentSectionHotkeyOnly(_:))
+        )
+        siteRulesMenu.addItem(disableSite)
+        siteRulesMenu.addItem(disableSection)
+        siteRulesMenu.addItem(NSMenuItem.separator())
+        siteRulesMenu.addItem(hotkeyOnlySite)
+        siteRulesMenu.addItem(hotkeyOnlySection)
         self.siteRulesSubmenu = siteRulesMenu
-        self.disableSiteItem = siteRulesMenu.items.first
-        self.disableSectionItem = siteRulesMenu.items.last
+        self.disableSiteItem = disableSite
+        self.disableSectionItem = disableSection
+        self.hotkeyOnlySiteItem = hotkeyOnlySite
+        self.hotkeyOnlySectionItem = hotkeyOnlySection
 
         let siteRules = NSMenuItem(title: String(localized: "Site Rules"), action: nil, keyEquivalent: "")
         siteRules.submenu = siteRulesMenu
@@ -434,53 +451,83 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
             return
         }
         let engine = RuleEngine.shared
-        let siteBlocked = engine.isWebsiteBlocked(url, scope: .site)
+        let siteMode = engine.websiteMode(for: url, scope: .site)
+        let sectionMode = engine.websiteMode(for: url, scope: .section)
+        let siteDisabled = siteMode == .disabled
+        let siteHotkeyOnly = siteMode == .hotkeyOnly
+        let hasSection = suggestion != site
 
         siteRulesItem?.isHidden = false
-        siteRulesItem?.state = siteBlocked ? .on : .off
+        siteRulesItem?.state = siteMode != nil ? .on : .off
         siteRulesItem?.image = menuSymbolImage("globe")
         siteRulesItem?.preferVisibleImage()
 
-        disableSiteItem?.title = siteBlocked
+        disableSiteItem?.title = siteDisabled
             ? String(localized: "Enable on This Site")
             : String(localized: "Disable on This Site")
         disableSiteItem?.toolTip = site
         disableSiteItem?.representedObject = url
 
-        let sectionBlocked = !siteBlocked && engine.isWebsiteBlocked(url, scope: .section)
-        disableSectionItem?.isHidden = siteBlocked || suggestion == site
-        disableSectionItem?.title = sectionBlocked
+        let sectionDisabled = !siteDisabled && sectionMode == .disabled
+        disableSectionItem?.isHidden = siteDisabled || !hasSection
+        disableSectionItem?.title = sectionDisabled
             ? String(localized: "Enable in This Section")
             : String(localized: "Disable in This Section")
         disableSectionItem?.toolTip = suggestion
         disableSectionItem?.representedObject = url
+
+        hotkeyOnlySiteItem?.state = siteHotkeyOnly ? .on : .off
+        hotkeyOnlySiteItem?.toolTip = site
+        hotkeyOnlySiteItem?.representedObject = url
+
+        let sectionHotkeyOnly = !siteHotkeyOnly && sectionMode == .hotkeyOnly
+        hotkeyOnlySectionItem?.isHidden = siteHotkeyOnly || !hasSection
+        hotkeyOnlySectionItem?.state = sectionHotkeyOnly ? .on : .off
+        hotkeyOnlySectionItem?.toolTip = suggestion
+        hotkeyOnlySectionItem?.representedObject = url
     }
 
     /// Writes the host-only pattern. The site list has no defaults; the first entry comes from this
     /// command or the Rules settings page. The URL comes from the menu item, not a fresh read, so a
     /// redirect while the menu is open cannot change which site the click modifies.
     @objc internal func toggleCurrentSiteDisabled(_ sender: NSMenuItem) {
-        guard let url = sender.representedObject as? URL,
-              let site = WebsitePattern.site(for: url) else { return }
-        let engine = RuleEngine.shared
-        if engine.isWebsiteBlocked(url, scope: .site) {
-            engine.removeWebsites(matching: url, saveURL: rulesSaveURL)
-        } else {
-            engine.addWebsite(site, saveURL: rulesSaveURL)
-        }
-        updateRootMenuDynamicItems()
+        toggleWebsiteRule(for: sender, scope: .site, mode: .disabled, removalScopes: [.site, .section])
     }
 
     @objc internal func toggleCurrentSectionDisabled(_ sender: NSMenuItem) {
+        toggleWebsiteRule(for: sender, scope: .section, mode: .disabled, removalScopes: [.section])
+    }
+
+    @objc internal func toggleCurrentSiteHotkeyOnly(_ sender: NSMenuItem) {
+        toggleWebsiteRule(for: sender, scope: .site, mode: .hotkeyOnly, removalScopes: [.site])
+    }
+
+    @objc internal func toggleCurrentSectionHotkeyOnly(_ sender: NSMenuItem) {
+        toggleWebsiteRule(for: sender, scope: .section, mode: .hotkeyOnly, removalScopes: [.section])
+    }
+
+    private func toggleWebsiteRule(
+        for sender: NSMenuItem,
+        scope: WebsitePattern.Scope,
+        mode: WebsiteRuleMode,
+        removalScopes: Set<WebsitePattern.Scope>
+    ) {
         guard let url = sender.representedObject as? URL,
-              let site = WebsitePattern.site(for: url),
-              let suggestion = WebsitePattern.suggestion(for: url),
-              suggestion != site else { return }
+              let site = WebsitePattern.site(for: url) else { return }
+        let pattern: String
+        switch scope {
+        case .site:
+            pattern = site
+        case .section:
+            guard let suggestion = WebsitePattern.suggestion(for: url),
+                  suggestion != site else { return }
+            pattern = suggestion
+        }
         let engine = RuleEngine.shared
-        if engine.isWebsiteBlocked(url, scope: .section) {
-            engine.removeWebsites(matching: url, scopes: [.section], saveURL: rulesSaveURL)
+        if engine.websiteMode(for: url, scope: scope) == mode {
+            engine.removeWebsites(matching: url, scopes: removalScopes, saveURL: rulesSaveURL)
         } else {
-            engine.addWebsite(suggestion, saveURL: rulesSaveURL)
+            engine.setWebsite(pattern, mode: mode, saveURL: rulesSaveURL)
         }
         updateRootMenuDynamicItems()
     }
@@ -708,6 +755,12 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
             resumeItem = nil
             disableAppItem = nil
             disableAppSeparatorItem = nil
+            siteRulesItem = nil
+            siteRulesSubmenu = nil
+            disableSiteItem = nil
+            disableSectionItem = nil
+            hotkeyOnlySiteItem = nil
+            hotkeyOnlySectionItem = nil
             pauseSubmenu = nil
             pauseParentMenuItem = nil
             rootMenu = nil

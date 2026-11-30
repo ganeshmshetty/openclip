@@ -923,5 +923,14 @@
   "Unblock Section": "Débloquer la section",
   "Clipboard Access": "Accès au presse-papiers",
   "Required to read selections in copy-only apps. Set OpenClip to Always Allow.": "Nécessaire pour lire les sélections dans les apps qui ne prennent en charge que la copie. Réglez OpenClip sur « Toujours autoriser ».",
-  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "Autorisez l’accès au presse-papiers dans Réglages Système pour lire les sélections dans les apps qui ne prennent en charge que la copie."
+  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "Autorisez l’accès au presse-papiers dans Réglages Système pour lire les sélections dans les apps qui ne prennent en charge que la copie.",
+  "Double-Tap Modifier": "Double appui sur un modificateur",
+  "Press a modifier key twice to show the popup, even when Appear Automatically is off.": "Appuyez deux fois sur une touche de modification pour afficher le popup, même lorsque « Afficher automatiquement » est désactivé.",
+  "Application rules control triggers and paste behavior.": "Les règles d’application contrôlent les déclencheurs et le comportement du collage.",
+  "Disable OpenClip completely or switch sites to hotkey-only mode.": "Désactivez complètement OpenClip ou passez les sites en mode raccourci uniquement.",
+  "No Website Rules": "Aucune règle de site web",
+  "Websites you add can be disabled completely or set to hotkey-only.": "Les sites web que vous ajoutez peuvent être entièrement désactivés ou définis en mode raccourci uniquement.",
+  "Website Rule Mode": "Mode de règle de site",
+  "Hotkey Only on This Site": "Raccourci uniquement sur ce site",
+  "Hotkey Only in This Section": "Raccourci uniquement dans cette section"
 }

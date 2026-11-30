@@ -923,5 +923,14 @@
   "Unblock Section": "セクションのブロックを解除",
   "Clipboard Access": "クリップボードへのアクセス",
   "Required to read selections in copy-only apps. Set OpenClip to Always Allow.": "コピーのみをサポートするアプリで選択範囲を読み取るために必要です。OpenClipを「常に許可」に設定してください。",
-  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "コピーのみをサポートするアプリで選択範囲を読み取るには、システム設定でクリップボードへのアクセスを許可してください。"
+  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "コピーのみをサポートするアプリで選択範囲を読み取るには、システム設定でクリップボードへのアクセスを許可してください。",
+  "Double-Tap Modifier": "修飾キーを2回押す",
+  "Press a modifier key twice to show the popup, even when Appear Automatically is off.": "「自動表示」がオフのときでも、修飾キーを2回押すとポップアップを表示します。",
+  "Application rules control triggers and paste behavior.": "アプリのルールは表示のきっかけとペーストの動作を設定します。",
+  "Disable OpenClip completely or switch sites to hotkey-only mode.": "OpenClip を完全に無効にするか、サイトをホットキーのみモードに切り替えます。",
+  "No Website Rules": "ウェブサイトルールがありません",
+  "Websites you add can be disabled completely or set to hotkey-only.": "追加したウェブサイトは完全に無効にするか、ホットキーのみに設定できます。",
+  "Website Rule Mode": "ウェブサイトルールのモード",
+  "Hotkey Only on This Site": "このサイトではホットキーのみ",
+  "Hotkey Only in This Section": "このセクションではホットキーのみ"
 }
