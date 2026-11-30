@@ -4,6 +4,45 @@ All notable user-facing changes to OpenClip.
 
 ---
 
+## v1.11.0 - 2026-11-30
+
+OpenClip 1.11 adds per-website and per-section disabling rules, a dark app icon variant, native system-selection OCR, and macOS 27 compatibility, alongside selection, popup, AI settings, and security fixes.
+
+### Website Rules
+- Disable OpenClip by website host or path section (including wildcards and ports) from the menu bar's **Disable on &lt;Site&gt;** / **Disable on &lt;Page&gt;** items or **Settings > App Rules**.
+- Hotkey triggers continue to work on blocked websites while automatic popup triggers stay suppressed.
+
+### Selection, OCR & Actions
+- Capture Text (OCR) now uses macOS's native system selection UI, pre-warms Vision off the main actor, and drops the redundant OCR success toast.
+- Non-I-beam web selections, drags whose line box sits just outside the gesture, and text replacement in keyboard-copy editors are handled reliably.
+- Browser document URL and OCR region selection run off the main actor; cancelled presses and pasteboard read denials are respected without triggering spurious pasteboard reads or copies.
+- Action eligibility no longer promotes destination-only gates (such as `requiresPasteTarget`) into contextual suggestions.
+- Firefox private-window searches open reliably through LaunchServices.
+
+### Popup, Settings & Appearance
+- Added a dark app icon variant and the missing 3x menu bar icon rendition.
+- Reorganized Settings: contextual controls and Suggested Actions live in the Actions toolbar (splitting Actions by contextual eligibility), Suggestions moved back to Customize, and the command palette icon toggle moved to App.
+- Improved popup card anchoring, hover pill label centering, cursor handback when the bar appears under the pointer, Space recovery, and neighbor hover dwell before dismissing group sub-bars.
+- Settings search and save feedback now work reliably across all translations.
+
+### AI & CLI Providers
+- Custom API endpoints are stored per cloud provider, and switching providers no longer clears cached models or triggers a redundant fetch.
+- Improved Antigravity CLI login/auth path resolution, Codex detection and config parsing, and `mise`/`asdf` shim support.
+
+### Extensions & Security
+- Hardened extension source allowlists, 2-hop GitHub release asset redirects, and runtime execution bounds.
+
+### macOS 27 & Fixes
+- Updated menu item image visibility, privacy pane naming (`Device Control and Data Access`), and window/Quick Look focus handling for macOS 27.
+- Improved overlay window hit-testing and AX self-hit avoidance across Spaces.
+- Updated `OpenSelection` to `2.16.9`.
+
+### Contributors
+- **@awwcmon** (`@qing`) — Antigravity CLI login/auth path resolution, `mise`/`asdf` shim support, and Codex config parsing (#258, #279).
+- **@md786-dotcom** — resetting ad-hoc Accessibility grants on dev build changes and surfacing reset failures (#285).
+
+---
+
 ## v1.10.0 - 2026-11-15
 
 OpenClip 1.10 adds five more AI providers, Markdown answers in the result card, typed inline results and visibility predicates for extensions, and a one-time support window. Paste and cut now check that the target accepts text, and OpenClip starts disabled in VMs, remote desktops, emulators, and canvas-first apps.
