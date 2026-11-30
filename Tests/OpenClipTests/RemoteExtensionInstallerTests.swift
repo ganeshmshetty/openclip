@@ -62,4 +62,45 @@ final class RemoteExtensionInstallerTests: XCTestCase {
             allowsGitHubAssets: false
         ))
     }
+
+    func testStoreToOfficialGitHubReleaseRedirectAllowsSecondHopToAssetCDN() {
+        let delegate = AllowlistRedirectDelegate(allowsGitHubAssets: false)
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: URL(string: "https://www.getopenclip.app/packages/test.zip")!)
+        let dummyResponse = HTTPURLResponse(
+            url: URL(string: "https://www.getopenclip.app/packages/test.zip")!,
+            statusCode: 302,
+            httpVersion: nil,
+            headerFields: nil
+        )!
+
+        // Direct CDN hop before hitting official GitHub release must be rejected.
+        let assetURL = URL(string: "https://objects.githubusercontent.com/github-production-release-asset/test.zip")!
+        let directExpectation = expectation(description: "direct CDN rejected")
+        delegate.urlSession(session, task: task, willPerformHTTPRedirection: dummyResponse, newRequest: URLRequest(url: assetURL)) { result in
+            XCTAssertNil(result)
+            directExpectation.fulfill()
+        }
+        wait(for: [directExpectation], timeout: 1.0)
+        XCTAssertFalse(delegate.currentAllowsGitHubAssets)
+
+        // Hop 1: Store redirects to official GitHub release URL -> allowed and enables asset CDN.
+        let releaseURL = URL(string: "https://github.com/ganeshmshetty/openclip-extensions/releases/download/com.test@1.0.0/Test.openclipext.zip")!
+        let hop1Expectation = expectation(description: "hop 1 allowed")
+        delegate.urlSession(session, task: task, willPerformHTTPRedirection: dummyResponse, newRequest: URLRequest(url: releaseURL)) { result in
+            XCTAssertEqual(result?.url, releaseURL)
+            hop1Expectation.fulfill()
+        }
+        wait(for: [hop1Expectation], timeout: 1.0)
+        XCTAssertTrue(delegate.currentAllowsGitHubAssets)
+
+        // Hop 2: Official GitHub release redirects to objects.githubusercontent.com -> allowed.
+        let hop2Expectation = expectation(description: "hop 2 allowed")
+        delegate.urlSession(session, task: task, willPerformHTTPRedirection: dummyResponse, newRequest: URLRequest(url: assetURL)) { result in
+            XCTAssertEqual(result?.url, assetURL)
+            hop2Expectation.fulfill()
+        }
+        wait(for: [hop2Expectation], timeout: 1.0)
+    }
 }

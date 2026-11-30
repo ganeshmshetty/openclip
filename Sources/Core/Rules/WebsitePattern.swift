@@ -17,20 +17,36 @@ public enum WebsitePattern {
         guard let needle = normalize(pattern) else { return false }
 
         if !needle.contains("/") {
+            if needle.contains("*") {
+                return glob(host, needle) || glob(host, "*." + needle)
+            }
             return host == needle || host.hasSuffix("." + needle)
         }
 
-        let hostPath = host + url.path.lowercased()
-        if needle.contains("*") {
-            if glob(hostPath, needle) { return true }
+        let slash = needle.firstIndex(of: "/")!
+        let needleHost = String(needle[..<slash])
+        let needlePath = String(needle[slash...])
+        return matchesHost(host, pattern: needleHost) && matchesPath(url.path.lowercased(), pattern: needlePath)
+    }
+
+    private static func matchesHost(_ host: String, pattern: String) -> Bool {
+        if pattern.contains("*") {
+            if glob(host, pattern) { return true }
             // `*.example.com/docs*` also covers the bare host, matching how a host-only
             // `*.example.com` is treated after normalization.
-            if needle.hasPrefix("*.") {
-                return glob(hostPath, String(needle.dropFirst(2)))
+            if pattern.hasPrefix("*.") {
+                return glob(host, String(pattern.dropFirst(2)))
             }
             return false
         }
-        return hostPath == needle || hostPath.hasPrefix(needle + "/")
+        return host == pattern
+    }
+
+    private static func matchesPath(_ path: String, pattern: String) -> Bool {
+        if pattern.contains("*") {
+            return glob(path, pattern)
+        }
+        return path == pattern || path.hasPrefix(pattern + "/")
     }
 
     /// What a pattern covers: the host alone, or the host and a path prefix.
@@ -135,14 +151,33 @@ public enum WebsitePattern {
             value = String(value[..<cut])
         }
         value = stripWWW(value)
+        if let slash = value.firstIndex(of: "/") {
+            let host = stripPort(String(value[..<slash]))
+            value = host + value[slash...]
+        } else {
+            value = stripPort(value)
+        }
+        value = value.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         // A host-only `*.example.com` keeps the host-and-subdomains meaning after the prefix is
         // dropped. A path pattern must keep the prefix, or `*.example.com/docs*` can never match a
         // subdomain.
         if value.hasPrefix("*."), !value.contains("/") {
             value = String(value.dropFirst(2))
         }
-        value = value.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         return value.isEmpty ? nil : value
+    }
+
+    private static func stripPort(_ host: String) -> String {
+        guard let colon = host.lastIndex(of: ":") else { return host }
+        if host.contains("]"), let bracket = host.lastIndex(of: "]"), colon < bracket {
+            return host
+        }
+        if !host.contains("]"), host.firstIndex(of: ":") != colon {
+            return host
+        }
+        let afterColon = host[host.index(after: colon)...]
+        guard !afterColon.isEmpty, afterColon.allSatisfy(\.isNumber) else { return host }
+        return String(host[..<colon])
     }
 
     /// Linear-time wildcard match. Building `.*` regexes makes `*` backtrack exponentially over a

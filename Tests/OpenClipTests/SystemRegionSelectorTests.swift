@@ -47,4 +47,28 @@ final class SystemRegionSelectorTests: XCTestCase {
         XCTAssertLessThan(data[1], 60)
         XCTAssertLessThan(data[2], 60)
     }
+
+    func testPreLaunchCancelPreventsProcessRun() throws {
+        let gate = ProcessLaunchGate()
+        gate.cancel()
+
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+
+        XCTAssertFalse(try gate.launch(process))
+        XCTAssertFalse(process.isRunning)
+    }
+
+    func testStderrPipeReaderAccumulatesOffMainThread() async throws {
+        let pipe = Pipe()
+        let reader = StderrPipeReader(fileHandle: pipe.fileHandleForReading)
+        reader.start()
+
+        let message = "screencapture: could not create image\n"
+        pipe.fileHandleForWriting.write(Data(message.utf8))
+        try pipe.fileHandleForWriting.close()
+
+        let output = await reader.finish()
+        XCTAssertEqual(output, "screencapture: could not create image")
+    }
 }

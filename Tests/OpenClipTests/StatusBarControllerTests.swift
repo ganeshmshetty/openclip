@@ -366,6 +366,10 @@ final class StatusBarControllerTests: XCTestCase {
 
         controller.updateRootMenuDynamicItems()
         XCTAssertEqual(controller.siteRulesItem?.isHidden, false)
+        XCTAssertNotNil(controller.siteRulesItem?.image)
+        if #available(macOS 27.0, *) {
+            XCTAssertEqual(controller.siteRulesItem?.preferredImageVisibility, .visible)
+        }
         XCTAssertEqual(controller.disableSiteItem?.title, "Disable on This Site")
         XCTAssertEqual(controller.disableSectionItem?.title, "Disable in This Section")
         XCTAssertEqual(controller.disableSectionItem?.isHidden, false)

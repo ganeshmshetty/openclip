@@ -22,7 +22,7 @@ final class SystemRegionSelector {
         case unreadableImage
     }
 
-    private var process: Process?
+    private var launchGate: ProcessLaunchGate?
 
     /// Returns nil when the user cancels (the system tool exits zero without writing a file).
     func select() async throws -> Selection? {
@@ -35,10 +35,22 @@ final class SystemRegionSelector {
         process.arguments = ["-i", "-x", "-t", "png", url.path]
         let errorPipe = Pipe()
         process.standardError = errorPipe
-        self.process = process
-        defer { self.process = nil }
-        let status = try await run(process)
-        let errorMessage = Self.errorMessage(from: errorPipe)
+        let stderrReader = StderrPipeReader(fileHandle: errorPipe.fileHandleForReading)
+        stderrReader.start()
+
+        let gate = ProcessLaunchGate()
+        self.launchGate = gate
+        defer { self.launchGate = nil }
+
+        let status: Int32
+        do {
+            status = try await Self.run(process, gate: gate)
+        } catch {
+            try? errorPipe.fileHandleForWriting.close()
+            _ = await stderrReader.finish()
+            throw error
+        }
+        let errorMessage = await stderrReader.finish()
 
         guard status == 0 else {
             throw SelectionError.systemFailed(status: status, message: errorMessage)
@@ -49,38 +61,51 @@ final class SystemRegionSelector {
             }
             return nil
         }
-        guard let image = Self.loadImage(url) else {
+        guard let image = await Self.loadImageAsync(url) else {
             throw SelectionError.unreadableImage
         }
         return Selection(image: image, releasePoint: NSEvent.mouseLocation)
     }
 
     func cancel() {
-        process?.terminate()
-        process = nil
+        launchGate?.cancel()
+        launchGate = nil
     }
 
-    private func run(_ process: Process) async throws -> Int32 {
+    nonisolated static func run(_ process: Process, gate: ProcessLaunchGate) async throws -> Int32 {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                let gate = ResumeGate(continuation)
+                let resumeGate = ResumeGate(continuation)
                 process.terminationHandler = { finished in
-                    gate.resume(returning: finished.terminationStatus)
+                    resumeGate.resume(returning: finished.terminationStatus)
                 }
                 if Task.isCancelled {
+                    gate.cancel()
                     process.terminationHandler = nil
-                    gate.resume(throwing: CancellationError())
+                    resumeGate.resume(throwing: CancellationError())
                     return
                 }
                 do {
-                    try process.run()
+                    guard try gate.launch(process) else {
+                        process.terminationHandler = nil
+                        resumeGate.resume(throwing: CancellationError())
+                        return
+                    }
                 } catch {
                     process.terminationHandler = nil
-                    gate.resume(throwing: error)
+                    resumeGate.resume(throwing: error)
                 }
             }
         } onCancel: {
-            process.terminate()
+            gate.cancel()
+        }
+    }
+
+    private nonisolated static func loadImageAsync(_ url: URL) async -> CGImage? {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: loadImage(url))
+            }
         }
     }
 
@@ -101,11 +126,6 @@ final class SystemRegionSelector {
         context.interpolationQuality = .none
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         return context.makeImage()
-    }
-
-    private nonisolated static func errorMessage(from pipe: Pipe) -> String {
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -144,6 +164,99 @@ private final class ResumeGate: @unchecked Sendable {
             let continuation = self.continuation
             self.continuation = nil
             return continuation
+        }
+    }
+}
+
+/// Serializes `process.run()` against task/explicit cancellation so a pre-launch cancel cannot
+/// leave an orphaned child process.
+final class ProcessLaunchGate: @unchecked Sendable {
+    private enum State {
+        case pending
+        case launched(Process)
+        case cancelled
+    }
+
+    private let lock = NSLock()
+    private var state: State = .pending
+
+    func launch(_ process: Process) throws -> Bool {
+        try lock.withLock {
+            guard case .pending = state else { return false }
+            try process.run()
+            state = .launched(process)
+            return true
+        }
+    }
+
+    func cancel() {
+        let running: Process? = lock.withLock {
+            switch state {
+            case .pending:
+                state = .cancelled
+                return nil
+            case .launched(let process):
+                state = .cancelled
+                return process
+            case .cancelled:
+                return nil
+            }
+        }
+        running?.terminate()
+    }
+}
+
+/// Accumulates stderr via `readabilityHandler` and drains on a background queue.
+final class StderrPipeReader: @unchecked Sendable {
+    private let handle: FileHandle
+    private let lock = NSLock()
+    private var buffer = Data()
+    private let eofGroup = DispatchGroup()
+    private var isFinished = false
+
+    init(fileHandle: FileHandle) {
+        self.handle = fileHandle
+    }
+
+    func start() {
+        eofGroup.enter()
+        handle.readabilityHandler = { [weak self] fh in
+            guard let self else { return }
+            self.lock.lock()
+            defer { self.lock.unlock() }
+            guard !self.isFinished else { return }
+            let chunk = fh.availableData
+            if chunk.isEmpty {
+                self.isFinished = true
+                self.handle.readabilityHandler = nil
+                self.eofGroup.leave()
+            } else {
+                self.buffer.append(chunk)
+            }
+        }
+    }
+
+    func finish(grace: TimeInterval = 2.0) async -> String {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                _ = self.eofGroup.wait(timeout: .now() + grace)
+                let data: Data = self.lock.withLock {
+                    if !self.isFinished {
+                        self.isFinished = true
+                        self.handle.readabilityHandler = nil
+                        self.eofGroup.leave()
+                        let tail = self.handle.availableData
+                        if !tail.isEmpty {
+                            self.buffer.append(tail)
+                        }
+                    }
+                    try? self.handle.close()
+                    return self.buffer
+                }
+                let text = String(decoding: data, as: UTF8.self)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                continuation.resume(returning: text)
+            }
         }
     }
 }

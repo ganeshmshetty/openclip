@@ -74,6 +74,34 @@ final class HotkeyPasteboardDenialTests: XCTestCase {
         XCTAssertEqual(denialLogs.count, 1, "A denied read must be reported once, not on every hotkey press")
     }
 
+    func testDeniedPasteboardDoesNotInspectSlowTypesInCollectTriggerResponse() async {
+        let manager = HotkeyManager.shared
+        manager.pasteboardAccess = PasteboardAccessPolicy(read: { .denied })
+        let board = HotkeyManager.shared.clipboardPasteboard
+        let snapshot = PasteboardSnapshot.capture(board)
+        defer { snapshot.restore(to: board) }
+        board.clearContents()
+        let item = NSPasteboardItem()
+        item.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("com.apple.flat-rtfd"))
+        board.writeObjects([item])
+
+        let sink = SelectionLogSink()
+        let previous = Log.currentSinks()
+        Log.addSink(sink)
+        defer { Log.restoreSinks(previous) }
+
+        let app = MockFrontmostApp(bundleID: "com.apple.TextEdit")
+        manager.frontmostPIDProvider = { app.processIdentifier }
+        defer { manager.frontmostPIDProvider = { NSWorkspace.shared.frontmostApplication?.processIdentifier } }
+
+        _ = await manager.collectTriggerResponse(frontmostApp: app)
+
+        let slowLogs = sink.messages.withLock { messages in
+            messages.filter { $0.contains("slow or lazy") }
+        }
+        XCTAssertTrue(slowLogs.isEmpty, "must not inspect pasteboardItems when pasteboard reads are denied")
+    }
+
     func testAllowedPasteboardStillReadsClipboardText() throws {
         let manager = HotkeyManager.shared
         manager.pasteboardAccess = PasteboardAccessPolicy(read: { .allowed })

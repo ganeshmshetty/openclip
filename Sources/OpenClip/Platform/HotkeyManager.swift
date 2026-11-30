@@ -362,14 +362,19 @@ public final class HotkeyManager {
         var selectionFlavors: [RichPasteboardFlavor] = []
 
         let canReadPasteboard = !pasteboardAccess.deniesReads
-        if !canReadPasteboard, !didLogPasteboardDenied {
-            didLogPasteboardDenied = true
-            Log.selection.notice("automatic copy withheld: clipboard reads are denied by the system pasteboard access policy")
-        }
-        let canSnapshotPasteboard = PasteboardCopySafety.canSnapshot(clipboardPasteboard)
-        if !canSnapshotPasteboard, !didLogSlowPasteboard {
-            didLogSlowPasteboard = true
-            Log.selection.notice("automatic copy withheld: clipboard declares a slow or lazy pasteboard type")
+        let canSnapshotPasteboard: Bool
+        if !canReadPasteboard {
+            if !didLogPasteboardDenied {
+                didLogPasteboardDenied = true
+                Log.selection.notice("automatic copy withheld: clipboard reads are denied by the system pasteboard access policy")
+            }
+            canSnapshotPasteboard = false
+        } else {
+            canSnapshotPasteboard = PasteboardCopySafety.canSnapshot(clipboardPasteboard)
+            if !canSnapshotPasteboard, !didLogSlowPasteboard {
+                didLogSlowPasteboard = true
+                Log.selection.notice("automatic copy withheld: clipboard declares a slow or lazy pasteboard type")
+            }
         }
         let copyCapture: SelectionRetrievalCoordinator.DetailedCopyCapture = { request in
             guard canReadPasteboard, canSnapshotPasteboard else {

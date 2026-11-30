@@ -128,4 +128,43 @@ final class WebsitePatternTests: XCTestCase {
         XCTAssertEqual(groups.count, 1)
         XCTAssertEqual(groups[0].sections, ["*.Example.com/docs*"])
     }
+
+    func testHostOnlyWildcardsMatchViaGlob() {
+        XCTAssertTrue(WebsitePattern.matches(url("https://google.com/"), pattern: "google.*"))
+        XCTAssertTrue(WebsitePattern.matches(url("https://google.co.uk/search"), pattern: "google.*"))
+        XCTAssertTrue(WebsitePattern.matches(url("https://maps.google.com/"), pattern: "google.*"))
+        XCTAssertFalse(WebsitePattern.matches(url("https://notgoogle.com/"), pattern: "google.*"))
+
+        XCTAssertTrue(WebsitePattern.matches(url("https://example.com/"), pattern: "*example.com"))
+        XCTAssertTrue(WebsitePattern.matches(url("https://sub.example.com/"), pattern: "*example.com"))
+        XCTAssertTrue(WebsitePattern.matches(url("https://notexample.com/"), pattern: "*example.com"))
+        XCTAssertFalse(WebsitePattern.matches(url("https://example.org/"), pattern: "*example.com"))
+    }
+
+    func testSubdomainWildcardWithoutPathWildcardMatchesSubpathsAtSlashBoundary() {
+        let pattern = "*.example.com/docs"
+        XCTAssertTrue(WebsitePattern.matches(url("https://help.example.com/docs"), pattern: pattern))
+        XCTAssertTrue(WebsitePattern.matches(url("https://help.example.com/docs/start"), pattern: pattern))
+        XCTAssertTrue(WebsitePattern.matches(url("https://example.com/docs/start"), pattern: pattern))
+        XCTAssertFalse(WebsitePattern.matches(url("https://help.example.com/docs2"), pattern: pattern))
+        XCTAssertFalse(WebsitePattern.matches(url("https://example.com/other"), pattern: pattern))
+        XCTAssertFalse(WebsitePattern.matches(url("https://notexample.com/docs/start"), pattern: pattern))
+        XCTAssertFalse(WebsitePattern.matches(url("https://evil.com/a.example.com/docs"), pattern: pattern))
+    }
+
+    func testPortsAreStrippedFromHostPatterns() {
+        XCTAssertTrue(WebsitePattern.matches(url("http://localhost:3000/app"), pattern: "localhost:3000"))
+        XCTAssertTrue(WebsitePattern.matches(url("http://localhost/app"), pattern: "localhost:3000"))
+        XCTAssertTrue(WebsitePattern.matches(
+            url("https://example.com:8443/docs/start"),
+            pattern: "https://www.example.com:8443/docs"
+        ))
+        XCTAssertEqual(WebsitePattern.scope(of: "localhost:3000"), .site)
+        XCTAssertEqual(WebsitePattern.scope(of: "localhost:3000/api"), .section)
+        XCTAssertEqual(WebsitePattern.path(of: "localhost:3000/api"), "/api")
+
+        let groups = WebsitePattern.groups(["localhost:3000", "localhost:3000/api"])
+        XCTAssertEqual(groups.map(\.pattern), ["localhost:3000"])
+        XCTAssertEqual(groups.map(\.sections), [["localhost:3000/api"]])
+    }
 }
