@@ -24249,6 +24249,34 @@
         }
       }
     },
+    "Update Available…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有可用更新…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有可用更新…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à jour disponible…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アップデートが利用可能…"
+          }
+        }
+      }
+    },
     "Update Channel": {
       "localizations": {
         "zh-Hans": {
@@ -24357,6 +24385,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "終了時にアップデート準備完了 (v%@)…"
+          }
+        }
+      }
+    },
+    "Update Ready on Quit…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新已就绪，退出时安装…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新已就緒，結束時安裝…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à jour prête à la fermeture…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終了時にアップデート準備完了…"
           }
         }
       }

@@ -42,8 +42,11 @@ public final class AppUpdateManager: NSObject, ObservableObject, SPUUpdaterDeleg
         didSet {
             settingsStore.set(.automaticallyChecksForUpdates, value: automaticallyChecksForUpdates)
             controller?.updater.automaticallyChecksForUpdates = automaticallyChecksForUpdates
-            if !automaticallyChecksForUpdates && automaticallyDownloadsUpdates {
-                automaticallyDownloadsUpdates = false
+            if !automaticallyChecksForUpdates {
+                clearUpdateNotification()
+                if automaticallyDownloadsUpdates {
+                    automaticallyDownloadsUpdates = false
+                }
             }
         }
     }
@@ -55,13 +58,6 @@ public final class AppUpdateManager: NSObject, ObservableObject, SPUUpdaterDeleg
             if automaticallyDownloadsUpdates && !automaticallyChecksForUpdates {
                 automaticallyChecksForUpdates = true
             }
-        }
-    }
-
-    @Published public var notifyOnUpdate: Bool {
-        didSet {
-            settingsStore.set(.notifyOnUpdate, value: notifyOnUpdate)
-            if !notifyOnUpdate { clearUpdateNotification() }
         }
     }
 
@@ -89,27 +85,36 @@ public final class AppUpdateManager: NSObject, ObservableObject, SPUUpdaterDeleg
         self.activeNotificationIdentifier = notificationIdentifier.isEmpty ? nil : notificationIdentifier
         self.notificationClient = notificationClient ?? (NSClassFromString("XCTestCase") == nil ? .live : .disabled)
         self.updatesEnabled = Self.supportsUpdates(bundleIdentifier: bundleIdentifier)
-        let autoCheck = settingsStore.get(.automaticallyChecksForUpdates)
+        var autoCheck = settingsStore.get(.automaticallyChecksForUpdates)
         let autoDownload = settingsStore.get(.automaticallyDownloadsUpdates)
-        let notify = settingsStore.get(.notifyOnUpdate)
+        // One-time migration for installs that silenced the removed Notify on Update toggle.
+        if !settingsStore.get(.notifyOnUpdate) {
+            if !autoDownload {
+                autoCheck = false
+                settingsStore.set(.automaticallyChecksForUpdates, value: false)
+            }
+            settingsStore.set(.notifyOnUpdate, value: true)
+        }
         let channel = UpdateChannel(rawValue: settingsStore.get(.updateChannel)) ?? .stable
 
         self.automaticallyChecksForUpdates = autoCheck
         self.automaticallyDownloadsUpdates = autoDownload
-        self.notifyOnUpdate = notify
         self.updateChannel = channel
 
         super.init()
 
         guard updatesEnabled else { return }
         let controller = SPUStandardUpdaterController(
-            startingUpdater: NSClassFromString("XCTestCase") == nil,
+            startingUpdater: false,
             updaterDelegate: self,
             userDriverDelegate: self
         )
         self.controller = controller
         controller.updater.automaticallyChecksForUpdates = autoCheck
         controller.updater.automaticallyDownloadsUpdates = autoDownload
+        if NSClassFromString("XCTestCase") == nil {
+            controller.startUpdater()
+        }
 
         controller.updater
             .publisher(for: \.canCheckForUpdates)
@@ -126,6 +131,12 @@ public final class AppUpdateManager: NSObject, ObservableObject, SPUUpdaterDeleg
 
     public var supportsGentleScheduledUpdateReminders: Bool { true }
 
+    public func standardUserDriverShouldHandleShowingScheduledUpdate(
+        _ update: SUAppcastItem, andInImmediateFocus immediateFocus: Bool
+    ) -> Bool {
+        false
+    }
+
     public func standardUserDriverWillHandleShowingUpdate(
         _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
     ) {
@@ -136,7 +147,7 @@ public final class AppUpdateManager: NSObject, ObservableObject, SPUUpdaterDeleg
     func handleUpdatePresentation(showsWindow: Bool, userInitiated: Bool, version: String) {
         if showsWindow { beginInteractiveUpdatePresentation() }
         hasUpdateReminder = !userInitiated
-        if !userInitiated && notifyOnUpdate { postUpdateNotification(version: version) }
+        if !userInitiated { postUpdateNotification(version: version) }
     }
 
     public func standardUserDriverDidReceiveUserAttention(forUpdate update: SUAppcastItem) {
@@ -254,7 +265,7 @@ public final class AppUpdateManager: NSObject, ObservableObject, SPUUpdaterDeleg
         self.availableUpdateReleaseNotesFormat = item.itemDescriptionFormat
         self.isUpdateStagedForQuitInstall = true
         hasUpdateReminder = true
-        if notifyOnUpdate { postUpdateNotification(version: version) }
+        postUpdateNotification(version: version)
         return false // Let Sparkle continue its normal scheduler and install automatically on quit
     }
 
@@ -277,7 +288,7 @@ public final class AppUpdateManager: NSObject, ObservableObject, SPUUpdaterDeleg
     static let notificationIdentifier = "com.openclip.update.available"
 
     func shouldNotify(version: String) -> Bool {
-        notifyOnUpdate && settingsStore.get(.lastAnnouncedAppUpdateVersion) != version
+        automaticallyChecksForUpdates && settingsStore.get(.lastAnnouncedAppUpdateVersion) != version
     }
 
     func recordNotificationDelivery(version: String) {
@@ -311,7 +322,7 @@ public final class AppUpdateManager: NSObject, ObservableObject, SPUUpdaterDeleg
                       authorized, hasUpdateReminder, shouldNotify(version: version) else { return }
                 try await notificationClient.add(identifier, version)
                 guard !Task.isCancelled, activeNotificationIdentifier == identifier,
-                      hasUpdateReminder, notifyOnUpdate else {
+                      hasUpdateReminder, automaticallyChecksForUpdates else {
                     notificationClient.remove([identifier])
                     return
                 }

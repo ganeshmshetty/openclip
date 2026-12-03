@@ -28,18 +28,18 @@ struct AboutTab: View {
                 // Software updates
                 SettingsCard("Software Updates") {
                     SettingsToggleRow(
-                        title: "Automatically Download Updates",
-                        isOn: $updateManager.automaticallyDownloadsUpdates
+                        title: "Automatically Check for Updates",
+                        isOn: $updateManager.automaticallyChecksForUpdates
                     )
                     .disabled(!updateManager.updatesEnabled)
 
                     SettingsDivider()
 
                     SettingsToggleRow(
-                        title: "Notify on Update",
-                        isOn: $updateManager.notifyOnUpdate
+                        title: "Automatically Download Updates",
+                        isOn: $updateManager.automaticallyDownloadsUpdates
                     )
-                    .disabled(!updateManager.updatesEnabled)
+                    .disabled(!updateManager.updatesEnabled || !updateManager.automaticallyChecksForUpdates)
 
                     SettingsDivider()
 

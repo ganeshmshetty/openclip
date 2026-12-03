@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import Combine
+import Sparkle
 @testable import OpenClip
 @testable import Core
 
@@ -113,14 +114,16 @@ final class AppUpdateManagerTests: XCTestCase {
         store.set(.showMenuBarIcon, value: true)
         let controller = StatusBarController(settingsStore: store)
         XCTAssertEqual(controller.updateMenuItemTitle, "Check for Updates…")
+        XCTAssertEqual(controller.statusItemButtonTitle, "")
 
         AppUpdateManager.shared.setAvailableUpdateVersionForTesting("1.5.0")
         for _ in 0..<20 {
-            if controller.updateMenuItemTitle == "Update Available (v1.5.0)…" { break }
+            if controller.updateMenuItemTitle == "Update Available…" { break }
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
 
-        XCTAssertEqual(controller.updateMenuItemTitle, "Update Available (v1.5.0)…")
+        XCTAssertEqual(controller.updateMenuItemTitle, "Update Available…")
+        XCTAssertEqual(controller.statusItemButtonTitle, "")
 
         AppUpdateManager.shared.setAvailableUpdateVersionForTesting(nil)
         for _ in 0..<20 {
@@ -129,6 +132,7 @@ final class AppUpdateManagerTests: XCTestCase {
         }
 
         XCTAssertEqual(controller.updateMenuItemTitle, "Check for Updates…")
+        XCTAssertEqual(controller.statusItemButtonTitle, "")
     }
 
     func testAvailableUpdateWithReleaseNotesAndStagedForQuit() {
@@ -152,11 +156,12 @@ final class AppUpdateManagerTests: XCTestCase {
 
         AppUpdateManager.shared.setAvailableUpdateVersionForTesting("1.7.0", isStagedForQuit: true)
         for _ in 0..<20 {
-            if controller.updateMenuItemTitle == "Update Ready on Quit (v1.7.0)…" { break }
+            if controller.updateMenuItemTitle == "Update Ready on Quit…" { break }
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
 
-        XCTAssertEqual(controller.updateMenuItemTitle, "Update Ready on Quit (v1.7.0)…")
+        XCTAssertEqual(controller.updateMenuItemTitle, "Update Ready on Quit…")
+        XCTAssertEqual(controller.statusItemButtonTitle, "")
 
         AppUpdateManager.shared.setAvailableUpdateVersionForTesting(nil)
     }
@@ -165,7 +170,6 @@ final class AppUpdateManagerTests: XCTestCase {
         let manager = AppUpdateManager.shared
         let originalCheck = manager.automaticallyChecksForUpdates
         let originalDownload = manager.automaticallyDownloadsUpdates
-        let originalNotify = manager.notifyOnUpdate
 
         manager.automaticallyChecksForUpdates = false
         XCTAssertFalse(DefaultSettingsStore.shared.get(.automaticallyChecksForUpdates))
@@ -180,13 +184,9 @@ final class AppUpdateManagerTests: XCTestCase {
         XCTAssertFalse(DefaultSettingsStore.shared.get(.automaticallyDownloadsUpdates))
         XCTAssertTrue(manager.automaticallyChecksForUpdates)
 
-        manager.notifyOnUpdate = false
-        XCTAssertFalse(DefaultSettingsStore.shared.get(.notifyOnUpdate))
-
         // Restore
         manager.automaticallyChecksForUpdates = originalCheck
         manager.automaticallyDownloadsUpdates = originalDownload
-        manager.notifyOnUpdate = originalNotify
     }
 
     func testUpdateChannelPersistsAndSelectsFeed() {
@@ -230,8 +230,55 @@ final class AppUpdateManagerTests: XCTestCase {
         let relaunched = AppUpdateManager(settingsStore: store, bundleIdentifier: "test")
         XCTAssertFalse(relaunched.shouldNotify(version: "2.0.0"))
         XCTAssertTrue(relaunched.shouldNotify(version: "2.1.0"))
-        relaunched.notifyOnUpdate = false
+        relaunched.automaticallyChecksForUpdates = false
         XCTAssertFalse(relaunched.shouldNotify(version: "2.1.0"))
+    }
+
+    func testScheduledUpdateNeverShowsSparkleAlertWindow() {
+        let manager = AppUpdateManager(settingsStore: MemorySettingsStore(), bundleIdentifier: "test")
+        XCTAssertTrue(manager.supportsGentleScheduledUpdateReminders)
+        let item = SUAppcastItem.empty()
+        XCTAssertFalse(manager.standardUserDriverShouldHandleShowingScheduledUpdate(item, andInImmediateFocus: true))
+        XCTAssertFalse(manager.standardUserDriverShouldHandleShowingScheduledUpdate(item, andInImmediateFocus: false))
+    }
+
+    func testLegacyNotifyOnUpdateOptOutMigratesToDisabledAutoChecks() {
+        let store = MemorySettingsStore()
+        store.set(.notifyOnUpdate, value: false)
+        let manager = AppUpdateManager(settingsStore: store, bundleIdentifier: "test")
+        XCTAssertFalse(manager.automaticallyChecksForUpdates)
+        XCTAssertFalse(store.get(.automaticallyChecksForUpdates))
+        XCTAssertTrue(store.get(.notifyOnUpdate))
+
+        // Once migrated, re-enabling automatic checks persists across relaunches.
+        manager.automaticallyChecksForUpdates = true
+        let relaunched = AppUpdateManager(settingsStore: store, bundleIdentifier: "test")
+        XCTAssertTrue(relaunched.automaticallyChecksForUpdates)
+    }
+
+    func testLegacyNotifyOnUpdateOptOutPreservesAutoChecksWhenAutoDownloadEnabled() {
+        let store = MemorySettingsStore()
+        store.set(.notifyOnUpdate, value: false)
+        store.set(.automaticallyDownloadsUpdates, value: true)
+        let manager = AppUpdateManager(settingsStore: store, bundleIdentifier: "test")
+        XCTAssertTrue(manager.automaticallyChecksForUpdates)
+        XCTAssertTrue(manager.automaticallyDownloadsUpdates)
+        XCTAssertTrue(store.get(.notifyOnUpdate))
+    }
+
+    func testDisablingAutoChecksCancelsPendingNotification() async {
+        let store = MemorySettingsStore()
+        let delivery = SuspendedUpdateNotifications()
+        let manager = AppUpdateManager(settingsStore: store, bundleIdentifier: "com.openclip.OpenClip",
+                                       notificationClient: delivery.client)
+        manager.setAvailableUpdateVersionForTesting("2.0.0")
+        manager.postUpdateNotification(version: "2.0.0")
+        await delivery.waitForRequests(1)
+        manager.automaticallyChecksForUpdates = false
+        delivery.completeRequest(0)
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertTrue(delivery.visibleVersions.isEmpty)
+        XCTAssertEqual(store.get(.lastAnnouncedAppUpdateVersion), "")
     }
 
     func testScheduledReminderClearsOnSessionEnd() {
