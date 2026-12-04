@@ -23,7 +23,7 @@ struct GeneralTab: View {
     @Setting(SettingKey.actionSoundName) private var actionSoundName
     @Setting(SettingKey.linkBrowser) private var linkBrowser
     @State private var fileSaveLocation: String
-    @State private var browserCatalog = BrowserCatalogSnapshot(browsers: [], systemDefaultName: nil)
+    @State private var installedBrowsers: [InstalledBrowser] = []
     @ObservedObject private var launchManager = LaunchAtLoginManager.shared
     @ObservedObject private var permissionManager = PermissionManager.shared
     @ObservedObject private var router = SettingsRouter.shared
@@ -168,16 +168,10 @@ struct GeneralTab: View {
                     ) {
                         Picker("Browser", selection: browserSelectionBinding) {
                             Text("Auto").tag(LinkBrowserPreference.autoStorageValue)
-                            if let systemDefaultName = browserCatalog.systemDefaultName {
-                                Text(String(localized: "System Default (\(systemDefaultName))"))
-                                    .tag(LinkBrowserPreference.systemDefaultStorageValue)
-                            } else {
-                                Text("System Default")
-                                    .tag(LinkBrowserPreference.systemDefaultStorageValue)
-                            }
-                            if !browserCatalog.browsers.isEmpty {
+                            Text("System Default").tag(LinkBrowserPreference.systemDefaultStorageValue)
+                            if !installedBrowsers.isEmpty {
                                 Divider()
-                                ForEach(browserCatalog.browsers) { browser in
+                                ForEach(installedBrowsers) { browser in
                                     Label {
                                         Text(verbatim: browser.name)
                                     } icon: {
@@ -187,7 +181,7 @@ struct GeneralTab: View {
                                 }
                             }
                             if case .app(let bundleID) = LinkBrowserPreference(stored: linkBrowser),
-                               !browserCatalog.browsers.contains(where: { $0.bundleIdentifier == bundleID }) {
+                               !installedBrowsers.contains(where: { $0.bundleIdentifier == bundleID }) {
                                 Divider()
                                 Text(String(localized: "\(bundleID) (Not Installed)"))
                                     .tag(bundleID)
@@ -195,7 +189,7 @@ struct GeneralTab: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
-                        .fixedSize()
+                        .frame(maxWidth: 165)
                     }
                     .id(GeneralSearchTarget.browser)
                     .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.browser))
@@ -447,7 +441,7 @@ struct GeneralTab: View {
             .onAppear {
                 permissionManager.startMonitoring()
                 launchManager.syncStatus()
-                browserCatalog = BrowserCatalog.discover()
+                installedBrowsers = BrowserCatalog.discover()
             }
             .onDisappear { permissionManager.stopMonitoring() }
         }

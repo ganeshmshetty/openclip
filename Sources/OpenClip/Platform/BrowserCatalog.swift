@@ -20,16 +20,6 @@ public struct InstalledBrowser: Identifiable, Sendable, Equatable {
     }
 }
 
-public struct BrowserCatalogSnapshot: Sendable, Equatable {
-    public let browsers: [InstalledBrowser]
-    public let systemDefaultName: String?
-
-    public init(browsers: [InstalledBrowser], systemDefaultName: String?) {
-        self.browsers = browsers
-        self.systemDefaultName = systemDefaultName
-    }
-}
-
 @MainActor
 public enum BrowserCatalog {
     /// Link-router utilities that may register http(s) without public.html when not currently system default.
@@ -40,9 +30,9 @@ public enum BrowserCatalog {
         "com.browserosaurus"
     ]
 
-    public static func discover(workspace: NSWorkspace = .shared) -> BrowserCatalogSnapshot {
+    public static func discover(workspace: NSWorkspace = .shared) -> [InstalledBrowser] {
         guard let httpsURL = URL(string: "https://") else {
-            return BrowserCatalogSnapshot(browsers: [], systemDefaultName: nil)
+            return []
         }
 
         let httpsApps = workspace.urlsForApplications(toOpen: httpsURL)
@@ -78,8 +68,7 @@ public enum BrowserCatalog {
         }
 
         browsers.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        let systemDefaultName = defaultAppURL.map(displayName(for:))
-        return BrowserCatalogSnapshot(browsers: browsers, systemDefaultName: systemDefaultName)
+        return browsers
     }
 
     public static func menuIcon(for appURL: URL, size: CGFloat = 16) -> NSImage {

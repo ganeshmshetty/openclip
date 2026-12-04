@@ -22037,34 +22037,6 @@
         }
       }
     },
-    "System Default (%@)": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "系统默认 (%@)"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "系統預設（%@）"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Par défaut du système (%@)"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "システムデフォルト（%@）"
-          }
-        }
-      }
-    },
     "System Permissions": {
       "localizations": {
         "zh-Hans": {
