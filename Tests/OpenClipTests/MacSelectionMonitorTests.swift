@@ -2535,6 +2535,325 @@ final class MacSelectionMonitorTests: XCTestCase {
         let slowLogs = sink.messages.withLock { $0.filter { $0.contains("slow or lazy") } }
         XCTAssertTrue(slowLogs.isEmpty, "must not inspect pasteboardItems when gated off")
     }
+
+    // MARK: - Early mouse-event gating & drag throttling
+
+    @MainActor
+    private final class MouseProbeCounts {
+        var systemChrome = 0
+        var cursor = 0
+        var windowAtPoint = 0
+        var windowFrame = 0
+        var appAccessibility = 0
+
+        func assertAllZero(file: StaticString = #filePath, line: UInt = #line) {
+            XCTAssertEqual(systemChrome, 0, "isSystemChromeAt", file: file, line: line)
+            XCTAssertEqual(cursor, 0, "currentCursorProvider", file: file, line: line)
+            XCTAssertEqual(windowAtPoint, 0, "windowAtPoint", file: file, line: line)
+            XCTAssertEqual(windowFrame, 0, "windowFrame", file: file, line: line)
+            XCTAssertEqual(appAccessibility, 0, "requestAppAccessibility", file: file, line: line)
+        }
+    }
+
+    private func instrumentProbes(
+        on monitor: MacSelectionMonitor,
+        window: SelectionGestureWindow? = SelectionGestureWindow(id: 77, frame: CGRect(x: 0, y: 0, width: 800, height: 600)),
+        isSystemChrome: Bool = false,
+        cursor: @escaping @MainActor () -> CursorClass = { .arrow }
+    ) -> MouseProbeCounts {
+        let counts = MouseProbeCounts()
+        monitor.isSystemChromeAt = { _ in
+            counts.systemChrome += 1
+            return isSystemChrome
+        }
+        monitor.currentCursorProvider = {
+            counts.cursor += 1
+            return cursor()
+        }
+        monitor.windowAtPoint = { _ in
+            counts.windowAtPoint += 1
+            return window
+        }
+        monitor.windowFrame = { _ in
+            counts.windowFrame += 1
+            return window?.frame
+        }
+        monitor.requestAppAccessibility = { _ in
+            counts.appAccessibility += 1
+        }
+        return counts
+    }
+
+    func testMouseEventsSkipExpensiveProbesWhenPaused() {
+        let store = MemorySettingsStore()
+        store.set(.pauseUntilTimestamp, value: Date().timeIntervalSince1970 + 600)
+        let monitor = makeMonitor(settingsStore: store)
+        monitor.isExcludedBundle = { _ in false }
+        monitor.policyResolver = { _ in .default }
+        let counts = instrumentProbes(on: monitor)
+        let app = MockTestApp(bundleID: "com.apple.TextEdit")
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseDragged(at: CGPoint(x: 160, y: 100))
+        monitor.handleMouseUp(app: app, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: app, cursor: CGPoint(x: 100, y: 100), clickCount: 2)
+
+        counts.assertAllZero()
+        XCTAssertNil(monitor.mouseHoldTask)
+        XCTAssertNil(monitor.debounceTask)
+    }
+
+    func testMouseEventsSkipExpensiveProbesWhenSuppressedGloballyOrForApp() {
+        let app = MockTestApp(bundleID: "com.apple.TextEdit")
+
+        let globalMonitor = makeMonitor()
+        globalMonitor.isExcludedBundle = { _ in false }
+        globalMonitor.policyResolver = { _ in .default }
+        globalMonitor.isSuppressed = { true }
+        let globalCounts = instrumentProbes(on: globalMonitor)
+        globalMonitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        globalMonitor.handleMouseDragged(at: CGPoint(x: 160, y: 100))
+        globalMonitor.handleMouseUp(app: app, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        globalCounts.assertAllZero()
+        XCTAssertNil(globalMonitor.mouseHoldTask)
+        XCTAssertNil(globalMonitor.debounceTask)
+
+        let appMonitor = makeMonitor()
+        appMonitor.isExcludedBundle = { _ in false }
+        appMonitor.policyResolver = { _ in .default }
+        appMonitor.isSuppressedForApp = { $0 == "com.apple.TextEdit" }
+        let appCounts = instrumentProbes(on: appMonitor)
+        appMonitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        appMonitor.handleMouseDragged(at: CGPoint(x: 160, y: 100))
+        appMonitor.handleMouseUp(app: app, cursor: CGPoint(x: 100, y: 100), clickCount: 2)
+        appCounts.assertAllZero()
+        XCTAssertNil(appMonitor.mouseHoldTask)
+        XCTAssertNil(appMonitor.debounceTask)
+
+        // Suppression starting mid-gesture must still bypass drag cursor and mouse-up probes.
+        let store = MemorySettingsStore()
+        store.set(.isMouseHoldEnabled, value: false)
+        let midGestureMonitor = makeMonitor(settingsStore: store)
+        midGestureMonitor.isExcludedBundle = { _ in false }
+        midGestureMonitor.policyResolver = { _ in .default }
+        var suppressed = false
+        midGestureMonitor.isSuppressed = { suppressed }
+        let midCounts = instrumentProbes(on: midGestureMonitor)
+        midGestureMonitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        let baselineCursor = midCounts.cursor
+        suppressed = true
+        midGestureMonitor.handleMouseDragged(at: CGPoint(x: 160, y: 100))
+        midGestureMonitor.handleMouseUp(app: app, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        XCTAssertEqual(midCounts.cursor, baselineCursor)
+        XCTAssertEqual(midCounts.windowFrame, 0)
+        XCTAssertNil(midGestureMonitor.debounceTask)
+    }
+
+    func testMouseEventsSkipExpensiveProbesForExcludedAndDisabledApps() {
+        let excludedApp = MockTestApp(bundleID: "com.openclip.OpenClip")
+        let excludedMonitor = makeMonitor()
+        excludedMonitor.frontmostAppProvider = { excludedApp }
+        excludedMonitor.policyResolver = { _ in .default }
+        let excludedCounts = instrumentProbes(on: excludedMonitor)
+        excludedMonitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        excludedMonitor.handleMouseDragged(at: CGPoint(x: 160, y: 100))
+        excludedMonitor.handleMouseUp(app: excludedApp, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        excludedMonitor.handleMouseUp(app: excludedApp, cursor: CGPoint(x: 100, y: 100), clickCount: 2)
+        excludedCounts.assertAllZero()
+        XCTAssertNil(excludedMonitor.mouseHoldTask)
+        XCTAssertNil(excludedMonitor.debounceTask)
+
+        let disabledApp = MockTestApp(bundleID: "com.adobe.Photoshop")
+        let disabledMonitor = makeMonitor()
+        disabledMonitor.frontmostAppProvider = { disabledApp }
+        disabledMonitor.isExcludedBundle = { _ in false }
+        disabledMonitor.policyResolver = { _ in AppPolicyContext(disabled: true) }
+        let disabledCounts = instrumentProbes(on: disabledMonitor)
+        disabledMonitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        disabledMonitor.handleMouseDragged(at: CGPoint(x: 160, y: 100))
+        disabledMonitor.handleMouseUp(app: disabledApp, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        disabledMonitor.handleMouseUp(app: disabledApp, cursor: CGPoint(x: 100, y: 100), clickCount: 2)
+        disabledCounts.assertAllZero()
+        XCTAssertNil(disabledMonitor.mouseHoldTask)
+        XCTAssertNil(disabledMonitor.debounceTask)
+    }
+
+    func testSystemChromeClickSkipsAccessibilityCursorAndWindowProbes() {
+        let monitor = makeMonitor()
+        monitor.isExcludedBundle = { _ in false }
+        monitor.policyResolver = { _ in .default }
+        let counts = instrumentProbes(on: monitor, isSystemChrome: true)
+        let app = MockTestApp(bundleID: "com.apple.TextEdit")
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseDragged(at: CGPoint(x: 160, y: 100))
+        monitor.handleMouseUp(app: app, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+
+        XCTAssertEqual(counts.systemChrome, 1)
+        XCTAssertEqual(counts.appAccessibility, 0)
+        XCTAssertEqual(counts.cursor, 0)
+        XCTAssertEqual(counts.windowAtPoint, 0)
+        XCTAssertEqual(counts.windowFrame, 0)
+        XCTAssertNil(monitor.mouseHoldTask)
+        XCTAssertNil(monitor.debounceTask)
+    }
+
+    func testSingleClickAndSubThresholdDragSkipMouseUpWindowFrameAndCursor() {
+        let store = MemorySettingsStore()
+        store.set(.isMouseHoldEnabled, value: false)
+        let monitor = makeMonitor(settingsStore: store)
+        monitor.isExcludedBundle = { _ in false }
+        monitor.policyResolver = { _ in .default }
+        let counts = instrumentProbes(on: monitor)
+        let app = MockTestApp(bundleID: "com.apple.TextEdit")
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        XCTAssertEqual(counts.systemChrome, 1)
+        XCTAssertEqual(counts.appAccessibility, 1)
+        XCTAssertEqual(counts.cursor, 1)
+        XCTAssertEqual(counts.windowAtPoint, 1)
+        XCTAssertNil(monitor.mouseHoldTask)
+
+        counts.cursor = 0
+        counts.windowFrame = 0
+
+        monitor.handleMouseDragged(at: CGPoint(x: 102, y: 100))
+        XCTAssertEqual(counts.cursor, 0, "Sub-threshold drag must not sample cursor")
+
+        monitor.handleMouseUp(app: app, cursor: CGPoint(x: 102, y: 100), clickCount: 1)
+        XCTAssertEqual(counts.windowFrame, 0, "Single click must not query windowFrame on mouseUp")
+        XCTAssertEqual(counts.cursor, 0, "Single click must not sample cursor on mouseUp")
+        XCTAssertNil(monitor.debounceTask)
+    }
+
+    func testDragCursorSamplingThrottlesAndStopsAfterSeeingBeam() async {
+        let store = MemorySettingsStore()
+        store.set(.isMouseHoldEnabled, value: false)
+        let monitor = makeMonitor(settingsStore: store)
+        monitor.isExcludedBundle = { _ in false }
+        monitor.policyResolver = { _ in .default }
+        var uptime: TimeInterval = 10.0
+        monitor.dragSampleTimestamp = { uptime }
+        var cursor: CursorClass = .arrow
+        let counts = instrumentProbes(on: monitor, cursor: { cursor })
+        monitor.retriever = SelectionRetrievalCoordinator(
+            inspect: { Self.fixtureTarget(role: "AXGroup", selectedText: nil) },
+            copyCapture: { request in
+                XCTAssertEqual(request.evidence.strength, .weak)
+                return SelectionResult(text: "throttled mid-drag beam", strategy: .keyboardCopy)
+            }
+        )
+        let app = MockTestApp(bundleID: "com.openai.codex")
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        counts.cursor = 0
+
+        // Sub-threshold movement never samples.
+        monitor.handleMouseDragged(at: CGPoint(x: 102, y: 100))
+        XCTAssertEqual(counts.cursor, 0)
+
+        // First drag past dragThresholdSquared samples immediately.
+        monitor.handleMouseDragged(at: CGPoint(x: 110, y: 100))
+        XCTAssertEqual(counts.cursor, 1)
+
+        // Subsequent events within dragCursorSampleInterval are throttled.
+        uptime = 10.01
+        monitor.handleMouseDragged(at: CGPoint(x: 120, y: 100))
+        uptime = 10.04
+        monitor.handleMouseDragged(at: CGPoint(x: 130, y: 100))
+        XCTAssertEqual(counts.cursor, 1)
+
+        // Once the throttle interval elapses, sampling resumes and captures .beam.
+        uptime = 10.05
+        cursor = .beam
+        monitor.handleMouseDragged(at: CGPoint(x: 150, y: 100))
+        XCTAssertEqual(counts.cursor, 2)
+
+        // Once mouseDragSawBeam is true, no further drag cursor checks run.
+        uptime = 10.25
+        cursor = .arrow
+        monitor.handleMouseDragged(at: CGPoint(x: 180, y: 100))
+        XCTAssertEqual(counts.cursor, 2)
+
+        monitor.handleMouseUp(app: app, cursor: CGPoint(x: 220, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+        XCTAssertEqual(monitor.latestSelection?.context.text, "throttled mid-drag beam")
+
+        // New press resets throttle state even if less than dragCursorSampleInterval elapsed since last drag.
+        uptime = 10.26
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        counts.cursor = 0
+        monitor.handleMouseDragged(at: CGPoint(x: 115, y: 100))
+        XCTAssertEqual(counts.cursor, 1)
+    }
+
+    func testMouseHoldDisabledStillCapturesPressMetadataForDragAndWindowMoveDetection() async {
+        let store = MemorySettingsStore()
+        store.set(.isMouseHoldEnabled, value: false)
+        let monitor = makeMonitor(settingsStore: store)
+        monitor.isExcludedBundle = { _ in false }
+        monitor.policyResolver = { _ in .default }
+        let originalFrame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        var currentFrame = originalFrame
+        let counts = instrumentProbes(
+            on: monitor,
+            window: SelectionGestureWindow(id: 77, frame: originalFrame)
+        )
+        monitor.windowFrame = { _ in
+            counts.windowFrame += 1
+            return currentFrame
+        }
+        monitor.retriever = SelectionRetrievalCoordinator(inspect: {
+            XCTFail("Window move must still be detected when hold-to-trigger is disabled")
+            return Self.fixtureTarget(role: "AXTextField", selectedText: "stale")
+        }, copyCapture: { _ in nil })
+
+        let app = MockTestApp(bundleID: "com.apple.TextEdit")
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        XCTAssertNil(monitor.mouseHoldTask)
+        XCTAssertEqual(counts.appAccessibility, 1)
+        XCTAssertEqual(counts.cursor, 1)
+        XCTAssertEqual(counts.windowAtPoint, 1)
+
+        currentFrame = originalFrame.offsetBy(dx: 40, dy: 20)
+        monitor.handleMouseUp(app: app, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(counts.windowFrame, 1)
+        XCTAssertNil(monitor.debounceTask)
+        XCTAssertNil(monitor.latestSelection)
+    }
+
+    func testHotkeyOnlyPolicyCapturesPressMetadataAndCachesSelectionWithoutPopup() async throws {
+        let store = MemorySettingsStore()
+        store.set(.isMouseHoldEnabled, value: true)
+        store.set(.mouseHoldDuration, value: 0.3)
+        let monitor = makeMonitor(settingsStore: store)
+        monitor.isExcludedBundle = { _ in false }
+        monitor.policyResolver = { _ in AppPolicyContext(hotkeyOnly: true) }
+        let counts = instrumentProbes(on: monitor)
+        monitor.retriever = SelectionRetrievalCoordinator(inspect: {
+            Self.fixtureTarget(role: "AXTextField", selectedText: "hotkey cached")
+        }, copyCapture: { _ in nil })
+        var onSelectionCalls = 0
+        monitor.onSelection = { _, _ in onSelectionCalls += 1 }
+
+        let app = MockTestApp(bundleID: "com.apple.TextEdit")
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        XCTAssertEqual(counts.systemChrome, 1)
+        XCTAssertEqual(counts.appAccessibility, 1)
+        XCTAssertEqual(counts.cursor, 1)
+        XCTAssertEqual(counts.windowAtPoint, 1)
+
+        monitor.handleMouseUp(app: app, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(counts.windowFrame, 1)
+        XCTAssertEqual(counts.cursor, 2)
+        XCTAssertEqual(onSelectionCalls, 0)
+        XCTAssertEqual(monitor.latestSelection?.context.text, "hotkey cached")
+    }
 }
 
 private final class MonitorLogSink: LogSink, @unchecked Sendable {
