@@ -2536,7 +2536,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         XCTAssertTrue(slowLogs.isEmpty, "must not inspect pasteboardItems when gated off")
     }
 
-    // MARK: - Early mouse-event gating & drag throttling
+    // MARK: - Early mouse-event gating
 
     @MainActor
     private final class MouseProbeCounts {
@@ -2631,7 +2631,6 @@ final class MacSelectionMonitorTests: XCTestCase {
         XCTAssertNil(appMonitor.mouseHoldTask)
         XCTAssertNil(appMonitor.debounceTask)
 
-        // Suppression starting mid-gesture must still bypass drag cursor and mouse-up probes.
         let store = MemorySettingsStore()
         store.set(.isMouseHoldEnabled, value: false)
         let midGestureMonitor = makeMonitor(settingsStore: store)
@@ -2727,21 +2726,51 @@ final class MacSelectionMonitorTests: XCTestCase {
         XCTAssertNil(monitor.debounceTask)
     }
 
-    func testDragCursorSamplingThrottlesAndStopsAfterSeeingBeam() async {
+    func testDragStartingWithBeamSkipsDragCursorSampling() async {
         let store = MemorySettingsStore()
         store.set(.isMouseHoldEnabled, value: false)
         let monitor = makeMonitor(settingsStore: store)
         monitor.isExcludedBundle = { _ in false }
         monitor.policyResolver = { _ in .default }
-        var uptime: TimeInterval = 10.0
-        monitor.dragSampleTimestamp = { uptime }
+        var cursor: CursorClass = .beam
+        let counts = instrumentProbes(on: monitor, cursor: { cursor })
+        monitor.retriever = SelectionRetrievalCoordinator(
+            inspect: { Self.fixtureTarget(role: "AXGroup", selectedText: nil) },
+            copyCapture: { request in
+                XCTAssertEqual(request.evidence.strength, .weak)
+                return SelectionResult(text: "beam start selection", strategy: .keyboardCopy)
+            }
+        )
+        let app = MockTestApp(bundleID: "com.openai.codex")
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        XCTAssertEqual(counts.cursor, 1)
+        counts.cursor = 0
+
+        cursor = .arrow
+        monitor.handleMouseDragged(at: CGPoint(x: 130, y: 100))
+        monitor.handleMouseDragged(at: CGPoint(x: 170, y: 100))
+        XCTAssertEqual(counts.cursor, 0)
+
+        monitor.handleMouseUp(app: app, cursor: CGPoint(x: 220, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+        XCTAssertEqual(counts.cursor, 1)
+        XCTAssertEqual(monitor.latestSelection?.context.text, "beam start selection")
+    }
+
+    func testQuickDragCrossingTextCapturesBriefBeamAndStopsSampling() async {
+        let store = MemorySettingsStore()
+        store.set(.isMouseHoldEnabled, value: false)
+        let monitor = makeMonitor(settingsStore: store)
+        monitor.isExcludedBundle = { _ in false }
+        monitor.policyResolver = { _ in .default }
         var cursor: CursorClass = .arrow
         let counts = instrumentProbes(on: monitor, cursor: { cursor })
         monitor.retriever = SelectionRetrievalCoordinator(
             inspect: { Self.fixtureTarget(role: "AXGroup", selectedText: nil) },
             copyCapture: { request in
                 XCTAssertEqual(request.evidence.strength, .weak)
-                return SelectionResult(text: "throttled mid-drag beam", strategy: .keyboardCopy)
+                return SelectionResult(text: "quick mid-drag beam", strategy: .keyboardCopy)
             }
         )
         let app = MockTestApp(bundleID: "com.openai.codex")
@@ -2749,43 +2778,23 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
         counts.cursor = 0
 
-        // Sub-threshold movement never samples.
         monitor.handleMouseDragged(at: CGPoint(x: 102, y: 100))
         XCTAssertEqual(counts.cursor, 0)
 
-        // First drag past dragThresholdSquared samples immediately.
         monitor.handleMouseDragged(at: CGPoint(x: 110, y: 100))
         XCTAssertEqual(counts.cursor, 1)
 
-        // Subsequent events within dragCursorSampleInterval are throttled.
-        uptime = 10.01
-        monitor.handleMouseDragged(at: CGPoint(x: 120, y: 100))
-        uptime = 10.04
-        monitor.handleMouseDragged(at: CGPoint(x: 130, y: 100))
-        XCTAssertEqual(counts.cursor, 1)
-
-        // Once the throttle interval elapses, sampling resumes and captures .beam.
-        uptime = 10.05
         cursor = .beam
-        monitor.handleMouseDragged(at: CGPoint(x: 150, y: 100))
+        monitor.handleMouseDragged(at: CGPoint(x: 120, y: 100))
         XCTAssertEqual(counts.cursor, 2)
 
-        // Once mouseDragSawBeam is true, no further drag cursor checks run.
-        uptime = 10.25
         cursor = .arrow
         monitor.handleMouseDragged(at: CGPoint(x: 180, y: 100))
         XCTAssertEqual(counts.cursor, 2)
 
         monitor.handleMouseUp(app: app, cursor: CGPoint(x: 220, y: 100), clickCount: 1)
         await monitor.debounceTask?.value
-        XCTAssertEqual(monitor.latestSelection?.context.text, "throttled mid-drag beam")
-
-        // New press resets throttle state even if less than dragCursorSampleInterval elapsed since last drag.
-        uptime = 10.26
-        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
-        counts.cursor = 0
-        monitor.handleMouseDragged(at: CGPoint(x: 115, y: 100))
-        XCTAssertEqual(counts.cursor, 1)
+        XCTAssertEqual(monitor.latestSelection?.context.text, "quick mid-drag beam")
     }
 
     func testMouseHoldDisabledStillCapturesPressMetadataForDragAndWindowMoveDetection() async {

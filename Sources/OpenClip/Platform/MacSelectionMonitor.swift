@@ -42,7 +42,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     /// Preserve text context when a selection drag starts or ends over blank space.
     private var mouseDownCursor: CursorClass?
     private var mouseDragSawBeam: Bool = false
-    private var lastDragCursorSampleTime: TimeInterval?
     private var mouseDownWindow: SelectionGestureWindow?
     /// Whether the press that started the current gesture landed on system chrome. Gate on this
     /// (the press), not on where the pointer is released: a drag that begins in a window and
@@ -71,7 +70,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     /// reads AppKit live, tests force it true.
     internal var primaryButtonPressed: @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     internal var now: @MainActor () -> Date = { Date() }
-    internal var dragSampleTimestamp: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     internal lazy var retriever = SelectionRetrievalCoordinator(configuration: .default, detailedCopyCapture: { [weak self] request in
         guard let self else { return SelectionReadResponse(status: .cancelled) }
         return await self.captureAutomaticCopyResponse(request)
@@ -179,7 +177,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     internal static let holdDragDisarmSquared: CGFloat = OpenSelectionMonitor.holdDragDisarmSquared
     internal static let holdFireDriftSquared: CGFloat = OpenSelectionMonitor.holdFireDriftSquared
     internal static let dragThresholdSquared: CGFloat = OpenSelectionMonitor.dragThresholdSquared
-    internal static let dragCursorSampleInterval: TimeInterval = 0.05
     private static let holdStationaryConfirmDelayNanoseconds: UInt64 = 90_000_000
     /// How long a multi-click waits for AppKit to apply a native window zoom/resize before its
     /// press is treated as a text gesture. This is a window-geometry guard, not a triple-click
@@ -372,7 +369,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         mouseDownCursor = nil
         mouseDownWasSystemChrome = false
         mouseDragSawBeam = false
-        lastDragCursorSampleTime = nil
         if let appActivationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(appActivationObserver)
             self.appActivationObserver = nil
@@ -422,7 +418,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         selectionSourceApp = nil
         mouseDownCursor = nil
         mouseDragSawBeam = false
-        lastDragCursorSampleTime = nil
         invalidatePageURLCache()
         clearSelection()
     }
@@ -485,7 +480,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         mouseDownLocation = nil
         mouseDownWindow = nil
         mouseDownWasSystemChrome = false
-        lastDragCursorSampleTime = nil
 
         guard !isPaused else { return }
         guard !isSuppressed() else { return }
@@ -681,17 +675,9 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         let dy = point.y - downPoint.y
         let distanceSquared = dx * dx + dy * dy
 
-        if !mouseDragSawBeam, distanceSquared > Self.dragThresholdSquared {
-            let timestamp = dragSampleTimestamp()
-            let shouldSample = lastDragCursorSampleTime.map {
-                timestamp < $0 || timestamp - $0 >= Self.dragCursorSampleInterval
-            } ?? true
-            if shouldSample {
-                lastDragCursorSampleTime = timestamp
-                if currentCursorProvider() == .beam {
-                    mouseDragSawBeam = true
-                }
-            }
+        if !mouseDragSawBeam, mouseDownCursor != .beam, distanceSquared > Self.dragThresholdSquared,
+           currentCursorProvider() == .beam {
+            mouseDragSawBeam = true
         }
 
         if distanceSquared > Self.holdDragDisarmSquared {
@@ -712,7 +698,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         mouseDownLocation = nil
         mouseDownWindow = nil
         mouseDownWasSystemChrome = false
-        lastDragCursorSampleTime = nil
         cancelPendingSelection()
     }
 
@@ -739,7 +724,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
 
         let downPoint = mouseDownLocation
         mouseDownLocation = nil
-        lastDragCursorSampleTime = nil
 
         // If hold-to-popup delivered (or is delivering) this press's popup, don't duplicate on release.
         guard !wasHold else { return }
