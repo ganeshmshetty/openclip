@@ -35,7 +35,7 @@ All Swift is Swift 6 with `SWIFT_STRICT_CONCURRENCY: complete`. Targets (see `pr
 
 - Keep each change scoped to one logical change; do not mix behavior, docs/process, or dependency bumps unless asked.
 - Preserve unrelated uncommitted work; check `git status` before editing.
-- Do not open, merge, tag, or change package pins unless explicitly asked. Base PR branches on `origin/main`; use a worktree when the local checkout is stale.
+- Do not open, merge, tag, or change package pins unless explicitly asked. Base PR branches on `origin/main`.
 - Never claim a check passed without running it. If a failure already exists on the base, say so and show that evidence.
 
 ## Architecture hard rules
