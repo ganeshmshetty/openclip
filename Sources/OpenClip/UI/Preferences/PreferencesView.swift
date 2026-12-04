@@ -404,6 +404,7 @@ public struct PreferencesView: View {
             (GeneralSearchTarget.captureText, "Capture Text"),
             (GeneralSearchTarget.captureTextAutoCopy, "Copy to Clipboard Automatically"),
             (GeneralSearchTarget.saveLocation, "Save Location"),
+            (GeneralSearchTarget.browser, "Browser"),
             (GeneralSearchTarget.playActionSound, "Play Sound"),
             (GeneralSearchTarget.showMenuBarIcon, "Show Menu Bar Icon"),
             (GeneralSearchTarget.showCommandPalette, "Show Command Palette"),
@@ -412,10 +413,13 @@ public struct PreferencesView: View {
             (GeneralSearchTarget.screenRecordingAccess, "Screen Recording Access")
         ]
         entries.append(contentsOf: generalControls.map { control in
-            .generalControl(
+            let extraAliases = control.0 == GeneralSearchTarget.browser
+                ? ["Links", "Open Links In", "Default Browser"]
+                : []
+            return .generalControl(
                 id: control.0,
                 title: String(localized: String.LocalizationValue(control.1)),
-                aliases: [control.1]
+                aliases: [control.1] + extraAliases
             )
         })
 

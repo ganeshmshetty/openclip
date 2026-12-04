@@ -380,5 +380,48 @@ final class ActionResultHandlerTests: XCTestCase {
         XCTAssertTrue(poster.keys.isEmpty)
         XCTAssertEqual(board.string(forType: .string), "Original")
     }
+
+    func testOpenURLHonorsGlobalLinkBrowserPreference() async throws {
+        let httpsURL = URL(string: "https://example.com")!
+        let customURL = URL(string: "scratchpad:append?text=hi")!
+        let board = NSPasteboard(name: .init("OpenClipLinkBrowser-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+
+        let store = MemorySettingsStore()
+        var openedDefault: [URL] = []
+        var openedInApp: [(URL, String)] = []
+        let handler = DefaultActionResultHandler(
+            settingsStore: store,
+            keyboardPoster: RecordingPoster(),
+            pasteboard: board,
+            openURL: { openedDefault.append($0) },
+            openURLInApp: { url, bundleID in openedInApp.append((url, bundleID)) }
+        )
+
+        // Auto: keeps requested browser when present, otherwise system default.
+        try await handler.handle(.openURL(httpsURL), in: nil)
+        try await handler.handle(.openURLInApp(url: httpsURL, appBundleIdentifier: "com.apple.Safari"), in: nil)
+        XCTAssertEqual(openedDefault, [httpsURL])
+        XCTAssertEqual(openedInApp.count, 1)
+        XCTAssertEqual(openedInApp.first?.1, "com.apple.Safari")
+
+        // System Default: overrides requested source browser for http(s) URLs.
+        openedDefault.removeAll()
+        openedInApp.removeAll()
+        store.set(.linkBrowser, value: LinkBrowserPreference.systemDefaultStorageValue)
+        try await handler.handle(.openURLInApp(url: httpsURL, appBundleIdentifier: "com.apple.Safari"), in: nil)
+        XCTAssertEqual(openedDefault, [httpsURL])
+        XCTAssertTrue(openedInApp.isEmpty)
+
+        // Specific browser: overrides both .openURL and .openURLInApp for http(s), leaves custom schemes alone.
+        openedDefault.removeAll()
+        openedInApp.removeAll()
+        store.set(.linkBrowser, value: "com.google.Chrome")
+        try await handler.handle(.openURL(httpsURL), in: nil)
+        try await handler.handle(.openURLInApp(url: httpsURL, appBundleIdentifier: "com.apple.Safari"), in: nil)
+        try await handler.handle(.openURL(customURL), in: nil)
+        XCTAssertEqual(openedInApp.map(\.1), ["com.google.Chrome", "com.google.Chrome"])
+        XCTAssertEqual(openedDefault, [customURL])
+    }
 }
 

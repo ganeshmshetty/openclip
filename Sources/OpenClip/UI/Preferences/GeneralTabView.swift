@@ -21,7 +21,9 @@ struct GeneralTab: View {
     @Setting(SettingKey.showSearchAllActions) private var showSearchAllActions
     @Setting(SettingKey.playActionSound) private var playActionSound
     @Setting(SettingKey.actionSoundName) private var actionSoundName
+    @Setting(SettingKey.linkBrowser) private var linkBrowser
     @State private var fileSaveLocation: String
+    @State private var browserCatalog = BrowserCatalogSnapshot(browsers: [], systemDefaultName: nil)
     @ObservedObject private var launchManager = LaunchAtLoginManager.shared
     @ObservedObject private var permissionManager = PermissionManager.shared
     @ObservedObject private var router = SettingsRouter.shared
@@ -118,7 +120,7 @@ struct GeneralTab: View {
                     }
                 }
 
-                SettingsCard("Files") {
+                SettingsCard("Files & Links") {
                     SettingsRow(
                         title: "Save Location",
                         subtitleText: saveLocationSubtitleText,
@@ -155,6 +157,48 @@ struct GeneralTab: View {
                     }
                     .id(GeneralSearchTarget.saveLocation)
                     .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.saveLocation))
+
+                    SettingsDivider()
+
+                    SettingsRow(
+                        title: "Browser",
+                        info: "Auto opens links in the browser you're currently using, or your Mac's default browser from other apps.",
+                        systemImage: "globe",
+                        plainIcon: true
+                    ) {
+                        Picker("Browser", selection: browserSelectionBinding) {
+                            Text("Auto").tag(LinkBrowserPreference.autoStorageValue)
+                            if let systemDefaultName = browserCatalog.systemDefaultName {
+                                Text(String(localized: "System Default (\(systemDefaultName))"))
+                                    .tag(LinkBrowserPreference.systemDefaultStorageValue)
+                            } else {
+                                Text("System Default")
+                                    .tag(LinkBrowserPreference.systemDefaultStorageValue)
+                            }
+                            if !browserCatalog.browsers.isEmpty {
+                                Divider()
+                                ForEach(browserCatalog.browsers) { browser in
+                                    Label {
+                                        Text(verbatim: browser.name)
+                                    } icon: {
+                                        Image(nsImage: BrowserCatalog.menuIcon(for: browser.appURL))
+                                    }
+                                    .tag(browser.bundleIdentifier)
+                                }
+                            }
+                            if case .app(let bundleID) = LinkBrowserPreference(stored: linkBrowser),
+                               !browserCatalog.browsers.contains(where: { $0.bundleIdentifier == bundleID }) {
+                                Divider()
+                                Text(String(localized: "\(bundleID) (Not Installed)"))
+                                    .tag(bundleID)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                    }
+                    .id(GeneralSearchTarget.browser)
+                    .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.browser))
                 }
 
                 SettingsCard("App") {
@@ -403,9 +447,17 @@ struct GeneralTab: View {
             .onAppear {
                 permissionManager.startMonitoring()
                 launchManager.syncStatus()
+                browserCatalog = BrowserCatalog.discover()
             }
             .onDisappear { permissionManager.stopMonitoring() }
         }
+    }
+
+    private var browserSelectionBinding: Binding<String> {
+        Binding(
+            get: { LinkBrowserPreference(stored: linkBrowser).storageValue },
+            set: { linkBrowser = $0 }
+        )
     }
 
     private var saveLocationSubtitleText: Text {
