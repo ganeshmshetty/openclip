@@ -139,30 +139,7 @@ struct ToastView: View {
                     )
                     .clipShape(shape)
                     .overlay(
-                        shape.stroke(
-                            LinearGradient(
-                                colors: effectiveColorScheme == .dark
-                                    ? [Color.white.opacity(0.20), Color.white.opacity(0.08)]
-                                    : [Color.black.opacity(0.18), Color.black.opacity(0.08)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 1.0
-                        )
-                    )
-                    .overlay(
-                        shape.inset(by: 0.5).stroke(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(effectiveColorScheme == .dark ? 0.32 : 0.65),
-                                    Color.white.opacity(0.0)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ),
-                            lineWidth: 1.0
-                        )
-                        .allowsHitTesting(false)
+                        NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
                     )
                     .shadow(color: Color.black.opacity(effectiveColorScheme == .dark ? 0.28 : 0.12), radius: 4, x: 0, y: 1.5)
             }
