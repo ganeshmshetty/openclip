@@ -33,7 +33,7 @@ public struct ActionEditorPage: View {
     @State private var baseIconState: ActionIcon? = nil
     /// Reset to Default clears the override only on Save, so Cancel can still undo it.
     @State private var appearanceResetPending = false
-    @State private var displayMode: Int = 0 // 0 = Icon, 1 = Text
+    @State private var displayMode: Int = 0 // 0 = Icon, 1 = Text, 2 = Both
     @State private var isIconHovered = false
     @State private var isIconPickerPresented = false
 
@@ -679,7 +679,7 @@ public struct ActionEditorPage: View {
 
                     SettingsRow(
                         title: "Show as",
-                        subtitle: "Display as an icon or as text in the popup bar.",
+                        subtitle: "Display as an icon, text, or both in the popup bar.",
                         systemImage: "rectangle.split.2x1",
                         iconTileTint: SettingsTint.customize,
                         plainIcon: true,
@@ -688,10 +688,11 @@ public struct ActionEditorPage: View {
                         Picker("", selection: $displayMode) {
                             Text("Icon").tag(0)
                             Text("Text").tag(1)
+                            Text("Both").tag(2)
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
-                        .frame(width: 140)
+                        .frame(width: 195)
                         .disabled(manifestMissing)
                     }
                 }
@@ -1334,7 +1335,7 @@ public struct ActionEditorPage: View {
             : Self.sanitizedStoredSymbol(override?.customIconSymbol, actionIcon: action.icon)
         // Preview the icon that returns when switching back to Show Icon; a Show Text override must not replace it.
         seedBaseline(from: ActionCustomizationManager.shared.tableIcon(for: action))
-        displayMode = Self.initialDisplayMode(override: override, actionIcon: action.icon)
+        displayMode = Self.initialDisplayMode(override: override, actionIcon: action.icon, barDisplay: action.chrome.barDisplay)
         if let customAction = action as? CustomAction {
             manifestState = nil
             logicEditable = true
@@ -1435,7 +1436,7 @@ public struct ActionEditorPage: View {
         if case .text = action.icon {
             displayMode = 1
         } else {
-            displayMode = 0
+            displayMode = Self.displayModeTag(for: action.chrome.barDisplay)
         }
         customTitle = action.title
         aliasText = ""
@@ -1548,12 +1549,19 @@ public struct ActionEditorPage: View {
             action: action
         )
         let textOverride: String? = (displayMode == 1) ? (customTitle.isEmpty ? action.title : customTitle) : nil
+        let selectedDisplay = Self.barDisplay(forTag: displayMode)
+        let defaultDisplay: ActionBarDisplay = {
+            if case .text = action.icon { return .title }
+            return action.chrome.barDisplay
+        }()
+        let barDisplayOverride: ActionBarDisplay? = (selectedDisplay == defaultDisplay) ? nil : selectedDisplay
 
         ActionCustomizationManager.shared.setOverride(
             for: action.id,
             title: titleOverride,
             symbol: symbolOverride,
-            text: textOverride
+            text: textOverride,
+            barDisplay: barDisplayOverride
         )
 
         let defaultPref = Self.defaultDeliveryPrefString(for: action)
@@ -1563,12 +1571,34 @@ public struct ActionEditorPage: View {
         ActionCustomizationManager.shared.setDeliveryPreference(pref, for: action.id)
     }
 
+    static func displayModeTag(for barDisplay: ActionBarDisplay) -> Int {
+        switch barDisplay {
+        case .icon: return 0
+        case .title: return 1
+        case .both: return 2
+        }
+    }
+
+    static func barDisplay(forTag tag: Int) -> ActionBarDisplay {
+        switch tag {
+        case 1: return .title
+        case 2: return .both
+        default: return .icon
+        }
+    }
+
     /// A stored symbol keeps Show Icon, even for text-glyph builtins; a text override otherwise opens Show Text.
-    static func initialDisplayMode(override: ActionOverride?, actionIcon: ActionIcon) -> Int {
+    static func initialDisplayMode(
+        override: ActionOverride?,
+        actionIcon: ActionIcon,
+        barDisplay: ActionBarDisplay = .icon
+    ) -> Int {
+        if let explicit = override?.barDisplay { return displayModeTag(for: explicit) }
         if override?.customIconText != nil { return 1 }
-        if override?.customIconSymbol != nil { return 0 }
-        if case .text = actionIcon { return 1 }
-        return 0
+        if case .text = actionIcon {
+            return override?.customIconSymbol != nil ? 0 : 1
+        }
+        return displayModeTag(for: barDisplay)
     }
 
     /// Symbol Show Icon resolves to for text-glyph builtins and AI presets, before any replacement is picked.
@@ -1596,7 +1626,7 @@ public struct ActionEditorPage: View {
     ) -> String? {
         let fromField = resolvedSymbolOverride(current: current, initial: initial, stored: stored)
         if let fromField { return fromField }
-        guard displayMode == 0 else { return nil }
+        guard displayMode == 0 || displayMode == 2 else { return nil }
         return iconModeFallbackSymbol(for: action)
     }
 

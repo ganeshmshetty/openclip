@@ -15,7 +15,7 @@ public struct NewCustomActionPage: View {
     @State private var customTitle: String = ""
     @State private var iconSymbol: String = "plus"
     private let initialIconSymbol: String = "plus"
-    @State private var displayMode: Int = 0 // 0 = Show Icon, 1 = Show Text
+    @State private var displayMode: Int = 0 // 0 = Show Icon, 1 = Show Text, 2 = Both
 
     // Execution Logic State
     private enum ActionKind: Hashable {
@@ -240,7 +240,16 @@ public struct NewCustomActionPage: View {
                 for: id,
                 title: nil,
                 symbol: nil,
-                text: trimmedTitle
+                text: trimmedTitle,
+                barDisplay: .title
+            )
+        } else if displayMode == 2 {
+            ActionCustomizationManager.shared.setOverride(
+                for: id,
+                title: nil,
+                symbol: nil,
+                text: nil,
+                barDisplay: .both
             )
         }
 

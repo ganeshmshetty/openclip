@@ -17,6 +17,7 @@ public struct GroupEditorPage: View {
     @State private var iconName: String = "folder"
     @State private var memberIDs: [String] = []
     @State private var memberIconOverrides: [String: String] = [:]
+    @State private var displayMode: Int = 0 // 0 = Icon, 1 = Text, 2 = Both
     @State private var isConfirmingUngroup = false
     @State private var loaded = false
     @State private var isIconPickerPresented = false
@@ -78,6 +79,20 @@ public struct GroupEditorPage: View {
                             TextField("Group Name", text: $title)
                                 .font(.system(size: 13, weight: .medium))
                                 .textFieldStyle(.roundedBorder)
+                            HStack(spacing: 8) {
+                                Text("Show as:")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+
+                                Picker("", selection: $displayMode) {
+                                    Text("Icon").tag(0)
+                                    Text("Text").tag(1)
+                                    Text("Both").tag(2)
+                                }
+                                .pickerStyle(.segmented)
+                                .labelsHidden()
+                                .frame(width: 195)
+                            }
                             Text(isCustomGroup
                                  ? "Shown in the popup bar; its actions open in a second row."
                                  : "The extension's actions open behind this icon in the popup bar.")
@@ -192,9 +207,15 @@ public struct GroupEditorPage: View {
 
     private func load() {
         if let groupDef {
+            let override = ActionCustomizationManager.shared.override(for: groupID)
             title = groupDef.title
             iconName = groupDef.iconName.isEmpty ? "folder" : groupDef.iconName
             memberIDs = groupDef.memberActionIDs
+            displayMode = ActionEditorPage.initialDisplayMode(
+                override: override,
+                actionIcon: .symbol(iconName),
+                barDisplay: .icon
+            )
         } else {
             let override = ActionCustomizationManager.shared.override(for: groupID)
             let groupAction = coordinator.actions.first(where: { $0.id == groupID })
@@ -207,6 +228,11 @@ public struct GroupEditorPage: View {
                 iconName = "folder"
             }
             memberIDs = coordinator.memberActionIDs(for: groupID)
+            displayMode = ActionEditorPage.initialDisplayMode(
+                override: override,
+                actionIcon: groupAction?.icon ?? .symbol("folder"),
+                barDisplay: groupAction?.chrome.barDisplay ?? .icon
+            )
         }
         var initialIcons: [String: String] = [:]
         for id in memberIDs {
@@ -218,6 +244,7 @@ public struct GroupEditorPage: View {
     private func save() {
         let trimmedTitle = title.trimmingCharacters(in: .whitespaces)
         let effectiveIcon = iconName.isEmpty ? "folder" : iconName
+        let selectedDisplay = ActionEditorPage.barDisplay(forTag: displayMode)
         if isCustomGroup {
             coordinator.updateGroup(
                 groupID: groupID,
@@ -225,12 +252,24 @@ public struct GroupEditorPage: View {
                 iconName: effectiveIcon,
                 memberActionIDs: memberIDs
             )
+            let existing = ActionCustomizationManager.shared.override(for: groupID)
+            ActionCustomizationManager.shared.setOverride(
+                for: groupID,
+                title: existing?.customTitle,
+                symbol: existing?.customIconSymbol,
+                text: selectedDisplay == .title ? (trimmedTitle.isEmpty ? nil : trimmedTitle) : nil,
+                barDisplay: selectedDisplay == .icon ? nil : selectedDisplay
+            )
         } else {
+            let groupAction = coordinator.actions.first(where: { $0.id == groupID })
+            let defaultDisplay = groupAction?.chrome.barDisplay ?? .icon
+            let barDisplayOverride: ActionBarDisplay? = (selectedDisplay == defaultDisplay) ? nil : selectedDisplay
             ActionCustomizationManager.shared.setOverride(
                 for: groupID,
                 title: trimmedTitle.isEmpty ? nil : trimmedTitle,
                 symbol: effectiveIcon,
-                text: nil
+                text: selectedDisplay == .title ? (trimmedTitle.isEmpty ? groupAction?.title : trimmedTitle) : nil,
+                barDisplay: barDisplayOverride
             )
             coordinator.setExtensionGroupMemberOrder(
                 groupID: groupID,

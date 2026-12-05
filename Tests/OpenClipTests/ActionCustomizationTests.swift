@@ -176,5 +176,46 @@ final class ActionCustomizationTests: XCTestCase {
         )
         XCTAssertEqual(manager.tableIcon(for: decoratedScriptAction), .symbol("bookmark.fill"))
     }
+
+    func testBarDisplayRespectsChromeDefaultAndUserOverrides() {
+        let store = MemorySettingsStore()
+        let manager = ActionCustomizationManager(settingsStore: store)
+        let action = MockConfigurableAction(
+            id: "com.example.translate",
+            title: "Translate",
+            icon: .symbol("globe"),
+            chrome: ActionChrome(source: .extensionPkg(packageID: "com.example.translate"), barDisplay: .both),
+            preferenceIconName: "globe"
+        )
+
+        XCTAssertEqual(action.barDisplay(using: manager), .both)
+        XCTAssertEqual(action.displayIcon(using: manager), .symbol("globe"))
+
+        // Replacing the symbol without changing display keeps manifest `.both`
+        manager.setOverride(for: action.id, title: nil, symbol: "sparkles", text: nil)
+        XCTAssertEqual(action.barDisplay(using: manager), .both)
+        XCTAssertEqual(action.displayIcon(using: manager), .symbol("sparkles"))
+
+        // Explicit user override to `.icon` overrides manifest `.both`
+        manager.setOverride(for: action.id, title: nil, symbol: "sparkles", text: nil, barDisplay: .icon)
+        XCTAssertEqual(action.barDisplay(using: manager), .icon)
+
+        // Updating delivery preference preserves `barDisplay`
+        manager.setDeliveryPreference(.copy, for: action.id)
+        XCTAssertEqual(action.barDisplay(using: manager), .icon)
+
+        // Explicit `.title` mode resolves `.text(title)` for popup bar while keeping `tableIcon`
+        manager.setOverride(for: action.id, title: nil, symbol: "sparkles", text: nil, barDisplay: .title)
+        XCTAssertEqual(action.barDisplay(using: manager), .title)
+        XCTAssertEqual(action.displayIcon(using: manager), .text("Translate"))
+        XCTAssertEqual(manager.tableIcon(for: action), .symbol("sparkles"))
+
+        // Text-glyph builtins switch to their preference symbol in `.both` mode
+        let copy = CopyAction()
+        XCTAssertEqual(copy.barDisplay(using: manager), .title)
+        manager.setOverride(for: copy.id, title: nil, symbol: nil, text: nil, barDisplay: .both)
+        XCTAssertEqual(copy.barDisplay(using: manager), .both)
+        XCTAssertEqual(copy.displayIcon(using: manager), .symbol("doc.on.doc"))
+    }
 }
 

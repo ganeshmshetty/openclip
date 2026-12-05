@@ -124,6 +124,11 @@ public extension Action {
     func displayIcon(using presenter: any ActionPresenting) -> ActionIcon {
         presenter.popupIcon(for: self)
     }
+
+    @MainActor
+    func barDisplay(using presenter: any ActionPresenting) -> ActionBarDisplay {
+        presenter.barDisplay(for: self)
+    }
 }
 
 /// Display title/icon as surfaced in UI, honoring user overrides. Callers pass the presenter explicitly
@@ -134,4 +139,14 @@ public protocol ActionPresenting: Sendable {
     func popupIcon(for action: any Action) -> ActionIcon
     /// Icon for rows that always reserve an icon slot; keeps the underlying icon when the bar shows text.
     func tableIcon(for action: any Action) -> ActionIcon
+    func barDisplay(for action: any Action) -> ActionBarDisplay
+}
+
+public extension ActionPresenting {
+    func barDisplay(for action: any Action) -> ActionBarDisplay {
+        if case .text = popupIcon(for: action) {
+            return .title
+        }
+        return action.chrome.barDisplay
+    }
 }

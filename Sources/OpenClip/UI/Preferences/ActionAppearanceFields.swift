@@ -18,7 +18,7 @@ struct ActionAppearanceFields: View {
     let initialIconSymbol: String
     /// Effective current icon until the user picks a replacement; nil when `iconSymbol` fully describes it.
     let baseIcon: ActionIcon?
-    @Binding var displayMode: Int // 0 = Show Icon, 1 = Show Text
+    @Binding var displayMode: Int // 0 = Show Icon, 1 = Show Text, 2 = Both
     /// Show-Icon fallback for text-glyph builtins (Copy/Cut/Paste) until a replacement is picked.
     var textGlyphFallbackSymbol: String? = nil
     var onPickIcon: (() -> Void)? = nil
@@ -144,10 +144,11 @@ struct ActionAppearanceFields: View {
                     Picker("", selection: $displayMode) {
                         Text("Icon").tag(0)
                         Text("Text").tag(1)
+                        Text("Both").tag(2)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
-                    .frame(width: 140)
+                    .frame(width: 195)
                 }
             }
         }

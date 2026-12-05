@@ -119,10 +119,12 @@ struct AIPresetDraft {
         case .invalid, .collision: return nil
         }
         let symbol = iconSymbol.trimmingCharacters(in: .whitespacesAndNewlines)
+        let barDisplay: ActionBarDisplay? = displayMode == 2 ? .both : (displayMode == 0 ? .icon : nil)
         customizations.setOverride(
             for: action.id, title: nil,
             symbol: symbol.isEmpty ? Constants.defaultAIIconSymbol : symbol,
-            text: displayMode == 1 ? preset.title : nil
+            text: displayMode == 1 ? preset.title : nil,
+            barDisplay: barDisplay
         )
         if let shortcut {
             saveShortcut(shortcut, .actionHotkey(action.id))
