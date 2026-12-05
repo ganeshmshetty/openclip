@@ -46,20 +46,26 @@ public final class ToastPanelController {
     private var visibilityCheckTask: Task<Void, Never>?
     private var didAttemptSpaceRecovery = false
     private let autoDismissNanoseconds: UInt64
+    private let minimumLoadingNanoseconds: UInt64
     /// Whether an auto-dismiss is pending (nil once it fires, is cancelled by hover, or cleared by `hide`).
     var hasPendingDismissal: Bool { dismissTask != nil }
     private var dismissTask: Task<Void, Never>?
     /// When a dismissible toast should disappear. Hover cancels the task but keeps this, so leaving resumes the time left.
     private var dismissalDeadline: Date?
+    /// Earliest time a loading toast may settle or fade out, preventing abrupt sub-second flashes.
+    private var loadingMinimumDeadline: Date?
+    private var loadingSettleTask: Task<Void, Never>?
     private let hostingView: ToastHostingView
     /// Optional popup avoidance frame, retained while a loading toast settles.
     private var _lastAnchorFrame: NSRect?
 
     public init(panel: ToastPanel = ToastPanel(),
                 autoDismissNanoseconds: UInt64 = PopupMetrics.toastDurationNanoseconds,
+                minimumLoadingNanoseconds: UInt64 = PopupMetrics.toastMinimumLoadingNanoseconds,
                 cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }) {
         self.panel = panel
         self.autoDismissNanoseconds = autoDismissNanoseconds
+        self.minimumLoadingNanoseconds = minimumLoadingNanoseconds
         self.cursorLocation = cursorLocation
         let view = ToastHostingView(rootView: ToastView(feedback: StatusFeedback(message: "", style: .info)))
         // Frame-based sizing: `.preferredContentSize` reports fittingSize as 0 and truncates the message.
@@ -74,7 +80,24 @@ public final class ToastPanelController {
     public func show(_ feedback: StatusFeedback, anchorFrame: NSRect? = nil,
                      placement: ToastPlacement? = nil, avoidanceRects: [CGRect] = [],
                      onCancel: (() -> Void)? = nil) {
-        let finishesLoading = isShowing && isLoading && !feedback.isLoading && placement == nil
+        let finishesLoading = isShowing && isLoading && !feedback.isLoading && (placement == nil || placement == currentPlacement)
+        if finishesLoading, let deadline = loadingMinimumDeadline {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining > 0 {
+                loadingSettleTask?.cancel()
+                loadingSettleTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                    guard !Task.isCancelled, let self else { return }
+                    self.loadingMinimumDeadline = nil
+                    self.loadingSettleTask = nil
+                    self.show(feedback, anchorFrame: anchorFrame, placement: placement,
+                              avoidanceRects: avoidanceRects, onCancel: onCancel)
+                }
+                return
+            }
+        }
+        loadingSettleTask?.cancel()
+        loadingSettleTask = nil
         let hasValidAnchor = anchorFrame.map { !$0.isEmpty && !$0.isNull } ?? false
         let resolvedPlacement = placement ?? (finishesLoading ? currentPlacement : (hasValidAnchor ? .overlay : .nearCursor(cursorLocation())))
         dismissTask?.cancel()
@@ -87,6 +110,11 @@ public final class ToastPanelController {
         currentPlacement = resolvedPlacement
         self.avoidanceRects = avoidanceRects
         isLoading = feedback.isLoading
+        if feedback.isLoading {
+            loadingMinimumDeadline = Date().addingTimeInterval(TimeInterval(minimumLoadingNanoseconds) / 1_000_000_000)
+        } else {
+            loadingMinimumDeadline = nil
+        }
         if let anchorFrame {
             _lastAnchorFrame = anchorFrame
         } else if !finishesLoading {
@@ -151,7 +179,31 @@ public final class ToastPanelController {
              avoidanceRects: avoidanceRects)
     }
 
+    /// Fades out a loading toast after its minimum display duration has elapsed.
+    public func finishLoading() {
+        guard _isShowing, isLoading else {
+            hide()
+            return
+        }
+        if let deadline = loadingMinimumDeadline {
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining > 0 {
+                loadingSettleTask?.cancel()
+                loadingSettleTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                    guard !Task.isCancelled, let self else { return }
+                    self.hide()
+                }
+                return
+            }
+        }
+        hide()
+    }
+
     public func hide() {
+        loadingSettleTask?.cancel()
+        loadingSettleTask = nil
+        loadingMinimumDeadline = nil
         visibilityCheckTask?.cancel()
         visibilityCheckTask = nil
         dismissTask?.cancel()

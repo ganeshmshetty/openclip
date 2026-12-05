@@ -3054,7 +3054,7 @@ public class PopupWindowController {
                 if let toast = toastToShow, !effectiveSuppressToast {
                     toastController.swapTo(toast)
                 } else if !effectiveSuppressToast {
-                    toastController.hide()
+                    toastController.finishLoading()
                 }
             } catch {
                 await settleLoadingResult(.toast(StatusFeedback(error: error)), delivery: effectiveDelivery)

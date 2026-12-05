@@ -116,6 +116,8 @@ public enum PopupMetrics {
     public static let aiCardBodyHeight: CGFloat = 170
     /// Info/error toast auto-dismiss delay; loading toasts have no timer.
     public static let toastDurationNanoseconds: UInt64 = 1_200_000_000
+    /// Minimum time a loading toast remains visible before settling or fading out.
+    public static let toastMinimumLoadingNanoseconds: UInt64 = 1_000_000_000
     /// Ignores queued app-activation notifications right after a session starts; later ones are real focus switches.
     public static let focusSwitchGracePeriod: TimeInterval = 0.3
 

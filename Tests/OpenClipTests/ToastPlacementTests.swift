@@ -78,7 +78,10 @@ final class ToastPlacementTests: XCTestCase {
     }
 
     func testLoadingSwapToPreservesOverlayPlacement() {
-        let controller = ToastPanelController(cursorLocation: { CGPoint(x: 100, y: 100) })
+        let controller = ToastPanelController(
+            minimumLoadingNanoseconds: 0,
+            cursorLocation: { CGPoint(x: 100, y: 100) }
+        )
         let anchor = CGRect(x: 500, y: 400, width: 200, height: 60)
 
         controller.showLoading(message: "Working…", anchorFrame: anchor)
@@ -86,5 +89,65 @@ final class ToastPlacementTests: XCTestCase {
 
         controller.swapTo(StatusFeedback(message: "Done", style: .success))
         XCTAssertEqual(controller.currentPlacement, .overlay)
+    }
+
+    func testSwapToWaitsForMinimumLoadingDuration() async {
+        let controller = ToastPanelController(
+            autoDismissNanoseconds: 500_000_000,
+            minimumLoadingNanoseconds: 120_000_000,
+            cursorLocation: { CGPoint(x: 100, y: 100) }
+        )
+        let anchor = CGRect(x: 500, y: 400, width: 200, height: 60)
+
+        controller.showLoading(message: "Working…", anchorFrame: anchor)
+        controller.swapTo(StatusFeedback(message: "Done", style: .success))
+
+        XCTAssertTrue(controller.isLoading, "toast must stay in loading state before minimum duration elapses")
+        XCTAssertEqual(controller.currentFeedback?.message, "Working…")
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while controller.isLoading && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+
+        XCTAssertFalse(controller.isLoading)
+        XCTAssertEqual(controller.currentFeedback?.message, "Done")
+        XCTAssertEqual(controller.currentPlacement, .overlay)
+        controller.hide()
+    }
+
+    func testFinishLoadingWaitsForMinimumDurationThenHides() async {
+        let controller = ToastPanelController(
+            minimumLoadingNanoseconds: 100_000_000,
+            cursorLocation: { CGPoint(x: 100, y: 100) }
+        )
+        let anchor = CGRect(x: 500, y: 400, width: 200, height: 60)
+
+        controller.showLoading(message: "Working…", anchorFrame: anchor)
+        controller.finishLoading()
+
+        XCTAssertTrue(controller.isShowing)
+        XCTAssertTrue(controller.isLoading)
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while controller.isShowing && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+
+        XCTAssertFalse(controller.isShowing)
+        XCTAssertFalse(controller.isLoading)
+    }
+
+    func testExplicitHideDismissesLoadingImmediately() {
+        let controller = ToastPanelController(
+            minimumLoadingNanoseconds: 1_000_000_000,
+            cursorLocation: { CGPoint(x: 100, y: 100) }
+        )
+        controller.showLoading(message: "Working…")
+        XCTAssertTrue(controller.isLoading)
+
+        controller.hide()
+        XCTAssertFalse(controller.isShowing)
+        XCTAssertFalse(controller.isLoading)
     }
 }
