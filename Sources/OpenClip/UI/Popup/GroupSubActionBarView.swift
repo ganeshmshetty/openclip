@@ -123,22 +123,36 @@ public struct GroupSubActionBarView: View {
         return Array(ids[start..<end])
     }
 
-    private var maxSubBarBudget: CGFloat {
-        // Reserve the end inset: padding is added to the HStack but not to the estimator.
-        (screenWidth ?? NSScreen.main?.visibleFrame.width ?? 1440.0) * PopupMetrics.maxScreenFraction
+    public static func resolvePages(
+        actions: [any Action],
+        inlineResults: [String: InlineResultValue],
+        screenWidth: CGFloat?,
+        scale: CGFloat,
+        pageSize: Int,
+        presenter: any ActionPresenting
+    ) -> [[any Action]] {
+        let budget = (screenWidth ?? NSScreen.main?.visibleFrame.width ?? 1440.0) * PopupMetrics.maxScreenFraction
             - 2 * PopupMetrics.subBarEndInset * scale
+        return PopupPageLayout.computePages(
+            actions: actions,
+            inlineResults: inlineResults,
+            leadingWidth: 0,
+            trailingWidth: 0,
+            maxBudget: budget,
+            maxItemsPerPage: max(2, min(24, pageSize)),
+            scale: scale,
+            presenter: presenter
+        )
     }
 
     private var pages: [[any Action]] {
         // Reading `modeStore.inlineResults` makes this re-evaluate when previews land.
-        PopupPageLayout.computePages(
+        Self.resolvePages(
             actions: subActions,
             inlineResults: modeStore.inlineResults,
-            leadingWidth: 0,
-            trailingWidth: 0,
-            maxBudget: maxSubBarBudget,
-            maxItemsPerPage: max(2, min(24, pageSize)),
+            screenWidth: screenWidth,
             scale: scale,
+            pageSize: pageSize,
             presenter: presenter
         )
     }

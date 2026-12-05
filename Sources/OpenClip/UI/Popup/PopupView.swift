@@ -430,7 +430,6 @@ public struct PopupView: View {
             }
             .onChange(of: currentPage) { _, _ in
                 guard !isStatic else { return }
-                hoverFrames = [:]
                 publishNavigationContext()
                 if modeStore.keyboardNavigation.isActive {
                     updateTooltip(for: hoveredTarget)

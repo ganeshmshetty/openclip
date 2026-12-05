@@ -333,6 +333,23 @@ public struct PopupKeyboardNavigationState: Equatable, Sendable {
         return true
     }
 
+    /// Focuses the first navigable item on `page` when cursor chevron pagination changes the sub-bar page.
+    @discardableResult
+    public mutating func selectSubBarPage(_ page: Int, in subLayout: PopupSubBarNavigationLayout) -> Bool {
+        guard !subLayout.isEmpty else { return false }
+        isActive = true
+        zone = .subBar
+        suppressAutoSubBarForGroupID = nil
+        if let targetIndex = subLayout.slots.firstIndex(where: { $0.page == page }) {
+            applySubIndex(targetIndex, in: subLayout)
+        } else {
+            subBarPage = max(0, page)
+            subBarTarget = nil
+            focusedSubActionID = nil
+        }
+        return true
+    }
+
     /// Moves horizontally across all sub-bar items/pages, wrapping at either end.
     @discardableResult
     public mutating func stepSubBar(delta: Int, in subLayout: PopupSubBarNavigationLayout) -> Bool {

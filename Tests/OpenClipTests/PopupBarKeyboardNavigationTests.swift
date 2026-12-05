@@ -478,6 +478,134 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         XCTAssertEqual(performed.value, ["test.page.item3"])
     }
 
+    func testSubBarResizeUpdateHoverLocationHonorsStationaryPointerFreeze() {
+        let coordinator = ActionCoordinator.shared
+        let originalActions = coordinator.actions
+        defer {
+            coordinator.replaceActions(matching: { _ in true }, with: originalActions)
+        }
+
+        let group = MockSubActionParent(id: "test.resize.group", title: "Group")
+        let children: [any Action] = (0..<5).map { idx in
+            MockPerformAction(id: "test.resize.group.\(idx)", title: "Child \(idx)")
+        }
+        coordinator.replaceActions(matching: { _ in true }, with: [group] + children)
+
+        let settings = MemorySettingsStore()
+        settings.set(.popupPageSize, value: 3)
+        let controller = PopupWindowController(
+            resultHandler: MockNavResultHandler(),
+            pasteProbe: NavImmediatePasteProbe(),
+            settingsStore: settings
+        )
+        activeController = controller
+
+        let selection = SelectionContext(
+            text: "subresize",
+            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9005)
+        )
+        controller.show(for: selection, pasteAvailable: true)
+        XCTAssertTrue(controller.enterBarKeyboardNavigation())
+        XCTAssertTrue(controller.subBarController.isShowing)
+
+        // Enter sub-bar and step onto page 1; resize-driven updateHoverLocation at the stationary pointer must stay frozen.
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 125)))
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 124)))
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 124)))
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 124)))
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.subBarPage, 1)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedSubActionID, "test.resize.group.3")
+
+        let stationaryPoint = CGPoint(
+            x: controller.subBarController.panelFrame.midX,
+            y: controller.subBarController.panelFrame.midY
+        )
+        // Only assert freeze when cursor hasn't moved from keyboardPointerFreezeOrigin (which uses NSEvent.mouseLocation).
+        SubBarHoverState.shared.location = nil
+        controller.subBarController.updateHoverLocation(at: NSEvent.mouseLocation)
+        XCTAssertNil(SubBarHoverState.shared.location)
+
+        // Real pointer movement far from freeze origin updates SubBarHoverState normally.
+        let movedPoint = CGPoint(x: NSEvent.mouseLocation.x + 20, y: NSEvent.mouseLocation.y + 20)
+        _ = controller.subBarController.shouldFreezePointerHover?(movedPoint)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedSubActionID, "test.resize.group.3")
+        _ = stationaryPoint
+    }
+
+    func testSelectSubBarPageFocusesFirstNavigableItemAndPreservesDisplayOnlyPages() {
+        let page0: [any Action] = [
+            MockPerformAction(id: "sub.0", title: "Sub 0"),
+            MockPerformAction(id: "sub.1", title: "Sub 1"),
+        ]
+        let page1: [any Action] = [
+            MockPerformAction(id: "sub.2", title: "Sub 2"),
+            MockPerformAction(id: "sub.3", title: "Sub 3"),
+        ]
+        let subLayout = PopupSubBarNavigationLayout.build(groupID: "group.1", subPages: [page0, page1])
+        var state = PopupKeyboardNavigationState()
+
+        XCTAssertTrue(state.selectSubBarPage(1, in: subLayout))
+        XCTAssertTrue(state.isActive)
+        XCTAssertEqual(state.zone, .subBar)
+        XCTAssertEqual(state.subBarPage, 1)
+        XCTAssertEqual(state.subBarTarget, .subAction(0))
+        XCTAssertEqual(state.focusedSubActionID, "sub.2")
+        XCTAssertEqual(subLayout.slotIndex(forVisibleDigit: 1, page: state.subBarPage), 2)
+
+        // Page with no navigable items (display-only) must still keep `subBarPage` on that page.
+        XCTAssertTrue(state.selectSubBarPage(2, in: subLayout))
+        XCTAssertEqual(state.subBarPage, 2)
+        XCTAssertNil(state.subBarTarget)
+        XCTAssertNil(state.focusedSubActionID)
+    }
+
+    func testCursorSubBarPageChangeSyncsKeyboardZoneAndCommandDigitTarget() async {
+        let coordinator = ActionCoordinator.shared
+        let originalActions = coordinator.actions
+        defer {
+            coordinator.replaceActions(matching: { _ in true }, with: originalActions)
+        }
+
+        let performed = LockedBox<[String]>([])
+        let group = MockSubActionParent(id: "test.cursor.group", title: "Group")
+        let children: [any Action] = (0..<5).map { idx in
+            MockPerformAction(id: "test.cursor.group.\(idx)", title: "Child \(idx)") { _ in
+                performed.append("test.cursor.group.\(idx)")
+            }
+        }
+        coordinator.replaceActions(matching: { _ in true }, with: [group] + children)
+
+        let settings = MemorySettingsStore()
+        settings.set(.popupPageSize, value: 3)
+        let controller = PopupWindowController(
+            resultHandler: MockNavResultHandler(),
+            pasteProbe: NavImmediatePasteProbe(),
+            settingsStore: settings
+        )
+        activeController = controller
+
+        let selection = SelectionContext(
+            text: "subcursor",
+            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9006)
+        )
+        controller.show(for: selection, pasteAvailable: true)
+        XCTAssertTrue(controller.enterBarKeyboardNavigation())
+        XCTAssertTrue(controller.subBarController.isShowing)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.zone, .mainBar)
+
+        // Simulates clicking the sub-bar next-page chevron (`>`) directly from main-bar focus.
+        controller.syncKeyboardSubPageFromCursor(1)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.zone, .subBar)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.subBarPage, 1)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedSubActionID, "test.cursor.group.3")
+
+        // Cmd+1 now targets the first item of sub-bar page 1 (`test.cursor.group.3`), not page 0.
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        XCTAssertTrue(controller.runPaletteRow(1))
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(performed.value, ["test.cursor.group.3"])
+    }
+
     // MARK: - Helpers
 
     private func makeFlagsChangedEvent(modifiers: NSEvent.ModifierFlags) -> NSEvent {

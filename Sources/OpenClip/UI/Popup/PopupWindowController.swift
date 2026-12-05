@@ -196,6 +196,9 @@ public class PopupWindowController {
 
         // Sub-bar tracking areas feed hover when event monitors can't see the pointer (e.g. over another app's fullscreen Space).
         self.subBarController.onTrackingMouseMoved = { [weak self] in self?.handleTrackingMouseMoved() }
+        self.subBarController.shouldFreezePointerHover = { [weak self] loc in
+            self?.shouldIgnoreStationaryPointerDuringKeyboardNav(loc) ?? false
+        }
 
         modeStore.$isSubBarActive.sink { [weak self] _ in
             guard let self, let panel = self.panel else { return }
@@ -2035,6 +2038,9 @@ public class PopupWindowController {
             onClickIntent: { [weak self] in self?.pendingClickIntent ?? .primary },
             onPointerSelectedTarget: { [weak self] target, page in
                 self?.syncKeyboardSubSelectionFromPointer(target: target, page: page)
+            },
+            onPageChanged: { [weak self] page in
+                self?.syncKeyboardSubPageFromCursor(page)
             }
         )
         modeStore.subBarAbove = actuallyAbove
@@ -3153,6 +3159,15 @@ public class PopupWindowController {
         modeStore.keyboardNavigation.subBarPage = page
         modeStore.keyboardNavigation.subBarTarget = target
         modeStore.keyboardNavigation.focusedSubActionID = subLayout.slots[linear].actionID
+    }
+
+    func syncKeyboardSubPageFromCursor(_ page: Int) {
+        guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
+        let subLayout = modeStore.subBarNavigationLayout
+        guard modeStore.keyboardNavigation.zone != .subBar || modeStore.keyboardNavigation.subBarPage != page else {
+            return
+        }
+        modeStore.keyboardNavigation.selectSubBarPage(page, in: subLayout)
     }
 
     private func ensureMainBarNavigationLayout() -> PopupBarNavigationLayout {
