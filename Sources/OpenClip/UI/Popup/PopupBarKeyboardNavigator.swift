@@ -3,7 +3,8 @@
 //
 // Pure state and stepping logic for keyboard navigation across the main popup bar
 // (contextual + paginated standard actions, or inline completions) and open group sub-bars.
-import Foundation
+import AppKit
+import SwiftUI
 import Core
 
 public enum PopupKeyboardFocusZone: Equatable, Sendable {
@@ -191,6 +192,24 @@ public struct PopupBarNavigationLayout: Equatable {
         }
     }
 
+    /// Resolves a 1-based shortcut digit (`1...9`) on the currently visible page to its index in `slots` (or completion index).
+    public func linearIndex(forVisibleDigit digit: Int, currentPage: Int) -> Int? {
+        guard (1...9).contains(digit) else { return nil }
+        let zeroBased = digit - 1
+        if inCompletionMode {
+            return zeroBased < completions.count ? zeroBased : nil
+        }
+
+        let clampedPage = max(0, min(currentPage, max(0, standardPageCounts.count - 1)))
+        let contextualIndices = slots.indices.filter { slots[$0].page == nil }
+        let pageIndices = slots.indices.filter { slots[$0].page == clampedPage }
+        let visibleOrderedIndices = contextualIslandTrailing
+            ? (pageIndices + contextualIndices)
+            : (contextualIndices + pageIndices)
+        guard zeroBased < visibleOrderedIndices.count else { return nil }
+        return visibleOrderedIndices[zeroBased]
+    }
+
     private func resolvedTargetForSlot(_ slot: PopupKeyboardMainSlot, currentPage: Int) -> PopupHoverTarget {
         let clampedCurrent = max(0, min(currentPage, max(0, standardPageCounts.count - 1)))
         let pageActionCount = standardPageCounts.indices.contains(clampedCurrent) ? standardPageCounts[clampedCurrent] : 0
@@ -228,6 +247,15 @@ public struct PopupSubBarNavigationLayout: Equatable {
             }
         }
         return PopupSubBarNavigationLayout(groupID: groupID, slots: slots)
+    }
+
+    /// Resolves a 1-based shortcut digit (`1...9`) on the current sub-bar page to its index in `slots`.
+    public func slotIndex(forVisibleDigit digit: Int, page: Int) -> Int? {
+        guard (1...9).contains(digit) else { return nil }
+        let visibleIndices = slots.indices.filter { slots[$0].page == page }
+        let zeroBased = digit - 1
+        guard zeroBased < visibleIndices.count else { return nil }
+        return visibleIndices[zeroBased]
     }
 }
 
@@ -311,6 +339,18 @@ public struct PopupKeyboardNavigationState: Equatable, Sendable {
         clearSubBarFocus()
     }
 
+    /// Jumps main-bar keyboard focus directly to a known linear slot index.
+    @discardableResult
+    public mutating func selectMainBar(linearIndex: Int, in layout: PopupBarNavigationLayout) -> Bool {
+        guard linearIndex >= 0, linearIndex < layout.itemCount else { return false }
+        isActive = true
+        zone = .mainBar
+        suppressAutoSubBarForGroupID = nil
+        clearSubBarFocus()
+        applyMainIndex(linearIndex, in: layout, currentPage: mainBarPage)
+        return true
+    }
+
     /// Syncs main-bar page/target when a visible layout changes without stealing focus.
     public mutating func resyncMainBar(in layout: PopupBarNavigationLayout, currentPage: Int) {
         guard isActive else { return }
@@ -358,5 +398,57 @@ extension Action {
     @MainActor
     var opensSubActions: Bool {
         gesturePolicy.singleClick == .openSubActions || chrome.launchesAI
+    }
+}
+
+public enum PopupKeyboardDigitResolver {
+    private static let keyCodeDigits: [UInt16: Int] = [
+        // Top-row ANSI physical digit keys (consistent on AZERTY / QWERTZ / CJK IMEs).
+        18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9,
+        // Numeric keypad 1...9.
+        83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9,
+    ]
+
+    /// Extracts `1...9` for bare digit or `Shift+digit` presses; rejects Command/Control/Option chords.
+    public static func digit(for event: NSEvent) -> Int? {
+        let modifiers = event.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.capsLock, .function, .numericPad, .help])
+        guard modifiers.isEmpty || modifiers == .shift else { return nil }
+
+        if let chars = event.charactersIgnoringModifiers, chars.count == 1,
+           let scalar = chars.unicodeScalars.first,
+           scalar.value >= 0x31 && scalar.value <= 0x39 {
+            return Int(scalar.value - 0x30)
+        }
+        return keyCodeDigits[event.keyCode]
+    }
+}
+
+/// Compact 1...9 keycap badge pinned to the corner of active-zone buttons during keyboard navigation.
+struct KeyboardShortcutHintBadge: View {
+    let digit: Int
+    let scale: CGFloat
+    let isHovered: Bool
+    let colorScheme: ColorScheme
+
+    var body: some View {
+        Text("\(digit)")
+            .font(.system(size: 9 * scale, weight: .semibold, design: .rounded).monospacedDigit())
+            .foregroundColor(isHovered ? .white : (colorScheme == .dark ? Color.white.opacity(0.85) : Color.black.opacity(0.75)))
+            .frame(minWidth: 12.5 * scale, minHeight: 12.5 * scale)
+            .padding(.horizontal, 1.5 * scale)
+            .background(
+                RoundedRectangle(cornerRadius: 3.5 * scale, style: .continuous)
+                    .fill(
+                        isHovered
+                            ? Color.white.opacity(0.26)
+                            : (colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10))
+                    )
+            )
+            .padding(.top, 2.5 * scale)
+            .padding(.trailing, 2.5 * scale)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

@@ -3148,6 +3148,10 @@ public class PopupWindowController {
     }
 
     private func handleKeyboardNavigationKeyDown(_ event: NSEvent) -> Bool {
+        if let digit = PopupKeyboardDigitResolver.digit(for: event) {
+            return activateKeyboardDigit(digit, isSecondaryClick: event.modifierFlags.contains(.shift))
+        }
+
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags.contains(.command) || flags.contains(.control) || flags.contains(.option) {
             return false
@@ -3183,6 +3187,36 @@ public class PopupWindowController {
         default:
             return false
         }
+    }
+
+    private func activateKeyboardDigit(_ digit: Int, isSecondaryClick: Bool) -> Bool {
+        PopupHoverState.shared.location = nil
+        SubBarHoverState.shared.location = nil
+        clearPendingGroupAim()
+        subBarController.cancelDwell(startGrace: false)
+
+        if modeStore.keyboardNavigation.zone == .subBar {
+            guard let subIndex = modeStore.subBarNavigationLayout.slotIndex(
+                forVisibleDigit: digit,
+                page: modeStore.keyboardNavigation.subBarPage
+            ) else {
+                return true
+            }
+            activateSubBarSlot(at: subIndex, isSecondaryClick: isSecondaryClick)
+            return true
+        }
+
+        let layout = ensureMainBarNavigationLayout()
+        guard let mainIndex = layout.linearIndex(
+            forVisibleDigit: digit,
+            currentPage: modeStore.keyboardNavigation.mainBarPage
+        ) else {
+            return true
+        }
+        guard modeStore.keyboardNavigation.selectMainBar(linearIndex: mainIndex, in: layout) else { return true }
+        syncKeyboardPresentation()
+        activateMainBarSlot(at: mainIndex, in: layout, isSecondaryClick: isSecondaryClick)
+        return true
     }
 
     private func stepKeyboardFocus(delta: Int) {
@@ -3242,20 +3276,25 @@ public class PopupWindowController {
 
     private func activateFocusedKeyboardItem(isSecondaryClick: Bool) {
         if modeStore.keyboardNavigation.zone == .subBar {
-            let subLayout = modeStore.subBarNavigationLayout
-            let subIndex = modeStore.keyboardNavigation.subBarLinearIndex
-            guard subLayout.slots.indices.contains(subIndex), let context = currentActionContext else { return }
-            let action = subLayout.slots[subIndex].action
-            guard canPerformAction(action, in: context) else { return }
-            subBarController.hide()
-            modeStore.isSubBarActive = false
-            modeStore.activeSubGroupID = nil
-            executeKeyboardLeafAction(action, context: context, isSecondaryClick: isSecondaryClick)
+            activateSubBarSlot(at: modeStore.keyboardNavigation.subBarLinearIndex, isSecondaryClick: isSecondaryClick)
             return
         }
-
         let layout = ensureMainBarNavigationLayout()
-        let mainIndex = modeStore.keyboardNavigation.mainBarLinearIndex
+        activateMainBarSlot(at: modeStore.keyboardNavigation.mainBarLinearIndex, in: layout, isSecondaryClick: isSecondaryClick)
+    }
+
+    private func activateSubBarSlot(at subIndex: Int, isSecondaryClick: Bool) {
+        let subLayout = modeStore.subBarNavigationLayout
+        guard subLayout.slots.indices.contains(subIndex), let context = currentActionContext else { return }
+        let action = subLayout.slots[subIndex].action
+        guard canPerformAction(action, in: context) else { return }
+        subBarController.hide()
+        modeStore.isSubBarActive = false
+        modeStore.activeSubGroupID = nil
+        executeKeyboardLeafAction(action, context: context, isSecondaryClick: isSecondaryClick)
+    }
+
+    private func activateMainBarSlot(at mainIndex: Int, in layout: PopupBarNavigationLayout, isSecondaryClick: Bool) {
         if layout.inCompletionMode {
             guard layout.completions.indices.contains(mainIndex) else { return }
             let word = layout.completions[mainIndex]

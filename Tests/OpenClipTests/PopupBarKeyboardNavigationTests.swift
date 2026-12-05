@@ -269,9 +269,119 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         XCTAssertEqual(controller.panel?.allowsKey, false)
     }
 
+    // MARK: - Number Keys (1...9)
+
+    func testDigitResolverSupportsPhysicalKeyCodesAndRejectsSystemChords() {
+        // AZERTY unshifted row sends non-digit chars (e.g. "&") on keyCode 18, but physical key 18 resolves to 1.
+        let azertyOne = makeKeyEvent(keyCode: 18, charactersIgnoringModifiers: "&")
+        XCTAssertEqual(PopupKeyboardDigitResolver.digit(for: azertyOne), 1)
+
+        // Shift+2 passes secondary intent while still resolving digit 2.
+        let shiftedTwo = makeKeyEvent(keyCode: 19, modifiers: [.shift], charactersIgnoringModifiers: "@")
+        XCTAssertEqual(PopupKeyboardDigitResolver.digit(for: shiftedTwo), 2)
+
+        // Numpad 3 resolves to 3.
+        let numpadThree = makeKeyEvent(keyCode: 85, modifiers: [.numericPad], charactersIgnoringModifiers: "3")
+        XCTAssertEqual(PopupKeyboardDigitResolver.digit(for: numpadThree), 3)
+
+        // App-switching / system modifier chords must not be claimed.
+        XCTAssertNil(PopupKeyboardDigitResolver.digit(for: makeKeyEvent(keyCode: 18, modifiers: [.command], charactersIgnoringModifiers: "1")))
+        XCTAssertNil(PopupKeyboardDigitResolver.digit(for: makeKeyEvent(keyCode: 18, modifiers: [.option], charactersIgnoringModifiers: "1")))
+        XCTAssertNil(PopupKeyboardDigitResolver.digit(for: makeKeyEvent(keyCode: 18, modifiers: [.control], charactersIgnoringModifiers: "1")))
+    }
+
+    func testLayoutDigitMappingSkipsDisplayOnlyAndFollowsVisiblePageOrder() {
+        let ctxAction = MockNavAction(id: "ctx.open", title: "Open", isContextual: true)
+        let badge = MockNavAction(id: "std.badge", title: "Words", isDisplayOnly: true)
+        let stdA = MockNavAction(id: "std.a", title: "A")
+        let stdB = MockNavAction(id: "std.b", title: "B")
+
+        let layout = PopupBarNavigationLayout.build(
+            contextualActions: [ctxAction],
+            standardPages: [[badge, stdA], [stdB]],
+            contextualIslandTrailing: false,
+            showsInlineCompletionChevron: false
+        )
+
+        // Page 0: ctx.open is digit 1, std.a is digit 2 (badge skipped).
+        XCTAssertEqual(layout.linearIndex(forVisibleDigit: 1, currentPage: 0), 0)
+        XCTAssertEqual(layout.linearIndex(forVisibleDigit: 2, currentPage: 0), 1)
+        XCTAssertNil(layout.linearIndex(forVisibleDigit: 3, currentPage: 0))
+
+        // Page 1: ctx.open is digit 1, std.b is digit 2.
+        XCTAssertEqual(layout.linearIndex(forVisibleDigit: 1, currentPage: 1), 0)
+        XCTAssertEqual(layout.linearIndex(forVisibleDigit: 2, currentPage: 1), 2)
+    }
+
+    func testControllerExecutesLeafAndEntersGroupSubBarViaNumberKeys() async {
+        let coordinator = ActionCoordinator.shared
+        let originalActions = coordinator.actions
+        defer {
+            coordinator.replaceActions(matching: { _ in true }, with: originalActions)
+        }
+
+        let performed = LockedBox<[(String, Bool)]>([])
+        let group = MockSubActionParent(id: "test.num.group", title: "Group")
+        let sub1 = MockPerformAction(id: "test.num.group.one", title: "Sub1") { context in
+            performed.append(("test.num.group.one", context.isSecondaryClick))
+        }
+        let sub2 = MockPerformAction(id: "test.num.group.two", title: "Sub2") { context in
+            performed.append(("test.num.group.two", context.isSecondaryClick))
+        }
+        let leaf = MockPerformAction(id: "test.num.leaf", title: "Leaf") { context in
+            performed.append(("test.num.leaf", context.isSecondaryClick))
+        }
+        coordinator.replaceActions(matching: { _ in true }, with: [group, sub1, sub2, leaf])
+
+        let controller = PopupWindowController(
+            resultHandler: MockNavResultHandler(),
+            pasteProbe: NavImmediatePasteProbe(),
+            settingsStore: MemorySettingsStore()
+        )
+        activeController = controller
+
+        let selection = SelectionContext(
+            text: "digits",
+            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9003)
+        )
+
+        // 1. Enter keyboard navigation -> Cmd+1 is NOT claimed -> out-of-range "9" is swallowed -> "2" runs leaf directly.
+        controller.show(for: selection, pasteAvailable: true)
+        XCTAssertTrue(controller.enterBarKeyboardNavigation())
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 18, modifiers: [.command], charactersIgnoringModifiers: "1")))
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 25, charactersIgnoringModifiers: "9")))
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 19, modifiers: [.shift], charactersIgnoringModifiers: "2")))
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(performed.value.map(\.0), ["test.num.leaf"])
+        XCTAssertEqual(performed.value.map(\.1), [true])
+        XCTAssertFalse(controller.isVisible)
+
+        // 2. Re-show -> focus bar -> press "1" (group) to enter sub-bar -> press "2" to run second sub-action.
+        controller.show(for: selection, pasteAvailable: true)
+        XCTAssertTrue(controller.enterBarKeyboardNavigation())
+        // Move off group to leaf first so pressing "1" exercises jumping directly to the group.
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 124)))
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedMainActionID, "test.num.leaf")
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 18, charactersIgnoringModifiers: "1")))
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.zone, .subBar)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedSubActionID, "test.num.group.one")
+        XCTAssertTrue(controller.subBarController.isShowing)
+
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 19, charactersIgnoringModifiers: "2")))
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(performed.value.map(\.0), ["test.num.leaf", "test.num.group.two"])
+        XCTAssertEqual(performed.value.map(\.1), [true, false])
+        XCTAssertFalse(controller.isVisible)
+    }
+
     // MARK: - Helpers
 
-    private func makeKeyEvent(keyCode: UInt16, modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+    private func makeKeyEvent(
+        keyCode: UInt16,
+        modifiers: NSEvent.ModifierFlags = [],
+        charactersIgnoringModifiers: String = ""
+    ) -> NSEvent {
         NSEvent.keyEvent(
             with: .keyDown,
             location: .zero,
@@ -279,8 +389,8 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
             timestamp: 0,
             windowNumber: 0,
             context: nil,
-            characters: "",
-            charactersIgnoringModifiers: "",
+            characters: charactersIgnoringModifiers,
+            charactersIgnoringModifiers: charactersIgnoringModifiers,
             isARepeat: false,
             keyCode: keyCode
         )!

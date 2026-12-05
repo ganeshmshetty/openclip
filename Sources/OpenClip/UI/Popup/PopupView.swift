@@ -749,13 +749,27 @@ public struct PopupView: View {
 
     // MARK: - Normal Actions Bar Layout
 
+    private var visibleKeyboardDigitByActionID: [String: Int] {
+        guard !isStatic,
+              modeStore.mode == .actions,
+              modeStore.keyboardNavigation.isActive,
+              modeStore.keyboardNavigation.zone == .mainBar,
+              !inCompletionMode else { return [:] }
+        var map: [String: Int] = [:]
+        for (offset, action) in visibleBarActions.filter({ !$0.chrome.displayOnly }).prefix(9).enumerated() {
+            map[action.id] = offset + 1
+        }
+        return map
+    }
+
     private var contextualIsland: some View {
-        HStack(spacing: 0) {
+        let digits = visibleKeyboardDigitByActionID
+        return HStack(spacing: 0) {
             ForEach(Array(contextualIslandActions.enumerated()), id: \.element.id) { offset, action in
                 let index = contextualIslandTrailing ? pagedStandardActions.count + offset : offset
                 let isDirectlyHovered = hoveredTarget == .action(index)
                 let isActiveParent = modeStore.activeSubGroupID == action.id && !isDirectlyHovered
-                actionButton(action: action, index: index, isHovered: isDirectlyHovered, isActiveParent: isActiveParent, leadingEdge: offset == 0, trailingEdge: offset == contextualIslandActions.count - 1)
+                actionButton(action: action, index: index, isHovered: isDirectlyHovered, isActiveParent: isActiveParent, leadingEdge: offset == 0, trailingEdge: offset == contextualIslandActions.count - 1, shortcutDigit: digits[action.id])
             }
         }
         .fixedSize()
@@ -768,7 +782,8 @@ public struct PopupView: View {
     }
 
     private var standardIsland: some View {
-        HStack(spacing: 0) {
+        let digits = visibleKeyboardDigitByActionID
+        return HStack(spacing: 0) {
             // Completion toggle on the far left; pagination chevrons together on the right.
             if showsInlineCompletionChevron {
                 chevronButton(systemImage: "chevron.down", label: "Show completions") {
@@ -781,7 +796,7 @@ public struct PopupView: View {
                 let index = contextualIslandTrailing ? offset : contextualIslandActions.count + offset
                 let isDirectlyHovered = hoveredTarget == .action(index)
                 let isActiveParent = modeStore.activeSubGroupID == action.id && !isDirectlyHovered
-                actionButton(action: action, index: index, isHovered: isDirectlyHovered, isActiveParent: isActiveParent, leadingEdge: offset == 0 && !showsInlineCompletionChevron, trailingEdge: offset == pagedStandardActions.count - 1 && !hasLeftChevron && !hasRightChevron && !showSearchAllActions)
+                actionButton(action: action, index: index, isHovered: isDirectlyHovered, isActiveParent: isActiveParent, leadingEdge: offset == 0 && !showsInlineCompletionChevron, trailingEdge: offset == pagedStandardActions.count - 1 && !hasLeftChevron && !hasRightChevron && !showSearchAllActions, shortcutDigit: digits[action.id])
             }
 
             // The AI launcher is a normal action row; its click opens AI mode via actionButton.
@@ -868,6 +883,16 @@ public struct PopupView: View {
                 .offset(x: highlightInsets.contentOffset * scale)
                 .frame(minWidth: buttonWidth, minHeight: barButtonHeight)
                 .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, isText: true, trailingEdge: index == cachedCompletions.count - 1, isHovered: isHovered, namespace: hoverHighlightNamespace)
+                .overlay(alignment: .topTrailing) {
+                    if !isStatic, modeStore.keyboardNavigation.isActive, index < 9 {
+                        KeyboardShortcutHintBadge(
+                            digit: index + 1,
+                            scale: scale,
+                            isHovered: isHovered,
+                            colorScheme: effectiveColorScheme
+                        )
+                    }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -881,7 +906,7 @@ public struct PopupView: View {
     // MARK: - Unified Action Button
 
     @ViewBuilder
-    private func actionButton(action: any Action, index: Int, isHovered: Bool, isActiveParent: Bool = false, leadingEdge: Bool = false, trailingEdge: Bool = false) -> some View {
+    private func actionButton(action: any Action, index: Int, isHovered: Bool, isActiveParent: Bool = false, leadingEdge: Bool = false, trailingEdge: Bool = false, shortcutDigit: Int? = nil) -> some View {
         let restForeground = PopupThemeModel.restForeground(for: effectiveTheme)
 
         let backgroundColor: Color = {
@@ -949,6 +974,16 @@ public struct PopupView: View {
                         }
                     }
                     .transition(.opacity)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let shortcutDigit, !action.chrome.displayOnly {
+                KeyboardShortcutHintBadge(
+                    digit: shortcutDigit,
+                    scale: scale,
+                    isHovered: isHovered,
+                    colorScheme: effectiveColorScheme
+                )
             }
         }
         .contentShape(Rectangle())
