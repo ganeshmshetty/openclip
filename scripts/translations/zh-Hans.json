@@ -925,5 +925,9 @@
   "Unblock Section": "取消屏蔽此部分",
   "Clipboard Access": "剪贴板访问权限",
   "Required to read selections in copy-only apps. Set OpenClip to Always Allow.": "读取仅支持复制的应用中所选文本时需要此权限。请将 OpenClip 设为“始终允许”。",
-  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "请在系统设置中允许剪贴板访问，以读取仅支持复制的应用中所选文本。"
+  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "请在系统设置中允许剪贴板访问，以读取仅支持复制的应用中所选文本。",
+  "Files & Links": "文件与链接",
+  "Auto opens links in the browser you're currently using, or your Mac's default browser from other apps.": "“自动”会在你当前使用的浏览器中打开链接，从其他应用触发时则使用 Mac 的默认浏览器。",
+  "System Default": "系统默认",
+  "%@ (Not Installed)": "%@（未安装）"
 }

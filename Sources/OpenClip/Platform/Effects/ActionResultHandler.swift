@@ -285,11 +285,11 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             )
 
         case .openURL(let url):
-            openURL(url)
+            await openResolvedURL(url, requestedAppBundleIdentifier: nil)
             scheduleICSFileCleanupIfNeeded(for: url)
 
         case .openURLInApp(let url, let appBundleIdentifier):
-            await openURLInApp(url, appBundleIdentifier)
+            await openResolvedURL(url, requestedAppBundleIdentifier: appBundleIdentifier)
             scheduleICSFileCleanupIfNeeded(for: url)
 
         case .showServices(let text):
@@ -398,6 +398,19 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
 
         case .failure(let error):
             throw error
+        }
+    }
+
+    private func openResolvedURL(_ url: URL, requestedAppBundleIdentifier: String?) async {
+        let preference = LinkBrowserPreference(stored: settingsStore.get(.linkBrowser))
+        if let targetBundleID = BrowserDetector.targetBundleIdentifier(
+            for: url,
+            requestedAppBundleIdentifier: requestedAppBundleIdentifier,
+            preference: preference
+        ) {
+            await openURLInApp(url, targetBundleID)
+        } else {
+            openURL(url)
         }
     }
 

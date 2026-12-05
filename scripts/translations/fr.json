@@ -925,5 +925,9 @@
   "Unblock Section": "Débloquer la section",
   "Clipboard Access": "Accès au presse-papiers",
   "Required to read selections in copy-only apps. Set OpenClip to Always Allow.": "Nécessaire pour lire les sélections dans les apps qui ne prennent en charge que la copie. Réglez OpenClip sur « Toujours autoriser ».",
-  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "Autorisez l’accès au presse-papiers dans Réglages Système pour lire les sélections dans les apps qui ne prennent en charge que la copie."
+  "Allow Clipboard Access in System Settings to read selections in copy-only apps.": "Autorisez l’accès au presse-papiers dans Réglages Système pour lire les sélections dans les apps qui ne prennent en charge que la copie.",
+  "Files & Links": "Fichiers et liens",
+  "Auto opens links in the browser you're currently using, or your Mac's default browser from other apps.": "Auto ouvre les liens dans le navigateur en cours d’utilisation, ou dans le navigateur par défaut du Mac depuis les autres apps.",
+  "System Default": "Par défaut du système",
+  "%@ (Not Installed)": "%@ (Non installé)"
 }

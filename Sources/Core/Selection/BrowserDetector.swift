@@ -6,6 +6,36 @@
 // triggering unwanted application switches.
 import Foundation
 
+/// User preference for which application opens `http`/`https` links triggered by OpenClip.
+public enum LinkBrowserPreference: Sendable, Equatable {
+    case auto
+    case systemDefault
+    case app(String)
+
+    public static let autoStorageValue = ""
+    public static let systemDefaultStorageValue = "system"
+
+    public init(stored value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch trimmed {
+        case "", "auto":
+            self = .auto
+        case Self.systemDefaultStorageValue:
+            self = .systemDefault
+        default:
+            self = .app(trimmed)
+        }
+    }
+
+    public var storageValue: String {
+        switch self {
+        case .auto: Self.autoStorageValue
+        case .systemDefault: Self.systemDefaultStorageValue
+        case .app(let bundleIdentifier): bundleIdentifier
+        }
+    }
+}
+
 public enum BrowserDetector: Sendable {
     /// Canonical set of known macOS web browser bundle identifiers.
     public static let knownBrowserBundleIDs: Set<String> = [
@@ -80,5 +110,30 @@ public enum BrowserDetector: Sendable {
             return nil
         }
         return sourceBundleIdentifier
+    }
+
+    /// Resolves the target application bundle identifier for opening `url` under `preference`,
+    /// or `nil` to hand the URL to macOS's default handler. Only `http`/`https` links obey the
+    /// browser override; custom schemes and local files keep `requestedAppBundleIdentifier` as-is.
+    public static func targetBundleIdentifier(
+        for url: URL,
+        requestedAppBundleIdentifier: String?,
+        preference: LinkBrowserPreference
+    ) -> String? {
+        let requested = requestedAppBundleIdentifier?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedRequested = (requested?.isEmpty == false) ? requested : nil
+        guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+            return normalizedRequested
+        }
+        switch preference {
+        case .auto:
+            return normalizedRequested
+        case .systemDefault:
+            return nil
+        case .app(let bundleIdentifier):
+            let trimmed = bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
     }
 }
