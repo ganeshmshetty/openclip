@@ -25,7 +25,7 @@ extension SettingKey where Value == String {
     }
 
     static var aiCloudModel: SettingKey<String> {
-        SettingKey<String>("aiCloudModel", defaultValue: "gpt-5-mini")
+        SettingKey<String>("aiCloudModel", defaultValue: "default")
     }
 
     static var aiCloudCustomModel: SettingKey<String> {
