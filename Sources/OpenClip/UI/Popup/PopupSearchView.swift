@@ -26,6 +26,7 @@ public struct PopupSearchView: View {
     private let isAIEnabled: Bool
     /// Scopes the palette to a parent's sub-actions, with the parent icon and a "Search within ..." placeholder.
     public let scope: SearchScope?
+    public let scale: CGFloat
     /// Esc with an empty query drops the scope back to the full list.
     public let onExitScope: @MainActor () -> Void
     /// Recency counters captured at palette entry; only breaks ties below match quality.
@@ -91,12 +92,15 @@ public struct PopupSearchView: View {
     @State private var resultsCardHeight: CGFloat = PopupMetrics.searchPaletteMinHeight - PopupSearchView.searchHeaderHeight
 
     /// Never wider than the default column; rows widen the card only when a title needs the room.
+    private var windowScale: CGFloat { PopupMetrics.paletteWindowScale(for: scale) }
+    private var textScale: CGFloat { PopupMetrics.paletteTextScale(for: scale) }
+
     private var cardWidth: CGFloat {
-        let needed = max(PopupMetrics.searchPanelContentWidth, naturalRowWidth)
-        return Self.bounded(needed, min: PopupMetrics.searchPaletteMinWidth, max: PopupMetrics.searchPanelContentWidth)
+        let needed = max(PopupMetrics.searchPanelContentWidth * windowScale, naturalRowWidth)
+        return Self.bounded(needed, min: PopupMetrics.searchPaletteMinWidth * windowScale, max: PopupMetrics.searchPanelContentWidth * windowScale)
     }
 
-    static let searchHeaderHeight: CGFloat = 42.0
+    static let searchHeaderHeight: CGFloat = 39.5
     private static let searchHeaderCornerRadius: CGFloat = 18.0
     static let footerHeight: CGFloat = 34.0
     private static let searchIslandGap: CGFloat = 6.0
@@ -105,6 +109,17 @@ public struct PopupSearchView: View {
     private static let listTopPadding: CGFloat = 5.0
     private static let listBottomPadding: CGFloat = 5.0
     private static let dragHandleCrossFadeDuration: Double = 0.12
+
+    private var headerHeight: CGFloat { Self.searchHeaderHeight * windowScale }
+    private var headerCornerRadius: CGFloat { Self.searchHeaderCornerRadius * windowScale }
+    private var footerHeight: CGFloat { Self.footerHeight * windowScale }
+    private var islandGap: CGFloat { Self.searchIslandGap * windowScale }
+    private var rowHeight: CGFloat { PopupMetrics.searchResultRowHeight * windowScale }
+    private var contextualSpacing: CGFloat { Self.contextualGroupSpacing * windowScale }
+    private var topPadding: CGFloat { Self.listTopPadding * windowScale }
+    private var cardCornerRadius: CGFloat { PopupMetrics.searchCornerRadius * windowScale }
+    private var rowCornerRadius: CGFloat { PopupMetrics.searchRowCornerRadius * windowScale }
+    private var footerButtonCornerRadius: CGFloat { PopupMetrics.footerButtonCornerRadius * windowScale }
 
     /// The AI rows under the results for the current query: Ask + Save when nothing matched, none otherwise.
     private var promptRows: [PaletteAIPromptRow] {
@@ -116,9 +131,10 @@ public struct PopupSearchView: View {
         results.count + promptRows.count
     }
 
-    static func resultsHeight(forRows rows: Int) -> CGFloat {
-        listTopPadding + CGFloat(rows) * PopupMetrics.searchResultRowHeight
-            + CGFloat(max(0, rows - 1)) * rowSpacing + footerHeight + listBottomPadding
+    static func resultsHeight(forRows rows: Int, scale: CGFloat = 1.0) -> CGFloat {
+        let wScale = PopupMetrics.paletteWindowScale(for: scale)
+        return listTopPadding * wScale + CGFloat(rows) * PopupMetrics.searchResultRowHeight * wScale
+            + CGFloat(max(0, rows - 1)) * rowSpacing * wScale + footerHeight * wScale + listBottomPadding * wScale
     }
 
     static func contextualBoundary(in results: [ActionSearchIndex], enabled: Bool, disabledIDs: Set<String>) -> Int? {
@@ -133,8 +149,9 @@ public struct PopupSearchView: View {
         return Self.contextualBoundary(in: results, enabled: contextualActionsEnabled, disabledIDs: disabledContextualIDs)
     }
 
-    private static var resultsMinHeight: CGFloat {
-        max(0, PopupMetrics.searchPaletteMinHeight - searchHeaderHeight)
+    private static func resultsMinHeight(scale: CGFloat = 1.0) -> CGFloat {
+        let wScale = PopupMetrics.paletteWindowScale(for: scale)
+        return max(0, (PopupMetrics.searchPaletteMinHeight - searchHeaderHeight) * wScale)
     }
 
     /// `searchMaxRows` rows inside the detached results card.
@@ -145,18 +162,19 @@ public struct PopupSearchView: View {
     /// Widest row among the current results. Measured once per result set, never per body evaluation.
     @State private var naturalRowWidth: CGFloat = 0
 
-    private static let titleFont = NSFont.systemFont(ofSize: 13, weight: .regular)
-    private static let shortcutFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-
-    static func naturalRowWidth(for results: [ActionSearchIndex]) -> CGFloat {
+    static func naturalRowWidth(for results: [ActionSearchIndex], scale: CGFloat = 1.0) -> CGFloat {
+        let wScale = PopupMetrics.paletteWindowScale(for: scale)
+        let tScale = PopupMetrics.paletteTextScale(for: scale)
+        let titleFont = NSFont.systemFont(ofSize: 13 * tScale, weight: .regular)
+        let shortcutFont = NSFont.monospacedDigitSystemFont(ofSize: 11 * tScale, weight: .medium)
         // Must match the row chrome: paddings, icon column, spacing and shortcut hint.
         let shortcutWidth = ceil(("⌘9" as NSString).size(withAttributes: [.font: shortcutFont]).width)
         var widest: CGFloat = 0
         for (index, item) in results.enumerated() {
             let title = ceil((item.title as NSString).size(withAttributes: [.font: titleFont]).width)
-            var width = 16 + 20 + 18 + 10 + title + 8
+            var width = (16 + 20 + 18 + 10 + 8) * wScale + title
             if shortcutHint(forRow: index) != nil {
-                width += 10 + shortcutWidth
+                width += 10 * wScale + shortcutWidth
             }
             widest = max(widest, width)
         }
@@ -188,6 +206,7 @@ public struct PopupSearchView: View {
         presenter: any ActionPresenting = ActionCustomizationManager.shared,
         modeStore: PopupModeStore = PopupModeStore(),
         scope: SearchScope? = nil,
+        scale: CGFloat = 1.0,
         usageRecency: [String: Int] = [:],
         onResult: @escaping @MainActor (ActionResult) -> Void,
         onExit: @escaping @MainActor () -> Void,
@@ -208,6 +227,7 @@ public struct PopupSearchView: View {
         self.presenter = presenter
         self._modeStore = ObservedObject(wrappedValue: modeStore)
         self.scope = scope
+        self.scale = scale
         self.usageRecency = usageRecency
         self.onResult = onResult
         self.onExit = onExit
@@ -234,28 +254,29 @@ public struct PopupSearchView: View {
         }
         _searchIndex = State(initialValue: initialIndex)
         _results = State(initialValue: initialIndex)
-        _naturalRowWidth = State(initialValue: Self.naturalRowWidth(for: initialIndex))
+        _naturalRowWidth = State(initialValue: Self.naturalRowWidth(for: initialIndex, scale: scale))
         let initialBoundary = scope == nil && Self.contextualBoundary(
             in: initialIndex,
             enabled: DefaultSettingsStore.shared.get(.contextualActionsEnabled),
             disabledIDs: DefaultSettingsStore.shared.get(.disabledContextualActionIDs)
         ) != nil
+        let contextualExtra = initialBoundary ? Self.contextualGroupSpacing * PopupMetrics.paletteWindowScale(for: scale) : 0
         _resultsCardHeight = State(initialValue: Self.bounded(
-            Self.resultsHeight(forRows: initialIndex.count) + (initialBoundary ? Self.contextualGroupSpacing : 0),
-            min: Self.resultsMinHeight,
-            max: Self.defaultResultsHeight + (initialBoundary ? Self.contextualGroupSpacing : 0)
+            Self.resultsHeight(forRows: initialIndex.count, scale: scale) + contextualExtra,
+            min: Self.resultsMinHeight(scale: scale),
+            max: Self.resultsHeight(forRows: PopupMetrics.searchMaxRows, scale: scale) + contextualExtra
         ))
     }
 
     public var body: some View {
-        VStack(spacing: Self.searchIslandGap) {
+        VStack(spacing: islandGap) {
             searchFieldRow
-                .frame(width: cardWidth, height: Self.searchHeaderHeight)
-                .popupCardChrome(cornerRadius: Self.searchHeaderCornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
+                .frame(width: cardWidth, height: headerHeight)
+                .popupCardChrome(cornerRadius: headerCornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
 
             resultsList
                 .frame(width: cardWidth, height: resultsCardHeight)
-                .popupCardChrome(cornerRadius: PopupMetrics.searchCornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
+                .popupCardChrome(cornerRadius: cardCornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
         }
         .background(CommandDigitCatcher { row in runRow(at: row - 1) })
         .onPreferenceChange(SearchHoverFramePreferenceKey.self) { frames in
@@ -269,7 +290,7 @@ public struct PopupSearchView: View {
         }
         .onChange(of: query) { _, newValue in
             results = ActionSearch.search(newValue, in: searchIndex)
-            naturalRowWidth = Self.naturalRowWidth(for: results)
+            naturalRowWidth = Self.naturalRowWidth(for: results, scale: scale)
             selectedIndex = 0
         }
         .onChange(of: scope?.parent.id) { _, _ in
@@ -358,32 +379,32 @@ public struct PopupSearchView: View {
     private var activeSourceIcon: some View {
         if activeSelectionContext.source == .ocr {
             Image(systemName: "text.viewfinder")
-                .font(.system(size: 12, weight: .medium))
+                .font(.system(size: 12 * textScale, weight: .medium))
         } else if activeSelectionContext.isClipboardFallback {
             Image(systemName: "doc.on.clipboard")
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 11 * textScale, weight: .medium))
         } else {
             Image("MenuBarIcon")
                 .renderingMode(.template)
                 .resizable()
                 .scaledToFit()
-                .frame(width: 14, height: 14)
+                .frame(width: 14 * textScale, height: 14 * textScale)
         }
     }
 
     private var sourceIndicator: some View {
         activeSourceIcon
             .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme).opacity(0.85))
-            .frame(width: 24, height: 24)
+            .frame(width: 24 * windowScale, height: 24 * windowScale)
             .help(activeContextTitle)
             .accessibilityElement()
             .accessibilityLabel(activeContextTitle)
     }
 
     private var searchFieldRow: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 12 * windowScale) {
             searchIcon
-                .frame(width: 20, height: Self.searchHeaderHeight - 4, alignment: .center)
+                .frame(width: 20 * windowScale, height: headerHeight - 4 * windowScale, alignment: .center)
                 .contentShape(Rectangle())
                 .gesture(searchHeaderDragGesture)
                 .searchHoverTarget(.dragHandle)
@@ -399,7 +420,7 @@ public struct PopupSearchView: View {
                 text: $query
             )
             .textFieldStyle(.plain)
-            .font(.system(size: 14, weight: .regular))
+            .font(.system(size: 14 * textScale, weight: .regular))
             .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme))
             .focused($isFocused)
             // Tab is reserved for a future palette action; consume it so it cannot move focus.
@@ -429,8 +450,8 @@ public struct PopupSearchView: View {
 
             sourceIndicator
         }
-        .padding(.horizontal, 15)
-        .frame(height: Self.searchHeaderHeight)
+        .padding(.horizontal, 15 * windowScale)
+        .frame(height: headerHeight)
         .overlay {
             VStack(spacing: 0) {
                 searchHeaderDragStrip
@@ -496,14 +517,14 @@ public struct PopupSearchView: View {
         } else {
             return AnyView(
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.system(size: 14 * textScale, weight: .medium))
                     .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
             )
         }
     }
 
     private func actionIcon(_ action: any Action) -> some View {
-        ActionIconView(icon: rowIcon(for: action), size: 16)
+        ActionIconView(icon: rowIcon(for: action), size: 16 * textScale)
     }
 
     private var resultsList: some View {
@@ -512,24 +533,24 @@ public struct PopupSearchView: View {
                 if results.isEmpty, promptRows.isEmpty {
                     VStack {
                         Spacer()
-                        VStack(spacing: 4) {
+                        VStack(spacing: 4 * windowScale) {
                             Text(query.isEmpty ? String(localized: "No matching actions") : String(localized: "No matches for “\(query)”"))
-                                .font(.system(size: 13))
+                                .font(.system(size: 13 * textScale))
                                 .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
                             Text("Press esc to go back")
-                                .font(.system(size: 11))
+                                .font(.system(size: 11 * textScale))
                                 .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme).opacity(0.7))
                         }
                         Spacer()
                     }
                     .accessibilityElement(children: .combine)
-                    .frame(maxWidth: .infinity, minHeight: max(0, resultsCardHeight - Self.footerHeight - 16))
-                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, minHeight: max(0, resultsCardHeight - footerHeight - 16 * windowScale))
+                    .padding(.vertical, 4 * windowScale)
                 } else {
-                    LazyVStack(spacing: 2) {
+                    LazyVStack(spacing: Self.rowSpacing * windowScale) {
                         ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
                             resultRow(item: item, index: index)
-                                .padding(.top, index == contextualBoundary ? Self.contextualGroupSpacing : 0)
+                                .padding(.top, index == contextualBoundary ? contextualSpacing : 0)
                                 .id(item.id)
                         }
                         // AI rows follow the results (Ask + Save, or Save after recent-prompt matches).
@@ -537,9 +558,9 @@ public struct PopupSearchView: View {
                             promptRow(row, index: results.count + offset)
                         }
                     }
-                    .padding(.horizontal, 5)
-                    .padding(.top, Self.listTopPadding)
-                    .padding(.bottom, 4)
+                    .padding(.horizontal, 5 * windowScale)
+                    .padding(.top, topPadding)
+                    .padding(.bottom, 4 * windowScale)
                 }
             }
             .scrollContentBackground(.hidden)
@@ -560,28 +581,28 @@ public struct PopupSearchView: View {
     private func resultRow(item: ActionSearchIndex, index: Int) -> some View {
         let isSelected = index == selectedIndex
         let isHovered = hoveredTarget == .row(index)
-        let rowShape = RoundedRectangle(cornerRadius: PopupMetrics.searchRowCornerRadius, style: .continuous)
+        let rowShape = RoundedRectangle(cornerRadius: rowCornerRadius, style: .continuous)
 
         Button {
             handleRowClick(at: index)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 12 * windowScale) {
                 iconView(for: rowIcon(for: item.action))
-                    .font(.system(size: 13, weight: .regular))
-                    .frame(width: 20, alignment: .center)
+                    .font(.system(size: 13 * textScale, weight: .regular))
+                    .frame(width: 20 * windowScale, alignment: .center)
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme))
 
                 Text(item.title)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.system(size: 13 * textScale, weight: .regular))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme))
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 8 * windowScale)
 
                 if let badge = badgeText(for: item.action) {
                     Text(badge)
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 10 * textScale, weight: .medium))
                         .foregroundColor(
                             (isSelected || isHovered)
                                 ? PopupThemeModel.restForeground(for: effectiveTheme)
@@ -595,7 +616,7 @@ public struct PopupSearchView: View {
                     InlineResultLabel(
                         value: result,
                         surface: .search,
-                        scale: 1.0,
+                        scale: textScale,
                         foreground: (isSelected || isHovered)
                             ? PopupThemeModel.restForeground(for: effectiveTheme)
                             : PopupThemeModel.restSecondary(for: effectiveTheme)
@@ -605,25 +626,25 @@ public struct PopupSearchView: View {
                 } else if isCommandPressed,
                           let shortcut = Self.shortcutHint(forRow: index, action: item.action) {
                     Text(shortcut)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .font(.system(size: 11 * textScale, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .foregroundColor(
                             (isSelected || isHovered)
                                 ? PopupThemeModel.restForeground(for: effectiveTheme)
                                 : PopupThemeModel.restSecondary(for: effectiveTheme)
                         )
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 5 * windowScale)
+                        .padding(.vertical, 2 * windowScale)
                         .background(
                             Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
-                            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: 4 * windowScale, style: .continuous)
                         )
                         .transition(.opacity)
                         .accessibilityLabel("Command \(index + 1)")
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: PopupMetrics.searchResultRowHeight)
+            .padding(.horizontal, 10 * windowScale)
+            .frame(height: rowHeight)
             .animation(.easeInOut(duration: PopupMetrics.inlineCrossFadeDuration), value: isCommandPressed)
             .background(
                 Group {
@@ -661,48 +682,48 @@ public struct PopupSearchView: View {
     private func promptRow(_ row: PaletteAIPromptRow, index: Int) -> some View {
         let isSelected = index == selectedIndex
         let isHovered = hoveredTarget == .row(index)
-        let rowShape = RoundedRectangle(cornerRadius: PopupMetrics.searchRowCornerRadius, style: .continuous)
+        let rowShape = RoundedRectangle(cornerRadius: rowCornerRadius, style: .continuous)
         let foreground = PopupThemeModel.restForeground(for: effectiveTheme)
         let title = PaletteAIPrompt.rowTitle(row, query: query)
 
         Button {
             handleRowClick(at: index)
         } label: {
-            HStack(spacing: 12) {
+            HStack(spacing: 12 * windowScale) {
                 Image(systemName: PaletteAIPrompt.rowSymbol(row))
-                    .font(.system(size: 13, weight: .regular))
-                    .frame(width: 20, alignment: .center)
+                    .font(.system(size: 13 * textScale, weight: .regular))
+                    .frame(width: 20 * windowScale, alignment: .center)
                     .foregroundColor(foreground)
 
                 Text(title)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.system(size: 13 * textScale, weight: .regular))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .foregroundColor(foreground)
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 8 * windowScale)
 
                 if isCommandPressed, let shortcut = Self.shortcutHint(forRow: index) {
                     Text(shortcut)
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
+                        .font(.system(size: 11 * textScale, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .foregroundColor(
                             (isSelected || isHovered)
                                 ? PopupThemeModel.restForeground(for: effectiveTheme)
                                 : PopupThemeModel.restSecondary(for: effectiveTheme)
                         )
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 5 * windowScale)
+                        .padding(.vertical, 2 * windowScale)
                         .background(
                             Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
-                            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                            in: RoundedRectangle(cornerRadius: 4 * windowScale, style: .continuous)
                         )
                         .transition(.opacity)
                         .accessibilityLabel("Command \(index + 1)")
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: PopupMetrics.searchResultRowHeight)
+            .padding(.horizontal, 10 * windowScale)
+            .frame(height: rowHeight)
             .animation(.easeInOut(duration: PopupMetrics.inlineCrossFadeDuration), value: isCommandPressed)
             .background(
                 Group {
@@ -765,10 +786,10 @@ public struct PopupSearchView: View {
             Spacer(minLength: 8)
 
             footerActionButtons
-                .padding(.trailing, 8)
-                .offset(y: -2)
+                .padding(.trailing, 8 * windowScale)
+                .offset(y: -2 * windowScale)
         }
-        .frame(height: Self.footerHeight)
+        .frame(height: footerHeight)
         .searchHoverTarget(.bottomDock)
         .onHover { hovering in
             useLocalHoverFallback(for: .bottomDock, isHovering: hovering)
@@ -815,11 +836,11 @@ public struct PopupSearchView: View {
         if let selectedAction, let value = modeStore.inlineResults[selectedAction.id] {
             ScrollView(.vertical) {
                 Text(value.rawValue)
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.system(size: 11 * textScale, weight: .regular))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-                .frame(maxWidth: .infinity, maxHeight: Self.footerHeight)
+                .frame(maxWidth: .infinity, maxHeight: footerHeight)
                 .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
                 .help(value.rawValue)
                 .accessibilityLabel(
@@ -841,25 +862,25 @@ public struct PopupSearchView: View {
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
+            HStack(spacing: 4 * windowScale) {
                 if !title.isEmpty {
                     Text(title)
-                        .font(.system(size: 11.5, weight: isAccent ? .semibold : .medium))
+                        .font(.system(size: 11.5 * textScale, weight: isAccent ? .semibold : .medium))
                         .foregroundColor(isAccent ? .white : PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.85))
                 }
                 Text(shortcut)
-                    .font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .font(.system(size: 11 * textScale, weight: .semibold, design: .rounded))
                     .foregroundColor(isAccent ? .white.opacity(0.95) : PopupThemeModel.restSecondary(for: effectiveTheme))
             }
-            .padding(.horizontal, title.isEmpty ? 8 : 12)
-            .padding(.vertical, 5)
+            .padding(.horizontal, (title.isEmpty ? 8 : 12) * windowScale)
+            .padding(.vertical, 5 * windowScale)
             .popupFooterButtonChrome(
                 effectiveTheme: effectiveTheme,
                 colorScheme: colorScheme,
                 isHovered: hoveredFooterButton == id,
                 tint: isAccent ? .accentColor : nil
             )
-            .contentShape(RoundedRectangle(cornerRadius: PopupMetrics.footerButtonCornerRadius, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: footerButtonCornerRadius, style: .continuous))
         }
         .buttonStyle(.plain)
         .onHover { isHovering in
@@ -1013,7 +1034,7 @@ public struct PopupSearchView: View {
         let index = Self.buildIndex(catalog: catalog, scope: scope, usageRecency: usageRecency, presenter: presenter)
         searchIndex = index
         results = ActionSearch.search(query, in: index)
-        naturalRowWidth = Self.naturalRowWidth(for: results)
+        naturalRowWidth = Self.naturalRowWidth(for: results, scale: scale)
         selectedIndex = 0
     }
 

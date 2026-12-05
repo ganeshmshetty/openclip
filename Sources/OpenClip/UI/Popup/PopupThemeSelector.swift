@@ -92,16 +92,12 @@ struct PopupThemeSelector: View {
         )
     }
 
-    private func scaleLabel(for level: Int) -> String {
-        switch level {
-        case 1: return "85%"
-        case 2: return "92%"
-        case 3: return "100%"
-        case 4: return "110%"
-        case 5: return "122%"
-        default: return "100%"
-        }
-    }
+    private static let scaleOptions: [(level: Int, label: String)] = [
+        (1, "S"),
+        (2, "M"),
+        (3, "L"),
+        (4, "XL")
+    ]
 
     var body: some View {
         VStack(spacing: 20) {
@@ -161,14 +157,21 @@ struct PopupThemeSelector: View {
                 SettingsRow(
                     title: "Popup Scale"
                 ) {
-                    stepSlider(
-                        value: Binding(
-                            get: { popupScale },
+                    Picker(
+                        "",
+                        selection: Binding(
+                            get: { min(4, max(1, popupScale)) },
                             set: { popupScale = $0 }
-                        ),
-                        accessibilityLabel: "Popup Scale",
-                        labelText: scaleLabel(for: popupScale)
-                    )
+                        )
+                    ) {
+                        ForEach(Self.scaleOptions, id: \.level) { option in
+                            Text(option.label).tag(option.level)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .frame(width: 170, height: 24, alignment: .trailing)
+                    .accessibilityLabel("Popup Scale")
                 }
 
                 SettingsDivider()
@@ -342,41 +345,6 @@ struct PopupThemeSelector: View {
         .onAppear { pageSize = max(2, min(24, pageSize)) }
     }
 
-    private func stepSlider(
-        value: Binding<Int>,
-        range: ClosedRange<Int> = 1...5,
-        accessibilityLabel: LocalizedStringKey,
-        labelText: String
-    ) -> some View {
-        HStack(spacing: 8) {
-            Slider(
-                value: Binding(
-                    get: { Double(value.wrappedValue) },
-                    set: { newValue in
-                        let clamped = max(range.lowerBound, min(range.upperBound, Int(round(newValue))))
-                        if clamped != value.wrappedValue {
-                            value.wrappedValue = clamped
-                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-                        }
-                    }
-                ),
-                in: Double(range.lowerBound)...Double(range.upperBound),
-                step: 1
-            )
-            .accessibilityLabel(accessibilityLabel)
-            .accessibilityValue(labelText)
-            .frame(width: 104)
-
-            Text(labelText)
-                .font(.system(size: 12, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(SettingsDesignTokens.secondaryText)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(width: 58, alignment: .trailing)
-        }
-        .frame(width: 170, height: 24, alignment: .trailing)
-    }
 }
 
 /// A small info glyph that reveals an explanation in a popover, and shows the title as a native
