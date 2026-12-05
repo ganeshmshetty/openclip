@@ -314,7 +314,7 @@ public struct AIConfigureForm: View {
                     }
 
                     if aiManager.cloudModel == "custom" {
-                        TextField("Custom Model Identifier", text: $aiManager.cloudCustomModel, prompt: Text("e.g. gpt-5-mini or claude-sonnet-5-5"))
+                        TextField("Custom Model Identifier", text: $aiManager.cloudCustomModel, prompt: Text("e.g. gpt-6.1-terra or claude-sonnet-5-5"))
                             .textFieldStyle(.roundedBorder)
                     }
 
@@ -426,8 +426,13 @@ public struct AIConfigureForm: View {
 
     private var isCloudModelUnlisted: Bool {
         let model = aiManager.cloudModel
-        guard !fetchedCloudModels.isEmpty, model != "default", model != "custom" else { return false }
-        return !fetchedCloudModels.contains(model)
+        guard model != "default", model != "custom" else { return false }
+        // Fall back to the cached catalog so a retired model is flagged before Preferences runs a live fetch.
+        let known = fetchedCloudModels.isEmpty
+            ? (CloudModelCatalog.cached(for: aiManager.cloudServiceProvider)?.models ?? [])
+            : fetchedCloudModels
+        guard !known.isEmpty else { return false }
+        return !known.contains(model)
     }
 
     private func modelDisplayName(_ model: String) -> String {

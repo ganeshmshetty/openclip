@@ -21,9 +21,15 @@ public final class CloudAPIProvider: AIProvider {
         self.customGuidelines = customGuidelines
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.model = trimmedModel.isEmpty ? (serviceProvider.defaultModels.first ?? "gpt-5-mini") : trimmedModel
+        let requestedModel = trimmedModel.isEmpty ? (serviceProvider.defaultModels.first ?? "gpt-6.1-terra") : trimmedModel
+        let trimmedBaseURL = customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Covers retired IDs saved in per-action preset overrides or a custom model field. A custom endpoint
+        // (proxy or self-hosted) may still serve the old ID, so it gets the model exactly as configured.
+        self.model = trimmedBaseURL.isEmpty
+            ? (serviceProvider.replacementForRetiredModel(requestedModel) ?? requestedModel)
+            : requestedModel
         self.serviceProvider = serviceProvider
-        self.customBaseURL = customBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.customBaseURL = trimmedBaseURL
     }
 
     public func processStream(prompt: String, text: String) -> AsyncThrowingStream<String, Error> {
