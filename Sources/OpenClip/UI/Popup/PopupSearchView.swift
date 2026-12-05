@@ -88,7 +88,7 @@ public struct PopupSearchView: View {
     @State private var results: [ActionSearchIndex] = []
 
     /// Captured at entry so filtering never moves the card; the list scrolls past the default maximum height.
-    @State private var cardHeight: CGFloat = PopupMetrics.searchPaletteMinHeight
+    @State private var resultsCardHeight: CGFloat = PopupMetrics.searchPaletteMinHeight - PopupSearchView.searchHeaderHeight
 
     /// Never wider than the default column; rows widen the card only when a title needs the room.
     private var cardWidth: CGFloat {
@@ -96,11 +96,14 @@ public struct PopupSearchView: View {
         return Self.bounded(needed, min: PopupMetrics.searchPaletteMinWidth, max: PopupMetrics.searchPanelContentWidth)
     }
 
-    static let searchHeaderHeight: CGFloat = 48.0
+    static let searchHeaderHeight: CGFloat = 42.0
+    private static let searchHeaderCornerRadius: CGFloat = 18.0
     static let footerHeight: CGFloat = 34.0
+    private static let searchIslandGap: CGFloat = 6.0
     private static let rowSpacing: CGFloat = 2.0
     private static let contextualGroupSpacing: CGFloat = 8.0
-    private static let listBottomPadding: CGFloat = 6.0
+    private static let listTopPadding: CGFloat = 5.0
+    private static let listBottomPadding: CGFloat = 5.0
     private static let dragHandleCrossFadeDuration: Double = 0.12
 
     /// The AI rows under the results for the current query: Ask + Save when nothing matched, none otherwise.
@@ -113,8 +116,8 @@ public struct PopupSearchView: View {
         results.count + promptRows.count
     }
 
-    static func height(forRows rows: Int) -> CGFloat {
-        searchHeaderHeight + CGFloat(rows) * PopupMetrics.searchResultRowHeight
+    static func resultsHeight(forRows rows: Int) -> CGFloat {
+        listTopPadding + CGFloat(rows) * PopupMetrics.searchResultRowHeight
             + CGFloat(max(0, rows - 1)) * rowSpacing + footerHeight + listBottomPadding
     }
 
@@ -130,10 +133,13 @@ public struct PopupSearchView: View {
         return Self.contextualBoundary(in: results, enabled: contextualActionsEnabled, disabledIDs: disabledContextualIDs)
     }
 
-    /// `searchMaxRows` rows behind the field.
-    static var defaultHeight: CGFloat {
-        CGFloat(PopupMetrics.searchMaxRows) * PopupMetrics.searchResultRowHeight +
-        CGFloat(max(0, PopupMetrics.searchMaxRows - 1)) * rowSpacing + searchHeaderHeight + footerHeight + listBottomPadding
+    private static var resultsMinHeight: CGFloat {
+        max(0, PopupMetrics.searchPaletteMinHeight - searchHeaderHeight)
+    }
+
+    /// `searchMaxRows` rows inside the detached results card.
+    static var defaultResultsHeight: CGFloat {
+        resultsHeight(forRows: PopupMetrics.searchMaxRows)
     }
 
     /// Widest row among the current results. Measured once per result set, never per body evaluation.
@@ -234,18 +240,24 @@ public struct PopupSearchView: View {
             enabled: DefaultSettingsStore.shared.get(.contextualActionsEnabled),
             disabledIDs: DefaultSettingsStore.shared.get(.disabledContextualActionIDs)
         ) != nil
-        _cardHeight = State(initialValue: Self.bounded(
-            Self.height(forRows: initialIndex.count) + (initialBoundary ? Self.contextualGroupSpacing : 0),
-            min: PopupMetrics.searchPaletteMinHeight,
-            max: Self.defaultHeight + (initialBoundary ? Self.contextualGroupSpacing : 0)
+        _resultsCardHeight = State(initialValue: Self.bounded(
+            Self.resultsHeight(forRows: initialIndex.count) + (initialBoundary ? Self.contextualGroupSpacing : 0),
+            min: Self.resultsMinHeight,
+            max: Self.defaultResultsHeight + (initialBoundary ? Self.contextualGroupSpacing : 0)
         ))
     }
 
     public var body: some View {
-        resultsList
-        .frame(width: cardWidth, height: cardHeight)
+        VStack(spacing: Self.searchIslandGap) {
+            searchFieldRow
+                .frame(width: cardWidth, height: Self.searchHeaderHeight)
+                .popupCardChrome(cornerRadius: Self.searchHeaderCornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
+
+            resultsList
+                .frame(width: cardWidth, height: resultsCardHeight)
+                .popupCardChrome(cornerRadius: PopupMetrics.searchCornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
+        }
         .background(CommandDigitCatcher { row in runRow(at: row - 1) })
-        .popupCardChrome(cornerRadius: PopupMetrics.searchCornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
         .onPreferenceChange(SearchHoverFramePreferenceKey.self) { frames in
             MainActor.assumeIsolated {
                 hoverFrames = frames
@@ -297,7 +309,7 @@ public struct PopupSearchView: View {
     }
 
     private var selectionHighlightBorder: Color {
-        Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06)
+        Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
     }
 
     private var hoverHighlightFill: Color {
@@ -417,8 +429,7 @@ public struct PopupSearchView: View {
 
             sourceIndicator
         }
-        .padding(.horizontal, 18)
-        .offset(y: 2)
+        .padding(.horizontal, 15)
         .frame(height: Self.searchHeaderHeight)
         .overlay {
             VStack(spacing: 0) {
@@ -512,7 +523,7 @@ public struct PopupSearchView: View {
                         Spacer()
                     }
                     .accessibilityElement(children: .combine)
-                    .frame(maxWidth: .infinity, minHeight: max(0, cardHeight - (Self.searchHeaderHeight + Self.footerHeight) - 16))
+                    .frame(maxWidth: .infinity, minHeight: max(0, resultsCardHeight - Self.footerHeight - 16))
                     .padding(.vertical, 4)
                 } else {
                     LazyVStack(spacing: 2) {
@@ -526,18 +537,16 @@ public struct PopupSearchView: View {
                             promptRow(row, index: results.count + offset)
                         }
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 5)
+                    .padding(.top, Self.listTopPadding)
+                    .padding(.bottom, 4)
                 }
             }
             .scrollContentBackground(.hidden)
-            .paletteSafeAreaBar(edge: .top, spacing: 0) {
-                searchFieldRow
-            }
             .paletteSafeAreaBar(edge: .bottom, spacing: 0) {
                 bottomBarRow
             }
-            .frame(height: cardHeight)
+            .frame(height: resultsCardHeight)
             .onChange(of: selectedIndex) { _, newValue in
                 guard scrollSelectionOnKeyboard else { return }
                 scrollSelectionOnKeyboard = false
@@ -593,7 +602,8 @@ public struct PopupSearchView: View {
                     )
                     .helpIfPresent(item.action.chrome.displayOnly ? result.rawValue : nil)
                     .transition(.opacity)
-                } else if let shortcut = Self.shortcutHint(forRow: index, action: item.action) {
+                } else if isCommandPressed,
+                          let shortcut = Self.shortcutHint(forRow: index, action: item.action) {
                     Text(shortcut)
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .monospacedDigit()
@@ -672,7 +682,7 @@ public struct PopupSearchView: View {
 
                 Spacer(minLength: 8)
 
-                if let shortcut = Self.shortcutHint(forRow: index) {
+                if isCommandPressed, let shortcut = Self.shortcutHint(forRow: index) {
                     Text(shortcut)
                         .font(.system(size: 11, weight: .medium, design: .rounded))
                         .monospacedDigit()
@@ -687,11 +697,13 @@ public struct PopupSearchView: View {
                             Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
                             in: RoundedRectangle(cornerRadius: 4, style: .continuous)
                         )
+                        .transition(.opacity)
                         .accessibilityLabel("Command \(index + 1)")
                 }
             }
             .padding(.horizontal, 10)
             .frame(height: PopupMetrics.searchResultRowHeight)
+            .animation(.easeInOut(duration: PopupMetrics.inlineCrossFadeDuration), value: isCommandPressed)
             .background(
                 Group {
                     if isSelected {
