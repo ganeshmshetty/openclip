@@ -1681,17 +1681,51 @@ public struct ActionEditorPage: View {
             }
         }
 
-        let updatedMeta = ExtensionActionMetadata(
-            id: meta.id,
+        let updatedMeta = Self.rebuiltActionMetadata(
+            from: meta,
             title: finalTitle.isEmpty ? meta.title : finalTitle,
             icon: finalIcon,
-            script: meta.script,
             url: newURL,
-            regex: meta.regex,
             type: newType,
             scriptCode: newScriptCode,
-            requirements: meta.requirements,
             isAsync: editKind == .javaScript ? customJSIsAsync : meta.isAsync,
+            keepLocalizedTitle: finalTitle.isEmpty || finalTitle == meta.title || finalTitle == meta.localizedTitle?.resolve()
+        )
+        let updatedManifest = Self.replacingAction(in: state.manifest, at: state.targetIndex, with: updatedMeta)
+
+        do {
+            try ExtensionManifestStore.writeManifest(updatedManifest, to: state.manifestURL)
+        } catch {
+            Log.factory.error("Failed to save action manifest: \(error.localizedDescription)")
+            return fail(String(localized: "Failed to save the action manifest: \(error.localizedDescription)"))
+        }
+
+        // Re-trust with the new fingerprint, but only if already trusted: an edit save is not consent.
+        await ExtensionManager.shared.retrustAfterAuthorizedEdit(packageID: state.manifest.identifier)
+        return true
+    }
+
+    static func rebuiltActionMetadata(
+        from meta: ExtensionActionMetadata,
+        title: String?,
+        icon: String?,
+        url: String?,
+        type: String?,
+        scriptCode: String?,
+        isAsync: Bool?,
+        keepLocalizedTitle: Bool
+    ) -> ExtensionActionMetadata {
+        ExtensionActionMetadata(
+            id: meta.id,
+            title: title,
+            icon: icon,
+            script: meta.script,
+            url: url,
+            regex: meta.regex,
+            type: type,
+            scriptCode: scriptCode,
+            requirements: meta.requirements,
+            isAsync: isAsync,
             options: meta.options,
             subActions: meta.subActions,
             keyPress: meta.keyPress,
@@ -1706,44 +1740,42 @@ public struct ActionEditorPage: View {
             keywords: meta.keywords,
             inline: meta.inline,
             displayOnly: meta.displayOnly,
-            localizedTitle: (finalTitle.isEmpty || finalTitle == meta.title || finalTitle == meta.localizedTitle?.resolve()) ? meta.localizedTitle : nil,
+            localizedTitle: keepLocalizedTitle ? meta.localizedTitle : nil,
             localizedLoadingMessage: meta.localizedLoadingMessage,
             output: meta.output,
             result: meta.result,
             presentation: meta.presentation,
             captureRtf: meta.captureRtf,
-            captureHtml: meta.captureHtml
+            captureHtml: meta.captureHtml,
+            contextual: meta.contextual,
+            display: meta.display
         )
+    }
 
-        var actions = state.manifest.actions
-        actions[state.targetIndex] = updatedMeta
-        let updatedManifest = ExtensionMetadata(
-            identifier: state.manifest.identifier,
-            name: state.manifest.name,
+    static func replacingAction(
+        in manifest: ExtensionMetadata,
+        at index: Int,
+        with updatedMeta: ExtensionActionMetadata
+    ) -> ExtensionMetadata {
+        var actions = manifest.actions
+        actions[index] = updatedMeta
+        return ExtensionMetadata(
+            identifier: manifest.identifier,
+            name: manifest.name,
             actions: actions,
-            options: state.manifest.options,
-            version: state.manifest.version,
-            capabilities: state.manifest.capabilities,
-            minOpenClipVersion: state.manifest.minOpenClipVersion,
-            keywords: state.manifest.keywords,
-            localizedName: state.manifest.localizedName,
-            description: state.manifest.description,
-            localizedDescription: state.manifest.localizedDescription,
-            author: state.manifest.author,
-            output: state.manifest.output,
-            result: state.manifest.result,
-            presentation: state.manifest.presentation
+            options: manifest.options,
+            version: manifest.version,
+            capabilities: manifest.capabilities,
+            minOpenClipVersion: manifest.minOpenClipVersion,
+            keywords: manifest.keywords,
+            localizedName: manifest.localizedName,
+            description: manifest.description,
+            localizedDescription: manifest.localizedDescription,
+            author: manifest.author,
+            output: manifest.output,
+            result: manifest.result,
+            presentation: manifest.presentation,
+            display: manifest.display
         )
-
-        do {
-            try ExtensionManifestStore.writeManifest(updatedManifest, to: state.manifestURL)
-        } catch {
-            Log.factory.error("Failed to save action manifest: \(error.localizedDescription)")
-            return fail(String(localized: "Failed to save the action manifest: \(error.localizedDescription)"))
-        }
-
-        // Re-trust with the new fingerprint, but only if already trusted: an edit save is not consent.
-        await ExtensionManager.shared.retrustAfterAuthorizedEdit(packageID: state.manifest.identifier)
-        return true
     }
 }
