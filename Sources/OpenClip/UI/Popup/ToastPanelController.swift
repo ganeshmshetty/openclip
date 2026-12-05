@@ -14,6 +14,7 @@ import Core
 public enum ToastPlacement: Sendable, Equatable {
     case overlay
     case above
+    case anchored
     case nearCursor(CGPoint)
 }
 
@@ -74,7 +75,8 @@ public final class ToastPanelController {
                      placement: ToastPlacement? = nil, avoidanceRects: [CGRect] = [],
                      onCancel: (() -> Void)? = nil) {
         let finishesLoading = isShowing && isLoading && !feedback.isLoading && placement == nil
-        let resolvedPlacement = placement ?? (finishesLoading ? currentPlacement : .nearCursor(cursorLocation()))
+        let hasValidAnchor = anchorFrame.map { !$0.isEmpty && !$0.isNull } ?? false
+        let resolvedPlacement = placement ?? (finishesLoading ? currentPlacement : (hasValidAnchor ? .overlay : .nearCursor(cursorLocation())))
         dismissTask?.cancel()
         dismissTask = nil
         visibilityCheckTask?.cancel()
@@ -139,8 +141,8 @@ public final class ToastPanelController {
     }
 
     /// Shows a spinner toast with no timer, cleared by `swapTo`/`hide`. A non-nil `onCancel` makes it clickable.
-    public func showLoading(message: String, anchorFrame: NSRect? = nil, onCancel: (() -> Void)? = nil) {
-        show(StatusFeedback(message: message, style: .info, isLoading: true), anchorFrame: anchorFrame, onCancel: onCancel)
+    public func showLoading(message: String, anchorFrame: NSRect? = nil, placement: ToastPlacement? = nil, onCancel: (() -> Void)? = nil) {
+        show(StatusFeedback(message: message, style: .info, isLoading: true), anchorFrame: anchorFrame, placement: placement, onCancel: onCancel)
     }
 
     /// Replaces a loading toast with a settled status; info/error auto-dismiss unless `keepVisible`.
@@ -261,6 +263,11 @@ public final class ToastPanelController {
             return nearCursorOrigin(size: size, cursor: cursor, visible: visible,
                                     obstacles: [anchor] + avoidanceRects)
         }
+        if placement == .anchored {
+            return anchoredOrigin(size: size, anchor: anchor, visible: visible,
+                                  avoidanceRects: avoidanceRects)
+        }
+        let bounds = visible.insetBy(dx: PopupMetrics.toastShadowInset, dy: PopupMetrics.toastShadowInset)
         var origin = CGPoint(x: anchor.midX - size.width / 2, y: anchor.midY - size.height / 2)
         if placement == .above {
             origin.y = anchor.maxY - PopupMetrics.popupShadowInset + PopupMetrics.captureStatusGap
@@ -271,9 +278,44 @@ public final class ToastPanelController {
                 }
             }
         }
-        origin.x = min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - size.width))
-        origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - size.height))
+        origin.x = min(max(origin.x, bounds.minX), max(bounds.minX, bounds.maxX - size.width))
+        origin.y = min(max(origin.y, bounds.minY), max(bounds.minY, bounds.maxY - size.height))
         return origin
+    }
+
+    /// Attaches centered along the anchor's top edge, flipping below when the top edge is clipped.
+    private static func anchoredOrigin(size: CGSize, anchor: CGRect, visible: CGRect,
+                                       avoidanceRects: [CGRect]) -> CGPoint {
+        let gap = PopupMetrics.toastAnchorGap
+        let bounds = visible.insetBy(dx: PopupMetrics.toastShadowInset, dy: PopupMetrics.toastShadowInset)
+        let anchorCard = anchor.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset)
+        let obstacles = avoidanceRects
+            .filter { !$0.isEmpty && !$0.isNull }
+            .map { $0.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset) }
+        let x = min(max(anchorCard.midX - size.width / 2, bounds.minX), max(bounds.minX, bounds.maxX - size.width))
+
+        var yAbove = anchorCard.maxY + gap
+        for obstacle in obstacles.sorted(by: { $0.minY < $1.minY }) {
+            if CGRect(x: x, y: yAbove, width: size.width, height: size.height).intersects(obstacle) {
+                yAbove = obstacle.maxY + gap
+            }
+        }
+        if yAbove + size.height <= bounds.maxY {
+            return CGPoint(x: x, y: max(bounds.minY, yAbove))
+        }
+
+        var yBelow = anchorCard.minY - gap - size.height
+        for obstacle in obstacles.sorted(by: { $0.maxY > $1.maxY }) {
+            if CGRect(x: x, y: yBelow, width: size.width, height: size.height).intersects(obstacle) {
+                yBelow = obstacle.minY - gap - size.height
+            }
+        }
+        if yBelow >= bounds.minY {
+            return CGPoint(x: x, y: min(yBelow, max(bounds.minY, bounds.maxY - size.height)))
+        }
+
+        let clampedY = min(max(yAbove, bounds.minY), max(bounds.minY, bounds.maxY - size.height))
+        return CGPoint(x: x, y: clampedY)
     }
 
     /// Prefer just above the captured pointer position, then the nearest clear side.
