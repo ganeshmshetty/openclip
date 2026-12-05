@@ -487,6 +487,7 @@ public struct PopupView: View {
                 maxSize: modeStore.resultCardSize,
                 isUserSized: modeStore.isSurfaceUserSized,
                 isPinned: modeStore.isCardPinned,
+                scale: scale,
                 onExit: { onExitContent() },
                 onPaste: {
                     if let file = payload.file {
@@ -593,6 +594,7 @@ public struct PopupView: View {
             presenter: presenter,
             modeStore: modeStore,
             scope: modeStore.scope,
+            scale: scale,
             usageRecency: ActionUsageStore.shared.recency,
             onResult: onResult,
             onExit: onExitSearch,

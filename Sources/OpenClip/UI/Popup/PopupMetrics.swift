@@ -122,8 +122,8 @@ public enum PopupMetrics {
     /// Maps the 1...5 scale level to a multiplier; 3 is the default.
     public static func scaleMultiplier(for level: Int) -> CGFloat {
         switch level {
-        case 1: return 0.85
-        case 2: return 0.925
+        case 1: return 0.92
+        case 2: return 0.96
         case 3: return 1.00
         case 4: return 1.10
         case 5: return 1.22

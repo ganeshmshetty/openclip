@@ -93,14 +93,7 @@ struct PopupThemeSelector: View {
     }
 
     private func scaleLabel(for level: Int) -> String {
-        switch level {
-        case 1: return "85%"
-        case 2: return "92%"
-        case 3: return "100%"
-        case 4: return "110%"
-        case 5: return "122%"
-        default: return "100%"
-        }
+        "\(Int((PopupMetrics.scaleMultiplier(for: level) * 100).rounded()))%"
     }
 
     var body: some View {

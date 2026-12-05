@@ -724,9 +724,13 @@ public class PopupWindowController {
         scheduleKeepPanelOnScreen()
     }
 
-    /// The panel width for the palette: the default column plus the shadow ring on both sides.
+    /// The panel width for the palette: the scaled default column plus the shadow ring on both sides.
     private var currentSearchPanelWidth: CGFloat {
-        PopupMetrics.searchPanelWidth
+        PopupMetrics.searchPanelContentWidth * currentPopupScale + 2 * PopupMetrics.popupShadowInset
+    }
+
+    private var currentPopupScale: CGFloat {
+        PopupMetrics.scaleMultiplier(for: settingsStore.get(SettingKey.popupScale))
     }
 
     /// The hosting view grows the panel after the run-loop turn; nudge it back on screen once that growth lands (two retries, as in showResultCard).
@@ -864,9 +868,10 @@ public class PopupWindowController {
             if let panel { panel.heightCap = screenBounds(for: panel).height }
             if isStreaming {
                 // Lock dimensions on the first chunk so streaming doesn't resize the panel.
+                let scale = currentPopupScale
                 modeStore.resultCardSize = rememberedSize(for: .card) ?? CGSize(
-                    width: PopupMetrics.aiCardIdealWidth,
-                    height: PopupMetrics.aiCardMinHeight
+                    width: PopupMetrics.aiCardIdealWidth * scale,
+                    height: PopupMetrics.aiCardMinHeight * scale
                 )
                 modeStore.isSurfaceUserSized = true
             } else {
@@ -923,8 +928,8 @@ public class PopupWindowController {
     private enum ResizableSurface {
         case card
 
-        var minSize: CGSize {
-            CGSize(width: PopupMetrics.aiCardMinWidth, height: PopupMetrics.aiCardMinHeight)
+        func minSize(scale: CGFloat) -> CGSize {
+            CGSize(width: PopupMetrics.aiCardMinWidth * scale, height: PopupMetrics.aiCardMinHeight * scale)
         }
 
         var widthKey: SettingKey<Double> { SettingKey.resultCardWidth }
@@ -958,7 +963,7 @@ public class PopupWindowController {
         let height = settingsStore.get(surface.heightKey)
         guard width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
         let bounds = screenBounds ?? panel.map { self.screenBounds(for: $0) } ?? Self.fallbackScreenBounds
-        return PopupResizeGeometry.fit(CGSize(width: width, height: height), minSize: surface.minSize, in: bounds)
+        return PopupResizeGeometry.fit(CGSize(width: width, height: height), minSize: surface.minSize(scale: currentPopupScale), in: bounds)
     }
 
     private static let fallbackScreenBounds = NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -1029,7 +1034,7 @@ public class PopupWindowController {
                 from: anchor.size, edge: edge, anchorMouse: anchor.mouse, mouse: mouse)
             let size = PopupResizeGeometry.clamp(
                 proposed,
-                minSize: surface.minSize,
+                minSize: surface.minSize(scale: currentPopupScale),
                 panelTopLeft: CGPoint(x: panel.frame.minX, y: panel.frame.maxY),
                 screenBounds: screenBounds(for: panel))
             applySize(size, for: surface, to: panel)
@@ -2298,7 +2303,8 @@ public class PopupWindowController {
     private func freezeCardSizeForRefinement() {
         guard !modeStore.isSurfaceUserSized, let panel else { return }
         let frozen = Self.cardSize(forPanelSize: panel.frame.size)
-        guard frozen.width >= PopupMetrics.aiCardMinWidth, frozen.height >= PopupMetrics.aiCardMinHeight else { return }
+        let scale = currentPopupScale
+        guard frozen.width >= PopupMetrics.aiCardMinWidth * scale, frozen.height >= PopupMetrics.aiCardMinHeight * scale else { return }
         modeStore.resultCardSize = frozen
         modeStore.isSurfaceUserSized = true
     }
