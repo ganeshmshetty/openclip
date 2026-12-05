@@ -1012,12 +1012,19 @@ public class PopupWindowController {
         }
     }
 
+    /// Seam for tests to observe key-focus restoration when unpinning a visible content card.
+    var restoreKeyFocus: @MainActor (PopupPanel) -> Void = { panel in
+        if NSClassFromString("XCTestCase") == nil {
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
     /// Toggles the card's pin. Pinning makes it modal, suppressing auto-dismiss until unpinned, copied, pasted, or closed.
     func pinCard() {
         let nowPinned = !modeStore.isCardPinned
         modeStore.isCardPinned = nowPinned
-        if !nowPinned, let panel, panel.isVisible, modeStore.mode == .content, NSClassFromString("XCTestCase") == nil {
-            panel.makeKeyAndOrderFront(nil)
+        if !nowPinned, let panel, panel.isVisible, modeStore.mode == .content {
+            restoreKeyFocus(panel)
         }
     }
 

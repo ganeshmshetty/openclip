@@ -327,6 +327,8 @@ final class PopupSpaceRecoveryTests: XCTestCase {
 
     func testPinningSurvivesWindowResignKeyButDismissesOnSpaceChangeAndResetsOnNewSession() {
         let (controller, panel) = fixture()
+        var restoredFocusCount = 0
+        controller.restoreKeyFocus = { _ in restoredFocusCount += 1 }
         controller.modeStore.mode = .content
 
         controller.handleCardDrag(.began, mouseLocation: CGPoint(x: 100, y: 100))
@@ -334,14 +336,16 @@ final class PopupSpaceRecoveryTests: XCTestCase {
         controller.pinCard()
         XCTAssertTrue(controller.modeStore.isCardPinned)
         XCTAssertTrue(controller.cardIsModal)
+        XCTAssertEqual(restoredFocusCount, 0)
 
-        // Pinned card survives window resign key, but unpinning preserves moved state.
+        // Pinned card survives window resign key, but unpinning restores key focus and preserves moved state.
         controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: panel))
         XCTAssertTrue(controller.isVisible)
         controller.pinCard()
         XCTAssertFalse(controller.modeStore.isCardPinned)
         XCTAssertFalse(controller.cardIsModal)
         XCTAssertTrue(controller.hasUserMovedCard)
+        XCTAssertEqual(restoredFocusCount, 1)
 
         // Re-pin, then verify Space change still dismisses.
         controller.pinCard()
