@@ -310,6 +310,11 @@ public class PopupWindowController {
         panel.horizontalAnchor = .none
         modeStore.resultCardSize = nil
         modeStore.isSurfaceUserSized = false
+        if preservingSessionID == nil {
+            modeStore.isCardPinned = false
+            hasUserMovedCard = false
+            modeStore.resultCard = nil
+        }
         preSearchFrame = nil
         openedDirectlyInSearch = (initialMode == .search)
         isScrollDismissalSuspended = false
@@ -625,6 +630,9 @@ public class PopupWindowController {
         lastCapabilities = actionContext.capabilities
         lastCapabilitiesSession = presentationAttemptID
         modeStore.mode = initialMode
+        modeStore.isCardPinned = false
+        hasUserMovedCard = false
+        modeStore.resultCard = nil
         modeStore.keyboardNavigation = PopupKeyboardNavigationState()
         modeStore.subBarNavigationLayout = PopupSubBarNavigationLayout()
         barHoverFrames = [:]
@@ -802,8 +810,9 @@ public class PopupWindowController {
 
     // MARK: - AI Result Card
 
-    /// True while the card is on screen and the user has dragged it aside (pinning it open). Un-dragged cards dismiss on outside clicks.
-    public var cardIsModal: Bool { modeStore.mode == .content && hasUserMovedCard }
+    /// True while the result card is pinned open. Pinned cards survive outside clicks and app switches;
+    /// Space changes and explicit close/copy/paste still dismiss them.
+    public var cardIsModal: Bool { modeStore.mode == .content && modeStore.isCardPinned }
     public private(set) var hasUserMovedCard: Bool = false
 
     /// Applies a streaming "processing" flag only for its own session, so a stale stream can't re-stick isProcessingAI.
@@ -1003,11 +1012,13 @@ public class PopupWindowController {
         }
     }
 
-    /// Toggles the card's pin. Pinning makes it modal (same gate as dragging), suppressing auto-dismiss.
+    /// Toggles the card's pin. Pinning makes it modal, suppressing auto-dismiss until unpinned, copied, pasted, or closed.
     func pinCard() {
         let nowPinned = !modeStore.isCardPinned
         modeStore.isCardPinned = nowPinned
-        hasUserMovedCard = nowPinned
+        if !nowPinned, let panel, panel.isVisible, modeStore.mode == .content, NSClassFromString("XCTestCase") == nil {
+            panel.makeKeyAndOrderFront(nil)
+        }
     }
 
     // MARK: - Resize
@@ -1280,8 +1291,8 @@ public class PopupWindowController {
         let canMonitorGlobally = PermissionManager.shared.isAccessibilityGranted
         PopupHoverState.shared.usesGlobalMouseMonitoring = canMonitorGlobally
         SubBarHoverState.shared.usesGlobalMouseMonitoring = canMonitorGlobally
-        var globalMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .rightMouseUp, .mouseMoved, .scrollWheel, .keyDown, .flagsChanged]
-        var localMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp, .mouseMoved, .scrollWheel, .keyDown, .flagsChanged]
+        var globalMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .rightMouseUp, .mouseMoved, .scrollWheel, .swipe, .keyDown, .flagsChanged]
+        var localMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp, .mouseMoved, .scrollWheel, .swipe, .keyDown, .flagsChanged]
         if #available(macOS 26.0, *) {
             globalMask.insert(.mouseCancelled)
             localMask.insert(.mouseCancelled)
@@ -1493,6 +1504,11 @@ public class PopupWindowController {
             if accumulatedScrollDelta >= 12.0 {
                 accumulatedScrollDelta = 0
                 hide()
+            }
+            return false
+        case .swipe:
+            if !cardIsModal {
+                hide(reason: "swipe")
             }
             return false
         case .flagsChanged:
@@ -1723,7 +1739,7 @@ public class PopupWindowController {
         }
     }
 
-    @objc private func windowDidResignKey(_ notification: Notification) {
+    @objc func windowDidResignKey(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === panel else { return }
         // A key panel (search or content) resigns key when another window is clicked. Dismiss unless modal.
         if !cardIsModal {
@@ -1731,12 +1747,14 @@ public class PopupWindowController {
         }
     }
 
-    @objc private func workspaceDidActivateApp(_ notification: Notification) {
+    @objc func workspaceDidActivateApp(_ notification: Notification) {
         guard let app = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
             ?? NSWorkspace.shared.frontmostApplication else { return }
         if app.bundleIdentifier == Bundle.main.bundleIdentifier { return }
-        // The selection's source app may activate without dismissing.
-        if let sourceBundleID = currentContext?.sourceApp.bundleIdentifier,
+        // In actions mode, the source app stays active without dismissing. In search/content,
+        // switching back to the source app (when unpinned) should dismiss just like any other app switch.
+        if modeStore.mode == .actions,
+           let sourceBundleID = currentContext?.sourceApp.bundleIdentifier,
            app.bundleIdentifier == sourceBundleID {
             return
         }
@@ -1752,7 +1770,7 @@ public class PopupWindowController {
         }
     }
 
-    @objc private func workspaceActiveSpaceDidChange() {
+    @objc func workspaceActiveSpaceDidChange() {
         hide()
     }
 

@@ -307,6 +307,62 @@ final class PopupSpaceRecoveryTests: XCTestCase {
             onClickIntent: { .primary }
         )
     }
+
+    func testDraggingUnpinnedCardDoesNotMakeItModalAndDismissesOnWindowOrSpaceChange() {
+        let (controller, panel) = fixture()
+        controller.modeStore.mode = .content
+
+        controller.handleCardDrag(.began, mouseLocation: CGPoint(x: 100, y: 100))
+        controller.handleCardDrag(.changed, mouseLocation: CGPoint(x: 120, y: 120))
+        controller.handleCardDrag(.ended, mouseLocation: CGPoint(x: 120, y: 120))
+
+        XCTAssertTrue(controller.hasUserMovedCard)
+        XCTAssertFalse(controller.modeStore.isCardPinned)
+        XCTAssertFalse(controller.cardIsModal)
+
+        controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: panel))
+        XCTAssertEqual(panel.ordering.last, "out")
+        XCTAssertFalse(controller.hasUserMovedCard)
+    }
+
+    func testPinningSurvivesWindowResignKeyButDismissesOnSpaceChangeAndResetsOnNewSession() {
+        let (controller, panel) = fixture()
+        controller.modeStore.mode = .content
+
+        controller.handleCardDrag(.began, mouseLocation: CGPoint(x: 100, y: 100))
+        controller.handleCardDrag(.ended, mouseLocation: CGPoint(x: 110, y: 110))
+        controller.pinCard()
+        XCTAssertTrue(controller.modeStore.isCardPinned)
+        XCTAssertTrue(controller.cardIsModal)
+
+        // Pinned card survives window resign key, but unpinning preserves moved state.
+        controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: panel))
+        XCTAssertTrue(controller.isVisible)
+        controller.pinCard()
+        XCTAssertFalse(controller.modeStore.isCardPinned)
+        XCTAssertFalse(controller.cardIsModal)
+        XCTAssertTrue(controller.hasUserMovedCard)
+
+        // Re-pin, then verify Space change still dismisses.
+        controller.pinCard()
+        XCTAssertTrue(controller.cardIsModal)
+        controller.workspaceActiveSpaceDidChange()
+        XCTAssertEqual(panel.ordering.last, "out")
+        XCTAssertFalse(controller.modeStore.isCardPinned)
+
+        // Starting a fresh session clears any prior pin or move state.
+        controller.modeStore.mode = .content
+        controller.pinCard()
+        controller.startTestSession(for: SelectionContext(
+            text: "next selection",
+            sourceApp: AppIdentity(bundleIdentifier: "com.test.other", processIdentifier: 88888),
+            traceID: 43
+        ))
+        XCTAssertFalse(controller.modeStore.isCardPinned)
+        XCTAssertFalse(controller.hasUserMovedCard)
+        XCTAssertFalse(controller.cardIsModal)
+        controller.hide()
+    }
 }
 
 @MainActor
