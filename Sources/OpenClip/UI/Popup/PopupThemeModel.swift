@@ -68,7 +68,7 @@ enum PopupThemeModel {
         switch effectiveTheme {
         case "light": return .black.opacity(0.12)
         case "dark": return .white.opacity(0.14)
-        default: return .white.opacity(0.20)
+        default: return .primary.opacity(0.14)
         }
     }
 
@@ -381,13 +381,20 @@ public struct PopupCardChromeModifier: ViewModifier {
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if effectiveTheme == "glass" && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            shadowed(
+            if #available(macOS 26.0, *) {
                 content
-                    .background(LayeredGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
+                    .background(NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
                     .clipShape(shape)
-                    .overlay(outerBorder(shape))
-                    .overlay(rimHighlight(shape))
-            )
+                    .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
+            } else {
+                shadowed(
+                    content
+                        .background(LayeredGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
+                        .clipShape(shape)
+                        .overlay(outerBorder(shape))
+                        .overlay(rimHighlight(shape))
+                )
+            }
         } else {
             content
                 .clipShape(shape)
