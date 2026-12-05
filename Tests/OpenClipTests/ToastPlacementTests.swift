@@ -150,4 +150,31 @@ final class ToastPlacementTests: XCTestCase {
         XCTAssertFalse(controller.isShowing)
         XCTAssertFalse(controller.isLoading)
     }
+
+    func testOverlayAndAnchoredAlignToPreferredXWhenProvided() {
+        let inset = PopupMetrics.popupShadowInset
+        let anchorCard = CGRect(x: 200, y: 300, width: 400, height: 40)
+        let anchor = anchorCard.insetBy(dx: -inset, dy: -inset)
+        let size = CGSize(width: 100, height: 30)
+
+        let overlayOrigin = ToastPanelController.contentOrigin(
+            size: size,
+            anchor: anchor,
+            visible: screen,
+            placement: .overlay,
+            preferredX: 540
+        )
+        XCTAssertEqual(overlayOrigin.x, 490, accuracy: 0.5)
+        XCTAssertEqual(overlayOrigin.y, anchor.midY - size.height / 2, accuracy: 0.5)
+
+        let anchoredOrigin = ToastPanelController.contentOrigin(
+            size: size,
+            anchor: anchor,
+            visible: screen,
+            placement: .anchored,
+            preferredX: 540
+        )
+        XCTAssertEqual(anchoredOrigin.x, 490, accuracy: 0.5)
+        XCTAssertEqual(anchoredOrigin.y, anchorCard.maxY + PopupMetrics.toastAnchorGap, accuracy: 0.5)
+    }
 }

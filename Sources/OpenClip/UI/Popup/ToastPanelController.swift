@@ -24,6 +24,7 @@ public final class ToastPanelController {
     private let cursorLocation: @MainActor () -> CGPoint
     public private(set) var currentPlacement: ToastPlacement = .overlay
     private var avoidanceRects: [CGRect] = []
+    private var currentPreferredX: CGFloat?
     public private(set) var currentFeedback: StatusFeedback?
     public private(set) var isLoading = false
     private var _isShowing = false
@@ -79,6 +80,7 @@ public final class ToastPanelController {
     /// Shows feedback near the cursor; a settled loading result keeps its original position.
     public func show(_ feedback: StatusFeedback, anchorFrame: NSRect? = nil,
                      placement: ToastPlacement? = nil, avoidanceRects: [CGRect] = [],
+                     preferredX: CGFloat? = nil,
                      onCancel: (() -> Void)? = nil) {
         let finishesLoading = isShowing && isLoading && !feedback.isLoading && (placement == nil || placement == currentPlacement)
         if finishesLoading, let deadline = loadingMinimumDeadline {
@@ -91,7 +93,8 @@ public final class ToastPanelController {
                     self.loadingMinimumDeadline = nil
                     self.loadingSettleTask = nil
                     self.show(feedback, anchorFrame: anchorFrame, placement: placement,
-                              avoidanceRects: avoidanceRects, onCancel: onCancel)
+                              avoidanceRects: avoidanceRects, preferredX: preferredX ?? self.currentPreferredX,
+                              onCancel: onCancel)
                 }
                 return
             }
@@ -100,6 +103,7 @@ public final class ToastPanelController {
         loadingSettleTask = nil
         let hasValidAnchor = anchorFrame.map { !$0.isEmpty && !$0.isNull } ?? false
         let resolvedPlacement = placement ?? (finishesLoading ? currentPlacement : (hasValidAnchor ? .overlay : .nearCursor(cursorLocation())))
+        let resolvedPreferredX = preferredX ?? (finishesLoading ? currentPreferredX : nil)
         dismissTask?.cancel()
         dismissTask = nil
         visibilityCheckTask?.cancel()
@@ -109,6 +113,7 @@ public final class ToastPanelController {
         currentFeedback = feedback
         currentPlacement = resolvedPlacement
         self.avoidanceRects = avoidanceRects
+        self.currentPreferredX = resolvedPreferredX
         isLoading = feedback.isLoading
         if feedback.isLoading {
             loadingMinimumDeadline = Date().addingTimeInterval(TimeInterval(minimumLoadingNanoseconds) / 1_000_000_000)
@@ -169,14 +174,14 @@ public final class ToastPanelController {
     }
 
     /// Shows a spinner toast with no timer, cleared by `swapTo`/`hide`. A non-nil `onCancel` makes it clickable.
-    public func showLoading(message: String, anchorFrame: NSRect? = nil, placement: ToastPlacement? = nil, onCancel: (() -> Void)? = nil) {
-        show(StatusFeedback(message: message, style: .info, isLoading: true), anchorFrame: anchorFrame, placement: placement, onCancel: onCancel)
+    public func showLoading(message: String, anchorFrame: NSRect? = nil, placement: ToastPlacement? = nil, preferredX: CGFloat? = nil, onCancel: (() -> Void)? = nil) {
+        show(StatusFeedback(message: message, style: .info, isLoading: true), anchorFrame: anchorFrame, placement: placement, preferredX: preferredX, onCancel: onCancel)
     }
 
     /// Replaces a loading toast with a settled status; info/error auto-dismiss unless `keepVisible`.
     public func swapTo(_ feedback: StatusFeedback) {
         show(feedback, anchorFrame: _lastAnchorFrame, placement: isShowing ? currentPlacement : nil,
-             avoidanceRects: avoidanceRects)
+             avoidanceRects: avoidanceRects, preferredX: currentPreferredX)
     }
 
     /// Fades out a loading toast after its minimum display duration has elapsed.
@@ -213,6 +218,7 @@ public final class ToastPanelController {
         presentationID = nil
         currentPlacement = .overlay
         avoidanceRects = []
+        currentPreferredX = nil
         isLoading = false
         _isShowing = false
         panel.ignoresMouseEvents = true
@@ -297,7 +303,8 @@ public final class ToastPanelController {
         }
         let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
         let origin = Self.contentOrigin(size: size, anchor: _lastAnchorFrame ?? .zero, visible: visible,
-                                       placement: currentPlacement, avoidanceRects: avoidanceRects)
+                                       placement: currentPlacement, avoidanceRects: avoidanceRects,
+                                       preferredX: currentPreferredX)
         setPanelFrame(contentOrigin: origin, contentSize: size, inset: inset)
     }
 
@@ -310,17 +317,19 @@ public final class ToastPanelController {
     }
 
     static func contentOrigin(size: CGSize, anchor: CGRect, visible: CGRect,
-                              placement: ToastPlacement, avoidanceRects: [CGRect] = []) -> CGPoint {
+                              placement: ToastPlacement, avoidanceRects: [CGRect] = [],
+                              preferredX: CGFloat? = nil) -> CGPoint {
         if case .nearCursor(let cursor) = placement {
             return nearCursorOrigin(size: size, cursor: cursor, visible: visible,
                                     obstacles: [anchor] + avoidanceRects)
         }
         if placement == .anchored {
             return anchoredOrigin(size: size, anchor: anchor, visible: visible,
-                                  avoidanceRects: avoidanceRects)
+                                  avoidanceRects: avoidanceRects, preferredX: preferredX)
         }
         let bounds = visible.insetBy(dx: PopupMetrics.toastShadowInset, dy: PopupMetrics.toastShadowInset)
-        var origin = CGPoint(x: anchor.midX - size.width / 2, y: anchor.midY - size.height / 2)
+        let centerX = preferredX ?? anchor.midX
+        var origin = CGPoint(x: centerX - size.width / 2, y: anchor.midY - size.height / 2)
         if placement == .above {
             origin.y = anchor.maxY - PopupMetrics.popupShadowInset + PopupMetrics.captureStatusGap
             for rect in avoidanceRects.sorted(by: { $0.minY < $1.minY }) {
@@ -335,16 +344,17 @@ public final class ToastPanelController {
         return origin
     }
 
-    /// Attaches centered along the anchor's top edge, flipping below when the top edge is clipped.
+    /// Attaches centered along the anchor's top edge (or `preferredX` when provided), flipping below when clipped.
     private static func anchoredOrigin(size: CGSize, anchor: CGRect, visible: CGRect,
-                                       avoidanceRects: [CGRect]) -> CGPoint {
+                                       avoidanceRects: [CGRect], preferredX: CGFloat? = nil) -> CGPoint {
         let gap = PopupMetrics.toastAnchorGap
         let bounds = visible.insetBy(dx: PopupMetrics.toastShadowInset, dy: PopupMetrics.toastShadowInset)
         let anchorCard = anchor.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset)
         let obstacles = avoidanceRects
             .filter { !$0.isEmpty && !$0.isNull }
             .map { $0.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset) }
-        let x = min(max(anchorCard.midX - size.width / 2, bounds.minX), max(bounds.minX, bounds.maxX - size.width))
+        let targetMidX = preferredX ?? anchorCard.midX
+        let x = min(max(targetMidX - size.width / 2, bounds.minX), max(bounds.minX, bounds.maxX - size.width))
 
         var yAbove = anchorCard.maxY + gap
         for obstacle in obstacles.sorted(by: { $0.minY < $1.minY }) {
