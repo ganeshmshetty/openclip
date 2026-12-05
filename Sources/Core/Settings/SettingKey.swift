@@ -203,7 +203,15 @@ public extension SettingKey where Value == String {
     static var linkBrowser: SettingKey<String> { SettingKey<String>("linkBrowser", defaultValue: "") }
 
     /// Popup theme ("classic"/"glass") and shared appearance ("system"/"light"/"dark").
-    static var popupTheme: SettingKey<String> { SettingKey<String>("popupTheme", defaultValue: "classic") }
+    static var popupTheme: SettingKey<String> {
+        let defaultTheme: String
+        if #available(macOS 26.0, *) {
+            defaultTheme = "glass"
+        } else {
+            defaultTheme = "classic"
+        }
+        return SettingKey<String>("popupTheme", defaultValue: defaultTheme)
+    }
     static var popupThemeColor: SettingKey<String> { SettingKey<String>("popupThemeColor", defaultValue: "system") }
     /// Popup horizontal alignment relative to cursor ("left" | "center" | "right").
     static var popupAlignment: SettingKey<String> { SettingKey<String>("popupAlignment", defaultValue: PopupBarAlignment.left.rawValue) }
