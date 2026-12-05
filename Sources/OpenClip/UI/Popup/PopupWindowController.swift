@@ -50,6 +50,8 @@ public class PopupWindowController {
     private var hoveredBarTargetID: String?
     /// Left-to-right visual slot index of the hovered main-bar control, matching `ActiveSubGroupState.parentIndex`.
     private var hoveredBarSlotIndex: Int?
+    /// Latest rendered button frames keyed by target in `popupHoverSpace`, reported by `PopupView`.
+    private var barHoverFrames: [PopupHoverTarget: CGRect] = [:]
 
     /// Last two pointer samples for sub-bar menu-aim. `previous` is the sample before `latest`.
     private var latestPointerLocation: CGPoint?
@@ -326,6 +328,9 @@ public class PopupWindowController {
 
         modeStore.mode = initialMode
         PaletteRowShortcuts.setActive(initialMode == .search)
+        modeStore.keyboardNavigation = PopupKeyboardNavigationState()
+        modeStore.subBarNavigationLayout = PopupSubBarNavigationLayout()
+        barHoverFrames = [:]
         modeStore.searchResultsAbove = cardAbove
         modeStore.subBarAbove = PopupPositioner.isPlacedAbove(frame: tempFrame, releasePoint: selectionContext.cursorPosition)
         // Probed before this frame so Paste/Cut are gated on the first render; nil keeps them visible.
@@ -402,6 +407,12 @@ public class PopupWindowController {
             },
             onHoveredActionChanged: { [weak self] action, targetID, slotIndex in
                 self?.updateHoveredAction(action, targetID: targetID, slotIndex: slotIndex)
+            },
+            onBarNavigationContextChanged: { [weak self] layout, frames in
+                self?.updateBarNavigationContext(layout: layout, frames: frames)
+            },
+            onPointerSelectedTarget: { [weak self] target, currentPage in
+                self?.syncKeyboardSelectionFromPointer(target: target, currentPage: currentPage)
             },
             onEnteredScopedSearch: { [weak self] action, frame in
                 self?.enterScopedSearch(for: action, buttonLocalFrame: frame)
@@ -605,6 +616,9 @@ public class PopupWindowController {
         lastCapabilities = actionContext.capabilities
         lastCapabilitiesSession = presentationAttemptID
         modeStore.mode = initialMode
+        modeStore.keyboardNavigation = PopupKeyboardNavigationState()
+        modeStore.subBarNavigationLayout = PopupSubBarNavigationLayout()
+        barHoverFrames = [:]
         modeStore.canPaste = pasteAvailable
         openedDirectlyInSearch = (initialMode == .search)
     }
@@ -666,6 +680,8 @@ public class PopupWindowController {
         }
         modeStore.mode = .search
         PaletteRowShortcuts.setActive(true)
+        modeStore.keyboardNavigation = PopupKeyboardNavigationState()
+        modeStore.subBarNavigationLayout = PopupSubBarNavigationLayout()
 
         if let buttonLocalFrame {
             panel.horizontalAnchor = .none
@@ -1178,6 +1194,9 @@ public class PopupWindowController {
         modeStore.isProcessingAI = false
         modeStore.mode = .actions
         PaletteRowShortcuts.setActive(false)
+        modeStore.keyboardNavigation = PopupKeyboardNavigationState()
+        modeStore.subBarNavigationLayout = PopupSubBarNavigationLayout()
+        barHoverFrames = [:]
         modeStore.isSubBarActive = false
         modeStore.activeSubGroupID = nil
         modeStore.scope = nil
@@ -1249,8 +1268,8 @@ public class PopupWindowController {
         }
         
         localEventMonitor = NSEvent.addLocalMonitorForEvents(matching: localMask) { [weak self] event in
-            self?.handleEvent(event)
-            return event
+            guard let self else { return event }
+            return self.handleLocalEvent(event)
         }
         
         NotificationCenter.default.addObserver(self, selector: #selector(panelOcclusionDidChange(_:)), name: NSWindow.didChangeOcclusionStateNotification, object: panel)
@@ -1300,11 +1319,23 @@ public class PopupWindowController {
     }
 
     func handleEvent(_ event: NSEvent) {
-        if isMenuTracking { return }
+        _ = handleEventAndShouldSwallow(event)
+    }
+
+    private func handleLocalEvent(_ event: NSEvent) -> NSEvent? {
+        if handleEventAndShouldSwallow(event) {
+            return nil
+        }
+        return event
+    }
+
+    @discardableResult
+    func handleEventAndShouldSwallow(_ event: NSEvent) -> Bool {
+        if isMenuTracking { return false }
         if #available(macOS 26.0, *), event.type == .mouseCancelled {
             isRightClickInProgress = false
             pendingClickIntent = .primary
-            return
+            return false
         }
         
         switch event.type {
@@ -1313,12 +1344,13 @@ public class PopupWindowController {
             updatePopupHover(at: cursorLoc)
             updateSubBarHover(at: cursorLoc)
             trackPointerForGroupAim(at: cursorLoc)
-            // Distance dismissal is suspended in search mode, while the card is modal, while AI processes, and during onboarding.
+            // Distance dismissal is suspended in search mode, during keyboard bar navigation, while the card is modal, while AI processes, and during onboarding.
             let inArrivalGrace = PopupDismissalGrace.isActive(
                 now: ProcessInfo.processInfo.systemUptime,
                 deadline: distanceDismissGraceUntil
             )
             let distanceDismissActive = modeStore.mode != .search && modeStore.mode != .content
+                && !modeStore.keyboardNavigation.isActive
                 && !modeStore.isProcessingAI && !isOnboardingVisible && !inArrivalGrace
             if distanceDismissActive, let panel = panel {
                 let frame = panel.frame
@@ -1354,6 +1386,7 @@ public class PopupWindowController {
                     hide(reason: "cursor-distance")
                 }
             }
+            return false
         case .leftMouseDown:
             let clickLoc = NSEvent.mouseLocation
             // Content test, not frame test: clicks in the shadow ring count as outside clicks.
@@ -1366,14 +1399,15 @@ public class PopupWindowController {
                 // A third press belongs to the same gesture that just opened the word popup.
                 // Keep it up; the paragraph result replaces its content when the button is
                 // released. A fresh click sequence starts at clickCount 1 and still dismisses.
-                if event.clickCount >= 3 { break }
+                if event.clickCount >= 3 { return false }
                 // A mouse-down within 100 ms of showing is likely part of the gesture that selected the text (e.g. triple-click).
                 if sessionShowTime > 0,
                    (ProcessInfo.processInfo.systemUptime - sessionShowTime) < 0.1 {
-                    break
+                    return false
                 }
                 hide()
             }
+            return false
         case .rightMouseDown:
             // Right-click down prepares force-copy intent; execution waits for rightMouseUp, like a button.
             let clickLoc = NSEvent.mouseLocation
@@ -1386,28 +1420,29 @@ public class PopupWindowController {
                 isRightClickInProgress = false
                 if !cardIsModal { hide() }
             }
+            return false
         case .rightMouseUp:
-            guard isRightClickInProgress else { break }
+            guard isRightClickInProgress else { return false }
             isRightClickInProgress = false
             let clickLoc = NSEvent.mouseLocation
             let inBar = isOverPanelContent(clickLoc)
             if inBar, let hoveredAction, let actionContext = currentActionContext, modeStore.mode == .actions {
-                let isGroup = hoveredAction.gesturePolicy.singleClick == .openSubActions || hoveredAction.chrome.launchesAI
-                if isGroup {
+                if hoveredAction.opensSubActions {
                     enterScopedSearch(for: hoveredAction)
                 } else {
                     runAction(hoveredAction, with: actionContext, isSecondaryClick: true)
                 }
             }
+            return false
         case .scrollWheel:
             // Search scrolls the results list; the modal card scrolls its own content and never dismisses.
-            if modeStore.mode == .search || modeStore.mode == .content { break }
+            if modeStore.mode == .search || modeStore.mode == .content { return false }
             // A detached surface (e.g. Look Up) scrolls its own content and must not dismiss its popup.
-            if isScrollDismissalSuspended { break }
+            if isScrollDismissalSuspended { return false }
             // Ignore the phantom scrollWheel a trackpad right-click emits before rightMouseDown, so it isn't dismissed.
             let dominated = event.phase == .mayBegin || event.phase == .cancelled
             let zeroScroll = event.scrollingDeltaX == 0 && event.scrollingDeltaY == 0
-            if dominated && zeroScroll { break }
+            if dominated && zeroScroll { return false }
 
             let rawDelta = hypot(event.scrollingDeltaX, event.scrollingDeltaY)
             let delta = event.hasPreciseScrollingDeltas ? rawDelta : (rawDelta > 0 || event.deltaY != 0 ? 12.0 : 0.0)
@@ -1424,28 +1459,33 @@ public class PopupWindowController {
                 accumulatedScrollDelta = 0
                 hide()
             }
+            return false
         case .keyDown:
-            // Actions mode: any key dismisses, and keys land in the source app. Search: the field handles keys and Escape.
+            // Search: the field handles keys and Escape.
             // Content: Esc belongs to the SwiftUI card (.onKeyPress), so the monitor only observes.
-            if modeStore.mode == .search { break }
+            if modeStore.mode == .search { return false }
             if modeStore.mode == .content {
                 // Esc belongs to the SwiftUI card while the panel is key (handling it here would double-fire). If the panel lost key
                 // (the card was clicked into another app), the monitor must answer Esc itself.
                 if event.keyCode == 53, panel?.isKeyWindow != true {
                     hide()
                 }
-                return
+                return false
+            }
+            if modeStore.keyboardNavigation.isActive {
+                return handleKeyboardNavigationKeyDown(event)
             }
             // Escape closes an open sub-bar first; the next Escape dismisses the popup.
             if (subBarController.isShowing || modeStore.isSubBarActive), event.keyCode == 53 {
                 subBarController.hide()
                 modeStore.isSubBarActive = false
                 modeStore.activeSubGroupID = nil
-                return
+                return false
             }
             hide()
+            return false
         default:
-            break
+            return false
         }
     }
 
@@ -1901,6 +1941,7 @@ public class PopupWindowController {
             context: context,
             presenter: ActionCustomizationManager.shared,
             modeStore: modeStore,
+            settingsStore: settingsStore,
             onResult: { [weak self] result in
                 self?.subBarController.hide()
                 self?.modeStore.isSubBarActive = false
@@ -1939,7 +1980,10 @@ public class PopupWindowController {
             onActionPerformed: { [weak self] actionID in
                 self?.usageStore.record(actionID)
             },
-            onClickIntent: { [weak self] in self?.pendingClickIntent ?? .primary }
+            onClickIntent: { [weak self] in self?.pendingClickIntent ?? .primary },
+            onPointerSelectedTarget: { [weak self] target, page in
+                self?.syncKeyboardSubSelectionFromPointer(target: target, page: page)
+            }
         )
         modeStore.subBarAbove = actuallyAbove
         updateToastPlacement()
@@ -2983,12 +3027,337 @@ public class PopupWindowController {
             userInfo: ["request": request]
         )
     }
-}
 
-private extension Action {
-    /// Group rows and the AI Tools launcher own a sub-bar; normal rows are dismissal neighbors.
-    @MainActor
-    var opensSubActions: Bool {
-        gesturePolicy.singleClick == .openSubActions || chrome.launchesAI
+    // MARK: - Bar Keyboard Navigation
+
+    /// Gives the Action Bar key focus on the first navigable action (typically from a second double-tap).
+    @discardableResult
+    public func enterBarKeyboardNavigation() -> Bool {
+        guard isVisible, modeStore.mode == .actions else { return false }
+        let layout = ensureMainBarNavigationLayout()
+        guard !layout.isEmpty else { return false }
+
+        PopupHoverState.shared.location = nil
+        SubBarHoverState.shared.location = nil
+        clearPendingGroupAim()
+        subBarController.cancelDwell(startGrace: false)
+        subBarController.cancelGrace()
+
+        guard modeStore.keyboardNavigation.focusFirst(in: layout, currentPage: modeStore.keyboardNavigation.mainBarPage) else {
+            return false
+        }
+        enterKeyMode()
+        syncKeyboardPresentation()
+        return true
+    }
+
+    private func updateBarNavigationContext(layout: PopupBarNavigationLayout, frames: [PopupHoverTarget: CGRect]) {
+        modeStore.mainBarNavigationLayout = layout
+        barHoverFrames = frames
+        guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
+        syncKeyboardSubBarIfNeeded()
+    }
+
+    private func syncKeyboardSelectionFromPointer(target: PopupHoverTarget, currentPage: Int) {
+        guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
+        let layout = modeStore.mainBarNavigationLayout
+        guard let index = layout.linearIndex(for: target, currentPage: currentPage) else { return }
+        if modeStore.keyboardNavigation.zone == .mainBar && modeStore.keyboardNavigation.mainBarLinearIndex == index {
+            return
+        }
+        modeStore.keyboardNavigation.zone = .mainBar
+        modeStore.keyboardNavigation.suppressAutoSubBarForGroupID = nil
+        modeStore.keyboardNavigation.subBarLinearIndex = 0
+        modeStore.keyboardNavigation.subBarPage = 0
+        modeStore.keyboardNavigation.subBarTarget = nil
+        modeStore.keyboardNavigation.focusedSubActionID = nil
+        modeStore.keyboardNavigation.mainBarLinearIndex = index
+        let resolved = layout.resolvedTarget(at: index, currentPage: currentPage)
+        modeStore.keyboardNavigation.mainBarTarget = resolved.target
+        modeStore.keyboardNavigation.mainBarPage = resolved.effectivePage
+        modeStore.keyboardNavigation.focusedMainSlotIndex = resolved.barSlotIndex
+        modeStore.keyboardNavigation.focusedMainActionID = layout.inCompletionMode ? nil : layout.slots[index].actionID
+    }
+
+    private func syncKeyboardSubSelectionFromPointer(target: PopupHoverTarget, page: Int) {
+        guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
+        guard case .subAction(let localIndex) = target else { return }
+        let subLayout = modeStore.subBarNavigationLayout
+        guard let linear = subLayout.slots.firstIndex(where: { $0.page == page && $0.localIndex == localIndex }) else { return }
+        if modeStore.keyboardNavigation.zone == .subBar && modeStore.keyboardNavigation.subBarLinearIndex == linear {
+            return
+        }
+        modeStore.keyboardNavigation.zone = .subBar
+        modeStore.keyboardNavigation.subBarLinearIndex = linear
+        modeStore.keyboardNavigation.subBarPage = page
+        modeStore.keyboardNavigation.subBarTarget = target
+        modeStore.keyboardNavigation.focusedSubActionID = subLayout.slots[linear].actionID
+    }
+
+    private func ensureMainBarNavigationLayout() -> PopupBarNavigationLayout {
+        if !modeStore.mainBarNavigationLayout.isEmpty {
+            return modeStore.mainBarNavigationLayout
+        }
+        guard let context = currentActionContext else { return PopupBarNavigationLayout() }
+        let catalog = currentActions ?? ActionCoordinator.shared.resolveActions(for: context)
+        currentActions = catalog
+        let resolver = SubActionResolver()
+        let subActionIDs = Set(catalog.flatMap { resolver.subActions(of: $0, in: catalog).map(\.id) })
+        let displayActions = catalog.filter { action in
+            guard !ActionIdentity.isCompletionPseudoAction(action) else { return false }
+            if action.opensSubActions {
+                return !resolver.subActions(of: action, in: catalog).isEmpty
+            }
+            return !subActionIDs.contains(action.id)
+        }
+        let contextualEnabled = settingsStore.get(SettingKey.contextualActionsEnabled)
+        let disabledContextualIDs = Set(settingsStore.get(SettingKey.disabledContextualActionIDs))
+        let contextual = contextualEnabled
+            ? displayActions.filter { !disabledContextualIDs.contains($0.id) && $0.isContextual }
+            : []
+        let standard = contextual.isEmpty
+            ? displayActions
+            : displayActions.filter { disabledContextualIDs.contains($0.id) || !$0.isContextual }
+
+        let scale = PopupMetrics.scaleMultiplier(for: settingsStore.get(SettingKey.popupScale))
+        let screenWidth = (panel?.screen ?? NSScreen.main)?.visibleFrame.width ?? 1440.0
+        let maxBudget = PopupMetrics.maxBarWidth(for: screenWidth)
+        let showSearch = settingsStore.get(SettingKey.showSearchAllActions)
+        let pageSize = max(2, min(24, settingsStore.get(SettingKey.popupPageSize)))
+        let pages = PopupPageLayout.computePages(
+            actions: standard,
+            inlineResults: modeStore.inlineResults,
+            leadingWidth: 0,
+            trailingWidth: showSearch ? PopupMetrics.actionButtonWidth * scale : 0,
+            maxBudget: maxBudget,
+            maxItemsPerPage: pageSize,
+            scale: scale,
+            presenter: ActionCustomizationManager.shared
+        )
+        let contextualPosition = ContextualPillPosition(rawValue: settingsStore.get(SettingKey.contextualPillPosition)) ?? .auto
+        let alignment = PopupBarAlignment(rawValue: settingsStore.get(SettingKey.popupAlignment)) ?? .left
+        let built = PopupBarNavigationLayout.build(
+            contextualActions: contextual,
+            standardPages: pages,
+            contextualIslandTrailing: contextualPosition.isTrailing(for: alignment),
+            showsInlineCompletionChevron: false,
+            showSearchAllActions: showSearch
+        )
+        modeStore.mainBarNavigationLayout = built
+        return built
+    }
+
+    private func handleKeyboardNavigationKeyDown(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags.contains(.command) || flags.contains(.control) || flags.contains(.option) {
+            return false
+        }
+
+        switch event.keyCode {
+        case 53: // Escape
+            if modeStore.keyboardNavigation.zone == .subBar {
+                modeStore.keyboardNavigation.exitSubBar(suppressAutoOpen: true)
+                subBarController.hide()
+                modeStore.isSubBarActive = false
+                modeStore.activeSubGroupID = nil
+                syncKeyboardPresentation()
+                return true
+            }
+            hide(reason: "escape")
+            return true
+        case 123: // Left Arrow
+            stepKeyboardFocus(delta: -1)
+            return true
+        case 124: // Right Arrow
+            stepKeyboardFocus(delta: 1)
+            return true
+        case 48: // Tab / Shift+Tab
+            stepKeyboardFocus(delta: flags.contains(.shift) ? -1 : 1)
+            return true
+        case 125, 126: // Down Arrow / Up Arrow
+            handleKeyboardVerticalNavigation(keyCode: event.keyCode)
+            return true
+        case 36, 76: // Return / Keypad Enter
+            activateFocusedKeyboardItem(isSecondaryClick: flags.contains(.shift))
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func stepKeyboardFocus(delta: Int) {
+        let layout = ensureMainBarNavigationLayout()
+        PopupHoverState.shared.location = nil
+        SubBarHoverState.shared.location = nil
+        clearPendingGroupAim()
+        subBarController.cancelDwell(startGrace: false)
+
+        if modeStore.keyboardNavigation.zone == .subBar {
+            let subLayout = modeStore.subBarNavigationLayout
+            if modeStore.keyboardNavigation.stepSubBar(delta: delta, in: subLayout) {
+                return
+            }
+            modeStore.keyboardNavigation.exitSubBar(suppressAutoOpen: false)
+        }
+
+        guard modeStore.keyboardNavigation.stepMainBar(delta: delta, in: layout) else { return }
+        syncKeyboardPresentation()
+    }
+
+    private func handleKeyboardVerticalNavigation(keyCode: UInt16) {
+        PopupHoverState.shared.location = nil
+        SubBarHoverState.shared.location = nil
+
+        if modeStore.keyboardNavigation.zone == .subBar {
+            let returnsToMainBar = modeStore.subBarAbove ? (keyCode == 125) : (keyCode == 126)
+            if returnsToMainBar {
+                modeStore.keyboardNavigation.exitSubBar(suppressAutoOpen: false)
+                syncKeyboardPresentation()
+            }
+            return
+        }
+
+        // In main bar: pressing either Up or Down on a group opens (if closed) and enters its sub-bar.
+        enterFocusedGroupSubBar()
+    }
+
+    @discardableResult
+    private func enterFocusedGroupSubBar() -> Bool {
+        let layout = ensureMainBarNavigationLayout()
+        guard !layout.inCompletionMode else { return false }
+        let index = modeStore.keyboardNavigation.mainBarLinearIndex
+        guard layout.slots.indices.contains(index) else { return false }
+        let slot = layout.slots[index]
+        guard slot.isGroup else { return false }
+
+        modeStore.keyboardNavigation.suppressAutoSubBarForGroupID = nil
+        syncKeyboardSubBarIfNeeded(forceOpen: true)
+        guard !modeStore.subBarNavigationLayout.isEmpty else { return false }
+        guard modeStore.keyboardNavigation.enterSubBar(in: modeStore.subBarNavigationLayout) else { return false }
+        hoveredAction = slot.action
+        hoveredBarTargetID = slot.actionID
+        hoveredBarSlotIndex = modeStore.keyboardNavigation.focusedMainSlotIndex
+        return true
+    }
+
+    private func activateFocusedKeyboardItem(isSecondaryClick: Bool) {
+        if modeStore.keyboardNavigation.zone == .subBar {
+            let subLayout = modeStore.subBarNavigationLayout
+            let subIndex = modeStore.keyboardNavigation.subBarLinearIndex
+            guard subLayout.slots.indices.contains(subIndex), let context = currentActionContext else { return }
+            let action = subLayout.slots[subIndex].action
+            guard canPerformAction(action, in: context) else { return }
+            subBarController.hide()
+            modeStore.isSubBarActive = false
+            modeStore.activeSubGroupID = nil
+            executeKeyboardLeafAction(action, context: context, isSecondaryClick: isSecondaryClick)
+            return
+        }
+
+        let layout = ensureMainBarNavigationLayout()
+        let mainIndex = modeStore.keyboardNavigation.mainBarLinearIndex
+        if layout.inCompletionMode {
+            guard layout.completions.indices.contains(mainIndex) else { return }
+            let word = layout.completions[mainIndex]
+            deliverResult(isSecondaryClick ? .copy(word) : .paste(word))
+            return
+        }
+
+        guard layout.slots.indices.contains(mainIndex) else { return }
+        let slot = layout.slots[mainIndex]
+        if slot.isGroup {
+            enterFocusedGroupSubBar()
+            return
+        }
+        guard let context = currentActionContext else { return }
+        executeKeyboardLeafAction(slot.action, context: context, isSecondaryClick: isSecondaryClick)
+    }
+
+    private func executeKeyboardLeafAction(_ action: any Action, context: ActionContext, isSecondaryClick: Bool) {
+        guard canPerformAction(action, in: context) else { return }
+        if ActionIdentity.isAIPreset(action) {
+            usageStore.record(action.id)
+            guard let preset = AIServiceManager.shared.preset(forActionID: action.id) else { return }
+            runAIPreset(prompt: AIServiceManager.shared.promptForPreset(preset), title: preset.title, presetID: preset.id)
+            return
+        }
+        runAction(action, with: context, isSecondaryClick: isSecondaryClick)
+    }
+
+    private func syncKeyboardPresentation() {
+        let layout = modeStore.mainBarNavigationLayout
+        if layout.inCompletionMode {
+            if subBarController.isShowing || modeStore.isSubBarActive {
+                subBarController.hide()
+                modeStore.isSubBarActive = false
+                modeStore.activeSubGroupID = nil
+            }
+            hoveredAction = nil
+            hoveredBarTargetID = nil
+            hoveredBarSlotIndex = nil
+            return
+        }
+
+        let index = modeStore.keyboardNavigation.mainBarLinearIndex
+        guard layout.slots.indices.contains(index) else { return }
+        let slot = layout.slots[index]
+        hoveredAction = slot.action
+        hoveredBarTargetID = slot.actionID
+        hoveredBarSlotIndex = modeStore.keyboardNavigation.focusedMainSlotIndex
+        syncKeyboardSubBarIfNeeded()
+    }
+
+    private func syncKeyboardSubBarIfNeeded(forceOpen: Bool = false) {
+        guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
+        let layout = modeStore.mainBarNavigationLayout
+        guard !layout.inCompletionMode else {
+            if subBarController.isShowing || modeStore.isSubBarActive {
+                subBarController.hide()
+                modeStore.isSubBarActive = false
+                modeStore.activeSubGroupID = nil
+            }
+            return
+        }
+
+        let index = modeStore.keyboardNavigation.mainBarLinearIndex
+        guard layout.slots.indices.contains(index) else { return }
+        let slot = layout.slots[index]
+
+        guard slot.isGroup else {
+            if subBarController.isShowing || modeStore.isSubBarActive {
+                subBarController.hide()
+                modeStore.isSubBarActive = false
+                modeStore.activeSubGroupID = nil
+            }
+            return
+        }
+
+        if !forceOpen && modeStore.keyboardNavigation.suppressAutoSubBarForGroupID == slot.actionID {
+            return
+        }
+
+        let target = modeStore.keyboardNavigation.mainBarTarget ?? .action(slot.localIndex)
+        let frame = barHoverFrames[target] ?? fallbackKeyboardSlotFrame(slotIndex: modeStore.keyboardNavigation.focusedMainSlotIndex ?? 0)
+        let slotIndex = modeStore.keyboardNavigation.focusedMainSlotIndex ?? slot.localIndex
+
+        if subBarController.isShowing && modeStore.activeSubGroupID == slot.actionID {
+            // Re-anchor if SwiftUI delivered an updated post-pagination frame and the user hasn't moved inside yet.
+            guard barHoverFrames[target] != nil else { return }
+            let expectedScreenFrame = convertHoverFrameToScreen(frame)
+            if subBarController.activeState?.parentButtonFrame != expectedScreenFrame {
+                showSubBar(for: slot.action, index: slotIndex, frame: frame, isPinned: true)
+            }
+            return
+        }
+
+        showSubBar(for: slot.action, index: slotIndex, frame: frame, isPinned: true)
+    }
+
+    private func fallbackKeyboardSlotFrame(slotIndex: Int) -> CGRect {
+        let scale = PopupMetrics.scaleMultiplier(for: settingsStore.get(SettingKey.popupScale))
+        let width = PopupMetrics.actionButtonWidth * scale
+        let height = PopupMetrics.barButtonHeight * scale
+        let inset = PopupMetrics.popupShadowInset
+        return CGRect(x: inset + CGFloat(slotIndex) * width, y: inset, width: width, height: height)
     }
 }

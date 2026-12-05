@@ -220,6 +220,10 @@ internal final class DoubleTapModifierMonitor {
             if popupController.isVisible {
                 switch popupController.modeStore.mode {
                 case .actions:
+                    if !popupController.modeStore.keyboardNavigation.isActive,
+                       popupController.enterBarKeyboardNavigation() {
+                        return
+                    }
                     popupController.hide(reason: "doubleTap")
                     return
                 case .search:
