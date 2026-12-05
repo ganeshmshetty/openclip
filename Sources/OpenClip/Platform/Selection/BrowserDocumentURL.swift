@@ -25,10 +25,13 @@ enum BrowserDocumentURL {
         for app: NSRunningApplication,
         now: Date = Date(),
         timeout: TimeInterval = Constants.axReadTimeout,
+        ignoreCache: Bool = false,
         read: @escaping @Sendable (NSRunningApplication) -> URL? = { read($0) }
     ) async -> URL? {
         let pid = app.processIdentifier
-        if let entry = cache.withLock({ $0[pid] }), now.timeIntervalSince(entry.at) < cacheLifetime {
+        if !ignoreCache,
+           let entry = cache.withLock({ $0[pid] }),
+           now.timeIntervalSince(entry.at) < cacheLifetime {
             return entry.url
         }
         guard pid > 0, !Task.isCancelled else { return nil }

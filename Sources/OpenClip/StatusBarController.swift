@@ -97,14 +97,6 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
             }
             .store(in: &cancellables)
 
-        AppUpdateManager.shared.$hasUpdateReminder
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                guard let self else { return }
-                self.updateStatusIcon(isEnabled: self.settingsStore.get(.isAppEnabled))
-            }
-            .store(in: &cancellables)
-
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(handleWorkspaceAppActivated(_:)),
@@ -259,11 +251,11 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     private func updateUpdateMenuItem(version: String?) {
         guard let updateMenuItem else { return }
-        if let version {
+        if version != nil {
             if AppUpdateManager.shared.isUpdateStagedForQuitInstall {
-                updateMenuItem.title = String(localized: "Update Ready on Quit (v\(version))…")
+                updateMenuItem.title = String(localized: "Update Ready on Quit…")
             } else {
-                updateMenuItem.title = String(localized: "Update Available (v\(version))…")
+                updateMenuItem.title = String(localized: "Update Available…")
             }
         } else {
             updateMenuItem.title = String(localized: "Check for Updates…")
@@ -274,6 +266,10 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     var updateMenuItemTitle: String? {
         updateMenuItem?.title
+    }
+
+    var statusItemButtonTitle: String? {
+        statusItem?.button?.title
     }
     
     private func menuSymbolImage(_ name: String) -> NSImage? {
@@ -525,7 +521,14 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         }
         let engine = RuleEngine.shared
         if engine.websiteMode(for: url, scope: scope) == mode {
-            engine.removeWebsites(matching: url, scopes: removalScopes, saveURL: rulesSaveURL)
+            // Removing a hotkey-only override deletes only the exact pattern when present so any
+            // broader parent-domain rule (e.g. a disabled root domain) stays intact.
+            if mode == .hotkeyOnly,
+               engine.websiteRules.contains(where: { $0.id == WebsitePattern.normalizedKey(pattern) }) {
+                engine.removeWebsite(pattern, saveURL: rulesSaveURL)
+            } else {
+                engine.removeWebsites(matching: url, scopes: removalScopes, saveURL: rulesSaveURL)
+            }
         } else {
             engine.setWebsite(pattern, mode: mode, saveURL: rulesSaveURL)
         }
@@ -727,14 +730,12 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         if let button = statusItem?.button {
             button.image = NSImage(named: "MenuBarIcon") ?? NSImage(systemSymbolName: "paperclip", accessibilityDescription: "OpenClip")
             button.image?.isTemplate = true
-            let hasReminder = AppUpdateManager.shared.hasUpdateReminder
-            button.title = hasReminder ? "•" : ""
-            button.font = .systemFont(ofSize: 9, weight: .bold)
-            button.imagePosition = .imageLeft
-            button.toolTip = hasReminder ? String(localized: "OpenClip Update Available") : "OpenClip"
+            button.title = ""
+            button.imagePosition = .imageOnly
+            button.toolTip = "OpenClip"
             button.alphaValue = effectiveEnabled ? 1.0 : 0.45
             // Don't convey enabled state by alpha alone (accessibility).
-            button.setAccessibilityLabel(hasReminder ? String(localized: "OpenClip Update Available") : "OpenClip")
+            button.setAccessibilityLabel("OpenClip")
             if isPaused {
                 button.setAccessibilityValue(String(localized: "OpenClip is paused"))
             } else {

@@ -499,6 +499,35 @@ final class StatusBarControllerTests: XCTestCase {
         XCTAssertEqual(controller.disableSectionItem?.title, "Enable in This Section")
     }
 
+    func testSubdomainHotkeyOnlyOverridesParentDisabledAndTogglesBackCleanly() {
+        let controller = StatusBarController(
+            settingsStore: MemorySettingsStore(),
+            notificationCenter: NotificationCenter(),
+            rulesSaveURL: tempRulesURL
+        )
+        RuleEngine.shared.setWebsite("example.com", mode: .disabled, saveURL: tempRulesURL)
+        let docsURL = URL(string: "https://docs.example.com/guide")!
+        let rootURL = URL(string: "https://example.com/about")!
+        controller.currentTargetApp = MockStatusBarApp(bundleID: "com.google.Chrome", localizedName: "Chrome")
+        controller.documentURLProvider = { _ in docsURL }
+
+        controller.updateRootMenuDynamicItems()
+        XCTAssertEqual(controller.hotkeyOnlySiteItem?.state, .off)
+        XCTAssertEqual(controller.disableSiteItem?.title, "Enable on This Site")
+
+        controller.toggleCurrentSiteHotkeyOnly(controller.hotkeyOnlySiteItem!)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: docsURL), .hotkeyOnly)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: rootURL), .disabled)
+        XCTAssertEqual(controller.hotkeyOnlySiteItem?.state, .on)
+        XCTAssertEqual(controller.disableSiteItem?.title, "Disable on This Site")
+
+        // Turning Hotkey Only off removes only docs.example.com, preserving the disabled parent rule.
+        controller.toggleCurrentSiteHotkeyOnly(controller.hotkeyOnlySiteItem!)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: docsURL), .disabled)
+        XCTAssertEqual(RuleEngine.shared.websiteRules, [WebsiteRule(pattern: "example.com", mode: .disabled)])
+        XCTAssertEqual(controller.hotkeyOnlySiteItem?.state, .off)
+    }
+
     func testSiteRuleActionUsesThePageTheMenuShowed() {
         let controller = StatusBarController(
             settingsStore: MemorySettingsStore(),

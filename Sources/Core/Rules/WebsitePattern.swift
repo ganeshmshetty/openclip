@@ -134,6 +134,50 @@ public enum WebsitePattern {
         return host.hasPrefix("*.") ? String(host.dropFirst(2)) : host
     }
 
+    public struct Specificity: Comparable, Sendable {
+        public let scopeRank: Int
+        public let hostExact: Int
+        public let hostLabelCount: Int
+        public let hostLiteralLength: Int
+        public let pathExact: Int
+        public let pathLiteralLength: Int
+
+        public static func < (lhs: Specificity, rhs: Specificity) -> Bool {
+            (lhs.scopeRank, lhs.hostExact, lhs.hostLabelCount, lhs.hostLiteralLength, lhs.pathExact, lhs.pathLiteralLength)
+                < (rhs.scopeRank, rhs.hostExact, rhs.hostLabelCount, rhs.hostLiteralLength, rhs.pathExact, rhs.pathLiteralLength)
+        }
+    }
+
+    /// Specificity rank for choosing the narrowest matching pattern when rules overlap.
+    public static func specificity(of pattern: String) -> Specificity? {
+        guard let normalized = normalize(pattern) else { return nil }
+        let hostPart: String
+        let pathPart: String
+        let scopeRank: Int
+        if let slash = normalized.firstIndex(of: "/") {
+            hostPart = String(normalized[..<slash])
+            pathPart = String(normalized[slash...])
+            scopeRank = 1
+        } else {
+            hostPart = normalized
+            pathPart = ""
+            scopeRank = 0
+        }
+        let hostExact = hostPart.contains("*") ? 0 : 1
+        let hostLabelCount = hostPart.split(separator: ".").filter { !$0.isEmpty && $0 != "*" }.count
+        let hostLiteralLength = hostPart.filter { $0 != "*" }.count
+        let pathExact = pathPart.contains("*") ? 0 : 1
+        let pathLiteralLength = pathPart.filter { $0 != "*" }.count
+        return Specificity(
+            scopeRank: scopeRank,
+            hostExact: hostExact,
+            hostLabelCount: hostLabelCount,
+            hostLiteralLength: hostLiteralLength,
+            pathExact: pathExact,
+            pathLiteralLength: pathLiteralLength
+        )
+    }
+
     /// Canonical lowercase key used for rule identity and case-insensitive deduplication.
     public static func normalizedKey(_ pattern: String) -> String {
         let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)

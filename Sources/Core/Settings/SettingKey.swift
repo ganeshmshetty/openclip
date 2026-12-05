@@ -199,6 +199,8 @@ public extension SettingKey where Value == String {
 
     /// Default directory where action file outputs are saved. Defaults to empty string (which resolves to ~/Downloads).
     static var fileSaveLocation: SettingKey<String> { SettingKey<String>("fileSaveLocation", defaultValue: "") }
+    /// Preferred browser for web links: ""/"auto", "system", or a target bundle identifier.
+    static var linkBrowser: SettingKey<String> { SettingKey<String>("linkBrowser", defaultValue: "") }
 
     /// Popup theme ("classic"/"glass") and shared appearance ("system"/"light"/"dark").
     static var popupTheme: SettingKey<String> { SettingKey<String>("popupTheme", defaultValue: "classic") }

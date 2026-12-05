@@ -39,7 +39,7 @@ public final class HotkeyManager {
         BrowserDocumentURL.cachedDocumentURL(for: app)
     }
     internal var documentURLProvider: @MainActor (NSRunningApplication) async -> URL? = { app in
-        await BrowserDocumentURL.focusedDocumentURL(for: app)
+        await BrowserDocumentURL.focusedDocumentURL(for: app, ignoreCache: true)
     } {
         didSet {
             cachedDocumentURLProvider = { _ in .none }
@@ -49,7 +49,7 @@ public final class HotkeyManager {
 
     internal func resetDocumentURLProviders() {
         documentURLProvider = { app in
-            await BrowserDocumentURL.focusedDocumentURL(for: app)
+            await BrowserDocumentURL.focusedDocumentURL(for: app, ignoreCache: true)
         }
         cachedDocumentURLProvider = { app in
             BrowserDocumentURL.cachedDocumentURL(for: app)
@@ -149,32 +149,26 @@ public final class HotkeyManager {
                 guard !policy.disabled else { return }
                 guard settingsStore.get(.pauseUntilTimestamp) <= Date().timeIntervalSince1970 else { return }
                 if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: identity.bundleIdentifier, policy: policy) {
-                    switch cachedDocumentURLProvider(frontmostApp) {
-                    case .some(let cachedURL):
-                        if WebsitePolicyGate.isDisabled(url: cachedURL, policy: policy) {
-                            return
-                        }
-                    case .none:
-                        let initialPID = frontmostPIDProvider()
-                        togglePopupTask = Task { @MainActor [weak self] in
-                            guard let self else { return }
-                            let url = await self.documentURLProvider(frontmostApp)
-                            guard !Task.isCancelled,
-                                  KeyboardShortcuts.isEnabled,
-                                  self.popupController?.isVisible != true,
-                                  self.frontmostPIDProvider() == initialPID else { return }
-                            let latestPolicy = RuleEngine.shared.resolvePolicies(for: identity)
-                            guard !latestPolicy.disabled,
-                                  !WebsitePolicyGate.isDisabled(url: url, policy: latestPolicy) else { return }
-                            guard let trigger = self.resolveSynchronousTrigger(
-                                frontmostApp: frontmostApp,
-                                settingsStore: settingsStore
-                            ) else { return }
-                            self.selectionMonitor?.cancelPendingSelection()
-                            self.showSearch(for: trigger)
-                        }
-                        return
+                    let initialPID = frontmostPIDProvider()
+                    togglePopupTask = Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        let url = await self.documentURLProvider(frontmostApp)
+                        guard !Task.isCancelled,
+                              KeyboardShortcuts.isEnabled,
+                              self.popupController?.isVisible != true,
+                              self.frontmostPIDProvider() == initialPID else { return }
+                        let latestPolicy = RuleEngine.shared.resolvePolicies(for: identity)
+                        guard !latestPolicy.disabled,
+                              !WebsitePolicyGate.isDisabled(url: url, policy: latestPolicy) else { return }
+                        guard let trigger = self.resolveSynchronousTrigger(
+                            frontmostApp: frontmostApp,
+                            settingsStore: settingsStore,
+                            skipWebsiteCheck: true
+                        ) else { return }
+                        self.selectionMonitor?.cancelPendingSelection()
+                        self.showSearch(for: trigger)
                     }
+                    return
                 }
             }
         }
@@ -214,7 +208,8 @@ public final class HotkeyManager {
     /// A nil `frontmostApp` skips per-app gating; the global pause still applies.
     internal func resolveSynchronousTrigger(
         frontmostApp: NSRunningApplication? = NSWorkspace.shared.frontmostApplication,
-        settingsStore: SettingsStore = DefaultSettingsStore.shared
+        settingsStore: SettingsStore = DefaultSettingsStore.shared,
+        skipWebsiteCheck: Bool = false
     ) -> (context: SelectionContext, canPaste: Bool?)? {
         if settingsStore.get(.pauseUntilTimestamp) > Date().timeIntervalSince1970 {
             return nil
@@ -229,7 +224,8 @@ public final class HotkeyManager {
             if let bundleID = identity.bundleIdentifier, AppFilter.isExcluded(bundleID: bundleID) { return nil }
             let resolved = RuleEngine.shared.resolvePolicies(for: identity)
             if resolved.disabled { return nil }
-            if let frontmostApp,
+            if !skipWebsiteCheck,
+               let frontmostApp,
                WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: identity.bundleIdentifier, policy: resolved),
                case .some(let cachedURL) = cachedDocumentURLProvider(frontmostApp),
                WebsitePolicyGate.isDisabled(url: cachedURL, policy: resolved) {

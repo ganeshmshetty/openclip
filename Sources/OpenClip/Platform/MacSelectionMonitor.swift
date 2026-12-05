@@ -303,10 +303,15 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         if Self.isSelectionTrigger(keyCode: keyCode, flags: flags) {
             let isSelectAll = Self.isSelectAllKey(keyCode: keyCode, flags: flags)
             handleSelectionTrigger(isSelectAll: isSelectAll)
-        } else if Self.isSelectionClearingKey(keyCode: keyCode, flags: flags) {
-            debounceTask?.cancel()
-            debounceTask = nil
-            clearSelection()
+        } else {
+            if !flags.intersection([.command, .control]).isEmpty {
+                invalidatePageURLCache()
+            }
+            if Self.isSelectionClearingKey(keyCode: keyCode, flags: flags) {
+                debounceTask?.cancel()
+                debounceTask = nil
+                clearSelection()
+            }
         }
     }
     
@@ -363,8 +368,10 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         mouseHoldTask = nil
         clearSelection()
         selectionSourceApp = nil
+        mouseDownLocation = nil
         mouseDownWindow = nil
         mouseDownCursor = nil
+        mouseDownWasSystemChrome = false
         mouseDragSawBeam = false
         if let appActivationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(appActivationObserver)
@@ -419,6 +426,10 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         clearSelection()
     }
 
+    private var isPaused: Bool {
+        settingsStore.get(.pauseUntilTimestamp) > Date().timeIntervalSince1970
+    }
+
     internal func handleApplicationActivation(_ app: NSRunningApplication?) {
         guard let frontmost = frontmostAppProvider() else {
             cancelPendingSelection()
@@ -470,15 +481,25 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
 
     internal func handleMouseDown(at point: CGPoint) {
         cancelPendingSelection()
-        selectionSourceApp = frontmostAppProvider()
-        requestAppAccessibility(selectionSourceApp)
+        mouseDownLocation = nil
         mouseDownWindow = nil
-        if isSystemChromeAt(point) {
-            mouseDownLocation = nil
+        mouseDownWasSystemChrome = false
+
+        guard !isPaused else { return }
+        guard !isSuppressed() else { return }
+
+        let frontmostApp = frontmostAppProvider()
+        let bundleID = frontmostApp?.bundleIdentifier
+        guard !isSuppressedForApp(bundleID), !isExcludedBundle(bundleID) else { return }
+        if let frontmostApp, policyResolver(AppIdentity(frontmostApp)).disabled { return }
+
+        guard !isSystemChromeAt(point) else {
             mouseDownWasSystemChrome = true
             return
         }
-        mouseDownWasSystemChrome = false
+
+        selectionSourceApp = frontmostApp
+        requestAppAccessibility(frontmostApp)
         mouseDownLocation = point
         mouseDownCursor = currentCursorProvider()
         mouseDragSawBeam = false
@@ -486,8 +507,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         triggeredByHold = false
         mouseHoldTask?.cancel()
 
-        guard settingsStore.get(.pauseUntilTimestamp) <= Date().timeIntervalSince1970 else { return }
-        guard !shouldSuppress() else { return }
         guard settingsStore.get(.isMouseHoldEnabled) else { return }
         let holdDuration = settingsStore.get(.mouseHoldDuration)
         guard holdDuration > 0 else { return }
@@ -656,13 +675,20 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     }
 
     internal func handleMouseDragged(at point: CGPoint) {
-        guard let downPoint = mouseDownLocation else { return }
-        if !mouseDragSawBeam, currentCursorProvider() == .beam {
-            mouseDragSawBeam = true
-        }
+        guard let downPoint = mouseDownLocation, !mouseDownWasSystemChrome else { return }
+        guard !isPaused else { return }
+        guard !isSuppressed(), !isSuppressedForApp(selectionSourceApp?.bundleIdentifier) else { return }
+
         let dx = point.x - downPoint.x
         let dy = point.y - downPoint.y
-        if (dx * dx + dy * dy) > Self.holdDragDisarmSquared {
+        let distanceSquared = dx * dx + dy * dy
+
+        if !mouseDragSawBeam, mouseDownCursor != .beam, distanceSquared > Self.dragThresholdSquared,
+           currentCursorProvider() == .beam {
+            mouseDragSawBeam = true
+        }
+
+        if distanceSquared > Self.holdDragDisarmSquared {
             // A drag is now the gesture in progress: disarm an unfired timer, and clear the hold
             // flag so a fired-but-unproductive hold cannot suppress this press's legitimate
             // selection delivery on release. A fired task that is mid-delivery keeps running —
@@ -688,22 +714,12 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         cursor: CGPoint,
         clickCount: Int
     ) {
-        selectionSourceApp = app
         let pressCursor = mouseDownCursor
         mouseDownCursor = nil
         let dragSawBeam = mouseDragSawBeam
         mouseDragSawBeam = false
         let gestureWindow = mouseDownWindow
         mouseDownWindow = nil
-        if let gestureWindow, windowFrame(gestureWindow.id) != gestureWindow.frame {
-            // Moving/resizing/closing a window is not a text-selection gesture, even if its
-            // focused editor still exposes an old selection or an enabled Copy command.
-            cancelPendingSelection()
-            mouseDownLocation = nil
-            mouseDownWasSystemChrome = false
-            Log.selection.debug("monitor: skipped window move or resize")
-            return
-        }
         // Decide from pre-mutation state: once the hold timer has fired, `mouseHoldTask` is no
         // longer a pending timer but a delivery job whose AX retrieval + paste probe typically
         // outlasts the physical hold — cancelling it here killed every normal-speed release
@@ -725,6 +741,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         mouseHoldTask = nil
 
         debounceTask?.cancel()
+        debounceTask = nil
 
         // Gate on where the press landed, not where the pointer came up: a drag that begins inside
         // a window and overshoots onto the menu bar or Dock (the usual way of selecting text that
@@ -735,7 +752,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             return
         }
 
-        guard settingsStore.get(.pauseUntilTimestamp) <= Date().timeIntervalSince1970 else { return }
+        guard !isPaused else { return }
         guard !shouldSuppress(for: app.bundleIdentifier) else { return }
 
         // A text drag can finish in whitespace with an arrow/custom cursor. Keep the press's
@@ -750,6 +767,21 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             clearSelection()
             return
         }
+
+        guard !isExcludedBundle(app.bundleIdentifier) else { return }
+        let appIdentity = AppIdentity(app)
+        let policy = policyResolver(appIdentity)
+        guard !policy.disabled else { return }
+
+        if let gestureWindow, windowFrame(gestureWindow.id) != gestureWindow.frame {
+            // Moving/resizing/closing a window is not a text-selection gesture, even if its
+            // focused editor still exposes an old selection or an enabled Copy command.
+            cancelPendingSelection()
+            Log.selection.debug("monitor: skipped window move or resize")
+            return
+        }
+
+        selectionSourceApp = app
         // Triple-click selects a paragraph; Chromium reports degenerate or offset bounds for
         // those ranges, so only words (double-click) and drags are checked for locality.
         let gesture: SelectionGestureLocality.Gesture? = if isDrag, let downPoint {
@@ -800,14 +832,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                     return
                 }
             }
-            if let bundleID = app.bundleIdentifier, AppFilter.isExcluded(bundleID: bundleID) {
-                return
-            }
-            
-            let policy = self.policyResolver(AppIdentity(app))
-            if policy.disabled {
-                return
-            }
             let siteMode = await self.websiteMode(for: policy, app: app)
             if siteMode == .disabled {
                 Log.selection.debug("monitor: website rule (disabled) blocked passive selection bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
@@ -823,8 +847,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             if siteHotkeyOnly {
                 Log.selection.debug("monitor: website rule (hotkeyOnly) silenced the automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public) cached=true")
             }
-            
-            let appIdentity = AppIdentity(app)
+
             // Keep monitoring (so `latestSelection` stays warm for explicit triggers) but never post
             // a synthetic ⌘C when:
             // 1. A hotkey-only website rule applies to this page (explicit triggers still read it)

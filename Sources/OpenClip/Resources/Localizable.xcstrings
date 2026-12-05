@@ -57,6 +57,34 @@
         }
       }
     },
+    "%@ (Not Installed)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@（未安装）"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@（未安裝）"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (Non installé)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@（未インストール）"
+          }
+        }
+      }
+    },
     "%@ download": {
       "localizations": {
         "zh-Hans": {
@@ -2909,6 +2937,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "自動（コンテキストを検出）"
+          }
+        }
+      }
+    },
+    "Auto opens links in the browser you're currently using, or your Mac's default browser from other apps.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“自动”会在你当前使用的浏览器中打开链接，从其他应用触发时则使用 Mac 的默认浏览器。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「自動」會以你目前使用的瀏覽器開啟連結；從其他 App 觸發時則使用 Mac 的預設瀏覽器。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto ouvre les liens dans le navigateur en cours d’utilisation, ou dans le navigateur par défaut du Mac depuis les autres apps."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「自動」では現在使用中のブラウザでリンクを開き、他のアプリからはMacのデフォルトブラウザで開きます。"
           }
         }
       }
@@ -7729,30 +7785,114 @@
         }
       }
     },
-    "Double-Tap Modifier": {
+    "Double-Tap ⇧ Shift": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "双击修饰键"
+            "value": "连按两次 ⇧ Shift"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "連按兩下修飾鍵"
+            "value": "連按兩下 ⇧ Shift"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Double appui sur un modificateur"
+            "value": "Double appui ⇧ Majuscule"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "修飾キーを2回押す"
+            "value": "⇧ Shift を2回押す"
+          }
+        }
+      }
+    },
+    "Double-Tap ⌃ Control": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连按两次 ⌃ Control"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連按兩下 ⌃ Control"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double appui ⌃ Contrôle"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ Control を2回押す"
+          }
+        }
+      }
+    },
+    "Double-Tap ⌘ Command": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连按两次 ⌘ Command"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連按兩下 ⌘ Command"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double appui ⌘ Commande"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ Command を2回押す"
+          }
+        }
+      }
+    },
+    "Double-Tap ⌥ Option": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连按两次 ⌥ Option"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連按兩下 ⌥ Option"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double appui ⌥ Option"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌥ Option を2回押す"
           }
         }
       }
@@ -9657,6 +9797,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "ローカルのOllamaインスタンスからインストール済みモデルを取得"
+          }
+        }
+      }
+    },
+    "Files & Links": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件与链接"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "檔案與連結"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fichiers et liens"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルとリンク"
           }
         }
       }
@@ -16241,6 +16409,34 @@
         }
       }
     },
+    "Popup Bar": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "弹出栏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "彈出列"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Barre contextuelle"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ポップアップバー"
+          }
+        }
+      }
+    },
     "Popup Bar:": {
       "localizations": {
         "zh-Hans": {
@@ -16437,30 +16633,30 @@
         }
       }
     },
-    "Press a modifier key twice to show the popup, even when Appear Automatically is off.": {
+    "Press a key twice to show the popup bar, even when Appear Automatically is off.": {
       "localizations": {
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "连按两次修饰键即可显示弹出栏，即使“自动弹出”处于关闭状态。"
+            "value": "连按两次按键即可显示弹出栏，即使“自动弹出”处于关闭状态。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "連按兩下修飾鍵即可顯示彈出列，即使「自動彈出」已關閉。"
+            "value": "連按兩下按鍵即可顯示彈出列，即使「自動彈出」已關閉。"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Appuyez deux fois sur une touche de modification pour afficher le popup, même lorsque « Afficher automatiquement » est désactivé."
+            "value": "Appuyez deux fois sur une touche pour afficher la barre contextuelle, même lorsque « Afficher automatiquement » est désactivé."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「自動表示」がオフのときでも、修飾キーを2回押すとポップアップを表示します。"
+            "value": "「自動表示」がオフのときでも、キーを2回押すとポップアップバーを表示します。"
           }
         }
       }
@@ -22121,6 +22317,34 @@
         }
       }
     },
+    "System Default": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统默认"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統預設"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Par défaut du système"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システムデフォルト"
+          }
+        }
+      }
+    },
     "System Permissions": {
       "localizations": {
         "zh-Hans": {
@@ -24445,6 +24669,34 @@
         }
       }
     },
+    "Update Available…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有可用更新…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有可用更新…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à jour disponible…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アップデートが利用可能…"
+          }
+        }
+      }
+    },
     "Update Channel": {
       "localizations": {
         "zh-Hans": {
@@ -24553,6 +24805,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "終了時にアップデート準備完了 (v%@)…"
+          }
+        }
+      }
+    },
+    "Update Ready on Quit…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新已就绪，退出时安装…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新已就緒，結束時安裝…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mise à jour prête à la fermeture…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終了時にアップデート準備完了…"
           }
         }
       }

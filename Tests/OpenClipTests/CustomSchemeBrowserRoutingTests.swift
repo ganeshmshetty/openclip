@@ -62,4 +62,39 @@ final class CustomSchemeBrowserRoutingTests: XCTestCase {
         guard case .openURLInApp(_, let bundleID) = result else { return XCTFail("Expected .openURLInApp, got \(result)") }
         XCTAssertEqual(bundleID, "com.apple.Safari")
     }
+
+    func testLinkBrowserPreferenceParsesStoredValues() {
+        XCTAssertEqual(LinkBrowserPreference(stored: ""), .auto)
+        XCTAssertEqual(LinkBrowserPreference(stored: "   "), .auto)
+        XCTAssertEqual(LinkBrowserPreference(stored: "auto"), .auto)
+        XCTAssertEqual(LinkBrowserPreference(stored: "system"), .systemDefault)
+        XCTAssertEqual(LinkBrowserPreference(stored: "com.google.Chrome"), .app("com.google.Chrome"))
+    }
+
+    func testTargetBundleIdentifierRespectsPreferenceAndWebSchemes() {
+        let httpsURL = URL(string: "https://example.com")!
+        let customURL = URL(string: "scratchpad:append?text=hi")!
+
+        XCTAssertEqual(
+            BrowserDetector.targetBundleIdentifier(for: httpsURL, requestedAppBundleIdentifier: "com.apple.Safari", preference: .auto),
+            "com.apple.Safari"
+        )
+        XCTAssertNil(
+            BrowserDetector.targetBundleIdentifier(for: httpsURL, requestedAppBundleIdentifier: nil, preference: .auto)
+        )
+        XCTAssertNil(
+            BrowserDetector.targetBundleIdentifier(for: httpsURL, requestedAppBundleIdentifier: "com.apple.Safari", preference: .systemDefault)
+        )
+        XCTAssertEqual(
+            BrowserDetector.targetBundleIdentifier(for: httpsURL, requestedAppBundleIdentifier: nil, preference: .app("com.google.Chrome")),
+            "com.google.Chrome"
+        )
+        XCTAssertEqual(
+            BrowserDetector.targetBundleIdentifier(for: httpsURL, requestedAppBundleIdentifier: "com.apple.Safari", preference: .app("com.google.Chrome")),
+            "com.google.Chrome"
+        )
+        XCTAssertNil(
+            BrowserDetector.targetBundleIdentifier(for: customURL, requestedAppBundleIdentifier: nil, preference: .app("com.google.Chrome"))
+        )
+    }
 }

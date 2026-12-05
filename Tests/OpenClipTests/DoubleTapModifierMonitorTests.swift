@@ -453,6 +453,42 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         monitor.stop()
     }
 
+    func testScrollWheelCancelsInFlightTriggerWhileZeroDeltaMayBeginPreservesIt() async {
+        let store = MemorySettingsStore()
+        store.set(.doubleTapModifier, value: DoubleTapModifier.option.rawValue)
+        let controller = makeController()
+        let monitor = makeMonitor(settingsStore: store, popupController: controller)
+        let safari = MockApp(bundleID: "com.apple.Safari", pid: 7001)
+        monitor.frontmostAppProvider = { safari }
+        monitor.policyResolver = { _ in
+            AppPolicyContext(websiteRules: [WebsiteRule(pattern: "blocked.example.com", mode: .disabled)])
+        }
+        monitor.retriever = SelectionRetrievalCoordinator(
+            inspect: { AXElementInspector.Target(role: "AXTextField", selectedText: "scroll check") },
+            copyCapture: { _ in nil }
+        )
+
+        // 1. Real scroll cancels in-flight triggerTask before delivery.
+        monitor.documentURLProvider = { _ in
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            return URL(string: "https://allowed.example.com")
+        }
+        performDoubleTap(.option, on: monitor, startAt: 1.0)
+        XCTAssertNotNil(monitor.triggerTask)
+        monitor.handleScrollWheel(phase: .changed, deltaX: 0, deltaY: 5)
+        XCTAssertNil(monitor.triggerTask)
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertFalse(controller.isVisible)
+
+        // 2. Phantom zero-delta touch does not cancel in-flight triggerTask.
+        performDoubleTap(.option, on: monitor, startAt: 2.0)
+        XCTAssertNotNil(monitor.triggerTask)
+        monitor.handleScrollWheel(phase: .mayBegin, deltaX: 0, deltaY: 0)
+        await monitor.triggerTask?.value
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.currentActionContext?.selection.text, "scroll check")
+    }
+
     // MARK: - Helpers
 
     private func makeController() -> PopupWindowController {

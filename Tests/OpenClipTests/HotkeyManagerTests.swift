@@ -766,7 +766,7 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertEqual(second.context?.text, "site hotkey text")
     }
 
-    func testTogglePopupBlockedOnDisabledWebsiteViaSyncCacheAndAsyncFallback() async {
+    func testTogglePopupIgnoresStaleCacheAndBlocksDisabledWebsite() async {
         let manager = HotkeyManager.shared
         let controller = PopupWindowController(pasteProbe: ImmediateSearchPasteProbe())
         manager.setup(popupController: controller)
@@ -780,17 +780,18 @@ final class HotkeyManagerTests: XCTestCase {
         let safari = MockFrontmostApp(bundleID: "com.apple.Safari")
         let store = MemorySettingsStore()
 
-        // 1. Synchronous cache hit blocks immediately.
-        manager.cachedDocumentURLProvider = { _ in .some(URL(string: "https://claude.ai/chat/1")) }
-        manager.handleTogglePopup(frontmostApp: safari, settingsStore: store)
-        XCTAssertFalse(controller.isVisible)
-        XCTAssertNil(manager.togglePopupTask)
-
-        // 2. Cache miss resolves asynchronously and still blocks.
-        manager.documentURLProvider = { _ in URL(string: "https://claude.ai/chat/2") }
+        // Stale cached URL from an allowed tab must NOT bypass fresh documentURLProvider inspection.
+        manager.documentURLProvider = { _ in URL(string: "https://claude.ai/chat/1") }
+        manager.cachedDocumentURLProvider = { _ in .some(URL(string: "https://allowed.example.com")) }
         manager.handleTogglePopup(frontmostApp: safari, settingsStore: store)
         await manager.togglePopupTask?.value
         XCTAssertFalse(controller.isVisible)
+
+        // Switching back to an allowed tab opens once fresh documentURLProvider confirms it.
+        manager.documentURLProvider = { _ in URL(string: "https://allowed.example.com") }
+        manager.handleTogglePopup(frontmostApp: safari, settingsStore: store)
+        await manager.togglePopupTask?.value
+        XCTAssertTrue(controller.isVisible)
     }
 
     func testTogglePopupAllowsHotkeyOnlyWebsiteAndNonBrowserApps() async {

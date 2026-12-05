@@ -400,11 +400,12 @@ public struct PreferencesView: View {
         let generalControls: [(String, String)] = [
             (GeneralSearchTarget.appearAutomatically, "Appear Automatically"),
             (GeneralSearchTarget.holdMouseToTrigger, "Hold Mouse to Trigger"),
-            (GeneralSearchTarget.doubleTapModifier, "Double-Tap Modifier"),
+            (GeneralSearchTarget.doubleTapModifier, "Popup Bar"),
             (GeneralSearchTarget.commandPalette, "Command Palette"),
             (GeneralSearchTarget.captureText, "Capture Text"),
             (GeneralSearchTarget.captureTextAutoCopy, "Copy to Clipboard Automatically"),
             (GeneralSearchTarget.saveLocation, "Save Location"),
+            (GeneralSearchTarget.browser, "Browser"),
             (GeneralSearchTarget.playActionSound, "Play Sound"),
             (GeneralSearchTarget.showMenuBarIcon, "Show Menu Bar Icon"),
             (GeneralSearchTarget.showCommandPalette, "Show Command Palette"),
@@ -413,10 +414,18 @@ public struct PreferencesView: View {
             (GeneralSearchTarget.screenRecordingAccess, "Screen Recording Access")
         ]
         entries.append(contentsOf: generalControls.map { control in
-            .generalControl(
+            let extraAliases: [String] = switch control.0 {
+            case GeneralSearchTarget.browser:
+                ["Links", "Open Links In", "Default Browser"]
+            case GeneralSearchTarget.doubleTapModifier:
+                ["Double-Tap", "Double-Tap Key", "Double-Tap Modifier", "Shortcut"]
+            default:
+                []
+            }
+            return .generalControl(
                 id: control.0,
                 title: String(localized: String.LocalizationValue(control.1)),
-                aliases: [control.1]
+                aliases: [control.1] + extraAliases
             )
         })
 

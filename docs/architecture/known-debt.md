@@ -56,20 +56,26 @@ areas; stale debt notes are worse than none.
 ## Manual update window activation
 
 - Production builds use Sparkle's standard UI and daily scheduler, with no forced launch check.
-  Development/unknown bundle IDs never create an updater. The standard user-driver delegate adds
-  a menu bar dot and one quiet optional notification per version, persisted only after delivery.
-  Attention clears the dot/notification; session completion clears unstaged availability and
-  releases activation. Staged-on-quit updates retain the existing menu/settings entry.
-  Silent staging on quit also creates a reminder without announcing the same version twice.
+  Development/unknown bundle IDs never create an updater. `AppUpdateManager` configures
+  `automaticallyChecksForUpdates` and `automaticallyDownloadsUpdates` before starting the updater
+  and implements Sparkle's gentle-reminder delegate (`standardUserDriverShouldHandleShowingScheduledUpdate`
+  returning `false`) so scheduled checks never open Sparkle's window uninvited. Instead, scheduled
+  discovery and silent staging on quit post one quiet notification per version (when automatic
+  checks are enabled) and update the menu item to “Update Available…” or “Update Ready on Quit…”
+  without a menu bar icon dot or version number. Attention clears the notification; session
+  completion clears unstaged availability and releases activation. Staged-on-quit updates retain
+  the existing menu/settings entry without announcing the same version twice.
   Each notification task owns a unique request ID; a late canceled delivery only removes its own
   request and cannot overwrite the newer announcement history. AppKit menu validation enforces
   the development-build restriction even when automatic item enabling runs.
-  Settings shows “View Update…” for available updates. Notifications remain supplementary;
-  Sparkle retains its normal presentation, skip, download, verification and relaunch behavior.
+  Settings exposes “Automatically Check for Updates” and “Automatically Download Updates”, and
+  shows “View Update…” for available updates; opening the update from the notification, menu, or
+  Settings presents Sparkle's normal UI, skip, download, verification and relaunch behavior.
   The app does not retain/use the immediate-install callback while returning `false` from
   `willInstallUpdateOnQuit`; that callback requires taking ownership of installation.
-  Tests cover reminder state, notification history, development gating and overlapping activation
-  leases. A signed two-version installation/relaunch smoke test remains a release validation step.
+  Tests cover gentle-reminder suppression, legacy `notifyOnUpdate` migration, reminder state,
+  notification history, development gating and overlapping activation leases. A signed two-version
+  installation/relaunch smoke test remains a release validation step.
 - Manual and scheduled Sparkle windows share `AppActivationPolicy` with Settings. A single activation lease spans
   the update flow and is released by `didFinishUpdateCycleFor`, including cancellation, errors, and
   no-update outcomes. Repeated checks during a session do not acquire extra leases. The last lease
@@ -119,7 +125,10 @@ areas; stale debt notes are worse than none.
   gesture delivers from `handleMouseDown` and is exempt, so off + hold = hold-only mode. The ⌥⌘C
   hotkey is an explicit request and is deliberately *not* gated on it.
   `HotkeyManager.triggerAllowed` gates on the
-  real kill switches instead: Pause (`pauseUntilTimestamp`), app exclusion, per-app `disabled`. Builtin store-backed actions
+  real kill switches instead: Pause (`pauseUntilTimestamp`), app exclusion, per-app `disabled`.
+  `SettingKey.doubleTapModifier` (`DoubleTapModifier`, `"none"` default) powers the Shortcuts →
+  **Popup Bar** double-tap trigger, which likewise stays independent of `isAppEnabled` while honoring
+  the same pause/exclusion/`disabled`/website-disabled kill switches. Builtin store-backed actions
   (`CalculateAction`, `CalendarAction`, `SearchAction`) accept an injected `SettingsStore` via
   `BuiltinRegistry.makeCoreBuiltins(settingsStore:)`.
 - Menu bar visibility is store-backed and reversible. `SettingKey.showMenuBarIcon` defaults to
@@ -1064,3 +1073,26 @@ Known UI gap: the Rules page lists only user rules. A default-blocked app theref
 "No App Rules Configured" there until the menu bar writes an override, and the row switch reads the
 effective policy so it never claims a blocked app is enabled. Planned: one merged list with a
 Default badge and Reset-to-default.
+
+## Double-tap modifier trigger & website rule modes
+
+- `DoubleTapModifierMonitor` listens for global and local `NSEvent` events (`.flagsChanged`,
+  `.keyDown`, mouse downs, `.scrollWheel`, and workspace app activation — no `CGEventTap`, so it
+  uses the existing Accessibility grant without an Input Monitoring prompt) and drives
+  `DoubleTapModifierStateMachine` (0.30 s hold/gap thresholds). Any non-modifier key, extra
+  modifier, click, real scroll event, or app switch interrupts the sequence; real scroll events also
+  cancel an in-flight async retrieval task (`cancelTrigger()`), while zero-delta `.mayBegin`/`.cancelled`
+  trackpad touch phases leave both intact.
+- Popup-mode behavior differs deliberately across modes: when visible in `.actions`, a double-tap
+  dismisses the bar; in `.search` or when `cardIsModal` is true for the active app, it is ignored;
+  in `.content` (unpinned inline preview), it falls through to re-evaluate the live selection.
+  Unlike `⌥⌘C`, empty selections are silent no-ops with no clipboard fallback.
+- `WebsiteRule` (`WebsiteRuleMode`: `.disabled` | `.hotkeyOnly`) gives websites the same contract
+  as app rules, with specificity precedence (section > site, subdomain > parent domain, literal >
+  wildcard, `.disabled` on equal specificity) and legacy `"websites"` entries decoding as `.disabled`.
+  `MacSelectionMonitor` skips all retrieval and clears `latestSelection` on `.disabled` sites, keeps
+  AX-only passive caching on `.hotkeyOnly` sites, and blocks Hold Mouse on both. Explicit triggers
+  (`HotkeyManager` `⌥⌘C`/action hotkeys and `DoubleTapModifierMonitor`) check `BrowserDocumentURL`
+  with `ignoreCache: true` whenever a `.disabled` website rule exists, and `MacSelectionMonitor`
+  invalidates the browser URL cache on `.command`/`.control` shortcuts so tab switches never serve a
+  stale allowed URL.

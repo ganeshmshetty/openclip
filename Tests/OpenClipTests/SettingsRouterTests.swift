@@ -133,10 +133,12 @@ final class SettingsRouterTests: XCTestCase {
         XCTAssertEqual(SettingsPage.appearance.staticTitle, "Customize")
         XCTAssertTrue(SettingsPage.appearance.searchKeywords.contains("suggestions"))
         XCTAssertTrue(SettingsPage.appearance.searchKeywords.contains("suggestion position"))
+        XCTAssertTrue(SettingsPage.general.searchKeywords.contains("popup bar"))
         XCTAssertTrue(SettingsPage.general.searchKeywords.contains("double-tap"))
         XCTAssertTrue(SettingsPage.general.searchKeywords.contains("modifier"))
-        XCTAssertEqual(GeneralSearchTarget.all.count, 13)
+        XCTAssertEqual(GeneralSearchTarget.all.count, 14)
         XCTAssertTrue(GeneralSearchTarget.all.contains(GeneralSearchTarget.doubleTapModifier))
+        XCTAssertTrue(GeneralSearchTarget.all.contains(GeneralSearchTarget.browser))
     }
 
     func testShowingTheCurrentPathAgainRecordsNothing() {

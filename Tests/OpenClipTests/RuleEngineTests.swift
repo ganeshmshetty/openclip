@@ -187,10 +187,15 @@ final class RuleEngineTests: XCTestCase {
         XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://github.com/issues/1")!), .disabled)
         XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://github.com/pulls")!), .hotkeyOnly)
 
-        // Within the same scope, .disabled overrides .hotkeyOnly regardless of ordering.
+        // Specific subdomain overrides parent domain regardless of ordering; equal specificity favors .disabled.
         RuleEngine.shared.setWebsite("docs.example.com", mode: .hotkeyOnly, saveURL: url)
         RuleEngine.shared.setWebsite("example.com", mode: .disabled, saveURL: url)
-        XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://docs.example.com/guide")!), .disabled)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://docs.example.com/guide")!), .hotkeyOnly)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://blog.example.com/guide")!), .disabled)
+
+        RuleEngine.shared.setWebsite("*.same.org", mode: .hotkeyOnly, saveURL: url)
+        RuleEngine.shared.setWebsite("same.org", mode: .disabled, saveURL: url)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://sub.same.org/page")!), .disabled)
 
         RuleEngine.shared.setWebsite("sub.test.org/app", mode: .disabled, saveURL: url)
         RuleEngine.shared.setWebsite("*.test.org/app*", mode: .hotkeyOnly, saveURL: url)

@@ -22,7 +22,9 @@ struct GeneralTab: View {
     @Setting(SettingKey.doubleTapModifier) private var doubleTapModifier
     @Setting(SettingKey.playActionSound) private var playActionSound
     @Setting(SettingKey.actionSoundName) private var actionSoundName
+    @Setting(SettingKey.linkBrowser) private var linkBrowser
     @State private var fileSaveLocation: String
+    @State private var installedBrowsers: [InstalledBrowser] = []
     @ObservedObject private var launchManager = LaunchAtLoginManager.shared
     @ObservedObject private var permissionManager = PermissionManager.shared
     @ObservedObject private var router = SettingsRouter.shared
@@ -74,27 +76,30 @@ struct GeneralTab: View {
                     .onChange(of: isMouseHoldEnabled) { _, newValue in
                         DefaultSettingsStore.shared.set(.isMouseHoldEnabled, value: newValue)
                     }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenClipEnabledStateChanged"))) { notification in
+                    isAppEnabled = (notification.object as? Bool) ?? DefaultSettingsStore.shared.get(.isAppEnabled)
+                }
 
-                    SettingsDivider()
-
+                SettingsCard("Shortcuts") {
                     SettingsRow(
-                        title: "Double-Tap Modifier",
-                        info: "Press a modifier key twice to show the popup, even when Appear Automatically is off.",
-                        systemImage: "command.square",
+                        title: "Popup Bar",
+                        info: "Press a key twice to show the popup bar, even when Appear Automatically is off.",
+                        systemImage: "keyboard",
                         plainIcon: true
                     ) {
                         Picker(
-                            "Double-Tap Modifier",
+                            "Popup Bar",
                             selection: Binding(
                                 get: { DoubleTapModifier(rawValue: doubleTapModifier)?.rawValue ?? DoubleTapModifier.none.rawValue },
                                 set: { doubleTapModifier = $0 }
                             )
                         ) {
                             Text("Off").tag(DoubleTapModifier.none.rawValue)
-                            Text("⌥ Option").tag(DoubleTapModifier.option.rawValue)
-                            Text("⌘ Command").tag(DoubleTapModifier.command.rawValue)
-                            Text("⌃ Control").tag(DoubleTapModifier.control.rawValue)
-                            Text("⇧ Shift").tag(DoubleTapModifier.shift.rawValue)
+                            Text("Double-Tap ⌥ Option").tag(DoubleTapModifier.option.rawValue)
+                            Text("Double-Tap ⌘ Command").tag(DoubleTapModifier.command.rawValue)
+                            Text("Double-Tap ⌃ Control").tag(DoubleTapModifier.control.rawValue)
+                            Text("Double-Tap ⇧ Shift").tag(DoubleTapModifier.shift.rawValue)
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
@@ -102,12 +107,9 @@ struct GeneralTab: View {
                     }
                     .id(GeneralSearchTarget.doubleTapModifier)
                     .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.doubleTapModifier))
-                }
-                .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenClipEnabledStateChanged"))) { notification in
-                    isAppEnabled = (notification.object as? Bool) ?? DefaultSettingsStore.shared.get(.isAppEnabled)
-                }
 
-                SettingsCard("Shortcuts") {
+                    SettingsDivider()
+
                     SettingsRow(
                         title: "Command Palette",
                         info: "Open the search palette for selected text or clipboard.",
@@ -147,7 +149,7 @@ struct GeneralTab: View {
                     }
                 }
 
-                SettingsCard("Files") {
+                SettingsCard("Files & Links") {
                     SettingsRow(
                         title: "Save Location",
                         subtitleText: saveLocationSubtitleText,
@@ -184,6 +186,42 @@ struct GeneralTab: View {
                     }
                     .id(GeneralSearchTarget.saveLocation)
                     .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.saveLocation))
+
+                    SettingsDivider()
+
+                    SettingsRow(
+                        title: "Browser",
+                        info: "Auto opens links in the browser you're currently using, or your Mac's default browser from other apps.",
+                        systemImage: "globe",
+                        plainIcon: true
+                    ) {
+                        Picker("Browser", selection: browserSelectionBinding) {
+                            Text("Auto").tag(LinkBrowserPreference.autoStorageValue)
+                            Text("System Default").tag(LinkBrowserPreference.systemDefaultStorageValue)
+                            if !installedBrowsers.isEmpty {
+                                Divider()
+                                ForEach(installedBrowsers) { browser in
+                                    Label {
+                                        Text(verbatim: browser.name)
+                                    } icon: {
+                                        Image(nsImage: BrowserCatalog.menuIcon(for: browser.appURL))
+                                    }
+                                    .tag(browser.bundleIdentifier)
+                                }
+                            }
+                            if case .app(let bundleID) = LinkBrowserPreference(stored: linkBrowser),
+                               !installedBrowsers.contains(where: { $0.bundleIdentifier == bundleID }) {
+                                Divider()
+                                Text(String(localized: "\(bundleID) (Not Installed)"))
+                                    .tag(bundleID)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: 165)
+                    }
+                    .id(GeneralSearchTarget.browser)
+                    .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.browser))
                 }
 
                 SettingsCard("App") {
@@ -432,9 +470,17 @@ struct GeneralTab: View {
             .onAppear {
                 permissionManager.startMonitoring()
                 launchManager.syncStatus()
+                installedBrowsers = BrowserCatalog.discover()
             }
             .onDisappear { permissionManager.stopMonitoring() }
         }
+    }
+
+    private var browserSelectionBinding: Binding<String> {
+        Binding(
+            get: { LinkBrowserPreference(stored: linkBrowser).storageValue },
+            set: { linkBrowser = $0 }
+        )
     }
 
     private var saveLocationSubtitleText: Text {

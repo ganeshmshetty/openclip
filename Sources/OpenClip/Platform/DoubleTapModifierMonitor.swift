@@ -46,7 +46,7 @@ internal final class DoubleTapModifierMonitor {
         RuleEngine.shared.resolvePolicies(for: identity)
     }
     internal var documentURLProvider: @MainActor (NSRunningApplication) async -> URL? = { app in
-        await BrowserDocumentURL.focusedDocumentURL(for: app)
+        await BrowserDocumentURL.focusedDocumentURL(for: app, ignoreCache: true)
     }
     internal var retriever: SelectionRetrievalCoordinator?
     internal lazy var isCaptureTextActive: @MainActor () -> Bool = { [weak captureTextController] in
@@ -173,6 +173,7 @@ internal final class DoubleTapModifierMonitor {
     internal func handleKeyDown(keyCode: UInt16 = 0x00) {
         guard !Self.modifierKeyCodes.contains(keyCode) else { return }
         stateMachine.interrupt()
+        cancelTrigger()
     }
 
     internal func handleMouseDown() {
@@ -190,6 +191,7 @@ internal final class DoubleTapModifierMonitor {
             return
         }
         stateMachine.interrupt()
+        cancelTrigger()
     }
 
     internal func handleApplicationActivation(_ app: NSRunningApplication? = nil) {
