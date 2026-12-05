@@ -277,7 +277,7 @@ public struct PopupKeyboardNavigationState: Equatable, Sendable {
 
     public init() {}
 
-    /// Enters keyboard navigation on item 0 (or the first navigable action/completion).
+    /// Enters keyboard navigation on the first navigable action of `currentPage`.
     @discardableResult
     public mutating func focusFirst(in layout: PopupBarNavigationLayout, currentPage: Int = 0) -> Bool {
         guard !layout.isEmpty else { return false }
@@ -285,7 +285,21 @@ public struct PopupKeyboardNavigationState: Equatable, Sendable {
         zone = .mainBar
         suppressAutoSubBarForGroupID = nil
         clearSubBarFocus()
-        applyMainIndex(0, in: layout, currentPage: currentPage)
+        let initialIndex = layout.linearIndex(forVisibleDigit: 1, currentPage: currentPage) ?? 0
+        applyMainIndex(initialIndex, in: layout, currentPage: currentPage)
+        return true
+    }
+
+    /// Focuses the first navigable action on `page` when manual chevron pagination changes the visible page.
+    @discardableResult
+    public mutating func selectMainBarPage(_ page: Int, in layout: PopupBarNavigationLayout) -> Bool {
+        guard !layout.isEmpty else { return false }
+        let targetIndex = layout.linearIndex(forVisibleDigit: 1, currentPage: page) ?? 0
+        isActive = true
+        zone = .mainBar
+        suppressAutoSubBarForGroupID = nil
+        clearSubBarFocus()
+        applyMainIndex(targetIndex, in: layout, currentPage: page)
         return true
     }
 
@@ -316,6 +330,23 @@ public struct PopupKeyboardNavigationState: Equatable, Sendable {
         zone = .subBar
         suppressAutoSubBarForGroupID = nil
         applySubIndex(0, in: subLayout)
+        return true
+    }
+
+    /// Focuses the first navigable item on `page` when cursor chevron pagination changes the sub-bar page.
+    @discardableResult
+    public mutating func selectSubBarPage(_ page: Int, in subLayout: PopupSubBarNavigationLayout) -> Bool {
+        guard !subLayout.isEmpty else { return false }
+        isActive = true
+        zone = .subBar
+        suppressAutoSubBarForGroupID = nil
+        if let targetIndex = subLayout.slots.firstIndex(where: { $0.page == page }) {
+            applySubIndex(targetIndex, in: subLayout)
+        } else {
+            subBarPage = max(0, page)
+            subBarTarget = nil
+            focusedSubActionID = nil
+        }
         return true
     }
 
