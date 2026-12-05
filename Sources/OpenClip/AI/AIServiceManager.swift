@@ -339,6 +339,12 @@ public final class AIServiceManager: ObservableObject {
            let legacyModel = defaults.string(forKey: "aiOllamaModel"), !legacyModel.isEmpty {
             localModel = legacyModel
         }
+
+        // A saved retired model (e.g. the old "gpt-5-mini" default) would fail on every request. Move it to its
+        // replacement so Preferences shows what actually runs. Skipped for a custom endpoint, which may still serve it.
+        if cloudCustomURL.isEmpty, let replacement = cloudServiceProvider.replacementForRetiredModel(cloudModel) {
+            cloudModel = replacement
+        }
     }
 
     /// The Dev and release builds keep separate preferences domains but share the API key file, so a build that was
@@ -387,9 +393,7 @@ public final class AIServiceManager: ObservableObject {
         get { CloudServiceProvider(rawValue: cloudServiceRaw) ?? .openai }
         set {
             cloudServiceRaw = newValue.rawValue
-            if let firstModel = newValue.defaultModels.first {
-                cloudModel = firstModel
-            }
+            cloudModel = "default"
         }
     }
 
@@ -469,7 +473,7 @@ public enum CloudServiceProvider: String, CaseIterable, Identifiable, Sendable {
 
     public var primaryModel: String {
         switch self {
-        case .openai: return "gpt-5-mini"
+        case .openai: return "gpt-6.1-terra"
         case .anthropic: return "claude-sonnet-5-5"
         case .google: return "gemini-flash-latest"
         case .deepseek: return "deepseek-chat"
@@ -488,7 +492,7 @@ public enum CloudServiceProvider: String, CaseIterable, Identifiable, Sendable {
 
     public var defaultModels: [String] {
         switch self {
-        case .openai: return ["gpt-5-mini", "gpt-5", "gpt-5-nano", "gpt-4.1"]
+        case .openai: return ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna", "gpt-4.1"]
         case .anthropic: return ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]
         case .google: return ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest"]
         case .deepseek: return ["deepseek-chat", "deepseek-coder", "deepseek-reasoner"]
@@ -503,6 +507,25 @@ public enum CloudServiceProvider: String, CaseIterable, Identifiable, Sendable {
         case .fireworks: return ["accounts/fireworks/models/glm-5p3-flash", "accounts/fireworks/models/llama-v3p1-8b-instruct"]
         case .custom: return ["default"]
         }
+    }
+
+    /// OpenAI model IDs shut down on 11 Dec 2026, mapped to the replacements listed on
+    /// https://developers.openai.com/api/docs/deprecations. Left out on purpose: `gpt-5-pro`/`o3-pro`, whose
+    /// replacement needs `reasoning.mode: pro` on the Responses API, and `o3`, which `CloudAPIProvider` sends
+    /// with reasoning-model parameters, so neither is a plain rename.
+    static let retiredOpenAIModels: [String: String] = [
+        "gpt-5": "gpt-6.2-sol",
+        "gpt-5-2025-08-07": "gpt-6.2-sol",
+        "gpt-5-mini": "gpt-6.1-terra",
+        "gpt-5-mini-2025-08-07": "gpt-6.1-terra",
+        "gpt-5-nano": "gpt-6-luna",
+        "gpt-5-nano-2025-08-07": "gpt-6-luna",
+    ]
+
+    /// The replacement for a retired model ID on this provider, or nil when the ID is not retired.
+    public func replacementForRetiredModel(_ model: String) -> String? {
+        guard self == .openai else { return nil }
+        return Self.retiredOpenAIModels[model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()]
     }
 
     public var defaultBaseURL: String {

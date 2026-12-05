@@ -4,7 +4,7 @@ import Core
 
 final class CloudModelCatalogTests: XCTestCase {
     func testNonChatModelsAreFilteredOut() {
-        XCTAssertTrue(CloudModelCatalog.isChatModel("gpt-5-mini"))
+        XCTAssertTrue(CloudModelCatalog.isChatModel("gpt-6.1-terra"))
         XCTAssertTrue(CloudModelCatalog.isChatModel("claude-sonnet-5-5"))
         XCTAssertFalse(CloudModelCatalog.isChatModel("text-embedding-3-large"))
         XCTAssertFalse(CloudModelCatalog.isChatModel("whisper-1"))
@@ -55,5 +55,25 @@ final class CloudModelCatalogTests: XCTestCase {
         XCTAssertEqual(CloudModelCatalog.choices(live: [], cached: cached, provider: .openai, current: nil), ["cached-1"])
         XCTAssertEqual(CloudModelCatalog.choices(live: [], cached: nil, provider: .openai, current: nil), CloudServiceProvider.openai.defaultModels)
         XCTAssertEqual(CloudModelCatalog.choices(live: ["live-1"], cached: nil, provider: .openai, current: "retired").first, "retired")
+    }
+
+    func testRetiredOpenAIModelsMapToTheirReplacements() {
+        XCTAssertEqual(CloudServiceProvider.openai.replacementForRetiredModel("gpt-5-mini"), "gpt-6.1-terra")
+        XCTAssertEqual(CloudServiceProvider.openai.replacementForRetiredModel(" GPT-5 "), "gpt-6.2-sol")
+        XCTAssertEqual(CloudServiceProvider.openai.replacementForRetiredModel("gpt-5-nano-2025-08-07"), "gpt-6-luna")
+        XCTAssertNil(CloudServiceProvider.openai.replacementForRetiredModel("gpt-5-pro"))
+        XCTAssertNil(CloudServiceProvider.openai.replacementForRetiredModel("gpt-6.1-terra"))
+        XCTAssertNil(CloudServiceProvider.openrouter.replacementForRetiredModel("gpt-5-mini"))
+        for model in CloudServiceProvider.openai.defaultModels {
+            XCTAssertNil(CloudServiceProvider.openai.replacementForRetiredModel(model), model)
+        }
+    }
+
+    @MainActor
+    func testCloudProviderResolvesRetiredModelOnlyOnDefaultEndpoint() {
+        let official = CloudAPIProvider(apiKey: "k", model: "gpt-5-mini", serviceProvider: .openai)
+        XCTAssertEqual(official.model, "gpt-6.1-terra")
+        let proxied = CloudAPIProvider(apiKey: "k", model: "gpt-5-mini", serviceProvider: .openai, customBaseURL: "http://localhost:8080/v1")
+        XCTAssertEqual(proxied.model, "gpt-5-mini")
     }
 }
