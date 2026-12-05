@@ -130,6 +130,16 @@ public enum PopupMetrics {
         }
     }
 
+    /// Dampens Command Palette window/chrome growth so `XL` stays compact relative to the bar.
+    public static func paletteWindowScale(for scale: CGFloat) -> CGFloat {
+        1.0 + (scale - 1.0) * 0.45
+    }
+
+    /// Text and icon scale for the Command Palette, keeping rows readable inside the dampened frame.
+    public static func paletteTextScale(for scale: CGFloat) -> CGFloat {
+        1.0 + (scale - 1.0) * 0.70
+    }
+
     /// Maximum screen fraction the popup bar can occupy before wrapping to the next page.
     public static let maxScreenFraction: CGFloat = 0.50
 

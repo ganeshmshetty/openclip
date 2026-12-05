@@ -726,7 +726,8 @@ public class PopupWindowController {
 
     /// The panel width for the palette: the scaled default column plus the shadow ring on both sides.
     private var currentSearchPanelWidth: CGFloat {
-        PopupMetrics.searchPanelContentWidth * currentPopupScale + 2 * PopupMetrics.popupShadowInset
+        PopupMetrics.searchPanelContentWidth * PopupMetrics.paletteWindowScale(for: currentPopupScale)
+            + 2 * PopupMetrics.popupShadowInset
     }
 
     private var currentPopupScale: CGFloat {
