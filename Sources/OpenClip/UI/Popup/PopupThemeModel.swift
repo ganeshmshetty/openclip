@@ -407,8 +407,7 @@ public struct PopupCardChromeModifier: ViewModifier {
                         .padding(-PopupMetrics.popupShadowInset)
                         .allowsHitTesting(false)
                 }
-                .overlay(outerBorder(shape))
-                .overlay(rimHighlight(shape))
+                .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
         }
     }
 
