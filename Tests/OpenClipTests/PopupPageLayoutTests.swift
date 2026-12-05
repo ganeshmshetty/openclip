@@ -36,12 +36,13 @@ final class PopupPageLayoutTests: XCTestCase {
     }
 
     func testScaleMultiplierLevels() {
-        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 1), 0.92, accuracy: 0.001)
-        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 2), 0.96, accuracy: 0.001)
-        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 3), 1.00, accuracy: 0.001)
-        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 4), 1.10, accuracy: 0.001)
-        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 5), 1.22, accuracy: 0.001)
-        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 99), 1.00, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 1), 1.00, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 2), 1.10, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 3), 1.22, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 4), 1.35, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 5), 1.35, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 99), 1.35, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 0), 1.10, accuracy: 0.001)
     }
 
     func testSearchAndResultCardScaling() {

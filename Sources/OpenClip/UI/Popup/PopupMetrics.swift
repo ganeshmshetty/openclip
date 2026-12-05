@@ -119,15 +119,14 @@ public enum PopupMetrics {
     /// Ignores queued app-activation notifications right after a session starts; later ones are real focus switches.
     public static let focusSwitchGracePeriod: TimeInterval = 0.3
 
-    /// Maps the 1...5 scale level to a multiplier; 3 is the default.
+    /// Maps the 1...4 scale level to a multiplier; 2 (1.10) is the default.
     public static func scaleMultiplier(for level: Int) -> CGFloat {
         switch level {
-        case 1: return 0.92
-        case 2: return 0.96
-        case 3: return 1.00
-        case 4: return 1.10
-        case 5: return 1.22
-        default: return 1.00
+        case 1: return 1.00
+        case 2: return 1.10
+        case 3: return 1.22
+        case 4: return 1.35
+        default: return level > 4 ? 1.35 : 1.10
         }
     }
 
