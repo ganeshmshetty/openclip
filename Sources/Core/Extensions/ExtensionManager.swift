@@ -453,7 +453,8 @@ public final class ExtensionManager: Sendable {
                                 localizedLoadingMessage: oldMeta.localizedLoadingMessage,
                                 output: oldMeta.output,
                                 result: oldMeta.result,
-                                presentation: oldMeta.presentation
+                                presentation: oldMeta.presentation,
+                                display: oldMeta.display
                             )
                         }
 
@@ -472,7 +473,8 @@ public final class ExtensionManager: Sendable {
                             author: manifest.author,
                             output: manifest.output,
                             result: manifest.result,
-                            presentation: manifest.presentation
+                            presentation: manifest.presentation,
+                            display: manifest.display
                         )
 
                         try ExtensionManifestStore.writeManifest(updatedManifest, to: destManifestURL)

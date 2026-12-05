@@ -608,6 +608,8 @@
   "Show as:": "显示为：",
   "Icon": "图标",
   "Text": "文本",
+  "Both": "两者",
+  "Display as an icon, text, or both in the popup bar.": "在弹出栏中以图标、文本或两者同时显示。",
   "Uninstall?": "卸载？",
   "Delete?": "删除？",
   "A custom action you wrote.": "你创建的自定义动作。",

@@ -50,6 +50,8 @@ public struct ExtensionActionMetadata: Codable, Sendable, Equatable {
     public let presentation: ResultPresentation?
     /// Explicit contextual promotion override. Nil uses the uniform auto rule.
     public let contextual: Bool?
+    /// Popup bar display mode ("icon", "title", "both"). Nil inherits package/group default or uses "icon".
+    public let display: ActionBarDisplay?
 
     public var kind: ExtensionActionKind {
         ExtensionActionKind(rawType: type ?? "url")
@@ -87,7 +89,8 @@ public struct ExtensionActionMetadata: Codable, Sendable, Equatable {
         presentation: ResultPresentation? = nil,
         captureRtf: Bool? = nil,
         captureHtml: Bool? = nil,
-        contextual: Bool? = nil
+        contextual: Bool? = nil,
+        display: ActionBarDisplay? = nil
     ) {
         self.id = id
         self.title = title ?? localizedTitle?.resolve()
@@ -121,6 +124,7 @@ public struct ExtensionActionMetadata: Codable, Sendable, Equatable {
         self.result = result
         self.presentation = presentation
         self.contextual = contextual
+        self.display = display
     }
 
     public init(
@@ -210,6 +214,11 @@ public struct ExtensionActionMetadata: Codable, Sendable, Equatable {
             self.presentation = nil
         }
         self.contextual = try container.decodeIfPresent(Bool.self, forKey: .contextual)
+        if let raw = try? container.decodeIfPresent(String.self, forKey: .display) {
+            self.display = ActionBarDisplay(manifestValue: raw)
+        } else {
+            self.display = nil
+        }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -252,6 +261,7 @@ public struct ExtensionActionMetadata: Codable, Sendable, Equatable {
         try container.encodeIfPresent(result?.rawValue, forKey: .result)
         try container.encodeIfPresent(presentation?.rawValue, forKey: .presentation)
         try container.encodeIfPresent(contextual, forKey: .contextual)
+        try container.encodeIfPresent(display?.rawValue, forKey: .display)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -298,6 +308,7 @@ public struct ExtensionActionMetadata: Codable, Sendable, Equatable {
         case legacyResult = "Result"
         case presentation = "presentation"
         case contextual = "contextual"
+        case display = "display"
     }
 }
 
@@ -457,6 +468,8 @@ public struct ExtensionMetadata: Sendable, Codable, Equatable {
     public let result: ExtensionResultDelivery?
     /// Package-level default for text card format ("plain", "markdown", "code", "diff").
     public let presentation: ResultPresentation?
+    /// Package-level default for popup bar display ("icon", "title", "both").
+    public let display: ActionBarDisplay?
     
     public init(
         identifier: String,
@@ -473,7 +486,8 @@ public struct ExtensionMetadata: Sendable, Codable, Equatable {
         author: String? = nil,
         output: ExtensionOutputKind? = nil,
         result: ExtensionResultDelivery? = nil,
-        presentation: ResultPresentation? = nil
+        presentation: ResultPresentation? = nil,
+        display: ActionBarDisplay? = nil
     ) {
         self.identifier = identifier
         self.name = name
@@ -490,6 +504,7 @@ public struct ExtensionMetadata: Sendable, Codable, Equatable {
         self.output = output
         self.result = result
         self.presentation = presentation
+        self.display = display
     }
     
     public init(from decoder: Decoder) throws {
@@ -555,6 +570,11 @@ public struct ExtensionMetadata: Sendable, Codable, Equatable {
         } else {
             self.presentation = nil
         }
+        if let raw = try? container.decodeIfPresent(String.self, forKey: .display) {
+            self.display = ActionBarDisplay(manifestValue: raw)
+        } else {
+            self.display = nil
+        }
     }
     
     public func encode(to encoder: Encoder) throws {
@@ -580,6 +600,7 @@ public struct ExtensionMetadata: Sendable, Codable, Equatable {
         try container.encodeIfPresent(output?.rawValue, forKey: .output)
         try container.encodeIfPresent(result?.rawValue, forKey: .result)
         try container.encodeIfPresent(presentation?.rawValue, forKey: .presentation)
+        try container.encodeIfPresent(display?.rawValue, forKey: .display)
     }
     
     enum CodingKeys: String, CodingKey {
@@ -609,6 +630,7 @@ public struct ExtensionMetadata: Sendable, Codable, Equatable {
         case result = "result"
         case legacyResult = "Result"
         case presentation = "presentation"
+        case display = "display"
     }
 }
 

@@ -210,12 +210,12 @@ public struct GroupSubActionBarView: View {
         let outerInset = 3 - PopupMetrics.subBarEndInset
         let leadingEdge = index == 0
         let trailingEdge = index == pagedSubActions.count - 1 && !hasLeftChevron && !hasRightChevron
-        let isTextIcon: Bool = {
-            if case .text = action.displayIcon(using: presenter) { return true }
-            return false
-        }()
+        let barDisplay = action.barDisplay(using: presenter)
+        let resolvedIcon = action.displayIcon(using: presenter)
+        let resolvedTitle = action.displayTitle(using: presenter)
+        let isPillLabel = PopupBarActionLabel.isWidePill(icon: resolvedIcon, title: resolvedTitle, display: barDisplay)
         let iconHighlightInsets = PopupBarHighlightInsets.resolve(
-            isText: isTextIcon,
+            isText: isPillLabel,
             leadingEdge: leadingEdge,
             trailingEdge: trailingEdge,
             outerInset: outerInset
@@ -243,15 +243,17 @@ public struct GroupSubActionBarView: View {
                     .helpIfPresent(action.chrome.displayOnly ? resolved.rawValue : nil)
                     .transition(.opacity)
             } else {
-                ActionIconView(icon: action.displayIcon(using: presenter), size: 15.5, scale: scale)
+                PopupBarActionLabel(
+                    icon: resolvedIcon,
+                    title: resolvedTitle,
+                    display: barDisplay,
+                    scale: scale,
+                    textHorizontalPadding: 11.5
+                )
                     .foregroundColor(foregroundColor)
-                    .padding(.horizontal, {
-                        if case .text = action.displayIcon(using: presenter) { return 11.5 * scale }
-                        return 0.0
-                    }())
                     .offset(x: iconHighlightInsets.contentOffset * scale)
-                    .frame(minWidth: buttonWidth, maxWidth: 150 * scale, minHeight: barButtonHeight)
-                    .popupBarHighlight(backgroundColor, scale: scale, isText: isTextIcon, leadingEdge: leadingEdge, trailingEdge: trailingEdge, outerInset: outerInset, isHovered: isHovered, namespace: hoverHighlightNamespace)
+                    .frame(minWidth: buttonWidth, maxWidth: 168 * scale, minHeight: barButtonHeight)
+                    .popupBarHighlight(backgroundColor, scale: scale, isText: isPillLabel, leadingEdge: leadingEdge, trailingEdge: trailingEdge, outerInset: outerInset, isHovered: isHovered, namespace: hoverHighlightNamespace)
                     .transition(.opacity)
             }
         }

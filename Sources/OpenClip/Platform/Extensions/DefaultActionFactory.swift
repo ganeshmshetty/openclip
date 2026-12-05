@@ -99,12 +99,14 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
             requirements: metadata.requirements,
             legacyRegex: metadata.regex
         )
+        let groupDisplay = metadata.display ?? manifest.display ?? .icon
         let groupChrome = ActionChrome(
             badge: .extensionPkg(manifest.name),
             rowStyle: .actionGroup,
             popupBehavior: .showSubActions,
             source: .extensionPkg(packageID: manifest.identifier),
-            contextualOverride: metadata.contextual
+            contextualOverride: metadata.contextual,
+            barDisplay: groupDisplay
         )
         let groupIcon = ExtensionManager.parseIcon(metadata.icon, directoryURL: directoryURL)
         let groupKeywords = (metadata.keywords ?? []) + (manifest.keywords ?? [])
@@ -119,7 +121,7 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
         var result: [any Action] = [applyPredicate(to: groupAction, metadata: metadata, manifest: manifest, directoryURL: directoryURL)]
         for (subIndex, sub) in (metadata.subActions ?? []).enumerated() where sub.kind != .group {
             let subID = "\(groupID).\(sub.id ?? String(subIndex))"
-            if let action = await makeAction(metadata: sub, manifest: manifest, directoryURL: directoryURL, index: subIndex, forcedID: subID, inheritedIcon: groupIcon) {
+            if let action = await makeAction(metadata: sub, manifest: manifest, directoryURL: directoryURL, index: subIndex, forcedID: subID, inheritedIcon: groupIcon, inheritedDisplay: groupDisplay) {
                 result.append(decorate(action, metadata: sub, manifest: manifest, directoryURL: directoryURL))
             }
         }
@@ -227,7 +229,8 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
         directoryURL: URL,
         index: Int,
         forcedID: String?,
-        inheritedIcon: ActionIcon? = nil
+        inheritedIcon: ActionIcon? = nil,
+        inheritedDisplay: ActionBarDisplay? = nil
     ) async -> (any Action)? {
         // Groups are schema-only at the single-action seam: never register a bare group as runnable.
         guard metadata.kind != .group else { return nil }
@@ -325,7 +328,8 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
             outputKind: resolvedOutputKind,
             recommendedResult: resolvedResult,
             presentation: metadata.presentation ?? manifest.presentation ?? .plain,
-            contextualOverride: metadata.contextual
+            contextualOverride: metadata.contextual,
+            barDisplay: metadata.display ?? inheritedDisplay ?? manifest.display ?? .icon
         )
 
         // Checked before the url/script branches so a keyPress without a URL does not fall through to ScriptAction.

@@ -3473,6 +3473,34 @@
         }
       }
     },
+    "Both": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "两者"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "兩者"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les deux"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "両方"
+          }
+        }
+      }
+    },
     "Brave Search": {
       "localizations": {
         "zh-Hans": {
@@ -7669,6 +7697,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "エラーを閉じる (⎋)"
+          }
+        }
+      }
+    },
+    "Display as an icon, text, or both in the popup bar.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在弹出栏中以图标、文本或两者同时显示。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在彈出列中以圖示、文字或兩者同時顯示。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Afficher sous forme d'icône, de texte ou des deux dans la barre contextuelle."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ポップアップバーにアイコン、テキスト、またはその両方を表示します。"
           }
         }
       }

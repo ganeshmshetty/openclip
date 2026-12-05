@@ -125,12 +125,14 @@ final class ActionDuplicationTests: XCTestCase {
             title: "Say Hello",
             icon: "hand.wave",
             url: "https://example.com/hello",
-            type: "url"
+            type: "url",
+            display: .both
         )
         let originalManifest = ExtensionMetadata(
             identifier: "com.example.hello",
             name: "Hello Extension",
-            actions: [originalMeta]
+            actions: [originalMeta],
+            display: .title
         )
         let manifestURL = packageDir.appendingPathComponent(Constants.manifestFileName)
         try ExtensionManifestStore.writeManifest(originalManifest, to: manifestURL)
@@ -149,6 +151,7 @@ final class ActionDuplicationTests: XCTestCase {
 
         let duplicateAction = try XCTUnwrap(manager.loadedActions.first(where: { $0.id == duplicatedActionID }))
         XCTAssertTrue(duplicateAction.title.contains("Copy"))
+        XCTAssertEqual(duplicateAction.chrome.barDisplay, .both)
 
         // The copy's id must be namespaced under its new package identifier. Otherwise
         // `uninstallExtension`, which matches a package by id prefix, can never find it.

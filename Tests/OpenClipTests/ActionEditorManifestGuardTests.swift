@@ -89,6 +89,41 @@ final class ActionEditorManifestGuardTests: XCTestCase {
     func testCustomActionsAreLogicEditable() {
         XCTAssertTrue(ActionEditorPage.isLogicEditable(manifestIdentifier: "\(Constants.customIdentifierPrefix)my-custom-action"))
     }
+
+    func testManifestRebuildPreservesPackageAndActionDisplayDefaults() {
+        let actionMeta = ExtensionActionMetadata(
+            id: "act1",
+            title: "Original",
+            icon: "symbol(globe)",
+            url: "https://example.com?q={text}",
+            type: "url",
+            contextual: true,
+            display: .title
+        )
+        let manifest = ExtensionMetadata(
+            identifier: "\(Constants.customIdentifierPrefix)pkg",
+            name: "Pkg",
+            actions: [actionMeta],
+            display: .both
+        )
+
+        let rebuiltAction = ActionEditorPage.rebuiltActionMetadata(
+            from: actionMeta,
+            title: "Edited",
+            icon: "symbol(globe)",
+            url: "https://example.org?q={text}",
+            type: "url",
+            scriptCode: nil,
+            isAsync: nil,
+            keepLocalizedTitle: false
+        )
+        let rebuiltManifest = ActionEditorPage.replacingAction(in: manifest, at: 0, with: rebuiltAction)
+
+        XCTAssertEqual(rebuiltAction.display, .title)
+        XCTAssertEqual(rebuiltAction.contextual, true)
+        XCTAssertEqual(rebuiltManifest.display, .both)
+        XCTAssertEqual(rebuiltManifest.actions[0].display, .title)
+    }
 }
 
 /// A sub-action-shaped test double that declares options, mirroring a `javascript` command inside

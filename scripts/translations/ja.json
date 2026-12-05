@@ -608,6 +608,8 @@
   "Show as:": "表示形式:",
   "Icon": "アイコン",
   "Text": "テキスト",
+  "Both": "両方",
+  "Display as an icon, text, or both in the popup bar.": "ポップアップバーにアイコン、テキスト、またはその両方を表示します。",
   "Uninstall?": "アンインストールしますか？",
   "Delete?": "削除しますか？",
   "A custom action you wrote.": "あなたが作成したカスタムアクション。",

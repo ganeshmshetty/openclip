@@ -926,12 +926,12 @@ public struct PopupView: View {
 
         let isGroup = action.gesturePolicy.singleClick == .openSubActions || action.chrome.launchesAI
         let subBarAbove = modeStore.subBarAbove
-        let isTextIcon: Bool = {
-            if case .text = action.displayIcon(using: presenter) { return true }
-            return false
-        }()
+        let barDisplay = action.barDisplay(using: presenter)
+        let resolvedIcon = action.displayIcon(using: presenter)
+        let resolvedTitle = action.displayTitle(using: presenter)
+        let isPillLabel = PopupBarActionLabel.isWidePill(icon: resolvedIcon, title: resolvedTitle, display: barDisplay)
         let iconHighlightInsets = PopupBarHighlightInsets.resolve(
-            isText: isTextIcon,
+            isText: isPillLabel,
             leadingEdge: leadingEdge,
             trailingEdge: trailingEdge
         )
@@ -955,15 +955,17 @@ public struct PopupView: View {
                     .popupBarHighlight(backgroundColor, scale: scale, isText: true, leadingEdge: leadingEdge, trailingEdge: trailingEdge, isHovered: isHovered, namespace: hoverHighlightNamespace)
                     .transition(.opacity)
             } else {
-                iconView(for: action.displayIcon(using: presenter))
+                PopupBarActionLabel(
+                    icon: resolvedIcon,
+                    title: resolvedTitle,
+                    display: barDisplay,
+                    scale: scale,
+                    textHorizontalPadding: 7.0
+                )
                     .foregroundColor(foregroundColor)
-                    .padding(.horizontal, {
-                        if case .text = action.displayIcon(using: presenter) { return 7.0 * scale }
-                        return 0.0
-                    }())
                     .offset(x: iconHighlightInsets.contentOffset * scale)
                     .frame(minWidth: buttonWidth, minHeight: barButtonHeight)
-                    .popupBarHighlight(backgroundColor, scale: scale, isText: isTextIcon, leadingEdge: leadingEdge, trailingEdge: trailingEdge, isHovered: isHovered, namespace: hoverHighlightNamespace)
+                    .popupBarHighlight(backgroundColor, scale: scale, isText: isPillLabel, leadingEdge: leadingEdge, trailingEdge: trailingEdge, isHovered: isHovered, namespace: hoverHighlightNamespace)
                     .overlay(alignment: subBarAbove ? .top : .bottom) {
                         // Triangle shows only while the sub-bar is closed and the button isn't hovered.
                         if isGroup && !isHovered && modeStore.activeSubGroupID != action.id {
@@ -1311,13 +1313,6 @@ public struct PopupView: View {
                 onHideTooltip?()
             }
         )
-    }
-
-    // MARK: - Icon Helper
- 
-    @ViewBuilder
-    private func iconView(for icon: ActionIcon) -> some View {
-        ActionIconView(icon: icon, size: 15.5, scale: scale)
     }
 }
 

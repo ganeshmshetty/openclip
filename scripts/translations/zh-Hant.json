@@ -608,6 +608,8 @@
   "Show as:": "顯示為：",
   "Icon": "圖示",
   "Text": "文字",
+  "Both": "兩者",
+  "Display as an icon, text, or both in the popup bar.": "在彈出列中以圖示、文字或兩者同時顯示。",
   "Uninstall?": "解除安裝？",
   "Delete?": "刪除？",
   "A custom action you wrote.": "你建立的自訂動作。",

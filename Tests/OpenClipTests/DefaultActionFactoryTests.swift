@@ -577,4 +577,43 @@ final class DefaultActionFactoryTests: XCTestCase {
 
         try? FileManager.default.removeItem(at: tempDir)
     }
+
+    func testFactoryPropagatesBarDisplayInheritanceAndOverrides() async {
+        let factory = DefaultActionFactory()
+        let inherited = ExtensionActionMetadata(id: "inherited", title: "Inherited", url: "https://example.com?q={query}", type: "url")
+        let iconOverride = ExtensionActionMetadata(id: "iconOnly", title: "Icon", url: "https://example.com?q={query}", type: "url", display: .icon)
+        let groupMeta = ExtensionActionMetadata(
+            id: "tools",
+            title: "Tools",
+            type: "group",
+            subActions: [
+                ExtensionActionMetadata(id: "subInherit", title: "Sub Inherit", url: "https://example.com?q={query}", type: "url"),
+                ExtensionActionMetadata(id: "subTitle", title: "Sub Title", url: "https://example.com?q={query}", type: "url", display: .title)
+            ],
+            display: .icon
+        )
+        let manifest = ExtensionMetadata(
+            identifier: "com.test.display",
+            name: "Display Test",
+            actions: [inherited, iconOverride, groupMeta],
+            display: .both
+        )
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let inheritedAction = await factory.createAction(metadata: inherited, manifest: manifest, directoryURL: tempDir, index: 0)
+        XCTAssertEqual(inheritedAction?.chrome.barDisplay, .both)
+
+        let overriddenAction = await factory.createAction(metadata: iconOverride, manifest: manifest, directoryURL: tempDir, index: 1)
+        XCTAssertEqual(overriddenAction?.chrome.barDisplay, .icon)
+
+        let groupActions = await factory.createActions(metadata: groupMeta, manifest: manifest, directoryURL: tempDir, index: 2)
+        XCTAssertEqual(groupActions.count, 3)
+        XCTAssertEqual(groupActions[0].chrome.barDisplay, .icon)
+        XCTAssertEqual(groupActions[1].chrome.barDisplay, .icon, "sub-actions inherit explicit group display over package default")
+        XCTAssertEqual(groupActions[2].chrome.barDisplay, .title)
+
+        try? FileManager.default.removeItem(at: tempDir)
+    }
 }

@@ -232,4 +232,44 @@ final class PopupPageLayoutTests: XCTestCase {
         XCTAssertEqual(pagesNeg.count, 1)
         XCTAssertEqual(pagesNeg[0].count, 4)
     }
+
+    func testEstimatedItemWidthForBothAndTitleBarDisplay() {
+        struct ChromeStubAction: Action, Sendable {
+            let id: String
+            let title: String
+            let icon: ActionIcon
+            let chrome: ActionChrome
+            @MainActor func isEnabled(for context: ActionContext) -> Bool { true }
+            @MainActor func perform(_ context: ActionContext) async throws -> ActionResult { .none }
+        }
+
+        let manager = ActionCustomizationManager(settingsStore: MemorySettingsStore())
+        let bothAction = ChromeStubAction(
+            id: "ext.both",
+            title: "Translate",
+            icon: .symbol("globe"),
+            chrome: ActionChrome(source: .extensionPkg(packageID: "ext"), barDisplay: .both)
+        )
+        let titleAction = ChromeStubAction(
+            id: "ext.title",
+            title: "Translate",
+            icon: .symbol("globe"),
+            chrome: ActionChrome(source: .extensionPkg(packageID: "ext"), barDisplay: .title)
+        )
+        let iconAction = ChromeStubAction(
+            id: "ext.icon",
+            title: "Translate",
+            icon: .symbol("globe"),
+            chrome: ActionChrome(source: .extensionPkg(packageID: "ext"), barDisplay: .icon)
+        )
+
+        let iconWidth = PopupPageLayout.estimatedItemWidth(for: iconAction, presenter: manager)
+        let titleWidth = PopupPageLayout.estimatedItemWidth(for: titleAction, presenter: manager)
+        let bothWidth = PopupPageLayout.estimatedItemWidth(for: bothAction, presenter: manager)
+
+        XCTAssertEqual(iconWidth, PopupMetrics.actionButtonWidth)
+        XCTAssertGreaterThan(titleWidth, iconWidth)
+        XCTAssertGreaterThan(bothWidth, titleWidth)
+        XCTAssertLessThanOrEqual(bothWidth, 164.0)
+    }
 }

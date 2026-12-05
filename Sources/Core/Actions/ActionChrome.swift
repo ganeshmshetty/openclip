@@ -4,6 +4,21 @@
 // UI policy metadata for actions (badge, row style, popup behavior, source), so views read presentation rules without type checks or string matching.
 import Foundation
 
+public enum ActionBarDisplay: String, Codable, Sendable, Equatable, CaseIterable {
+    case icon
+    case title
+    case both
+
+    public init?(manifestValue: String) {
+        switch manifestValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "icon": self = .icon
+        case "title", "text": self = .title
+        case "both": self = .both
+        default: return nil
+        }
+    }
+}
+
 public struct ActionChrome: Codable, Sendable, Equatable {
     public enum Badge: Codable, Sendable, Equatable {
         case none
@@ -195,6 +210,7 @@ public struct ActionChrome: Codable, Sendable, Equatable {
     public let presentation: ResultPresentation?
     /// Explicit contextual-promotion override from the manifest; nil uses the uniform auto rule.
     public let contextualOverride: Bool?
+    public let barDisplay: ActionBarDisplay
 
     public init(
         badge: Badge = .none,
@@ -210,7 +226,8 @@ public struct ActionChrome: Codable, Sendable, Equatable {
         outputKind: ActionOutputKind = .none,
         recommendedResult: ActionResultDeliveryMode? = nil,
         presentation: ResultPresentation? = nil,
-        contextualOverride: Bool? = nil
+        contextualOverride: Bool? = nil,
+        barDisplay: ActionBarDisplay = .icon
     ) {
         self.badge = badge
         self.rowStyle = rowStyle
@@ -226,6 +243,7 @@ public struct ActionChrome: Codable, Sendable, Equatable {
         self.recommendedResult = recommendedResult
         self.presentation = presentation
         self.contextualOverride = contextualOverride
+        self.barDisplay = barDisplay
     }
 
     public init(from decoder: Decoder) throws {
@@ -249,6 +267,8 @@ public struct ActionChrome: Codable, Sendable, Equatable {
         let rawPresentation = try? container.decodeIfPresent(String.self, forKey: .presentation)
         self.presentation = rawPresentation.flatMap(ResultPresentation.init(rawValue:))
         self.contextualOverride = try container.decodeIfPresent(Bool.self, forKey: .contextualOverride)
+        let rawBarDisplay = try? container.decodeIfPresent(String.self, forKey: .barDisplay)
+        self.barDisplay = rawBarDisplay.flatMap(ActionBarDisplay.init(rawValue:)) ?? .icon
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -269,6 +289,9 @@ public struct ActionChrome: Codable, Sendable, Equatable {
         try container.encodeIfPresent(recommendedResult?.rawValue, forKey: .recommendedResult)
         try container.encodeIfPresent(presentation?.rawValue, forKey: .presentation)
         try container.encodeIfPresent(contextualOverride, forKey: .contextualOverride)
+        if barDisplay != .icon {
+            try container.encode(barDisplay.rawValue, forKey: .barDisplay)
+        }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -286,5 +309,6 @@ public struct ActionChrome: Codable, Sendable, Equatable {
         case recommendedResult
         case presentation
         case contextualOverride
+        case barDisplay
     }
 }
