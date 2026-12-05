@@ -71,6 +71,7 @@ public enum SettingsCatalog {
             SettingKey.calendarProvider.erased,
             SettingKey.searchURL.erased,
             SettingKey.fileSaveLocation.erased,
+            SettingKey.linkBrowser.erased,
 
             // Structured blobs
             SettingKey.actionCustomizations.erased,

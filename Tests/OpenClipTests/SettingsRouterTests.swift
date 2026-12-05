@@ -133,7 +133,8 @@ final class SettingsRouterTests: XCTestCase {
         XCTAssertEqual(SettingsPage.appearance.staticTitle, "Customize")
         XCTAssertTrue(SettingsPage.appearance.searchKeywords.contains("suggestions"))
         XCTAssertTrue(SettingsPage.appearance.searchKeywords.contains("suggestion position"))
-        XCTAssertEqual(GeneralSearchTarget.all.count, 12)
+        XCTAssertEqual(GeneralSearchTarget.all.count, 13)
+        XCTAssertTrue(GeneralSearchTarget.all.contains(GeneralSearchTarget.browser))
     }
 
     func testShowingTheCurrentPathAgainRecordsNothing() {
