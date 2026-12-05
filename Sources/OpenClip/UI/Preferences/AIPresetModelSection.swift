@@ -59,11 +59,29 @@ struct AIPresetModelSection: View {
                         .padding(.horizontal, SettingsDesignTokens.sectionCardPaddingH)
                         .padding(.bottom, SettingsDesignTokens.sectionCardPaddingV)
                     }
+
+                    if isCloudModelUnlisted {
+                        Text("This model is not in the provider's current list. It may have been retired.")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, SettingsDesignTokens.sectionCardPaddingH)
+                            .padding(.bottom, SettingsDesignTokens.sectionCardPaddingV)
+                    }
                 }
             }
         }
         .task(id: effectiveType) { await loadChoices() }
         .onAppear { isCustom = model.map { !$0.isEmpty && !choices.contains($0) } ?? false }
+    }
+
+    private var isCloudModelUnlisted: Bool {
+        guard effectiveType == .cloud else { return false }
+        return CloudModelCatalog.isUnlisted(
+            model,
+            live: fetchedModels,
+            cached: CloudModelCatalog.cached(for: aiManager.cloudServiceProvider)
+        )
     }
 
     private var modelSelection: Binding<String> {

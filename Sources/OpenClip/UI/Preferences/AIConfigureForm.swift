@@ -425,14 +425,11 @@ public struct AIConfigureForm: View {
     }
 
     private var isCloudModelUnlisted: Bool {
-        let model = aiManager.cloudModel
-        guard model != "default", model != "custom" else { return false }
-        // Fall back to the cached catalog so a retired model is flagged before Preferences runs a live fetch.
-        let known = fetchedCloudModels.isEmpty
-            ? (CloudModelCatalog.cached(for: aiManager.cloudServiceProvider)?.models ?? [])
-            : fetchedCloudModels
-        guard !known.isEmpty else { return false }
-        return !known.contains(model)
+        CloudModelCatalog.isUnlisted(
+            aiManager.cloudModel,
+            live: fetchedCloudModels,
+            cached: CloudModelCatalog.cached(for: aiManager.cloudServiceProvider)
+        )
     }
 
     private func modelDisplayName(_ model: String) -> String {

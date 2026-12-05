@@ -476,8 +476,8 @@ public enum CloudServiceProvider: String, CaseIterable, Identifiable, Sendable {
         case .openai: return "gpt-6.1-terra"
         case .anthropic: return "claude-sonnet-5-5"
         case .google: return "gemini-flash-latest"
-        case .deepseek: return "deepseek-chat"
-        case .groq: return "llama-3.3-70b-versatile"
+        case .deepseek: return "deepseek-flash"
+        case .groq: return "openai/gpt-oss-120b"
         case .openrouter: return "openrouter/auto"
         case .opencode: return "gpt-6.1-sol"
         case .opencodeGo: return "deepseek-v4.1-flash"
@@ -495,37 +495,48 @@ public enum CloudServiceProvider: String, CaseIterable, Identifiable, Sendable {
         case .openai: return ["gpt-6.1-terra", "gpt-6.2-sol", "gpt-6-luna", "gpt-4.1"]
         case .anthropic: return ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]
         case .google: return ["gemini-flash-latest", "gemini-flash-lite-latest", "gemini-pro-latest"]
-        case .deepseek: return ["deepseek-chat", "deepseek-coder", "deepseek-reasoner"]
-        case .groq: return ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "openai/gpt-oss-20b"]
+        case .deepseek: return ["deepseek-flash", "deepseek-v4-pro"]
+        case .groq: return ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
         case .openrouter: return ["openrouter/auto"]
         case .opencode: return ["gpt-6.1-sol", "claude-sonnet-5", "deepseek-v4.1-flash", "glm-5.3-flash"]
         case .opencodeGo: return ["deepseek-v4.1-flash", "glm-5.3-flash", "kimi-k3", "minimax-m3"]
         case .mistral: return ["mistral-small-latest", "mistral-large-latest"]
         case .xai: return ["grok-4.7", "grok-4.6", "grok-4.5"]
         case .cerebras: return ["qwen-3.8-27b", "gpt-oss-120b"]
-        case .together: return ["zai-org/GLM-5.3-Flash", "Qwen/Qwen3.8-Flash", "openai/gpt-oss-120b"]
+        case .together: return ["zai-org/GLM-5.3-Flash", "Qwen/Qwen3.8-Flash"]
         case .fireworks: return ["accounts/fireworks/models/glm-5p3-flash", "accounts/fireworks/models/llama-v3p1-8b-instruct"]
         case .custom: return ["default"]
         }
     }
 
-    /// OpenAI model IDs shut down on 11 Dec 2026, mapped to the replacements listed on
-    /// https://developers.openai.com/api/docs/deprecations. Left out on purpose: `gpt-5-pro`/`o3-pro`, whose
-    /// replacement needs `reasoning.mode: pro` on the Responses API, and `o3`, which `CloudAPIProvider` sends
-    /// with reasoning-model parameters, so neither is a plain rename.
-    static let retiredOpenAIModels: [String: String] = [
-        "gpt-5": "gpt-6.2-sol",
-        "gpt-5-2025-08-07": "gpt-6.2-sol",
-        "gpt-5-mini": "gpt-6.1-terra",
-        "gpt-5-mini-2025-08-07": "gpt-6.1-terra",
-        "gpt-5-nano": "gpt-6-luna",
-        "gpt-5-nano-2025-08-07": "gpt-6-luna",
+    /// Retired provider models mapped to direct drop-in replacements. OpenAI's `gpt-5-pro`/`o3-pro` and `o3`
+    /// are omitted because their replacements use different reasoning parameters rather than a plain rename.
+    private static let retiredModelReplacements: [CloudServiceProvider: [String: String]] = [
+        .openai: [
+            "gpt-5": "gpt-6.2-sol",
+            "gpt-5-2025-08-07": "gpt-6.2-sol",
+            "gpt-5-mini": "gpt-6.1-terra",
+            "gpt-5-mini-2025-08-07": "gpt-6.1-terra",
+            "gpt-5-nano": "gpt-6-luna",
+            "gpt-5-nano-2025-08-07": "gpt-6-luna",
+        ],
+        .groq: [
+            "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
+        ],
+        .deepseek: [
+            "deepseek-chat": "deepseek-flash",
+            "deepseek-coder": "deepseek-flash",
+            "deepseek-reasoner": "deepseek-flash",
+        ],
+        .together: [
+            "openai/gpt-oss-120b": "zai-org/GLM-5.3-Flash",
+        ],
     ]
 
     /// The replacement for a retired model ID on this provider, or nil when the ID is not retired.
     public func replacementForRetiredModel(_ model: String) -> String? {
-        guard self == .openai else { return nil }
-        return Self.retiredOpenAIModels[model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()]
+        let normalized = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return Self.retiredModelReplacements[self]?[normalized]
     }
 
     public var defaultBaseURL: String {
