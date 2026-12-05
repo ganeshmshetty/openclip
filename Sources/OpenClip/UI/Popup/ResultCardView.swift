@@ -66,6 +66,7 @@ public struct ResultCardView: View {
     public let onResize: @MainActor (PopupResizeEdge, ResultCardDragPhase) -> Void
     /// Pinned cards skip auto-dismiss until unpinned, copied, pasted or closed with Esc.
     public let isPinned: Bool
+    public let scale: CGFloat
     public let onPin: @MainActor () -> Void
     /// Runs a follow-up instruction on the card's current text. nil hides the field.
     public let onFollowUp: (@MainActor (String) -> Void)?
@@ -126,6 +127,7 @@ public struct ResultCardView: View {
         maxSize: CGSize? = nil,
         isUserSized: Bool = false,
         isPinned: Bool = false,
+        scale: CGFloat = 1.0,
         onExit: @escaping @MainActor () -> Void,
         onDismiss: (@MainActor () -> Void)? = nil,
         onPaste: @escaping @MainActor () -> Void,
@@ -143,6 +145,7 @@ public struct ResultCardView: View {
         self.maxSize = maxSize
         self.isUserSized = isUserSized
         self.isPinned = isPinned
+        self.scale = scale
         self.onExit = onExit
         self.onDismiss = onDismiss ?? onExit
         self.onPaste = onPaste
@@ -374,22 +377,25 @@ public struct ResultCardView: View {
     private static let cardCornerRadius: CGFloat = PopupMetrics.cardCornerRadius
     private static let buttonCornerRadius: CGFloat = PopupMetrics.footerButtonCornerRadius
 
+    private var cardCornerRadius: CGFloat { Self.cardCornerRadius * scale }
+    private var buttonCornerRadius: CGFloat { Self.buttonCornerRadius * scale }
+
     private func cardChrome<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
-            .popupCardChrome(cornerRadius: Self.cardCornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
+            .popupCardChrome(cornerRadius: cardCornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
     }
 
     // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8 * scale) {
             Button {
                 onExit()
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 11 * scale, weight: .bold))
                     .foregroundColor(isChevronHovered ? .primary : PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.65))
-                    .frame(width: 22, height: 22)
+                    .frame(width: 22 * scale, height: 22 * scale)
                     .popupHeaderButtonChrome(
                         effectiveTheme: effectiveTheme,
                         colorScheme: colorScheme,
@@ -403,18 +409,18 @@ public struct ResultCardView: View {
             .onHover { isChevronHovered = $0 }
 
             // Drag handle: everything between the two buttons.
-            HStack(spacing: 7) {
+            HStack(spacing: 7 * scale) {
                 if let icon = payload.icon {
                     // The producing action's icon, so extension results keep their identity.
-                    ActionIconView(icon: icon, size: 13)
+                    ActionIconView(icon: icon, size: 13 * scale)
                         .foregroundColor(.accentColor)
                 } else {
                     Image(systemName: "sparkle")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 12 * scale, weight: .semibold))
                         .foregroundColor(.accentColor)
                 }
                 Text(payload.title)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13 * scale, weight: .semibold))
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -425,8 +431,8 @@ public struct ResultCardView: View {
             .gesture(headerDragGesture)
             .help("Drag to move")
 
-            HStack(spacing: 8) {
-                HStack(spacing: 8) {
+            HStack(spacing: 8 * scale) {
+                HStack(spacing: 8 * scale) {
                     if hasDiff && payload.file == nil && !isTypedVisualResult {
                         diffToggle
                     }
@@ -440,10 +446,10 @@ public struct ResultCardView: View {
                 closeButton
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.top, Self.headerTopPadding)
-        .padding(.bottom, 4)
-        .frame(height: Self.headerTotalHeight)
+        .padding(.horizontal, 14 * scale)
+        .padding(.top, Self.headerTopPadding * scale)
+        .padding(.bottom, 4 * scale)
+        .frame(height: headerTotalHeight)
     }
 
     private var closeButton: some View {
@@ -451,9 +457,9 @@ public struct ResultCardView: View {
             onDismiss()
         } label: {
             Image(systemName: "xmark")
-                .font(.system(size: 9.5, weight: .bold))
+                .font(.system(size: 9.5 * scale, weight: .bold))
                 .foregroundColor(isCloseHovered ? .primary : PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.65))
-                .frame(width: 22, height: 22)
+                .frame(width: 22 * scale, height: 22 * scale)
                 .popupHeaderButtonChrome(
                     effectiveTheme: effectiveTheme,
                     colorScheme: colorScheme,
@@ -489,9 +495,9 @@ public struct ResultCardView: View {
             toggleDiff()
         } label: {
             Image(systemName: "arrow.left.arrow.right")
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 10 * scale, weight: .bold))
                 .foregroundColor(showsDiff ? .white : PopupThemeModel.restForeground(for: effectiveTheme).opacity(isDiffHovered ? 0.9 : 0.6))
-                .frame(width: 22, height: 22)
+                .frame(width: 22 * scale, height: 22 * scale)
                 .popupHeaderButtonChrome(
                     effectiveTheme: effectiveTheme,
                     colorScheme: colorScheme,
@@ -511,9 +517,9 @@ public struct ResultCardView: View {
             onPin()
         } label: {
             Image(systemName: isPinned ? "pin.fill" : "pin")
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 10 * scale, weight: .bold))
                 .foregroundColor(isPinned ? .white : PopupThemeModel.restForeground(for: effectiveTheme).opacity(isPinHovered ? 0.9 : 0.6))
-                .frame(width: 22, height: 22)
+                .frame(width: 22 * scale, height: 22 * scale)
                 .popupHeaderButtonChrome(
                     effectiveTheme: effectiveTheme,
                     colorScheme: colorScheme,
@@ -539,32 +545,33 @@ public struct ResultCardView: View {
     }
 
     private static let horizontalTextInset: CGFloat = 16.0
-    private static let bodyFont = NSFont.systemFont(ofSize: 13.5, weight: .regular)
-    private static let codeFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-    private static let bodyParagraphStyle: NSParagraphStyle = {
+    private var horizontalTextInset: CGFloat { Self.horizontalTextInset * scale }
+    private var bodyFont: NSFont { NSFont.systemFont(ofSize: 13.5 * scale, weight: .regular) }
+    private var codeFont: NSFont { NSFont.monospacedSystemFont(ofSize: 13 * scale, weight: .regular) }
+    private var bodyParagraphStyle: NSParagraphStyle {
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = 3.5
+        style.lineSpacing = 3.5 * scale
         return style
-    }()
+    }
 
     static let followUpCardMinWidth: CGFloat = 340.0
     static let followUpCardMaxWidth: CGFloat = 400.0
 
     private var minCardWidth: CGFloat {
-        showsFollowUp ? Self.followUpCardMinWidth : PopupMetrics.aiCardMinWidth
+        (showsFollowUp ? Self.followUpCardMinWidth : PopupMetrics.aiCardMinWidth) * scale
     }
 
     private var maxCardWidth: CGFloat {
         if let userWidth = maxSize?.width {
             return max(userWidth, minCardWidth)
         }
-        return showsFollowUp ? Self.followUpCardMaxWidth : PopupMetrics.aiCardIdealWidth
+        return (showsFollowUp ? Self.followUpCardMaxWidth : PopupMetrics.aiCardIdealWidth) * scale
     }
-    private var maxCardHeight: CGFloat { maxSize?.height ?? PopupMetrics.aiCardMaxHeight }
+    private var maxCardHeight: CGFloat { maxSize?.height ?? (PopupMetrics.aiCardMaxHeight * scale) }
 
-    static func cardWidth(naturalTextWidth: CGFloat, showsFollowUp: Bool, isUserSized: Bool, userWidth: CGFloat?) -> CGFloat {
-        let minWidth: CGFloat = showsFollowUp ? followUpCardMinWidth : PopupMetrics.aiCardMinWidth
-        let maxWidth: CGFloat = userWidth ?? (showsFollowUp ? followUpCardMaxWidth : PopupMetrics.aiCardIdealWidth)
+    static func cardWidth(naturalTextWidth: CGFloat, showsFollowUp: Bool, isUserSized: Bool, userWidth: CGFloat?, scale: CGFloat = 1.0) -> CGFloat {
+        let minWidth: CGFloat = (showsFollowUp ? followUpCardMinWidth : PopupMetrics.aiCardMinWidth) * scale
+        let maxWidth: CGFloat = userWidth ?? ((showsFollowUp ? followUpCardMaxWidth : PopupMetrics.aiCardIdealWidth) * scale)
         if isUserSized, let userWidth { return max(userWidth, minWidth) }
         return bounded(naturalTextWidth, min: minWidth, max: max(minWidth, maxWidth))
     }
@@ -577,26 +584,26 @@ public struct ResultCardView: View {
         let rect = (textToMeasure as NSString).boundingRect(
             with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: isCode ? Self.codeFont : Self.bodyFont, .paragraphStyle: Self.bodyParagraphStyle]
+            attributes: [.font: isCode ? codeFont : bodyFont, .paragraphStyle: bodyParagraphStyle]
         )
         // A point of slack so SwiftUI's own line breaking never wraps the measured line.
-        return ceil(rect.width) + 2 * Self.horizontalTextInset + 1
+        return ceil(rect.width) + 2 * horizontalTextInset + 1
     }
 
     /// Width the header chrome needs so the title is never truncated.
     private var naturalHeaderWidth: CGFloat {
         let titleToMeasure = payload.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !titleToMeasure.isEmpty else { return PopupMetrics.aiCardMinWidth }
-        let font = NSFont.systemFont(ofSize: 13, weight: .semibold)
+        guard !titleToMeasure.isEmpty else { return PopupMetrics.aiCardMinWidth * scale }
+        let font = NSFont.systemFont(ofSize: 13 * scale, weight: .semibold)
         let rect = (titleToMeasure as NSString).boundingRect(
             with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin],
             attributes: [.font: font]
         )
         // Padding, back button, icon, gaps, and min spacer.
-        let baseChrome: CGFloat = 28 + 22 + 8 + 13 + 7 + 8
+        let baseChrome: CGFloat = (28 + 22 + 8 + 13 + 7 + 8) * scale
         // Right controls: 74 with diff, 48 without.
-        let controlsWidth: CGFloat = (hasDiff && payload.file == nil && !isTypedVisualResult) ? 74 : 48
+        let controlsWidth: CGFloat = ((hasDiff && payload.file == nil && !isTypedVisualResult) ? 74 : 48) * scale
         return ceil(rect.width) + baseChrome + controlsWidth
     }
 
@@ -680,13 +687,14 @@ public struct ResultCardView: View {
                     naturalTextWidth: fileTextNaturalWidth,
                     showsFollowUp: showsFollowUp,
                     isUserSized: isUserSized,
-                    userWidth: maxSize?.width
+                    userWidth: maxSize?.width,
+                    scale: scale
                 )
             case .other:
                 if let userWidth = maxSize?.width {
-                    return max(userWidth, 340)
+                    return max(userWidth, 340 * scale)
                 }
-                return 370.0
+                return 370.0 * scale
             }
         }
         let neededWidth = isUserSized ? naturalTextWidth : max(naturalTextWidth, naturalHeaderWidth)
@@ -694,11 +702,12 @@ public struct ResultCardView: View {
             naturalTextWidth: neededWidth,
             showsFollowUp: showsFollowUp,
             isUserSized: isUserSized,
-            userWidth: maxSize?.width
+            userWidth: maxSize?.width,
+            scale: scale
         )
     }
 
-    private static let fileTextFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    private var fileTextFont: NSFont { NSFont.monospacedSystemFont(ofSize: 12 * scale, weight: .regular) }
 
     private var fileTextNaturalWidth: CGFloat {
         let text = (previewFileText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -706,21 +715,21 @@ public struct ResultCardView: View {
         let rect = (text as NSString).boundingRect(
             with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: Self.fileTextFont]
+            attributes: [.font: fileTextFont]
         )
-        return ceil(rect.width) + 2 * Self.horizontalTextInset + 1
+        return ceil(rect.width) + 2 * horizontalTextInset + 1
     }
 
     private var fileTextMeasuredHeight: CGFloat {
         let text = (previewFileText ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return PopupMetrics.aiCardMinHeight }
-        let availableWidth = dynamicCardWidth - 2 * Self.horizontalTextInset
+        guard !text.isEmpty else { return PopupMetrics.aiCardMinHeight * scale }
+        let availableWidth = dynamicCardWidth - 2 * horizontalTextInset
         let rect = (text as NSString).boundingRect(
             with: CGSize(width: availableWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: Self.fileTextFont]
+            attributes: [.font: fileTextFont]
         )
-        return ceil(rect.height) + Self.headerTotalHeight + Self.baseBottomInset + 16.0
+        return ceil(rect.height) + headerTotalHeight + baseBottomInset + 16.0 * scale
     }
 
     static func bounded(_ value: CGFloat, min minimum: CGFloat, max maximum: CGFloat) -> CGFloat {
@@ -732,26 +741,30 @@ public struct ResultCardView: View {
     private static let baseBottomInset: CGFloat = 46.0
     private static let followUpFieldHeight: CGFloat = 28.0
 
+    private var headerTotalHeight: CGFloat { Self.headerTotalHeight * scale }
+    private var baseBottomInset: CGFloat { Self.baseBottomInset * scale }
+    private var followUpFieldHeight: CGFloat { Self.followUpFieldHeight * scale }
+
     /// The height the body needs when wrapped at the card's actual width.
     private var naturalContentHeight: CGFloat {
         if isTypedVisualResult {
-            return PopupMetrics.typedCardNaturalHeight
+            return PopupMetrics.typedCardNaturalHeight * scale
         }
         // Rendered Markdown is shorter than its source (markers vanish, lists compact); use the
         // measured layout height once reported, falling back to the source estimate before that.
         if rendersMarkdown, !showsDiff, let measured = renderedBodyHeight, measured > 0 {
-            return ceil(measured) + Self.headerTotalHeight + Self.baseBottomInset + 16.0
+            return ceil(measured) + headerTotalHeight + baseBottomInset + 16.0 * scale
         }
         let textToMeasure = measuredText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !textToMeasure.isEmpty else { return PopupMetrics.aiCardMinHeight }
-        let availableWidth = dynamicCardWidth - 2 * Self.horizontalTextInset
+        guard !textToMeasure.isEmpty else { return PopupMetrics.aiCardMinHeight * scale }
+        let availableWidth = dynamicCardWidth - 2 * horizontalTextInset
         let isCode = payload.presentation == .code && !showsDiff
         let rect = (textToMeasure as NSString).boundingRect(
             with: CGSize(width: availableWidth, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: isCode ? Self.codeFont : Self.bodyFont, .paragraphStyle: Self.bodyParagraphStyle]
+            attributes: [.font: isCode ? codeFont : bodyFont, .paragraphStyle: bodyParagraphStyle]
         )
-        return ceil(rect.height) + Self.headerTotalHeight + Self.baseBottomInset + 16.0
+        return ceil(rect.height) + headerTotalHeight + baseBottomInset + 16.0 * scale
     }
 
     /// Height the text needs, clamped to the min and max (the body scrolls past max); user-sized is verbatim.
@@ -772,12 +785,12 @@ public struct ResultCardView: View {
                     isUserSized: isUserSized
                 ).height
             case .text:
-                return Self.bounded(fileTextMeasuredHeight, min: PopupMetrics.aiCardMinHeight, max: maxCardHeight)
+                return Self.bounded(fileTextMeasuredHeight, min: PopupMetrics.aiCardMinHeight * scale, max: maxCardHeight)
             case .other:
-                return 340.0
+                return 340.0 * scale
             }
         }
-        return Self.bounded(naturalContentHeight, min: PopupMetrics.aiCardMinHeight, max: maxCardHeight)
+        return Self.bounded(naturalContentHeight, min: PopupMetrics.aiCardMinHeight * scale, max: maxCardHeight)
     }
 
     private func effectiveFileKind(_ file: FileOutputPayload) -> FileOutputKind {
@@ -814,13 +827,13 @@ public struct ResultCardView: View {
             } else {
                 ScrollView {
                     bodyText
-                        .font(.system(size: 13.5, weight: .regular))
-                        .lineSpacing(3.5)
+                        .font(.system(size: 13.5 * scale, weight: .regular))
+                        .lineSpacing(3.5 * scale)
                         .multilineTextAlignment(.leading)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .textSelection(.enabled)
-                        .padding(.horizontal, Self.horizontalTextInset)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, horizontalTextInset)
+                        .padding(.vertical, 8 * scale)
                         .draggable(payload.text)
                 }
             }
@@ -879,18 +892,18 @@ public struct ResultCardView: View {
     /// the swatch grows with the card while the hex keeps its fixed type size.
     private func colorPreviewContent(_ color: InlineColor) -> some View {
         GeometryReader { proxy in
-            let swatch = Self.colorSwatchSize(for: proxy.size)
-            VStack(spacing: PopupMetrics.colorPreviewSpacing) {
+            let swatch = Self.colorSwatchSize(for: proxy.size, scale: scale)
+            VStack(spacing: PopupMetrics.colorPreviewSpacing * scale) {
                 Spacer(minLength: 0)
                 InlineColorSwatch(color: color, size: swatch)
                 Text(color.hex)
-                    .font(.system(size: 15, weight: .medium, design: .monospaced))
+                    .font(.system(size: 15 * scale, weight: .medium, design: .monospaced))
                     .foregroundColor(.primary)
                     .textSelection(.enabled)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, Self.horizontalTextInset)
-            .padding(.vertical, PopupMetrics.colorPreviewPadding)
+            .padding(.horizontal, horizontalTextInset)
+            .padding(.vertical, PopupMetrics.colorPreviewPadding * scale)
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .clipped()
@@ -899,10 +912,10 @@ public struct ResultCardView: View {
     }
 
     /// Largest swatch that still leaves the fixed-size hex room inside the body.
-    static func colorSwatchSize(for available: CGSize) -> CGFloat {
-        let height = available.height - PopupMetrics.colorHexLineHeight - PopupMetrics.colorPreviewSpacing - 2 * PopupMetrics.colorPreviewPadding
-        let width = available.width - 2 * horizontalTextInset
-        return max(PopupMetrics.colorSwatchMinSize, min(width, height))
+    static func colorSwatchSize(for available: CGSize, scale: CGFloat = 1.0) -> CGFloat {
+        let height = available.height - (PopupMetrics.colorHexLineHeight + PopupMetrics.colorPreviewSpacing + 2 * PopupMetrics.colorPreviewPadding) * scale
+        let width = available.width - 2 * horizontalTextInset * scale
+        return max(PopupMetrics.colorSwatchMinSize * scale, min(width, height))
     }
 
     // MARK: - Footer
@@ -963,17 +976,17 @@ public struct ResultCardView: View {
         let tint = PopupThemeModel.restForeground(for: effectiveTheme)
         return HStack(spacing: 2) {
             Button { onStepVersion?(-1) } label: {
-                Image(systemName: "chevron.left").font(.system(size: 10, weight: .semibold))
+                Image(systemName: "chevron.left").font(.system(size: 10 * scale, weight: .semibold))
             }
             .disabled(payload.versionIndex <= 1)
             .help(String(localized: "Previous result (⌘Z)"))
             .accessibilityLabel(String(localized: "Previous result"))
 
             Text("\(payload.versionIndex)/\(payload.versionCount)")
-                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .font(.system(size: 11 * scale, weight: .medium).monospacedDigit())
 
             Button { onStepVersion?(1) } label: {
-                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
+                Image(systemName: "chevron.right").font(.system(size: 10 * scale, weight: .semibold))
             }
             .disabled(payload.versionIndex >= payload.versionCount)
             .help(String(localized: "Next result (⇧⌘Z)"))
@@ -984,19 +997,19 @@ public struct ResultCardView: View {
     }
 
     private var followUpField: some View {
-        let shape = RoundedRectangle(cornerRadius: Self.buttonCornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: buttonCornerRadius, style: .continuous)
         let strokeColor = colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
-        return HStack(spacing: 6) {
+        return HStack(spacing: 6 * scale) {
             if payload.isStreaming {
                 ProgressView()
                     .controlSize(.small)
-                    .scaleEffect(0.6)
-                    .frame(width: 14, height: 14)
+                    .scaleEffect(0.6 * scale)
+                    .frame(width: 14 * scale, height: 14 * scale)
             } else if !isTypingFollowUp {
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 11 * scale, weight: .bold))
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.65))
-                    .frame(width: 14, height: 14)
+                    .frame(width: 14 * scale, height: 14 * scale)
                     .transition(.scale.combined(with: .opacity))
             }
 
@@ -1005,7 +1018,7 @@ public struct ResultCardView: View {
                 text: $followUp
             )
             .textFieldStyle(.plain)
-            .font(.system(size: 12.5, weight: .regular))
+            .font(.system(size: 12.5 * scale, weight: .regular))
             .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme))
             .focused($isFollowUpFocused)
             // Stays enabled while refining: a disabled field would drop focus and the Esc that cancels.
@@ -1023,7 +1036,7 @@ public struct ResultCardView: View {
                     handleFollowUpReturn(shift: NSEvent.modifierFlags.contains(.shift))
                 } label: {
                     Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 17 * scale, weight: .semibold))
                         .foregroundColor(.accentColor)
                 }
                 .buttonStyle(.plain)
@@ -1032,9 +1045,9 @@ public struct ResultCardView: View {
                 .transition(.scale.combined(with: .opacity))
             }
         }
-        .padding(.leading, isTypingFollowUp ? 10 : 8)
-        .padding(.trailing, isTypingFollowUp ? 6 : 8)
-        .frame(height: Self.followUpFieldHeight)
+        .padding(.leading, (isTypingFollowUp ? 10 : 8) * scale)
+        .padding(.trailing, (isTypingFollowUp ? 6 : 8) * scale)
+        .frame(height: followUpFieldHeight)
         .background(
             shape
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
@@ -1101,11 +1114,11 @@ public struct ResultCardView: View {
             onDismiss()
         } label: {
             Text(String(localized: "Dismiss"))
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 11.5 * scale, weight: .medium))
                 .lineLimit(1)
                 .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.85))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 10 * scale)
+                .padding(.vertical, 6 * scale)
                 .popupFooterButtonChrome(
                     effectiveTheme: effectiveTheme,
                     colorScheme: colorScheme,
@@ -1123,18 +1136,18 @@ public struct ResultCardView: View {
             Button {
                 onCopy()
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 4 * scale) {
                     Text(String(localized: "Copy"))
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.5 * scale, weight: .medium))
                     Text("⌘C")
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .font(.system(size: 11 * scale, weight: .semibold, design: .rounded))
                         .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
                 }
                 .lineLimit(1)
                 .fixedSize()
                 .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.85))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 10 * scale)
+                .padding(.vertical, 6 * scale)
                 .popupFooterButtonChrome(
                     effectiveTheme: effectiveTheme,
                     colorScheme: colorScheme,
@@ -1149,18 +1162,18 @@ public struct ResultCardView: View {
             Button {
                 (onSave ?? onPaste)()
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 4 * scale) {
                     Text(String(localized: "Save"))
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.5 * scale, weight: .medium))
                     Image(systemName: "return")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(.system(size: 10 * scale, weight: .semibold, design: .rounded))
                         .opacity(0.9)
                 }
                 .lineLimit(1)
                 .fixedSize()
                 .foregroundColor(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 10 * scale)
+                .padding(.vertical, 6 * scale)
                 .popupFooterButtonChrome(
                     effectiveTheme: effectiveTheme,
                     colorScheme: colorScheme,
@@ -1300,9 +1313,9 @@ public struct ResultCardView: View {
     }
 
     private func fileCaption(_ file: FileOutputPayload) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 6 * scale) {
             Text(file.displayName)
-                .font(.system(size: 11.5, weight: .medium))
+                .font(.system(size: 11.5 * scale, weight: .medium))
                 .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme))
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -1311,7 +1324,7 @@ public struct ResultCardView: View {
                 Text("•")
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.35))
                 Text(fileMetadataSize)
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.system(size: 11 * scale, weight: .regular))
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.65))
             }
         }
@@ -1320,16 +1333,16 @@ public struct ResultCardView: View {
     @ViewBuilder
     private func textFileBody(_ file: FileOutputPayload) -> some View {
         if let text = previewFileText {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6 * scale) {
                 Text(text)
-                    .font(.system(size: 12, weight: .regular, design: .monospaced))
+                    .font(.system(size: 12 * scale, weight: .regular, design: .monospaced))
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
 
                 if previewFileTruncated {
                     Text(String(localized: "Preview truncated"))
-                        .font(.system(size: 10.5, weight: .medium))
+                        .font(.system(size: 10.5 * scale, weight: .medium))
                         .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
                 }
             }
@@ -1338,32 +1351,32 @@ public struct ResultCardView: View {
         } else {
             ProgressView()
                 .controlSize(.small)
-                .frame(maxWidth: .infinity, maxHeight: 100)
+                .frame(maxWidth: .infinity, maxHeight: 100 * scale)
         }
     }
 
     @ViewBuilder
     private func genericFileBody(_ file: FileOutputPayload) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 10 * scale) {
             if let icon = fileIconImage {
                 Image(nsImage: icon)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
-                    .frame(width: 54, height: 54)
+                    .frame(width: 54 * scale, height: 54 * scale)
                     .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.25 : 0.12), radius: 4, x: 0, y: 2)
             }
 
-            VStack(spacing: 3) {
+            VStack(spacing: 3 * scale) {
                 Text(file.displayName)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13 * scale, weight: .semibold))
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme))
                     .lineLimit(1)
                     .truncationMode(.middle)
 
-                HStack(spacing: 5) {
+                HStack(spacing: 5 * scale) {
                     if !fileMetadataType.isEmpty {
                         Text(fileMetadataType)
-                            .font(.system(size: 11, weight: .regular))
+                            .font(.system(size: 11 * scale, weight: .regular))
                             .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.65))
                     }
 
@@ -1373,7 +1386,7 @@ public struct ResultCardView: View {
                                 .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.35))
                         }
                         Text(fileMetadataSize)
-                            .font(.system(size: 11, weight: .regular))
+                            .font(.system(size: 11 * scale, weight: .regular))
                             .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.65))
                     }
                 }
@@ -1382,21 +1395,21 @@ public struct ResultCardView: View {
             Button {
                 QuickLookPresenter.shared.toggle(url: file.url)
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 4 * scale) {
                     Image(systemName: "eye")
-                        .font(.system(size: 10.5, weight: .semibold))
+                        .font(.system(size: 10.5 * scale, weight: .semibold))
                     Text(String(localized: "Preview"))
-                        .font(.system(size: 11.5, weight: .medium))
+                        .font(.system(size: 11.5 * scale, weight: .medium))
                 }
                 .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.85))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
+                .padding(.horizontal, 10 * scale)
+                .padding(.vertical, 4 * scale)
                 .popupFooterButtonChrome(
                     effectiveTheme: effectiveTheme,
                     colorScheme: colorScheme,
                     isHovered: isQuickLookHovered
                 )
-                .contentShape(RoundedRectangle(cornerRadius: Self.buttonCornerRadius, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: buttonCornerRadius, style: .continuous))
             }
             .buttonStyle(.plain)
             .help(String(localized: "Preview file with Quick Look"))
@@ -1488,18 +1501,18 @@ public struct ResultCardView: View {
             Button {
                 onCopy()
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 4 * scale) {
                     Text(String(localized: "Copy"))
-                        .font(.system(size: 11.5, weight: .semibold))
+                        .font(.system(size: 11.5 * scale, weight: .semibold))
                     Image(systemName: "return")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .font(.system(size: 10 * scale, weight: .semibold, design: .rounded))
                         .opacity(0.9)
                 }
                 .lineLimit(1)
                 .fixedSize()
                 .foregroundColor(.white)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 10 * scale)
+                .padding(.vertical, 6 * scale)
                 .popupFooterButtonChrome(
                     effectiveTheme: effectiveTheme,
                     colorScheme: colorScheme,
@@ -1516,18 +1529,18 @@ public struct ResultCardView: View {
                 Button {
                     onSave()
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 4 * scale) {
                         Text(String(localized: "Save"))
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.system(size: 11.5 * scale, weight: .medium))
                         Text("⌘S")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .font(.system(size: 11 * scale, weight: .semibold, design: .rounded))
                             .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
                     }
                     .lineLimit(1)
                     .fixedSize()
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.85))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10 * scale)
+                    .padding(.vertical, 6 * scale)
                     .popupFooterButtonChrome(
                         effectiveTheme: effectiveTheme,
                         colorScheme: colorScheme,
@@ -1550,24 +1563,24 @@ public struct ResultCardView: View {
             Button {
                 onCopy()
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 4 * scale) {
                     Text(String(localized: "Copy"))
-                        .font(.system(size: 11.5, weight: isCopyPrimary ? .semibold : .medium))
+                        .font(.system(size: 11.5 * scale, weight: isCopyPrimary ? .semibold : .medium))
                     if isCopyPrimary {
                         Image(systemName: "return")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .font(.system(size: 10 * scale, weight: .semibold, design: .rounded))
                             .opacity(0.9)
                     } else {
                         Text("⌘C")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .font(.system(size: 11 * scale, weight: .semibold, design: .rounded))
                             .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
                     }
                 }
                 .lineLimit(1)
                 .fixedSize()
                 .foregroundColor(isCopyPrimary ? .white : PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.85))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 10 * scale)
+                .padding(.vertical, 6 * scale)
                 .popupFooterButtonChrome(
                     effectiveTheme: effectiveTheme,
                     colorScheme: colorScheme,
@@ -1584,18 +1597,18 @@ public struct ResultCardView: View {
                 Button {
                     onPaste()
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 4 * scale) {
                         Text(String(localized: "Paste"))
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 11.5 * scale, weight: .semibold))
                         Image(systemName: "return")
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .font(.system(size: 10 * scale, weight: .semibold, design: .rounded))
                             .opacity(0.9)
                     }
                     .lineLimit(1)
                     .fixedSize()
                     .foregroundColor(.white)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10 * scale)
+                    .padding(.vertical, 6 * scale)
                     .popupFooterButtonChrome(
                         effectiveTheme: effectiveTheme,
                         colorScheme: colorScheme,

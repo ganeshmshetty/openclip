@@ -35,6 +35,41 @@ final class PopupPageLayoutTests: XCTestCase {
         XCTAssertEqual(PopupMetrics.barWidth(for: 99), 540.0, "Unknown level must fallback to 540pt default")
     }
 
+    func testScaleMultiplierLevels() {
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 1), 1.00, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 2), 1.10, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 3), 1.22, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 4), 1.35, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 5), 1.35, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 99), 1.35, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 0), 1.10, accuracy: 0.001)
+    }
+
+    func testSearchAndResultCardScaling() {
+        let baseHeight = PopupSearchView.resultsHeight(forRows: 4, scale: 1.0)
+        let scaledHeight = PopupSearchView.resultsHeight(forRows: 4, scale: 1.35)
+        let expectedWindowScale = PopupMetrics.paletteWindowScale(for: 1.35)
+        XCTAssertEqual(expectedWindowScale, 1.1575, accuracy: 0.001)
+        XCTAssertEqual(scaledHeight, baseHeight * expectedWindowScale, accuracy: 0.001)
+
+        let baseCardWidth = ResultCardView.cardWidth(
+            naturalTextWidth: 0,
+            showsFollowUp: false,
+            isUserSized: false,
+            userWidth: nil,
+            scale: 1.0
+        )
+        let scaledCardWidth = ResultCardView.cardWidth(
+            naturalTextWidth: 0,
+            showsFollowUp: false,
+            isUserSized: false,
+            userWidth: nil,
+            scale: 1.22
+        )
+        XCTAssertEqual(baseCardWidth, PopupMetrics.aiCardMinWidth, accuracy: 0.001)
+        XCTAssertEqual(scaledCardWidth, PopupMetrics.aiCardMinWidth * 1.22, accuracy: 0.001)
+    }
+
     func testEstimatedItemWidth() {
         let symbol = StubAction(id: "1", title: "Copy", icon: .symbol("doc.on.doc"))
         let shortText = StubAction(id: "2", title: "OK", icon: .text("OK"))

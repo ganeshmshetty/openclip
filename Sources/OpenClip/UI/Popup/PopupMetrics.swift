@@ -119,16 +119,25 @@ public enum PopupMetrics {
     /// Ignores queued app-activation notifications right after a session starts; later ones are real focus switches.
     public static let focusSwitchGracePeriod: TimeInterval = 0.3
 
-    /// Maps the 1...5 scale level to a multiplier; 3 is the default.
+    /// Maps the 1...4 scale level to a multiplier; 2 (1.10) is the default.
     public static func scaleMultiplier(for level: Int) -> CGFloat {
         switch level {
-        case 1: return 0.85
-        case 2: return 0.925
-        case 3: return 1.00
-        case 4: return 1.10
-        case 5: return 1.22
-        default: return 1.00
+        case 1: return 1.00
+        case 2: return 1.10
+        case 3: return 1.22
+        case 4: return 1.35
+        default: return level > 4 ? 1.35 : 1.10
         }
+    }
+
+    /// Dampens Command Palette window/chrome growth so `XL` stays compact relative to the bar.
+    public static func paletteWindowScale(for scale: CGFloat) -> CGFloat {
+        1.0 + (scale - 1.0) * 0.45
+    }
+
+    /// Text and icon scale for the Command Palette, keeping rows readable inside the dampened frame.
+    public static func paletteTextScale(for scale: CGFloat) -> CGFloat {
+        1.0 + (scale - 1.0) * 0.70
     }
 
     /// Maximum screen fraction the popup bar can occupy before wrapping to the next page.

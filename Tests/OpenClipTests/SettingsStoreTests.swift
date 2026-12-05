@@ -82,7 +82,7 @@ final class SettingsStoreTests: XCTestCase {
 
     @MainActor
     func testPopupScaleReadWrite() {
-        XCTAssertEqual(store.get(.popupScale), 3)
+        XCTAssertEqual(store.get(.popupScale), 2)
         store.set(.popupScale, value: 4)
         XCTAssertEqual(store.get(.popupScale), 4)
     }
