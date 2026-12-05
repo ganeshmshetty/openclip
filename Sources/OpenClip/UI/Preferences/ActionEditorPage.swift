@@ -33,7 +33,7 @@ public struct ActionEditorPage: View {
     @State private var baseIconState: ActionIcon? = nil
     /// Reset to Default clears the override only on Save, so Cancel can still undo it.
     @State private var appearanceResetPending = false
-    @State private var displayMode: Int = 0 // 0 = Icon, 1 = Text
+    @State private var displayMode: Int = 0 // 0 = Icon, 1 = Text, 2 = Both
     @State private var isIconHovered = false
     @State private var isIconPickerPresented = false
 
@@ -679,7 +679,7 @@ public struct ActionEditorPage: View {
 
                     SettingsRow(
                         title: "Show as",
-                        subtitle: "Display as an icon or as text in the popup bar.",
+                        subtitle: "Display as an icon, text, or both in the popup bar.",
                         systemImage: "rectangle.split.2x1",
                         iconTileTint: SettingsTint.customize,
                         plainIcon: true,
@@ -688,10 +688,11 @@ public struct ActionEditorPage: View {
                         Picker("", selection: $displayMode) {
                             Text("Icon").tag(0)
                             Text("Text").tag(1)
+                            Text("Both").tag(2)
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
-                        .frame(width: 140)
+                        .frame(width: 195)
                         .disabled(manifestMissing)
                     }
                 }
@@ -1334,7 +1335,7 @@ public struct ActionEditorPage: View {
             : Self.sanitizedStoredSymbol(override?.customIconSymbol, actionIcon: action.icon)
         // Preview the icon that returns when switching back to Show Icon; a Show Text override must not replace it.
         seedBaseline(from: ActionCustomizationManager.shared.tableIcon(for: action))
-        displayMode = Self.initialDisplayMode(override: override, actionIcon: action.icon)
+        displayMode = Self.initialDisplayMode(override: override, actionIcon: action.icon, barDisplay: action.chrome.barDisplay)
         if let customAction = action as? CustomAction {
             manifestState = nil
             logicEditable = true
@@ -1435,7 +1436,7 @@ public struct ActionEditorPage: View {
         if case .text = action.icon {
             displayMode = 1
         } else {
-            displayMode = 0
+            displayMode = Self.displayModeTag(for: action.chrome.barDisplay)
         }
         customTitle = action.title
         aliasText = ""
@@ -1548,12 +1549,19 @@ public struct ActionEditorPage: View {
             action: action
         )
         let textOverride: String? = (displayMode == 1) ? (customTitle.isEmpty ? action.title : customTitle) : nil
+        let selectedDisplay = Self.barDisplay(forTag: displayMode)
+        let defaultDisplay: ActionBarDisplay = {
+            if case .text = action.icon { return .title }
+            return action.chrome.barDisplay
+        }()
+        let barDisplayOverride: ActionBarDisplay? = (selectedDisplay == defaultDisplay) ? nil : selectedDisplay
 
         ActionCustomizationManager.shared.setOverride(
             for: action.id,
             title: titleOverride,
             symbol: symbolOverride,
-            text: textOverride
+            text: textOverride,
+            barDisplay: barDisplayOverride
         )
 
         let defaultPref = Self.defaultDeliveryPrefString(for: action)
@@ -1563,12 +1571,34 @@ public struct ActionEditorPage: View {
         ActionCustomizationManager.shared.setDeliveryPreference(pref, for: action.id)
     }
 
+    static func displayModeTag(for barDisplay: ActionBarDisplay) -> Int {
+        switch barDisplay {
+        case .icon: return 0
+        case .title: return 1
+        case .both: return 2
+        }
+    }
+
+    static func barDisplay(forTag tag: Int) -> ActionBarDisplay {
+        switch tag {
+        case 1: return .title
+        case 2: return .both
+        default: return .icon
+        }
+    }
+
     /// A stored symbol keeps Show Icon, even for text-glyph builtins; a text override otherwise opens Show Text.
-    static func initialDisplayMode(override: ActionOverride?, actionIcon: ActionIcon) -> Int {
+    static func initialDisplayMode(
+        override: ActionOverride?,
+        actionIcon: ActionIcon,
+        barDisplay: ActionBarDisplay = .icon
+    ) -> Int {
+        if let explicit = override?.barDisplay { return displayModeTag(for: explicit) }
         if override?.customIconText != nil { return 1 }
-        if override?.customIconSymbol != nil { return 0 }
-        if case .text = actionIcon { return 1 }
-        return 0
+        if case .text = actionIcon {
+            return override?.customIconSymbol != nil ? 0 : 1
+        }
+        return displayModeTag(for: barDisplay)
     }
 
     /// Symbol Show Icon resolves to for text-glyph builtins and AI presets, before any replacement is picked.
@@ -1596,7 +1626,7 @@ public struct ActionEditorPage: View {
     ) -> String? {
         let fromField = resolvedSymbolOverride(current: current, initial: initial, stored: stored)
         if let fromField { return fromField }
-        guard displayMode == 0 else { return nil }
+        guard displayMode == 0 || displayMode == 2 else { return nil }
         return iconModeFallbackSymbol(for: action)
     }
 
@@ -1651,17 +1681,51 @@ public struct ActionEditorPage: View {
             }
         }
 
-        let updatedMeta = ExtensionActionMetadata(
-            id: meta.id,
+        let updatedMeta = Self.rebuiltActionMetadata(
+            from: meta,
             title: finalTitle.isEmpty ? meta.title : finalTitle,
             icon: finalIcon,
-            script: meta.script,
             url: newURL,
-            regex: meta.regex,
             type: newType,
             scriptCode: newScriptCode,
-            requirements: meta.requirements,
             isAsync: editKind == .javaScript ? customJSIsAsync : meta.isAsync,
+            keepLocalizedTitle: finalTitle.isEmpty || finalTitle == meta.title || finalTitle == meta.localizedTitle?.resolve()
+        )
+        let updatedManifest = Self.replacingAction(in: state.manifest, at: state.targetIndex, with: updatedMeta)
+
+        do {
+            try ExtensionManifestStore.writeManifest(updatedManifest, to: state.manifestURL)
+        } catch {
+            Log.factory.error("Failed to save action manifest: \(error.localizedDescription)")
+            return fail(String(localized: "Failed to save the action manifest: \(error.localizedDescription)"))
+        }
+
+        // Re-trust with the new fingerprint, but only if already trusted: an edit save is not consent.
+        await ExtensionManager.shared.retrustAfterAuthorizedEdit(packageID: state.manifest.identifier)
+        return true
+    }
+
+    static func rebuiltActionMetadata(
+        from meta: ExtensionActionMetadata,
+        title: String?,
+        icon: String?,
+        url: String?,
+        type: String?,
+        scriptCode: String?,
+        isAsync: Bool?,
+        keepLocalizedTitle: Bool
+    ) -> ExtensionActionMetadata {
+        ExtensionActionMetadata(
+            id: meta.id,
+            title: title,
+            icon: icon,
+            script: meta.script,
+            url: url,
+            regex: meta.regex,
+            type: type,
+            scriptCode: scriptCode,
+            requirements: meta.requirements,
+            isAsync: isAsync,
             options: meta.options,
             subActions: meta.subActions,
             keyPress: meta.keyPress,
@@ -1676,44 +1740,42 @@ public struct ActionEditorPage: View {
             keywords: meta.keywords,
             inline: meta.inline,
             displayOnly: meta.displayOnly,
-            localizedTitle: (finalTitle.isEmpty || finalTitle == meta.title || finalTitle == meta.localizedTitle?.resolve()) ? meta.localizedTitle : nil,
+            localizedTitle: keepLocalizedTitle ? meta.localizedTitle : nil,
             localizedLoadingMessage: meta.localizedLoadingMessage,
             output: meta.output,
             result: meta.result,
             presentation: meta.presentation,
             captureRtf: meta.captureRtf,
-            captureHtml: meta.captureHtml
+            captureHtml: meta.captureHtml,
+            contextual: meta.contextual,
+            display: meta.display
         )
+    }
 
-        var actions = state.manifest.actions
-        actions[state.targetIndex] = updatedMeta
-        let updatedManifest = ExtensionMetadata(
-            identifier: state.manifest.identifier,
-            name: state.manifest.name,
+    static func replacingAction(
+        in manifest: ExtensionMetadata,
+        at index: Int,
+        with updatedMeta: ExtensionActionMetadata
+    ) -> ExtensionMetadata {
+        var actions = manifest.actions
+        actions[index] = updatedMeta
+        return ExtensionMetadata(
+            identifier: manifest.identifier,
+            name: manifest.name,
             actions: actions,
-            options: state.manifest.options,
-            version: state.manifest.version,
-            capabilities: state.manifest.capabilities,
-            minOpenClipVersion: state.manifest.minOpenClipVersion,
-            keywords: state.manifest.keywords,
-            localizedName: state.manifest.localizedName,
-            description: state.manifest.description,
-            localizedDescription: state.manifest.localizedDescription,
-            author: state.manifest.author,
-            output: state.manifest.output,
-            result: state.manifest.result,
-            presentation: state.manifest.presentation
+            options: manifest.options,
+            version: manifest.version,
+            capabilities: manifest.capabilities,
+            minOpenClipVersion: manifest.minOpenClipVersion,
+            keywords: manifest.keywords,
+            localizedName: manifest.localizedName,
+            description: manifest.description,
+            localizedDescription: manifest.localizedDescription,
+            author: manifest.author,
+            output: manifest.output,
+            result: manifest.result,
+            presentation: manifest.presentation,
+            display: manifest.display
         )
-
-        do {
-            try ExtensionManifestStore.writeManifest(updatedManifest, to: state.manifestURL)
-        } catch {
-            Log.factory.error("Failed to save action manifest: \(error.localizedDescription)")
-            return fail(String(localized: "Failed to save the action manifest: \(error.localizedDescription)"))
-        }
-
-        // Re-trust with the new fingerprint, but only if already trusted: an edit save is not consent.
-        await ExtensionManager.shared.retrustAfterAuthorizedEdit(packageID: state.manifest.identifier)
-        return true
     }
 }

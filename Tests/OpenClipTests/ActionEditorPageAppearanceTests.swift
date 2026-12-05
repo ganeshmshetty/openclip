@@ -245,6 +245,29 @@ final class ActionEditorPageAppearanceTests: XCTestCase {
             .text("Copy")
         )
     }
+
+    func testInitialDisplayModeRespectsBarDisplayBothAndSymbolOverride() {
+        XCTAssertEqual(
+            ActionEditorPage.initialDisplayMode(override: nil, actionIcon: .symbol("globe"), barDisplay: .both),
+            2
+        )
+        XCTAssertEqual(
+            ActionEditorPage.initialDisplayMode(
+                override: ActionOverride(customIconSymbol: "sparkles"),
+                actionIcon: .symbol("globe"),
+                barDisplay: .both
+            ),
+            2
+        )
+        XCTAssertEqual(
+            ActionEditorPage.initialDisplayMode(
+                override: ActionOverride(barDisplay: .icon),
+                actionIcon: .symbol("globe"),
+                barDisplay: .both
+            ),
+            0
+        )
+    }
 }
 
 private struct TextGlyphExtensionAction: ConfigurableAction {

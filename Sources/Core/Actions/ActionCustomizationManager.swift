@@ -26,17 +26,20 @@ public struct ActionOverride: Codable, Sendable, Equatable {
     public var customIconSymbol: String?
     public var customIconText: String?
     public var deliveryPreference: ResultDeliveryPreference?
+    public var barDisplay: ActionBarDisplay?
     
     public init(
         customTitle: String? = nil,
         customIconSymbol: String? = nil,
         customIconText: String? = nil,
-        deliveryPreference: ResultDeliveryPreference? = nil
+        deliveryPreference: ResultDeliveryPreference? = nil,
+        barDisplay: ActionBarDisplay? = nil
     ) {
         self.customTitle = customTitle
         self.customIconSymbol = customIconSymbol
         self.customIconText = customIconText
         self.deliveryPreference = deliveryPreference
+        self.barDisplay = barDisplay
     }
 }
 
@@ -66,6 +69,22 @@ public final class ActionCustomizationManager: ObservableObject, ActionPresentin
     }
     
     public func setOverride(for actionID: String, title: String?, symbol: String?, text: String?) {
+        setOverride(
+            for: actionID,
+            title: title,
+            symbol: symbol,
+            text: text,
+            barDisplay: overrides[actionID]?.barDisplay
+        )
+    }
+
+    public func setOverride(
+        for actionID: String,
+        title: String?,
+        symbol: String?,
+        text: String?,
+        barDisplay: ActionBarDisplay?
+    ) {
         var existing = overrides[actionID] ?? ActionOverride()
         
         let trimmedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -77,9 +96,12 @@ public final class ActionCustomizationManager: ObservableObject, ActionPresentin
         let trimmedText = text?.trimmingCharacters(in: .whitespacesAndNewlines)
         existing.customIconText = (trimmedText?.isEmpty == false) ? trimmedText : nil
         
+        existing.barDisplay = barDisplay
+        
         if existing.customTitle == nil
             && existing.customIconSymbol == nil
             && existing.customIconText == nil
+            && existing.barDisplay == nil
             && existing.deliveryPreference == nil {
             overrides.removeValue(forKey: actionID)
         } else {
@@ -96,6 +118,7 @@ public final class ActionCustomizationManager: ObservableObject, ActionPresentin
         if existing.customTitle == nil
             && existing.customIconSymbol == nil
             && existing.customIconText == nil
+            && existing.barDisplay == nil
             && existing.deliveryPreference == nil {
             overrides.removeValue(forKey: actionID)
         } else {
@@ -128,13 +151,40 @@ public final class ActionCustomizationManager: ObservableObject, ActionPresentin
         return action.title
     }
 
+    public func barDisplay(for action: any Action) -> ActionBarDisplay {
+        let ov = override(for: action.id)
+        if let explicit = ov?.barDisplay {
+            return explicit
+        }
+        if let text = ov?.customIconText, !text.isEmpty {
+            return .title
+        }
+        if case .text = action.icon {
+            if let symbol = ov?.customIconSymbol, !symbol.isEmpty {
+                return .icon
+            }
+            return .title
+        }
+        return action.chrome.barDisplay
+    }
+
     public func popupIcon(for action: any Action) -> ActionIcon {
         let ov = override(for: action.id)
-        if let text = ov?.customIconText, !text.isEmpty {
-            return .text(text)
+        let mode = barDisplay(for: action)
+        if mode == .title {
+            if let text = ov?.customIconText, !text.isEmpty {
+                return .text(text)
+            }
+            if case .text = action.icon {
+                return action.icon
+            }
+            return .text(displayTitle(for: action))
         }
         if let symbol = ov?.customIconSymbol, !symbol.isEmpty {
             return ActionIcon.resolve(from: symbol)
+        }
+        if case .text = action.icon {
+            return tableIcon(for: action)
         }
         return action.icon
     }

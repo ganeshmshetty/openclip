@@ -335,5 +335,31 @@ final class ExtensionManifestTests: XCTestCase {
             XCTAssertEqual(key.stringValue, "message")
         }
     }
+
+    func testDisplayModeDecodesAndRoundTripsAtPackageAndActionLevel() throws {
+        let json = """
+        {
+          "identifier": "com.example.display",
+          "name": "Display",
+          "display": "both",
+          "actions": [
+            { "id": "inherited", "title": "Inherited", "type": "url", "url": "https://example.com?q={query}" },
+            { "id": "titleOnly", "title": "Title Only", "type": "url", "url": "https://example.com?q={query}", "display": "title" },
+            { "id": "textAlias", "title": "Text Alias", "type": "url", "url": "https://example.com?q={query}", "display": "TEXT" },
+            { "id": "unknown", "title": "Unknown", "type": "url", "url": "https://example.com?q={query}", "display": "badge" }
+          ]
+        }
+        """
+        let manifest = try JSONDecoder().decode(ExtensionMetadata.self, from: Data(json.utf8))
+        XCTAssertEqual(manifest.display, .both)
+        XCTAssertNil(manifest.actions[0].display)
+        XCTAssertEqual(manifest.actions[1].display, .title)
+        XCTAssertEqual(manifest.actions[2].display, .title)
+        XCTAssertNil(manifest.actions[3].display)
+
+        let roundTrip = try JSONDecoder().decode(ExtensionMetadata.self, from: JSONEncoder().encode(manifest))
+        XCTAssertEqual(roundTrip.display, .both)
+        XCTAssertEqual(roundTrip.actions[1].display, .title)
+    }
 }
 

@@ -31,12 +31,36 @@ public enum PopupPageLayout {
             let padded = contentWidth + 2 * PopupMetrics.inlineResultHorizontalPadding * scale
             return max(PopupMetrics.actionButtonWidth * scale, padded)
         }
+        let display = action.barDisplay(using: presenter)
         let icon = action.displayIcon(using: presenter)
-        if case .text(let text) = icon, !text.isEmpty, !ActionTextIconStyle.isCompactGlyph(text) {
+        switch display {
+        case .icon:
+            if case .text(let text) = icon, !text.isEmpty, !ActionTextIconStyle.isCompactGlyph(text) {
+                let estimated = estimatedTextWidth(text, scale: scale) + 25.0 * scale
+                return max(PopupMetrics.actionButtonWidth * scale, min(144.0 * scale, estimated))
+            }
+            return PopupMetrics.actionButtonWidth * scale
+        case .title:
+            let text: String
+            if case .text(let customText) = icon, !customText.isEmpty {
+                text = customText
+            } else {
+                text = action.displayTitle(using: presenter)
+            }
+            if text.isEmpty || ActionTextIconStyle.isCompactGlyph(text) {
+                return PopupMetrics.actionButtonWidth * scale
+            }
             let estimated = estimatedTextWidth(text, scale: scale) + 25.0 * scale
             return max(PopupMetrics.actionButtonWidth * scale, min(144.0 * scale, estimated))
+        case .both:
+            let title = action.displayTitle(using: presenter)
+            if title.isEmpty {
+                return PopupMetrics.actionButtonWidth * scale
+            }
+            let iconAndPadding: CGFloat = (14.0 + 5.0 + 18.0) * scale
+            let estimated = iconAndPadding + estimatedTextWidth(title, scale: scale)
+            return max(PopupMetrics.actionButtonWidth * scale, min(164.0 * scale, estimated))
         }
-        return PopupMetrics.actionButtonWidth * scale
     }
 
     /// Estimated intrinsic width of a one-line label at the popup font, before any max-width clamp.

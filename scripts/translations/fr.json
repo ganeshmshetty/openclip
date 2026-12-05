@@ -608,6 +608,8 @@
   "Show as:": "Afficher sous forme de :",
   "Icon": "Icône",
   "Text": "Texte",
+  "Both": "Les deux",
+  "Display as an icon, text, or both in the popup bar.": "Afficher sous forme d'icône, de texte ou des deux dans la barre contextuelle.",
   "Uninstall?": "Désinstaller ?",
   "Delete?": "Supprimer ?",
   "A custom action you wrote.": "Une action personnalisée que vous avez créée.",
