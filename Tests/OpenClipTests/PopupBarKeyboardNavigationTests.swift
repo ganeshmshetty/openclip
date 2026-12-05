@@ -271,23 +271,25 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
 
     // MARK: - Number Keys (1...9)
 
-    func testDigitResolverSupportsPhysicalKeyCodesAndRejectsSystemChords() {
-        // AZERTY unshifted row sends non-digit chars (e.g. "&") on keyCode 18, but physical key 18 resolves to 1.
-        let azertyOne = makeKeyEvent(keyCode: 18, charactersIgnoringModifiers: "&")
-        XCTAssertEqual(PopupKeyboardDigitResolver.digit(for: azertyOne), 1)
+    func testDigitResolverRequiresCommandAndRejectsUnmodifiedOrOtherChords() {
+        // AZERTY Cmd+keyCode 18 (unshifted "&") resolves to 1 when Command is held.
+        let azertyCmdOne = makeKeyEvent(keyCode: 18, modifiers: [.command], charactersIgnoringModifiers: "&")
+        XCTAssertEqual(PopupKeyboardDigitResolver.digit(for: azertyCmdOne), 1)
 
-        // Shift+2 passes secondary intent while still resolving digit 2.
-        let shiftedTwo = makeKeyEvent(keyCode: 19, modifiers: [.shift], charactersIgnoringModifiers: "@")
-        XCTAssertEqual(PopupKeyboardDigitResolver.digit(for: shiftedTwo), 2)
+        // Cmd+Shift+2 passes secondary intent while still resolving digit 2.
+        let cmdShiftTwo = makeKeyEvent(keyCode: 19, modifiers: [.command, .shift], charactersIgnoringModifiers: "@")
+        XCTAssertEqual(PopupKeyboardDigitResolver.digit(for: cmdShiftTwo), 2)
 
-        // Numpad 3 resolves to 3.
-        let numpadThree = makeKeyEvent(keyCode: 85, modifiers: [.numericPad], charactersIgnoringModifiers: "3")
-        XCTAssertEqual(PopupKeyboardDigitResolver.digit(for: numpadThree), 3)
+        // Cmd+Numpad 3 resolves to 3.
+        let cmdNumpadThree = makeKeyEvent(keyCode: 85, modifiers: [.command, .numericPad], charactersIgnoringModifiers: "3")
+        XCTAssertEqual(PopupKeyboardDigitResolver.digit(for: cmdNumpadThree), 3)
 
-        // App-switching / system modifier chords must not be claimed.
-        XCTAssertNil(PopupKeyboardDigitResolver.digit(for: makeKeyEvent(keyCode: 18, modifiers: [.command], charactersIgnoringModifiers: "1")))
+        // Unmodified digits and non-Command chords must not trigger.
+        XCTAssertNil(PopupKeyboardDigitResolver.digit(for: makeKeyEvent(keyCode: 18, modifiers: [], charactersIgnoringModifiers: "1")))
+        XCTAssertNil(PopupKeyboardDigitResolver.digit(for: makeKeyEvent(keyCode: 18, modifiers: [.shift], charactersIgnoringModifiers: "1")))
         XCTAssertNil(PopupKeyboardDigitResolver.digit(for: makeKeyEvent(keyCode: 18, modifiers: [.option], charactersIgnoringModifiers: "1")))
         XCTAssertNil(PopupKeyboardDigitResolver.digit(for: makeKeyEvent(keyCode: 18, modifiers: [.control], charactersIgnoringModifiers: "1")))
+        XCTAssertNil(PopupKeyboardDigitResolver.digit(for: makeKeyEvent(keyCode: 18, modifiers: [.command, .option], charactersIgnoringModifiers: "1")))
     }
 
     func testLayoutDigitMappingSkipsDisplayOnlyAndFollowsVisiblePageOrder() {
@@ -345,30 +347,45 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
             sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9003)
         )
 
-        // 1. Enter keyboard navigation -> Cmd+1 is NOT claimed -> out-of-range "9" is swallowed -> "2" runs leaf directly.
+        // 1. Enter keyboard navigation -> no hints until Command held -> bare "2" and Cmd+"2" without hints do not run.
         controller.show(for: selection, pasteAvailable: true)
         XCTAssertTrue(controller.enterBarKeyboardNavigation())
-        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 18, modifiers: [.command], charactersIgnoringModifiers: "1")))
-        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 25, charactersIgnoringModifiers: "9")))
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 19, modifiers: [], charactersIgnoringModifiers: "2")))
         XCTAssertTrue(controller.isVisible)
-        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 19, modifiers: [.shift], charactersIgnoringModifiers: "2")))
+        XCTAssertTrue(performed.value.isEmpty)
+
+        // Holding Command reveals 1...9 hints; releasing clears them; re-holding activates Cmd+digits and runPaletteRow.
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        XCTAssertTrue(controller.modeStore.keyboardNavigation.isCommandHintsActive)
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [])))
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
+
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        XCTAssertTrue(controller.modeStore.keyboardNavigation.isCommandHintsActive)
+        // Out-of-range Cmd+9 is swallowed cleanly without dismissing.
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 25, modifiers: [.command], charactersIgnoringModifiers: "9")))
+        XCTAssertTrue(controller.isVisible)
+        // Shift+Cmd+2 executes leaf with secondary intent.
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 19, modifiers: [.command, .shift], charactersIgnoringModifiers: "2")))
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(performed.value.map(\.0), ["test.num.leaf"])
         XCTAssertEqual(performed.value.map(\.1), [true])
         XCTAssertFalse(controller.isVisible)
 
-        // 2. Re-show -> focus bar -> press "1" (group) to enter sub-bar -> press "2" to run second sub-action.
+        // 2. Re-show -> focus bar -> hold Cmd -> runPaletteRow(1) enters group sub-bar -> runPaletteRow(2) runs second sub-action.
         controller.show(for: selection, pasteAvailable: true)
         XCTAssertTrue(controller.enterBarKeyboardNavigation())
-        // Move off group to leaf first so pressing "1" exercises jumping directly to the group.
+        // Move off group to leaf first so Cmd+1 exercises jumping directly to the group.
         XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 124)))
         XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedMainActionID, "test.num.leaf")
-        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 18, charactersIgnoringModifiers: "1")))
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        XCTAssertTrue(controller.runPaletteRow(1))
         XCTAssertEqual(controller.modeStore.keyboardNavigation.zone, .subBar)
         XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedSubActionID, "test.num.group.one")
         XCTAssertTrue(controller.subBarController.isShowing)
 
-        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 19, charactersIgnoringModifiers: "2")))
+        XCTAssertTrue(controller.runPaletteRow(2))
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(performed.value.map(\.0), ["test.num.leaf", "test.num.group.two"])
         XCTAssertEqual(performed.value.map(\.1), [true, false])
@@ -376,6 +393,21 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+    private func makeFlagsChangedEvent(modifiers: NSEvent.ModifierFlags) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .flagsChanged,
+            location: .zero,
+            modifierFlags: modifiers,
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: "",
+            charactersIgnoringModifiers: "",
+            isARepeat: false,
+            keyCode: 55
+        )!
+    }
 
     private func makeKeyEvent(
         keyCode: UInt16,

@@ -753,6 +753,7 @@ public struct PopupView: View {
         guard !isStatic,
               modeStore.mode == .actions,
               modeStore.keyboardNavigation.isActive,
+              modeStore.keyboardNavigation.isCommandHintsActive,
               modeStore.keyboardNavigation.zone == .mainBar,
               !inCompletionMode else { return [:] }
         var map: [String: Int] = [:]
@@ -884,7 +885,11 @@ public struct PopupView: View {
                 .frame(minWidth: buttonWidth, minHeight: barButtonHeight)
                 .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, isText: true, trailingEdge: index == cachedCompletions.count - 1, isHovered: isHovered, namespace: hoverHighlightNamespace)
                 .overlay(alignment: .topTrailing) {
-                    if !isStatic, modeStore.keyboardNavigation.isActive, index < 9 {
+                    if !isStatic,
+                       modeStore.keyboardNavigation.isActive,
+                       modeStore.keyboardNavigation.isCommandHintsActive,
+                       modeStore.keyboardNavigation.zone == .mainBar,
+                       index < 9 {
                         KeyboardShortcutHintBadge(
                             digit: index + 1,
                             scale: scale,

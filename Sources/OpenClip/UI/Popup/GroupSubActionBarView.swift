@@ -159,6 +159,7 @@ public struct GroupSubActionBarView: View {
 
     private var visibleKeyboardDigitByActionID: [String: Int] {
         guard modeStore.keyboardNavigation.isActive,
+              modeStore.keyboardNavigation.isCommandHintsActive,
               modeStore.keyboardNavigation.zone == .subBar else { return [:] }
         var map: [String: Int] = [:]
         for (offset, action) in pagedSubActions.filter({ !$0.chrome.displayOnly }).prefix(9).enumerated() {

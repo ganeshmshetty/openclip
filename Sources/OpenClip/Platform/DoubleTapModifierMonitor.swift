@@ -315,10 +315,10 @@ internal final class DoubleTapModifierMonitor {
                     canPaste = await popupController?.preparePasteProbe(for: frontApp, policy: policy).value
                     guard isTriggerAuthorized() else { return }
                 }
-                let context = monitored.context
+        let context = monitored.context
                     .with(cursorPosition: currentMouseLocation())
                     .with(pasteTargetAvailable: canPaste)
-                showActionBar(for: context, pasteAvailable: canPaste)
+                showActionBar(for: context, pasteAvailable: canPaste, enterKeyboardNavigation: true)
                 return
             }
         }
@@ -381,11 +381,18 @@ internal final class DoubleTapModifierMonitor {
             pasteTargetAvailable: canPaste,
             traceID: read.traceID
         )
-        showActionBar(for: context, pasteAvailable: canPaste)
+        showActionBar(for: context, pasteAvailable: canPaste, enterKeyboardNavigation: true)
     }
 
-    private func showActionBar(for context: SelectionContext, pasteAvailable: Bool?) {
+    private func showActionBar(
+        for context: SelectionContext,
+        pasteAvailable: Bool?,
+        enterKeyboardNavigation: Bool = false
+    ) {
         onDidShowActionBar?()
         popupController?.show(for: context, pasteAvailable: pasteAvailable, initialMode: .actions)
+        if enterKeyboardNavigation {
+            _ = popupController?.enterBarKeyboardNavigation()
+        }
     }
 }

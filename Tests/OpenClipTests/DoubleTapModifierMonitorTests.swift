@@ -139,11 +139,17 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
             copyCapture: { _ in nil }
         )
 
+        let copyAction = CopyAction()
+        ActionCoordinator.shared.register(action: copyAction)
+        defer { ActionCoordinator.shared.unregister(actionID: copyAction.id) }
+
         performDoubleTap(.option, on: monitor)
         await monitor.triggerTask?.value
 
         XCTAssertTrue(controller.isVisible)
         XCTAssertEqual(controller.modeStore.mode, .actions)
+        XCTAssertTrue(controller.modeStore.keyboardNavigation.isActive)
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
         XCTAssertEqual(controller.currentActionContext?.selection.text, "manual popup")
     }
 
@@ -228,7 +234,8 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         XCTAssertEqual(retrievals.withLock { $0 }, 0)
         controller.hide()
 
-        // 8. Opens Action Bar, 2nd double-tap enters keyboard navigation, 3rd double-tap dismisses
+        // 8. Opening via double-tap enters keyboard focus directly (without superscripts), and a 2nd double-tap dismisses;
+        // when already open passively, double-tap focuses first action without dismissing.
         let copyAction = CopyAction()
         ActionCoordinator.shared.register(action: copyAction)
         defer { ActionCoordinator.shared.unregister(actionID: copyAction.id) }
@@ -236,21 +243,28 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         await monitor.triggerTask?.value
         XCTAssertTrue(controller.isVisible)
         XCTAssertEqual(controller.modeStore.mode, .actions)
-        XCTAssertFalse(controller.modeStore.keyboardNavigation.isActive)
-        XCTAssertEqual(retrievals.withLock { $0 }, 1)
-
-        performDoubleTap(.option, on: monitor, startAt: 9.0)
-        XCTAssertTrue(controller.isVisible)
         XCTAssertTrue(controller.modeStore.keyboardNavigation.isActive)
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
         XCTAssertEqual(controller.modeStore.keyboardNavigation.zone, .mainBar)
         XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedMainActionID, copyAction.id)
         XCTAssertNotNil(controller.modeStore.keyboardNavigation.mainBarTarget)
         XCTAssertEqual(retrievals.withLock { $0 }, 1)
 
-        performDoubleTap(.option, on: monitor, startAt: 10.0)
+        performDoubleTap(.option, on: monitor, startAt: 9.0)
         XCTAssertFalse(controller.isVisible)
         XCTAssertFalse(controller.modeStore.keyboardNavigation.isActive)
         XCTAssertEqual(retrievals.withLock { $0 }, 1)
+
+        // Passive auto-popup open -> 1st double-tap enters keyboard focus, 2nd dismisses.
+        controller.show(for: modalSelection, pasteAvailable: true)
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isActive)
+        performDoubleTap(.option, on: monitor, startAt: 10.0)
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertTrue(controller.modeStore.keyboardNavigation.isActive)
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
+        performDoubleTap(.option, on: monitor, startAt: 11.0)
+        XCTAssertFalse(controller.isVisible)
     }
 
     func testDoubleTapAllowsHotkeyOnlyAppAndWebsiteWithCopyFallbackAndBlocksDisabledSite() async {
