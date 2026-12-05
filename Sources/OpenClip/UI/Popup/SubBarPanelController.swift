@@ -22,6 +22,8 @@ public final class SubBarPanelController {
     public var onDismiss: (@MainActor @Sendable () -> Void)?
     /// Hover from the `.activeAlways` tracking area; needed when event monitors can't see the pointer (inactive app over a fullscreen Space).
     public var onTrackingMouseMoved: (@MainActor @Sendable () -> Void)?
+    /// Returns true when pointer hover updates should be suppressed (e.g. stationary cursor across keyboard resize).
+    public var shouldFreezePointerHover: (@MainActor @Sendable (CGPoint) -> Bool)?
     /// The screen-space hover-tooltip surface shared with PopupWindowController. Injected for tests.
     public let tooltipController: TooltipPanelController
     /// Main bar's screen frame for the current show; sub-bar tooltips avoid it.
@@ -60,7 +62,8 @@ public final class SubBarPanelController {
         onWillPerformAction: @escaping @MainActor @Sendable (any Action, ActionResultDelivery.ClickIntent) -> Bool,
         onActionPerformed: @escaping @MainActor @Sendable (String) -> Void,
         onClickIntent: @escaping @MainActor @Sendable () -> ActionResultDelivery.ClickIntent,
-        onPointerSelectedTarget: (@MainActor @Sendable (PopupHoverTarget, Int) -> Void)? = nil
+        onPointerSelectedTarget: (@MainActor @Sendable (PopupHoverTarget, Int) -> Void)? = nil,
+        onPageChanged: (@MainActor @Sendable (Int) -> Void)? = nil
     ) -> Bool {
         dwellTask?.cancel()
         dwellTask = nil
@@ -87,22 +90,21 @@ public final class SubBarPanelController {
         self.mainBarScreenFrame = mainBarScreenFrame
         let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: parentButtonScreenFrame.midX, y: parentButtonScreenFrame.midY)) } ?? NSScreen.main
         let screenWidth = screen?.visibleFrame.width ?? 1440.0
-        let maxSubBarBudget = screenWidth * PopupMetrics.maxScreenFraction - 2 * PopupMetrics.subBarEndInset * scale
-        let pageSize = max(2, min(24, settingsStore.get(SettingKey.popupPageSize)))
-        let subPages = PopupPageLayout.computePages(
+        let pageSize = settingsStore.get(SettingKey.popupPageSize)
+        let subPages = GroupSubActionBarView.resolvePages(
             actions: subActions,
             inlineResults: modeStore.inlineResults,
-            leadingWidth: 0,
-            trailingWidth: 0,
-            maxBudget: maxSubBarBudget,
-            maxItemsPerPage: pageSize,
+            screenWidth: screenWidth,
             scale: scale,
+            pageSize: pageSize,
             presenter: presenter
         )
         modeStore.subBarNavigationLayout = PopupSubBarNavigationLayout.build(groupID: groupAction.id, subPages: subPages)
 
         let contentView = SubBarContentView(
+            groupID: groupAction.id,
             subActions: subActions,
+            settingsStore: settingsStore,
             effectiveTheme: effectiveTheme,
             effectiveColorScheme: effectiveColorScheme,
             scale: scale,
@@ -117,6 +119,7 @@ public final class SubBarPanelController {
             onActionPerformed: onActionPerformed,
             onClickIntent: onClickIntent,
             onPointerSelectedTarget: onPointerSelectedTarget,
+            onPageChanged: onPageChanged,
             onHoverChange: { [weak self] isHovering in
                 guard let self else { return }
                 if isHovering {
@@ -380,6 +383,10 @@ public final class SubBarPanelController {
             return
         }
         let mouseLoc = screenLocation ?? NSEvent.mouseLocation
+        if shouldFreezePointerHover?(mouseLoc) == true {
+            SubBarHoverState.shared.location = nil
+            return
+        }
         let overContent = isOverContent(mouseLoc)
         if SubBarHoverState.shared.usesGlobalMouseMonitoring {
             panel.ignoresMouseEvents = !overContent
@@ -400,7 +407,9 @@ public final class SubBarPanelController {
 
 /// The inner content view rendered in SubBarPanel.
 private struct SubBarContentView: View {
+    let groupID: String
     let subActions: [any Action]
+    let settingsStore: SettingsStore
     let effectiveTheme: String
     let effectiveColorScheme: ColorScheme
     let scale: CGFloat
@@ -415,6 +424,7 @@ private struct SubBarContentView: View {
     let onActionPerformed: @MainActor @Sendable (String) -> Void
     let onClickIntent: @MainActor @Sendable () -> ActionResultDelivery.ClickIntent
     let onPointerSelectedTarget: (@MainActor @Sendable (PopupHoverTarget, Int) -> Void)?
+    let onPageChanged: (@MainActor @Sendable (Int) -> Void)?
     let onHoverChange: @MainActor @Sendable (Bool) -> Void
     let onPaginationAnchor: (@MainActor (PopupPanel.HorizontalAnchor) -> Void)?
     let onContentSizeChange: (@MainActor (CGSize) -> Void)?
@@ -423,18 +433,84 @@ private struct SubBarContentView: View {
     /// Hides the screen-space hover tooltip.
     let onHideTooltip: @MainActor () -> Void
 
+    @Setting(SettingKey.popupPageSize) private var pageSize
     @State private var currentPage: Int = 0
     private let hoverState: SubBarHoverState = .shared
     @State private var hoveredTarget: PopupHoverTarget? = nil
     @State private var tooltipPresenter = TooltipPresenter()
     @State private var hoverFrames: [PopupHoverTarget: CGRect] = [:]
 
+    init(
+        groupID: String,
+        subActions: [any Action],
+        settingsStore: SettingsStore,
+        effectiveTheme: String,
+        effectiveColorScheme: ColorScheme,
+        scale: CGFloat,
+        screenWidth: CGFloat?,
+        context: ActionContext,
+        presenter: any ActionPresenting,
+        modeStore: PopupModeStore,
+        onResult: @escaping @MainActor @Sendable (ActionResult) -> Void,
+        onRunAI: @escaping @MainActor @Sendable (String) -> Void,
+        onRunLoadingAction: @escaping @MainActor @Sendable (any Action, ActionResultDelivery.ClickIntent) -> Void,
+        onWillPerformAction: @escaping @MainActor @Sendable (any Action, ActionResultDelivery.ClickIntent) -> Bool,
+        onActionPerformed: @escaping @MainActor @Sendable (String) -> Void,
+        onClickIntent: @escaping @MainActor @Sendable () -> ActionResultDelivery.ClickIntent,
+        onPointerSelectedTarget: (@MainActor @Sendable (PopupHoverTarget, Int) -> Void)?,
+        onPageChanged: (@MainActor @Sendable (Int) -> Void)?,
+        onHoverChange: @escaping @MainActor @Sendable (Bool) -> Void,
+        onPaginationAnchor: (@MainActor (PopupPanel.HorizontalAnchor) -> Void)?,
+        onContentSizeChange: (@MainActor (CGSize) -> Void)?,
+        onShowTooltip: @escaping @MainActor (String, CGRect, String, Bool) -> Void,
+        onHideTooltip: @escaping @MainActor () -> Void
+    ) {
+        self.groupID = groupID
+        self.subActions = subActions
+        self.settingsStore = settingsStore
+        _pageSize = Setting(SettingKey.popupPageSize, store: settingsStore)
+        self.effectiveTheme = effectiveTheme
+        self.effectiveColorScheme = effectiveColorScheme
+        self.scale = scale
+        self.screenWidth = screenWidth
+        self.context = context
+        self.presenter = presenter
+        self._modeStore = ObservedObject(wrappedValue: modeStore)
+        let nav = modeStore.keyboardNavigation
+        let initialPage = (nav.isActive && nav.zone == .subBar) ? nav.subBarPage : 0
+        self._currentPage = State(initialValue: initialPage)
+        self.onResult = onResult
+        self.onRunAI = onRunAI
+        self.onRunLoadingAction = onRunLoadingAction
+        self.onWillPerformAction = onWillPerformAction
+        self.onActionPerformed = onActionPerformed
+        self.onClickIntent = onClickIntent
+        self.onPointerSelectedTarget = onPointerSelectedTarget
+        self.onPageChanged = onPageChanged
+        self.onHoverChange = onHoverChange
+        self.onPaginationAnchor = onPaginationAnchor
+        self.onContentSizeChange = onContentSizeChange
+        self.onShowTooltip = onShowTooltip
+        self.onHideTooltip = onHideTooltip
+    }
+
     private var cornerRadius: CGFloat { PopupMetrics.popupCornerRadius * scale }
 
     var body: some View {
+        // Notify keyboard state synchronously on page tap so a resize hover update runs against the new page.
+        let pageBinding = Binding<Int>(
+            get: { currentPage },
+            set: { newPage in
+                let clamped = max(0, newPage)
+                guard clamped != currentPage else { return }
+                currentPage = clamped
+                onPageChanged?(clamped)
+            }
+        )
         let subBar = GroupSubActionBarView(
+            settingsStore: settingsStore,
             subActions: subActions,
-            currentPage: $currentPage,
+            currentPage: pageBinding,
             hoverState: hoverState,
             modeStore: modeStore,
             onResult: onResult,
@@ -480,11 +556,17 @@ private struct SubBarContentView: View {
             .onPreferenceChange(PopupHoverFramePreferenceKey.self) { frames in
                 hoverFrames = frames
                 updateHoveredTarget(for: hoverState.location)
+                if modeStore.keyboardNavigation.isActive {
+                    updateTooltip(for: hoveredTarget)
+                }
             }
             .onPreferenceChange(PopupContentSizePreferenceKey.self) { size in
                 MainActor.assumeIsolated {
                     guard size.width > 0, size.height > 0 else { return }
                     onContentSizeChange?(size)
+                    if modeStore.keyboardNavigation.isActive {
+                        updateTooltip(for: hoveredTarget)
+                    }
                 }
             }
             .onReceive(hoverState.$location) { location in
@@ -495,6 +577,17 @@ private struct SubBarContentView: View {
             }
             .onChange(of: modeStore.keyboardNavigation) { _, nav in
                 syncSubBarKeyboardHighlight(nav)
+            }
+            .onChange(of: currentPage) { _, _ in
+                if modeStore.keyboardNavigation.isActive {
+                    updateTooltip(for: hoveredTarget)
+                }
+            }
+            .onChange(of: modeStore.inlineResults) { _, _ in
+                modeStore.subBarNavigationLayout = PopupSubBarNavigationLayout.build(groupID: groupID, subPages: liveSubPages)
+                if hoveredTarget != nil {
+                    updateTooltip(for: hoveredTarget)
+                }
             }
         .contentShape(Rectangle())
         .onHover { isHovering in
@@ -508,17 +601,45 @@ private struct SubBarContentView: View {
         }
     }
 
+    private var liveSubPages: [[any Action]] {
+        GroupSubActionBarView.resolvePages(
+            actions: subActions,
+            inlineResults: modeStore.inlineResults,
+            screenWidth: screenWidth,
+            scale: scale,
+            pageSize: pageSize,
+            presenter: presenter
+        )
+    }
+
+    private var activePageSubActions: [any Action] {
+        let pages = liveSubPages
+        guard !pages.isEmpty else { return subActions }
+        let clamped = max(0, min(currentPage, pages.count - 1))
+        return pages[clamped]
+    }
+
     private func syncSubBarKeyboardHighlight(_ nav: PopupKeyboardNavigationState) {
         guard nav.isActive else { return }
+        let pointerTarget = hoverState.location.flatMap { point in
+            hoverFrames.first(where: { $0.value.contains(point) })?.key
+        }
         if nav.zone == .subBar {
             if nav.subBarPage != currentPage {
                 onPaginationAnchor?(.right)
                 currentPage = nav.subBarPage
             }
-            if hoveredTarget != nav.subBarTarget {
-                hoveredTarget = nav.subBarTarget
+            let desiredTarget: PopupHoverTarget? = {
+                if case .chevron = pointerTarget {
+                    return pointerTarget
+                }
+                return nav.subBarTarget
+            }()
+            if hoveredTarget != desiredTarget {
+                hoveredTarget = desiredTarget
             }
-        } else if hoverState.location == nil {
+            updateTooltip(for: desiredTarget)
+        } else if pointerTarget == nil {
             if hoveredTarget != nil {
                 hoveredTarget = nil
             }
@@ -546,8 +667,9 @@ private struct SubBarContentView: View {
             let text: String? = {
                 switch target {
                 case .subAction(let index):
-                    guard index < subActions.count else { return nil }
-                    return subActions[index].displayTitle(using: presenter)
+                    let visible = activePageSubActions
+                    guard index >= 0, index < visible.count else { return nil }
+                    return visible[index].displayTitle(using: presenter)
                 case .chevron("chevron.left.sub"):
                     return String(localized: "Previous page")
                 case .chevron("chevron.right.sub"):

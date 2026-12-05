@@ -45,8 +45,8 @@ public struct PopupView: View {
     public let onCardEffect: @MainActor (ActionResult) -> Void
     /// Called when the hovered bar target changes: the action (nil for non-action controls like search/chevrons), a stable target ID, and its left-to-right visual bar slot index.
     public let onHoveredActionChanged: (@MainActor ((any Action)?, String?, Int?) -> Void)?
-    /// Publishes the computed bar navigation layout and measured button frames for keyboard navigation.
-    public let onBarNavigationContextChanged: (@MainActor (PopupBarNavigationLayout, [PopupHoverTarget: CGRect]) -> Void)?
+    /// Publishes the computed bar navigation layout, measured button frames, and visible page index.
+    public let onBarNavigationContextChanged: (@MainActor (PopupBarNavigationLayout, [PopupHoverTarget: CGRect], Int) -> Void)?
     /// Syncs keyboard navigation focus when the user hovers over a bar target with the pointer.
     public let onPointerSelectedTarget: (@MainActor (PopupHoverTarget, Int) -> Void)?
     /// Opens a scoped palette for a bar row's sub-actions; the controller owns the SearchScope.
@@ -177,7 +177,7 @@ public struct PopupView: View {
         onRequestSubBarDwell: (@MainActor (any Action, Int, CGRect) -> Void)? = nil,
         onCancelSubBarDwell: (@MainActor () -> Void)? = nil,
         onHoveredActionChanged: (@MainActor ((any Action)?, String?, Int?) -> Void)? = nil,
-        onBarNavigationContextChanged: (@MainActor (PopupBarNavigationLayout, [PopupHoverTarget: CGRect]) -> Void)? = nil,
+        onBarNavigationContextChanged: (@MainActor (PopupBarNavigationLayout, [PopupHoverTarget: CGRect], Int) -> Void)? = nil,
         onPointerSelectedTarget: (@MainActor (PopupHoverTarget, Int) -> Void)? = nil,
         onEnteredScopedSearch: (@MainActor (any Action, CGRect?) -> Void)? = nil,
         onPaginationAnchor: (@MainActor (PopupPanel.HorizontalAnchor) -> Void)? = nil,
@@ -396,12 +396,18 @@ public struct PopupView: View {
                     hoverFrames = frames
                     updateHoveredTarget(for: hoverState.location)
                     publishNavigationContext()
+                    if modeStore.keyboardNavigation.isActive {
+                        updateTooltip(for: hoveredTarget)
+                    }
                 }
             }
             .onPreferenceChange(PopupContentSizePreferenceKey.self) { size in
                 MainActor.assumeIsolated {
                     guard size.width > 0, size.height > 0 else { return }
                     onContentSizeChange?(size)
+                    if modeStore.keyboardNavigation.isActive {
+                        updateTooltip(for: hoveredTarget)
+                    }
                 }
             }
             .onAppear {
@@ -423,7 +429,11 @@ public struct PopupView: View {
                 publishNavigationContext()
             }
             .onChange(of: currentPage) { _, _ in
+                guard !isStatic else { return }
                 publishNavigationContext()
+                if modeStore.keyboardNavigation.isActive {
+                    updateTooltip(for: hoveredTarget)
+                }
             }
             .onChange(of: hoveredTarget) { _, newTarget in
                 updateTooltip(for: newTarget)
@@ -1147,7 +1157,7 @@ public struct PopupView: View {
             inCompletionMode: inCompletionMode,
             completions: cachedCompletions
         )
-        onBarNavigationContextChanged?(layout, hoverFrames)
+        onBarNavigationContextChanged?(layout, hoverFrames, currentPage)
     }
 
     private func syncKeyboardHighlight() {
@@ -1159,6 +1169,7 @@ public struct PopupView: View {
             hoveredTarget = desiredTarget
             reportHoveredAction(for: desiredTarget)
         }
+        updateTooltip(for: desiredTarget)
     }
 
     private func updateHoveredTarget(for location: CGPoint?) {
@@ -1173,6 +1184,8 @@ public struct PopupView: View {
                 return
             }
             onPointerSelectedTarget?(target, currentPage)
+            setHoveredTarget(target)
+            return
         }
         setHoveredTarget(target)
     }
@@ -1266,6 +1279,7 @@ public struct PopupView: View {
     func useLocalHoverFallback(for target: PopupHoverTarget, isHovering: Bool) {
         // The location-driven path owns highlights and dwell; SwiftUI can emit a spurious exit during relayout.
         guard !isStatic, !hoverState.usesGlobalMouseMonitoring else { return }
+        if modeStore.keyboardNavigation.isActive, hoverState.location == nil { return }
         if isHovering {
             setHoveredTarget(target)
         } else if hoveredTarget == target {
