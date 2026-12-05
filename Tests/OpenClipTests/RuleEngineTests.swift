@@ -80,10 +80,134 @@ final class RuleEngineTests: XCTestCase {
 
         let data = try Data(contentsOf: url)
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        XCTAssertEqual(object?["websites"] as? [String], ["google.com/maps"])
+        let savedRules = object?["websiteRules"] as? [[String: String]]
+        XCTAssertEqual(savedRules, [["pattern": "google.com/maps", "mode": "disabled"]])
+        XCTAssertNil(object?["websites"])
 
         RuleEngine.shared.removeWebsite("google.com/maps", saveURL: url)
         XCTAssertTrue(RuleEngine.shared.websitePatterns.isEmpty)
+        XCTAssertTrue(RuleEngine.shared.websiteRules.isEmpty)
+    }
+
+    func testWebsiteRuleIdentityAndDefaultModeDecoding() throws {
+        XCTAssertEqual(WebsiteRule(pattern: "Google.com").id, "google.com")
+        XCTAssertEqual(WebsiteRule(pattern: "  https://www.Google.com/Maps/  ").id, "google.com/maps")
+        XCTAssertEqual(WebsiteRule(pattern: "Google.com").id, WebsiteRule(pattern: "google.com").id)
+
+        let json = #"{"pattern": "example.com"}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(WebsiteRule.self, from: json)
+        XCTAssertEqual(decoded, WebsiteRule(pattern: "example.com", mode: .disabled))
+    }
+
+    @MainActor
+    func testWebsiteRulesDecodeNewFormatAndPreferItOverLegacyWebsites() async throws {
+        let json = """
+        {
+            "rules": [],
+            "websiteRules": [
+                {"pattern": "google.com", "mode": "hotkeyOnly"},
+                {"pattern": "youtube.com", "mode": "disabled"}
+            ],
+            "websites": ["ignored.example.com"]
+        }
+        """.data(using: .utf8)!
+        let url = tempRulesURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        try json.write(to: url)
+
+        await RuleEngine.shared.loadRules(from: url)
+
+        XCTAssertEqual(
+            RuleEngine.shared.websiteRules,
+            [
+                WebsiteRule(pattern: "google.com", mode: .hotkeyOnly),
+                WebsiteRule(pattern: "youtube.com", mode: .disabled)
+            ]
+        )
+        XCTAssertEqual(RuleEngine.shared.websitePatterns, ["google.com", "youtube.com"])
+    }
+
+    @MainActor
+    func testSetWebsiteAndAddWebsiteModesPersist() throws {
+        let url = tempRulesURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        RuleEngine.shared.setWebsite("google.com", mode: .hotkeyOnly, saveURL: url)
+        XCTAssertEqual(RuleEngine.shared.websiteRules, [WebsiteRule(pattern: "google.com", mode: .hotkeyOnly)])
+
+        // addWebsite keeps existing rule/mode when the normalized pattern is already present.
+        RuleEngine.shared.addWebsite("Google.com", mode: .disabled, saveURL: url)
+        XCTAssertEqual(RuleEngine.shared.websiteRules, [WebsiteRule(pattern: "google.com", mode: .hotkeyOnly)])
+
+        // setWebsite updates existing rule's mode in place.
+        RuleEngine.shared.setWebsite("GOOGLE.COM", mode: .disabled, saveURL: url)
+        XCTAssertEqual(RuleEngine.shared.websiteRules, [WebsiteRule(pattern: "google.com", mode: .disabled)])
+
+        RuleEngine.shared.addWebsite("reddit.com", mode: .hotkeyOnly, saveURL: url)
+        XCTAssertEqual(
+            RuleEngine.shared.websiteRules,
+            [
+                WebsiteRule(pattern: "google.com", mode: .disabled),
+                WebsiteRule(pattern: "reddit.com", mode: .hotkeyOnly)
+            ]
+        )
+    }
+
+    @MainActor
+    func testWebsiteModePrecedenceAndQueries() throws {
+        let url = tempRulesURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        // Section-level hotkeyOnly overrides site-level disabled.
+        RuleEngine.shared.setWebsite("google.com", mode: .disabled, saveURL: url)
+        RuleEngine.shared.setWebsite("google.com/maps", mode: .hotkeyOnly, saveURL: url)
+
+        let mapsURL = URL(string: "https://www.google.com/maps/@1")!
+        let searchURL = URL(string: "https://www.google.com/search?q=openclip")!
+        let otherURL = URL(string: "https://unlisted.org")!
+
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: mapsURL), .hotkeyOnly)
+        XCTAssertTrue(RuleEngine.shared.isWebsiteBlocked(mapsURL))
+        XCTAssertFalse(RuleEngine.shared.isWebsiteDisabled(mapsURL))
+        XCTAssertTrue(RuleEngine.shared.isWebsiteHotkeyOnly(mapsURL))
+
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: searchURL), .disabled)
+        XCTAssertTrue(RuleEngine.shared.isWebsiteBlocked(searchURL))
+        XCTAssertTrue(RuleEngine.shared.isWebsiteDisabled(searchURL))
+        XCTAssertFalse(RuleEngine.shared.isWebsiteHotkeyOnly(searchURL))
+
+        XCTAssertNil(RuleEngine.shared.websiteMode(for: otherURL))
+        XCTAssertFalse(RuleEngine.shared.isWebsiteBlocked(otherURL))
+        XCTAssertFalse(RuleEngine.shared.isWebsiteDisabled(otherURL))
+        XCTAssertFalse(RuleEngine.shared.isWebsiteHotkeyOnly(otherURL))
+
+        // Section-level disabled overrides site-level hotkeyOnly.
+        RuleEngine.shared.setWebsite("github.com", mode: .hotkeyOnly, saveURL: url)
+        RuleEngine.shared.setWebsite("github.com/issues", mode: .disabled, saveURL: url)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://github.com/issues/1")!), .disabled)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://github.com/pulls")!), .hotkeyOnly)
+
+        // Specific subdomain overrides parent domain regardless of ordering; equal specificity favors .disabled.
+        RuleEngine.shared.setWebsite("docs.example.com", mode: .hotkeyOnly, saveURL: url)
+        RuleEngine.shared.setWebsite("example.com", mode: .disabled, saveURL: url)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://docs.example.com/guide")!), .hotkeyOnly)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://blog.example.com/guide")!), .disabled)
+
+        RuleEngine.shared.setWebsite("*.same.org", mode: .hotkeyOnly, saveURL: url)
+        RuleEngine.shared.setWebsite("same.org", mode: .disabled, saveURL: url)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://sub.same.org/page")!), .disabled)
+
+        RuleEngine.shared.setWebsite("sub.test.org/app", mode: .disabled, saveURL: url)
+        RuleEngine.shared.setWebsite("*.test.org/app*", mode: .hotkeyOnly, saveURL: url)
+        XCTAssertEqual(RuleEngine.shared.websiteMode(for: URL(string: "https://sub.test.org/app/1")!), .disabled)
+
+        let policy = RuleEngine.shared.resolvePolicies(for: "com.google.Chrome")
+        XCTAssertEqual(policy.websiteMode(for: mapsURL), .hotkeyOnly)
+        XCTAssertEqual(policy.websiteMode(for: searchURL), .disabled)
+        XCTAssertTrue(policy.isWebsiteHotkeyOnly(mapsURL))
+        XCTAssertTrue(policy.isWebsiteDisabled(searchURL))
+        XCTAssertTrue(policy.isWebsiteBlocked(mapsURL))
+        XCTAssertFalse(policy.isWebsiteBlocked(otherURL))
     }
 
     @MainActor

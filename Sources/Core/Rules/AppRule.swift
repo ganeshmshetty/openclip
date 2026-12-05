@@ -19,8 +19,10 @@ public struct AppPolicyContext: Sendable {
     public let retrievalMode: SelectionRetrievalMode
     /// Gate rules (skip roles / allowed cursors / selection requirement) applied before retrieval.
     public let gate: SelectionGatePolicy
-    /// Page patterns where the automatic popup stays off. The explicit hotkey path ignores these.
-    public let blockedWebsitePatterns: [String]
+    /// Website-specific rules controlling popup and hotkey behavior on matching pages.
+    public let websiteRules: [WebsiteRule]
+    /// Page patterns covered by any website rule. Kept for callers checking blocked patterns.
+    public var blockedWebsitePatterns: [String] { websiteRules.map(\.pattern) }
 
     public static let `default` = AppPolicyContext()
 
@@ -31,7 +33,7 @@ public struct AppPolicyContext: Sendable {
         useMenuCopy: Bool = false,
         retrievalMode: SelectionRetrievalMode = .axTextControl,
         gate: SelectionGatePolicy = .default,
-        blockedWebsitePatterns: [String] = []
+        websiteRules: [WebsiteRule] = []
     ) {
         self.disabled = disabled
         self.hotkeyOnly = hotkeyOnly
@@ -39,7 +41,43 @@ public struct AppPolicyContext: Sendable {
         self.useMenuCopy = useMenuCopy
         self.retrievalMode = retrievalMode
         self.gate = gate
-        self.blockedWebsitePatterns = blockedWebsitePatterns
+        self.websiteRules = websiteRules
+    }
+
+    public init(
+        disabled: Bool = false,
+        hotkeyOnly: Bool = false,
+        denyPaste: Bool = false,
+        useMenuCopy: Bool = false,
+        retrievalMode: SelectionRetrievalMode = .axTextControl,
+        gate: SelectionGatePolicy = .default,
+        blockedWebsitePatterns: [String]
+    ) {
+        self.init(
+            disabled: disabled,
+            hotkeyOnly: hotkeyOnly,
+            denyPaste: denyPaste,
+            useMenuCopy: useMenuCopy,
+            retrievalMode: retrievalMode,
+            gate: gate,
+            websiteRules: blockedWebsitePatterns.map { WebsiteRule(pattern: $0, mode: .disabled) }
+        )
+    }
+
+    public func websiteMode(for url: URL) -> WebsiteRuleMode? {
+        WebsiteRule.resolveMode(for: url, in: websiteRules)
+    }
+
+    public func isWebsiteBlocked(_ url: URL) -> Bool {
+        websiteMode(for: url) != nil
+    }
+
+    public func isWebsiteDisabled(_ url: URL) -> Bool {
+        websiteMode(for: url) == .disabled
+    }
+
+    public func isWebsiteHotkeyOnly(_ url: URL) -> Bool {
+        websiteMode(for: url) == .hotkeyOnly
     }
 }
 

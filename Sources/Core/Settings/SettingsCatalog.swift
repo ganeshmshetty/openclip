@@ -62,6 +62,7 @@ public enum SettingsCatalog {
 
             // Gesture / lifecycle
             SettingKey.mouseHoldDuration.erased,
+            SettingKey.doubleTapModifier.erased,
             SettingKey.pauseUntilTimestamp.erased,
             SettingKey.onboardingCompletedAt.erased,
             SettingKey.lastRunVersion.erased,

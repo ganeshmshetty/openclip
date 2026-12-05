@@ -5,14 +5,44 @@
 import Foundation
 import Combine
 
-public struct RuleEngineConfig: Codable, Sendable {
+public struct RuleEngineConfig: Codable, Sendable, Equatable {
     public let rules: [AppRule]
-    /// Page patterns where the automatic popup stays off. Absent in older files.
-    public let websites: [String]?
+    public let websiteRules: [WebsiteRule]?
+    public var websites: [String]? { websiteRules?.map(\.pattern) }
 
-    public init(rules: [AppRule], websites: [String]? = nil) {
+    public init(rules: [AppRule], websiteRules: [WebsiteRule]? = nil, websites: [String]? = nil) {
         self.rules = rules
-        self.websites = websites
+        if let websiteRules {
+            self.websiteRules = websiteRules
+        } else if let websites {
+            self.websiteRules = websites.map { WebsiteRule(pattern: $0, mode: .disabled) }
+        } else {
+            self.websiteRules = nil
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case rules
+        case websiteRules
+        case websites
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.rules = try container.decode([AppRule].self, forKey: .rules)
+        if let decodedRules = try container.decodeIfPresent([WebsiteRule].self, forKey: .websiteRules) {
+            self.websiteRules = decodedRules
+        } else if let legacyPatterns = try container.decodeIfPresent([String].self, forKey: .websites) {
+            self.websiteRules = legacyPatterns.map { WebsiteRule(pattern: $0, mode: .disabled) }
+        } else {
+            self.websiteRules = nil
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(rules, forKey: .rules)
+        try container.encodeIfPresent(websiteRules, forKey: .websiteRules)
     }
 }
 
@@ -21,7 +51,11 @@ public final class RuleEngine: ObservableObject, Sendable {
     public static let shared = RuleEngine()
     
     @Published public private(set) var userRules: [AppRule] = []
-    @Published public private(set) var websitePatterns: [String] = []
+    @Published public private(set) var websiteRules: [WebsiteRule] = []
+
+    public var websitePatterns: [String] {
+        websiteRules.map(\.pattern)
+    }
     
     // The fully expanded rules list used for evaluation
     private var effectiveRules: [AppRule] {
@@ -48,19 +82,23 @@ public final class RuleEngine: ObservableObject, Sendable {
         
         if let loadedConfig {
             self.userRules = loadedConfig.rules
-            self.websitePatterns = RuleEngine.uniquePatterns(loadedConfig.websites ?? [])
+            self.websiteRules = RuleEngine.uniqueWebsiteRules(loadedConfig.websiteRules ?? [])
         }
     }
 
-    /// The settings list identifies rows by pattern, and `addWebsite` refuses duplicates, but a
-    /// hand-edited file can repeat one. Keep the first spelling and drop the rest.
-    private static func uniquePatterns(_ patterns: [String]) -> [String] {
+    /// The settings list identifies rows by normalized pattern, and `addWebsite` refuses
+    /// duplicates, but a hand-edited file can repeat one. Keep the first spelling and drop the rest.
+    private static func uniqueWebsiteRules(_ rules: [WebsiteRule]) -> [WebsiteRule] {
         var seen = Set<String>()
-        return patterns.filter { seen.insert($0.lowercased()).inserted }
+        return rules.filter { rule in
+            let key = rule.id
+            guard !key.isEmpty else { return false }
+            return seen.insert(key).inserted
+        }
     }
     
     public func saveRules(to url: URL) {
-        let config = RuleEngineConfig(rules: userRules, websites: websitePatterns)
+        let config = RuleEngineConfig(rules: userRules, websiteRules: websiteRules)
         do {
             let data = try JSONEncoder().encode(config)
             try data.write(to: url)
@@ -89,40 +127,78 @@ public final class RuleEngine: ObservableObject, Sendable {
 
     // MARK: - Websites
 
-    private static func samePattern(_ lhs: String, _ rhs: String) -> Bool {
-        lhs.lowercased() == rhs.lowercased()
+    /// Adds or updates a website rule's mode, matching existing rules by normalized pattern.
+    public func setWebsite(
+        _ pattern: String,
+        mode: WebsiteRuleMode,
+        saveURL: URL = Constants.rulesFileURL
+    ) {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let key = WebsitePattern.normalizedKey(trimmed)
+        if let index = websiteRules.firstIndex(where: { $0.id == key }) {
+            guard websiteRules[index].mode != mode else { return }
+            websiteRules[index] = WebsiteRule(pattern: websiteRules[index].pattern, mode: mode)
+        } else {
+            websiteRules.append(WebsiteRule(pattern: trimmed, mode: mode))
+        }
+        saveRules(to: saveURL)
     }
 
     /// Adds a page pattern unless it duplicates an existing entry. Users configure this list; there
     /// are no built-in entries.
-    public func addWebsite(_ pattern: String, saveURL: URL = Constants.rulesFileURL) {
+    public func addWebsite(
+        _ pattern: String,
+        mode: WebsiteRuleMode = .disabled,
+        saveURL: URL = Constants.rulesFileURL
+    ) {
         let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = WebsitePattern.normalizedKey(trimmed)
         guard !trimmed.isEmpty,
-              !websitePatterns.contains(where: { Self.samePattern($0, trimmed) }) else { return }
-        websitePatterns.append(trimmed)
+              !websiteRules.contains(where: { $0.id == key }) else { return }
+        websiteRules.append(WebsiteRule(pattern: trimmed, mode: mode))
         saveRules(to: saveURL)
     }
 
     public func removeWebsite(_ pattern: String, saveURL: URL = Constants.rulesFileURL) {
-        guard let index = websitePatterns.firstIndex(where: { Self.samePattern($0, pattern) }) else { return }
-        websitePatterns.remove(at: index)
+        let key = WebsitePattern.normalizedKey(pattern)
+        guard let index = websiteRules.firstIndex(where: { $0.id == key }) else { return }
+        websiteRules.remove(at: index)
         saveRules(to: saveURL)
     }
 
+    public func websiteMode(for url: URL) -> WebsiteRuleMode? {
+        WebsiteRule.resolveMode(for: url, in: websiteRules)
+    }
+
+    public func websiteMode(for url: URL, scope: WebsitePattern.Scope) -> WebsiteRuleMode? {
+        WebsiteRule.resolveMode(for: url, in: websiteRules, scope: scope)
+    }
+
     public func isWebsiteBlocked(_ url: URL) -> Bool {
-        matchedWebsitePattern(for: url) != nil
+        websiteMode(for: url) != nil
     }
 
     public func isWebsiteBlocked(_ url: URL, scope: WebsitePattern.Scope) -> Bool {
-        matchedWebsitePattern(for: url, scope: scope) != nil
+        websiteMode(for: url, scope: scope) != nil
+    }
+
+    public func isWebsiteDisabled(_ url: URL) -> Bool {
+        websiteMode(for: url) == .disabled
+    }
+
+    public func isWebsiteHotkeyOnly(_ url: URL) -> Bool {
+        websiteMode(for: url) == .hotkeyOnly
     }
 
     public func matchedWebsitePattern(for url: URL) -> String? {
-        websitePatterns.first { WebsitePattern.matches(url, pattern: $0) }
+        websiteRules.first { WebsitePattern.matches(url, pattern: $0.pattern) }?.pattern
     }
 
     public func matchedWebsitePattern(for url: URL, scope: WebsitePattern.Scope) -> String? {
-        websitePatterns.first { WebsitePattern.scope(of: $0) == scope && WebsitePattern.matches(url, pattern: $0) }
+        websiteRules.first {
+            WebsitePattern.scope(of: $0.pattern) == scope && WebsitePattern.matches(url, pattern: $0.pattern)
+        }?.pattern
     }
 
     /// Removes every pattern that matches `url`, so "Enable on this page" really unblocks it even
@@ -138,14 +214,12 @@ public final class RuleEngine: ObservableObject, Sendable {
         scopes: Set<WebsitePattern.Scope>,
         saveURL: URL = Constants.rulesFileURL
     ) {
-        let matching = websitePatterns.filter { pattern in
-            guard let scope = WebsitePattern.scope(of: pattern), scopes.contains(scope) else { return false }
-            return WebsitePattern.matches(url, pattern: pattern)
+        let previousCount = websiteRules.count
+        websiteRules.removeAll { rule in
+            guard let scope = WebsitePattern.scope(of: rule.pattern), scopes.contains(scope) else { return false }
+            return WebsitePattern.matches(url, pattern: rule.pattern)
         }
-        guard !matching.isEmpty else { return }
-        websitePatterns.removeAll { pattern in
-            matching.contains { Self.samePattern($0, pattern) }
-        }
+        guard websiteRules.count != previousCount else { return }
         saveRules(to: saveURL)
     }
     
@@ -176,7 +250,7 @@ public final class RuleEngine: ObservableObject, Sendable {
     }
 
     public func resolvePolicies(for identity: AppIdentity) -> AppPolicyContext {
-        var context = AppPolicyContext(blockedWebsitePatterns: websitePatterns)
+        var context = AppPolicyContext(websiteRules: websiteRules)
         var explicitRetrievalMode = false
 
         for rule in effectiveRules {
@@ -191,7 +265,7 @@ public final class RuleEngine: ObservableObject, Sendable {
                     useMenuCopy: rule.useMenuCopy ?? context.useMenuCopy,
                     retrievalMode: rule.retrievalMode ?? context.retrievalMode,
                     gate: rule.gate ?? context.gate,
-                    blockedWebsitePatterns: context.blockedWebsitePatterns
+                    websiteRules: context.websiteRules
                 )
             }
         }
@@ -207,7 +281,7 @@ public final class RuleEngine: ObservableObject, Sendable {
                 useMenuCopy: context.useMenuCopy,
                 retrievalMode: .menuCopy,
                 gate: context.gate,
-                blockedWebsitePatterns: context.blockedWebsitePatterns
+                websiteRules: context.websiteRules
             )
         }
 
@@ -220,6 +294,6 @@ public final class RuleEngine: ObservableObject, Sendable {
     /// Test-isolation hook so the shared singleton does not leak rules across test cases.
     public func reset() {
         userRules = []
-        websitePatterns = []
+        websiteRules = []
     }
 }

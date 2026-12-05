@@ -1,7 +1,7 @@
 // AppRulesTab.swift
 // OpenClip
 //
-// Renders the Rules preferences tab: application rules and blocked websites.
+// Renders the Rules preferences tab: application rules and website rules.
 import SwiftUI
 import AppKit
 import Combine
@@ -18,21 +18,29 @@ public struct AppRulesTab: View {
     public var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                applicationsCard
-                websitesCard
+                VStack(alignment: .leading, spacing: 6) {
+                    applicationsCard
+                    Text("Application rules control triggers and paste behavior.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 4)
+                }
 
-                Text("Application rules control triggers and paste behavior. Website rules keep the popup off on the sites you add.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .padding(.leading, 4)
+                VStack(alignment: .leading, spacing: 6) {
+                    websitesCard
+                    Text("Disable OpenClip completely or switch sites to hotkey-only mode.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 4)
+                }
             }
             .padding(.horizontal, 24)
             .padding(.vertical, 16)
         }
         .scrollIndicators(.hidden)
         .sheet(isPresented: $isAddingWebsite) {
-            WebsiteRuleEditor { patterns in
-                patterns.forEach { RuleEngine.shared.addWebsite($0) }
+            WebsiteRuleEditor { patterns, mode in
+                patterns.forEach { RuleEngine.shared.addWebsite($0, mode: mode) }
             }
         }
         .onAppear { currentPage.refresh() }
@@ -82,11 +90,11 @@ public struct AppRulesTab: View {
                 SettingsDivider(insetLeading: 56)
             }
 
-            if ruleEngine.websitePatterns.isEmpty {
+            if ruleEngine.websiteRules.isEmpty {
                 ContentUnavailableView {
-                    Label("No Websites Blocked", systemImage: "globe")
+                    Label("No Website Rules", systemImage: "globe")
                 } description: {
-                    Text("The popup stays off on these sites. The keyboard shortcut still works.")
+                    Text("Websites you add can be disabled completely or set to hotkey-only.")
                         .multilineTextAlignment(.center)
                 } actions: {
                     Button("Add Website") { isAddingWebsite = true }
@@ -94,32 +102,44 @@ public struct AppRulesTab: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 24)
             } else {
-                let groups = WebsitePattern.groups(ruleEngine.websitePatterns)
+                let rulesByKey = Dictionary(
+                    ruleEngine.websiteRules.map { ($0.id, $0) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                let groups = WebsitePattern.groups(ruleEngine.websiteRules.map(\.pattern))
                 ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
                     if index > 0 {
                         SettingsDivider(insetLeading: 56)
                     }
-                    WebsiteRowView(
-                        pattern: group.pattern,
-                        display: WebsitePatternDisplay.capped(group.pattern),
-                        isNested: false
-                    ) {
-                        RuleEngine.shared.removeWebsite(group.pattern)
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 6)
-
-                    ForEach(group.sections, id: \.self) { section in
-                        SettingsDivider(insetLeading: 72)
+                    if let rule = rulesByKey[WebsitePattern.normalizedKey(group.pattern)] {
                         WebsiteRowView(
-                            pattern: section,
-                            display: WebsitePatternDisplay.capped(WebsitePattern.path(of: section) ?? section),
-                            isNested: true
-                        ) {
-                            RuleEngine.shared.removeWebsite(section)
+                            rule: rule,
+                            display: WebsitePatternDisplay.capped(group.pattern),
+                            isNested: false
+                        ) { mode in
+                            RuleEngine.shared.setWebsite(rule.pattern, mode: mode)
+                        } onRemove: {
+                            RuleEngine.shared.removeWebsite(group.pattern)
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 6)
+                    }
+
+                    ForEach(group.sections, id: \.self) { section in
+                        SettingsDivider(insetLeading: 72)
+                        if let sectionRule = rulesByKey[WebsitePattern.normalizedKey(section)] {
+                            WebsiteRowView(
+                                rule: sectionRule,
+                                display: WebsitePatternDisplay.capped(WebsitePattern.path(of: section) ?? section),
+                                isNested: true
+                            ) { mode in
+                                RuleEngine.shared.setWebsite(sectionRule.pattern, mode: mode)
+                            } onRemove: {
+                                RuleEngine.shared.removeWebsite(section)
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 6)
+                        }
                     }
                 }
                 SettingsDivider(insetLeading: 56)
@@ -159,7 +179,7 @@ public struct AppRulesTab: View {
                     if siteBlocked {
                         RuleEngine.shared.removeWebsites(matching: url)
                     } else {
-                        RuleEngine.shared.addWebsite(site)
+                        RuleEngine.shared.addWebsite(site, mode: .disabled)
                     }
                 }
                 .controlSize(.small)
@@ -170,7 +190,7 @@ public struct AppRulesTab: View {
                     if sectionBlocked {
                         RuleEngine.shared.removeWebsites(matching: url, scopes: [.section])
                     } else {
-                        RuleEngine.shared.addWebsite(suggestion)
+                        RuleEngine.shared.addWebsite(suggestion, mode: .disabled)
                     }
                 }
                 .controlSize(.small)
@@ -195,9 +215,10 @@ public struct AppRulesTab: View {
 
 @MainActor
 private struct WebsiteRowView: View {
-    let pattern: String
+    let rule: WebsiteRule
     let display: String
     let isNested: Bool
+    let onModeChange: (WebsiteRuleMode) -> Void
     let onRemove: () -> Void
 
     var body: some View {
@@ -216,9 +237,23 @@ private struct WebsiteRowView: View {
                 .foregroundStyle(isNested ? .secondary : .primary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .help(pattern)
-                .accessibilityLabel(pattern)
+                .help(rule.pattern)
+                .accessibilityLabel(rule.pattern)
             Spacer()
+            Picker(
+                "Website Rule Mode",
+                selection: Binding(
+                    get: { rule.mode },
+                    set: { onModeChange($0) }
+                )
+            ) {
+                Text("Disabled").tag(WebsiteRuleMode.disabled)
+                Text("Hotkey Only").tag(WebsiteRuleMode.hotkeyOnly)
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .fixedSize()
             Button(role: .destructive, action: onRemove) {
                 Image(systemName: "minus.circle")
                     .foregroundStyle(.secondary)
