@@ -389,10 +389,15 @@ areas; stale debt notes are worse than none.
   after the content swap so a regular action's card is usable without a click. `previousFrontmostApp`
   is captured once per session (on `show(for:)`/`enterKeyMode`, never re-captured mid-session) and
   re-activated on `exitKeyMode`/`hide`.
-- Search and content modes suspend popup dismissal. The distance auto-dismiss and the key/scroll
-  dismissals in `handleEvent` are skipped while `modeStore.mode == .search` or `.content`
-  (`PopupWindowController.swift:591,612,622`), so typing with the mouse elsewhere doesn't close the
-  palette, and the result card stays open until it is collapsed or the popup hides.
+- Search and content modes suspend distance and scroll-wheel auto-dismissal while
+  `modeStore.mode == .search` or `.content`, so typing or scrolling inside the card does not close it.
+  Dragging a result card sets `hasUserMovedCard` only to keep `keepPanelOnScreen` from snapping it back;
+  it no longer pins the card. Only `modeStore.mode == .content && modeStore.isCardPinned` sets
+  `cardIsModal` so the card survives outside clicks, window key-resignation, `.swipe` gestures, and
+  app switches (including source-app reactivation in `.search` and `.content`). Unpinning a visible
+  card restores key status (`restoreKeyFocus`) so subsequent focus changes dismiss it, Space changes
+  (`workspaceActiveSpaceDidChange`) still dismiss all popups including pinned cards, and fresh
+  `show(for:)` / `startTestSession` calls clear `isCardPinned` and `hasUserMovedCard`.
 - The floating bubble panel is gone, and content renders inline. The second `PopupPanel` (and its
   `showBubble`/`hideBubble`/`bubbleBlocksDismiss` machinery) was removed, action/AI result
   content renders inside the single panel via `.content` mode (`PopupModeStore`) as a native
