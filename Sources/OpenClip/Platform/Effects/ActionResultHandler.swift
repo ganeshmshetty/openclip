@@ -606,7 +606,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     }
 
     /// Best effort: widen the focused selection to include the adjacent space a smart cut removes
-    /// (PopClip/NSTextView style). Leaves the selection alone if AX can't read or set it.
+    /// (NSTextView style). Leaves the selection alone if AX can't read or set it.
     private static func widenFocusedSelectionForSmartCut() {
         guard let state = focusedTextState(),
               let target = SmartCopyPaste.smartDeleteRange(in: state.value, selection: state.selection),

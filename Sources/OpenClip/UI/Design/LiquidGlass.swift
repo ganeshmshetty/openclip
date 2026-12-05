@@ -47,6 +47,81 @@ public struct LayeredGlassBackground: View {
     }
 }
 
+/// Native AppKit Liquid Glass surface (`NSGlassEffectView`, `.regular` style) for macOS 26+.
+@available(macOS 26.0, *)
+@MainActor
+public struct NativeGlassBackground: NSViewRepresentable {
+    public let cornerRadius: CGFloat
+    public let colorScheme: ColorScheme
+
+    public init(cornerRadius: CGFloat = 14, colorScheme: ColorScheme) {
+        self.cornerRadius = cornerRadius
+        self.colorScheme = colorScheme
+    }
+
+    public func makeNSView(context: Context) -> NSGlassEffectView {
+        let view = NSGlassEffectView()
+        view.style = .regular
+        view.cornerRadius = cornerRadius
+        view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        return view
+    }
+
+    public func updateNSView(_ nsView: NSGlassEffectView, context: Context) {
+        if nsView.cornerRadius != cornerRadius {
+            nsView.cornerRadius = cornerRadius
+        }
+        let targetName: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
+        if nsView.appearance?.name != targetName {
+            nsView.appearance = NSAppearance(named: targetName)
+        }
+    }
+}
+
+/// Crisp single-pass outer contour + inner specular bevel for `NativeGlassBackground`.
+@available(macOS 26.0, *)
+public struct NativeGlassBorder: View {
+    public let cornerRadius: CGFloat
+    public let colorScheme: ColorScheme
+
+    public init(cornerRadius: CGFloat = 14, colorScheme: ColorScheme) {
+        self.cornerRadius = cornerRadius
+        self.colorScheme = colorScheme
+    }
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    }
+
+    public var body: some View {
+        ZStack {
+            shape.inset(by: 0.5).strokeBorder(
+                LinearGradient(
+                    colors: colorScheme == .dark
+                        ? [
+                            Color.white.opacity(0.36),
+                            Color.white.opacity(0.12),
+                            Color.white.opacity(0.18)
+                        ]
+                        : [
+                            Color.white.opacity(0.68),
+                            Color.white.opacity(0.22),
+                            Color.white.opacity(0.30)
+                        ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                ),
+                lineWidth: 0.75
+            )
+            shape.strokeBorder(
+                Color.black.opacity(colorScheme == .dark ? 0.28 : 0.14),
+                lineWidth: 0.5
+            )
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 public struct LayeredGlassBorder: View {
     public let cornerRadius: CGFloat
     public let colorScheme: ColorScheme
