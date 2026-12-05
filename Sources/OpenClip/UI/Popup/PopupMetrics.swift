@@ -47,9 +47,9 @@ public enum PopupMetrics {
     public static let inlineSearchAccessoryMaxWidth: CGFloat = 120.0
     public static let popupCornerRadius: CGFloat = 14.0
     public static let cardCornerRadius: CGFloat = 22.0
-    /// Corner radius for the action-search palette, reduced by 2 pt from the shared card radius.
-    public static let searchCornerRadius: CGFloat = 20.0
-    public static let searchRowCornerRadius: CGFloat = 10.0
+    /// Corner radius for the action-search palette results card.
+    public static let searchCornerRadius: CGFloat = 16.0
+    public static let searchRowCornerRadius: CGFloat = 9.0
     /// Shared radius for footer controls in the search palette and result card.
     public static let footerButtonCornerRadius: CGFloat = 10.0
     public static let toastCornerRadius: CGFloat = 14.0
@@ -87,15 +87,15 @@ public enum PopupMetrics {
     /// Screen-bottom threshold below which the card renders above the action bar (equals `popupDismissalDistance`).
     public static let cardAboveThreshold: CGFloat = 280.0
     /// Action-search palette sizing: content width, total panel width, visible result rows and result row height.
-    public static let searchPanelContentWidth: CGFloat = 320.0
+    public static let searchPanelContentWidth: CGFloat = 300.0
     public static var searchPanelWidth: CGFloat { searchPanelContentWidth + 2 * popupShadowInset }
     public static let searchMaxRows: Int = 6
-    public static let searchResultRowHeight: CGFloat = 30
+    public static let searchResultRowHeight: CGFloat = 32
     /// Extra row fraction shown past `searchMaxRows` so the list visibly scrolls.
     public static let searchPeekRowFraction: CGFloat = 0.0
     /// Smallest width the palette allows; matches the default content width.
     public static let searchPaletteMinWidth: CGFloat = searchPanelContentWidth
-    public static let searchPaletteMinHeight: CGFloat = 270.0
+    public static let searchPaletteMinHeight: CGFloat = 280.0
     /// Shared height cap for the popup panel; `PopupPanel.heightCap` lifts it while a resizable surface shows.
     public static let popupMaxHeight: CGFloat = 312
     /// Result card sizing: long responses scroll; resize may exceed the max up to the screen, but not the min.
