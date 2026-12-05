@@ -1253,8 +1253,8 @@ public class PopupWindowController {
         let canMonitorGlobally = PermissionManager.shared.isAccessibilityGranted
         PopupHoverState.shared.usesGlobalMouseMonitoring = canMonitorGlobally
         SubBarHoverState.shared.usesGlobalMouseMonitoring = canMonitorGlobally
-        var globalMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .rightMouseUp, .mouseMoved, .scrollWheel, .keyDown]
-        var localMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp, .mouseMoved, .scrollWheel, .keyDown]
+        var globalMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .rightMouseUp, .mouseMoved, .scrollWheel, .keyDown, .flagsChanged]
+        var localMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp, .mouseMoved, .scrollWheel, .keyDown, .flagsChanged]
         if #available(macOS 26.0, *) {
             globalMask.insert(.mouseCancelled)
             localMask.insert(.mouseCancelled)
@@ -1302,8 +1302,13 @@ public class PopupWindowController {
         NSWorkspace.shared.notificationCenter.removeObserver(self)
     }
 
-    /// Runs the palette row a global ⌘-digit hotkey points at (1-based); false if there is no such row.
+    /// Runs the palette row or keyboard-focused bar slot for a global ⌘-digit hotkey (1-based).
     func runPaletteRow(_ row: Int) -> Bool {
+        if modeStore.mode == .actions,
+           modeStore.keyboardNavigation.isActive,
+           modeStore.keyboardNavigation.isCommandHintsActive {
+            return activateKeyboardDigit(row, isSecondaryClick: NSEvent.modifierFlags.contains(.shift))
+        }
         guard modeStore.mode == .search, let panel,
               let catcher = Self.findCommandDigitCatcher(in: panel.contentView) else { return false }
         return catcher.run(row: row)
@@ -1459,6 +1464,14 @@ public class PopupWindowController {
                 accumulatedScrollDelta = 0
                 hide()
             }
+            return false
+        case .flagsChanged:
+            guard modeStore.mode == .actions, modeStore.keyboardNavigation.isActive else { return false }
+            let flags = event.modifierFlags
+                .intersection(.deviceIndependentFlagsMask)
+                .subtracting([.capsLock, .function, .numericPad, .help])
+            let showCommandHints = flags.contains(.command) && !flags.contains(.option) && !flags.contains(.control)
+            setCommandHintsActive(showCommandHints)
             return false
         case .keyDown:
             // Search: the field handles keys and Escape.
@@ -3147,8 +3160,18 @@ public class PopupWindowController {
         return built
     }
 
+    private func setCommandHintsActive(_ active: Bool) {
+        if modeStore.keyboardNavigation.isCommandHintsActive != active {
+            modeStore.keyboardNavigation.isCommandHintsActive = active
+        }
+        if modeStore.mode == .actions {
+            PaletteRowShortcuts.setActive(active)
+        }
+    }
+
     private func handleKeyboardNavigationKeyDown(_ event: NSEvent) -> Bool {
-        if let digit = PopupKeyboardDigitResolver.digit(for: event) {
+        if modeStore.keyboardNavigation.isCommandHintsActive,
+           let digit = PopupKeyboardDigitResolver.digit(for: event) {
             return activateKeyboardDigit(digit, isSecondaryClick: event.modifierFlags.contains(.shift))
         }
 
