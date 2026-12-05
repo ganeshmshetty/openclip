@@ -111,15 +111,26 @@ struct ToastView: View {
         Group {
             if isGlass {
                 let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                content
-                    .background(
-                        LayeredGlassBackground(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
-                    )
-                    .clipShape(shape)
-                    .overlay(
-                        LayeredGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
-                    )
-                    .shadow(color: Color.black.opacity(effectiveColorScheme == .dark ? 0.25 : 0.15), radius: 4, x: 0, y: 1)
+                if #available(macOS 26.0, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                    content
+                        .background(
+                            NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
+                        )
+                        .clipShape(shape)
+                        .overlay(
+                            NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
+                        )
+                } else {
+                    content
+                        .background(
+                            LayeredGlassBackground(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
+                        )
+                        .clipShape(shape)
+                        .overlay(
+                            LayeredGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
+                        )
+                        .shadow(color: Color.black.opacity(effectiveColorScheme == .dark ? 0.25 : 0.15), radius: 4, x: 0, y: 1)
+                }
             } else {
                 let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 content
