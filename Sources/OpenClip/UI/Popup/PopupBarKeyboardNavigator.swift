@@ -272,6 +272,8 @@ public struct PopupKeyboardNavigationState: Equatable, Sendable {
     public var subBarTarget: PopupHoverTarget? = nil
     public var focusedSubActionID: String? = nil
     public var suppressAutoSubBarForGroupID: String? = nil
+    /// True while Command is held during bar keyboard navigation, revealing `1…9` hints and enabling `⌘1…⌘9`.
+    public var isCommandHintsActive: Bool = false
 
     public init() {}
 
@@ -409,12 +411,12 @@ public enum PopupKeyboardDigitResolver {
         83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9,
     ]
 
-    /// Extracts `1...9` for bare digit or `Shift+digit` presses; rejects Command/Control/Option chords.
+    /// Extracts `1...9` when Command (or Command+Shift) is held; rejects Option/Control chords and unmodified digits.
     public static func digit(for event: NSEvent) -> Int? {
         let modifiers = event.modifierFlags
             .intersection(.deviceIndependentFlagsMask)
             .subtracting([.capsLock, .function, .numericPad, .help])
-        guard modifiers.isEmpty || modifiers == .shift else { return nil }
+        guard modifiers == .command || modifiers == [.command, .shift] else { return nil }
 
         if let chars = event.charactersIgnoringModifiers, chars.count == 1,
            let scalar = chars.unicodeScalars.first,
