@@ -425,7 +425,7 @@ public enum PopupKeyboardDigitResolver {
     }
 }
 
-/// Compact 1...9 keycap badge pinned to the corner of active-zone buttons during keyboard navigation.
+/// Compact 1...9 digit hint pinned to the corner of active-zone buttons during keyboard navigation.
 struct KeyboardShortcutHintBadge: View {
     let digit: Int
     let scale: CGFloat
@@ -434,20 +434,14 @@ struct KeyboardShortcutHintBadge: View {
 
     var body: some View {
         Text("\(digit)")
-            .font(.system(size: 9 * scale, weight: .semibold, design: .rounded).monospacedDigit())
-            .foregroundColor(isHovered ? .white : (colorScheme == .dark ? Color.white.opacity(0.85) : Color.black.opacity(0.75)))
-            .frame(minWidth: 12.5 * scale, minHeight: 12.5 * scale)
-            .padding(.horizontal, 1.5 * scale)
-            .background(
-                RoundedRectangle(cornerRadius: 3.5 * scale, style: .continuous)
-                    .fill(
-                        isHovered
-                            ? Color.white.opacity(0.26)
-                            : (colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.10))
-                    )
+            .font(.system(size: 8.5 * scale, weight: .semibold, design: .rounded).monospacedDigit())
+            .foregroundColor(
+                isHovered
+                    ? Color.white.opacity(0.92)
+                    : (colorScheme == .dark ? Color.white.opacity(0.68) : Color.black.opacity(0.58))
             )
             .padding(.top, 2.5 * scale)
-            .padding(.trailing, 2.5 * scale)
+            .padding(.trailing, 3.5 * scale)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
