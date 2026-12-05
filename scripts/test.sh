@@ -39,6 +39,7 @@ CORE_TEST_FLAGS=(
     -only-testing:OpenClipTests/TextPlaceholderEngineTests
     -only-testing:OpenClipTests/SettingsStoreTests
     -only-testing:OpenClipTests/RuleEngineTests
+    -only-testing:OpenClipTests/DoubleTapModifierStateMachineTests
     -only-testing:OpenClipTests/DebugLogBufferTests
     -only-testing:OpenClipTests/DebugLogEntryTests
     -only-testing:OpenClipTests/DebugLogFilterTests

@@ -133,7 +133,11 @@ final class SettingsRouterTests: XCTestCase {
         XCTAssertEqual(SettingsPage.appearance.staticTitle, "Customize")
         XCTAssertTrue(SettingsPage.appearance.searchKeywords.contains("suggestions"))
         XCTAssertTrue(SettingsPage.appearance.searchKeywords.contains("suggestion position"))
-        XCTAssertEqual(GeneralSearchTarget.all.count, 13)
+        XCTAssertTrue(SettingsPage.general.searchKeywords.contains("popup bar"))
+        XCTAssertTrue(SettingsPage.general.searchKeywords.contains("double-tap"))
+        XCTAssertTrue(SettingsPage.general.searchKeywords.contains("modifier"))
+        XCTAssertEqual(GeneralSearchTarget.all.count, 14)
+        XCTAssertTrue(GeneralSearchTarget.all.contains(GeneralSearchTarget.doubleTapModifier))
         XCTAssertTrue(GeneralSearchTarget.all.contains(GeneralSearchTarget.browser))
     }
 
@@ -324,6 +328,14 @@ final class SettingsRouterTests: XCTestCase {
         XCTAssertEqual(results[0].target, .page([.extensionPackage(id: "language-tools"), .action(id: "translate")]))
         XCTAssertEqual(generalControl.target, .generalControl(id: "general.accessibilityAccess"))
         XCTAssertEqual(Set(GeneralSearchTarget.all).count, GeneralSearchTarget.all.count)
+
+        let doubleTapControl = PreferencesSearchEntry.generalControl(
+            id: GeneralSearchTarget.doubleTapModifier,
+            title: "Double-Tap Modifier",
+            aliases: ["Double-Tap Modifier"]
+        )
+        let doubleTapResults = PreferencesSearch.results(in: [doubleTapControl], query: "double tap")
+        XCTAssertEqual(doubleTapResults.map(\.target), [.generalControl(id: GeneralSearchTarget.doubleTapModifier)])
     }
 
     func testTheSidebarListsWhatShippedBeforeWhatWasInstalled() {

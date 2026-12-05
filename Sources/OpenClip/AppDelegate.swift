@@ -15,6 +15,7 @@ import SDWebImageSVGCoder
 class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     private var statusBarController: StatusBarController?
     private var selectionMonitor: (any SelectionMonitoring)?
+    private var doubleTapMonitor: DoubleTapModifierMonitor?
     private var popupController: PopupWindowController?
     private var captureTextController: CaptureTextController?
     private var aiActionSync: AIActionSync?
@@ -33,6 +34,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        doubleTapMonitor?.stop()
+        selectionMonitor?.stop()
         captureTextController?.cancel()
         ExtensionUpdateManager.shared.stopAutomaticUpdates()
     }
@@ -147,6 +150,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             return bundleID == source
         }
         selectionMonitor = macMonitor
+        let doubleTap = DoubleTapModifierMonitor(
+            popupController: controller,
+            selectionMonitor: macMonitor,
+            captureTextController: captureController
+        )
+        doubleTap.onDidShowActionBar = { [weak self] in
+            self?.coachMarkController?.dismiss()
+        }
+        doubleTapMonitor = doubleTap
 
         HotkeyManager.shared.setup(popupController: controller, selectionMonitor: macMonitor, captureTextController: captureController)
 
@@ -218,6 +230,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 showPermissionRecovery(isUpdate: true)
             } else {
                 selectionMonitor?.start()
+                doubleTapMonitor?.start()
                 showPostOnboardingCoachMark()
             }
         case .permissionRecovery:
@@ -229,6 +242,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             }
             if isGranted {
                 selectionMonitor?.start()
+                doubleTapMonitor?.start()
             }
             showPostOnboardingCoachMark()
             Task {
@@ -273,8 +287,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             Task { @MainActor in
                 if granted {
                     self?.selectionMonitor?.start()
+                    self?.doubleTapMonitor?.start()
                 } else {
                     self?.selectionMonitor?.stop()
+                    self?.doubleTapMonitor?.stop()
                 }
             }
         }
@@ -288,6 +304,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             self?.popupController?.isOnboardingVisible = false
             if PermissionManager.shared.isAccessibilityGranted {
                 self?.selectionMonitor?.start()
+                self?.doubleTapMonitor?.start()
             }
             self?.showPostOnboardingCoachMark()
         }
@@ -305,6 +322,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 DefaultSettingsStore.shared.set(.lastRunBuild, value: currentBuild)
                 if PermissionManager.shared.isAccessibilityGranted {
                     self?.selectionMonitor?.start()
+                    self?.doubleTapMonitor?.start()
                 }
                 self?.showPostOnboardingCoachMark()
             },

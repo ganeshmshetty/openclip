@@ -2661,6 +2661,34 @@
         }
       }
     },
+    "Application rules control triggers and paste behavior.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用规则控制触发和粘贴行为。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "應用程式規則控制觸發與貼上行為。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les règles d’application contrôlent les déclencheurs et le comportement du collage."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリのルールは表示のきっかけとペーストの動作を設定します。"
+          }
+        }
+      }
+    },
     "Application rules control triggers and paste behavior. Website rules keep the popup off on the sites you add.": {
       "localizations": {
         "zh-Hans": {
@@ -7365,6 +7393,34 @@
         }
       }
     },
+    "Disable OpenClip completely or switch sites to hotkey-only mode.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全停用 OpenClip，或将网站切换为仅快捷键模式。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完全停用 OpenClip，或將網站切換為僅快速鍵模式。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Désactivez complètement OpenClip ou passez les sites en mode raccourci uniquement."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip を完全に無効にするか、サイトをホットキーのみモードに切り替えます。"
+          }
+        }
+      }
+    },
     "Disable in This Section": {
       "localizations": {
         "zh-Hans": {
@@ -7725,6 +7781,118 @@
           "stringUnit": {
             "state": "translated",
             "value": "完了"
+          }
+        }
+      }
+    },
+    "Double-Tap ⇧ Shift": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连按两次 ⇧ Shift"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連按兩下 ⇧ Shift"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double appui ⇧ Majuscule"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⇧ Shift を2回押す"
+          }
+        }
+      }
+    },
+    "Double-Tap ⌃ Control": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连按两次 ⌃ Control"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連按兩下 ⌃ Control"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double appui ⌃ Contrôle"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌃ Control を2回押す"
+          }
+        }
+      }
+    },
+    "Double-Tap ⌘ Command": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连按两次 ⌘ Command"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連按兩下 ⌘ Command"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double appui ⌘ Commande"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌘ Command を2回押す"
+          }
+        }
+      }
+    },
+    "Double-Tap ⌥ Option": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连按两次 ⌥ Option"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連按兩下 ⌥ Option"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double appui ⌥ Option"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⌥ Option を2回押す"
           }
         }
       }
@@ -10865,6 +11033,62 @@
         }
       }
     },
+    "Hotkey Only in This Section": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此部分中仅快捷键"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此區段中僅快速鍵"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Raccourci uniquement dans cette section"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このセクションではホットキーのみ"
+          }
+        }
+      }
+    },
+    "Hotkey Only on This Site": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此网站上仅快捷键"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此網站上僅快速鍵"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Raccourci uniquement sur ce site"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサイトではホットキーのみ"
+          }
+        }
+      }
+    },
     "Icon": {
       "localizations": {
         "zh-Hans": {
@@ -13241,6 +13465,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "結果なし"
+          }
+        }
+      }
+    },
+    "No Website Rules": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未配置网站规则"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未設定網站規則"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucune règle de site web"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウェブサイトルールがありません"
           }
         }
       }
@@ -16157,6 +16409,34 @@
         }
       }
     },
+    "Popup Bar": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "弹出栏"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "彈出列"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Barre contextuelle"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ポップアップバー"
+          }
+        }
+      }
+    },
     "Popup Bar:": {
       "localizations": {
         "zh-Hans": {
@@ -16349,6 +16629,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "環境設定…"
+          }
+        }
+      }
+    },
+    "Press a key twice to show the popup bar, even when Appear Automatically is off.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连按两次按键即可显示弹出栏，即使“自动弹出”处于关闭状态。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "連按兩下按鍵即可顯示彈出列，即使「自動彈出」已關閉。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Appuyez deux fois sur une touche pour afficher la barre contextuelle, même lorsque « Afficher automatiquement » est désactivé."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「自動表示」がオフのときでも、キーを2回押すとポップアップバーを表示します。"
           }
         }
       }
@@ -25117,6 +25425,34 @@
         }
       }
     },
+    "Website Rule Mode": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网站规则模式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "網站規則模式"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mode de règle de site"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ウェブサイトルールのモード"
+          }
+        }
+      }
+    },
     "Website URL (e.g. github.com)": {
       "localizations": {
         "zh-Hans": {
@@ -25169,6 +25505,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "ウェブサイト"
+          }
+        }
+      }
+    },
+    "Websites you add can be disabled completely or set to hotkey-only.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你添加的网站可以设为完全停用，或仅通过快捷键触发。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你加入的網站可以設為完全停用，或僅透過快速鍵觸發。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les sites web que vous ajoutez peuvent être entièrement désactivés ou définis en mode raccourci uniquement."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加したウェブサイトは完全に無効にするか、ホットキーのみに設定できます。"
           }
         }
       }

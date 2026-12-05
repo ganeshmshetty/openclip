@@ -19,6 +19,7 @@ struct GeneralTab: View {
     @State private var isMouseHoldEnabled: Bool
     @Setting(SettingKey.captureTextAutoCopy) private var captureTextAutoCopy
     @Setting(SettingKey.showSearchAllActions) private var showSearchAllActions
+    @Setting(SettingKey.doubleTapModifier) private var doubleTapModifier
     @Setting(SettingKey.playActionSound) private var playActionSound
     @Setting(SettingKey.actionSoundName) private var actionSoundName
     @Setting(SettingKey.linkBrowser) private var linkBrowser
@@ -81,6 +82,34 @@ struct GeneralTab: View {
                 }
 
                 SettingsCard("Shortcuts") {
+                    SettingsRow(
+                        title: "Popup Bar",
+                        info: "Press a key twice to show the popup bar, even when Appear Automatically is off.",
+                        systemImage: "keyboard",
+                        plainIcon: true
+                    ) {
+                        Picker(
+                            "Popup Bar",
+                            selection: Binding(
+                                get: { DoubleTapModifier(rawValue: doubleTapModifier)?.rawValue ?? DoubleTapModifier.none.rawValue },
+                                set: { doubleTapModifier = $0 }
+                            )
+                        ) {
+                            Text("Off").tag(DoubleTapModifier.none.rawValue)
+                            Text("Double-Tap ⌥ Option").tag(DoubleTapModifier.option.rawValue)
+                            Text("Double-Tap ⌘ Command").tag(DoubleTapModifier.command.rawValue)
+                            Text("Double-Tap ⌃ Control").tag(DoubleTapModifier.control.rawValue)
+                            Text("Double-Tap ⇧ Shift").tag(DoubleTapModifier.shift.rawValue)
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                    }
+                    .id(GeneralSearchTarget.doubleTapModifier)
+                    .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.doubleTapModifier))
+
+                    SettingsDivider()
+
                     SettingsRow(
                         title: "Command Palette",
                         info: "Open the search palette for selected text or clipboard.",

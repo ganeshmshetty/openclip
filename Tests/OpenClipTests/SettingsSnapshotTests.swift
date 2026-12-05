@@ -151,6 +151,16 @@ final class SettingsSnapshotTests: XCTestCase {
         XCTAssertFalse(destination.get(.showSearchAllActions))
     }
 
+    func testDoubleTapModifierSurvivesExportAndImport() {
+        let source = MemorySettingsStore()
+        XCTAssertEqual(source.get(.doubleTapModifier), DoubleTapModifier.none.rawValue)
+        source.set(.doubleTapModifier, value: DoubleTapModifier.option.rawValue)
+        let snapshot = SettingsSnapshotter.capture(store: source, keys: SettingsCatalog.coreKeys, appVersion: "test")
+        let destination = MemorySettingsStore()
+        SettingsSnapshotter.apply(snapshot, to: destination, keys: SettingsCatalog.coreKeys)
+        XCTAssertEqual(destination.get(.doubleTapModifier), DoubleTapModifier.option.rawValue)
+    }
+
     func testCoreCatalogNamesAreUnique() {
         let names = SettingsCatalog.coreKeys.map(\.name)
         XCTAssertEqual(names.count, Set(names).count, "duplicate key names in SettingsCatalog.coreKeys")

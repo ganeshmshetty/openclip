@@ -35,6 +35,26 @@ public final class HotkeyManager {
     internal var clipboardPasteboard: NSPasteboard = .general
     internal var didLogPasteboardDenied = false
     internal var didLogSlowPasteboard = false
+    internal var cachedDocumentURLProvider: @MainActor (NSRunningApplication) -> URL?? = { app in
+        BrowserDocumentURL.cachedDocumentURL(for: app)
+    }
+    internal var documentURLProvider: @MainActor (NSRunningApplication) async -> URL? = { app in
+        await BrowserDocumentURL.focusedDocumentURL(for: app, ignoreCache: true)
+    } {
+        didSet {
+            cachedDocumentURLProvider = { _ in .none }
+        }
+    }
+    internal private(set) var togglePopupTask: Task<Void, Never>?
+
+    internal func resetDocumentURLProviders() {
+        documentURLProvider = { app in
+            await BrowserDocumentURL.focusedDocumentURL(for: app, ignoreCache: true)
+        }
+        cachedDocumentURLProvider = { app in
+            BrowserDocumentURL.cachedDocumentURL(for: app)
+        }
+    }
     
     /// Does not consult `isAppEnabled` ("Appear Automatically" only gates the automatic popup).
     /// Pause, app exclusions, and per-app `disabled` rules still apply.
@@ -102,8 +122,13 @@ public final class HotkeyManager {
     func enableCaptureCancellation() { KeyboardShortcuts.enable(.cancelCaptureText) }
     func disableCaptureCancellation() { KeyboardShortcuts.disable(.cancelCaptureText) }
 
-    public func handleTogglePopup(frontmostApp: NSRunningApplication? = NSWorkspace.shared.frontmostApplication) {
+    public func handleTogglePopup(
+        frontmostApp: NSRunningApplication? = NSWorkspace.shared.frontmostApplication,
+        settingsStore: SettingsStore = DefaultSettingsStore.shared
+    ) {
         guard KeyboardShortcuts.isEnabled else { return }
+        togglePopupTask?.cancel()
+        togglePopupTask = nil
         // Visible popup: search mode toggles off; actions bar switches into search.
         if let popupController = self.popupController, popupController.isVisible {
             if popupController.modeStore.mode == .search {
@@ -114,7 +139,44 @@ public final class HotkeyManager {
             return
         }
 
-        guard let trigger = resolveSynchronousTrigger(frontmostApp: frontmostApp) else { return }
+        if let frontmostApp {
+            let identity = AppIdentity(frontmostApp)
+            if identity.ruleIdentifier != nil {
+                if let bundleID = identity.bundleIdentifier, AppFilter.isExcluded(bundleID: bundleID) {
+                    return
+                }
+                let policy = RuleEngine.shared.resolvePolicies(for: identity)
+                guard !policy.disabled else { return }
+                guard settingsStore.get(.pauseUntilTimestamp) <= Date().timeIntervalSince1970 else { return }
+                if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: identity.bundleIdentifier, policy: policy) {
+                    let initialPID = frontmostPIDProvider()
+                    togglePopupTask = Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        let url = await self.documentURLProvider(frontmostApp)
+                        guard !Task.isCancelled,
+                              KeyboardShortcuts.isEnabled,
+                              self.popupController?.isVisible != true,
+                              self.frontmostPIDProvider() == initialPID else { return }
+                        let latestPolicy = RuleEngine.shared.resolvePolicies(for: identity)
+                        guard !latestPolicy.disabled,
+                              !WebsitePolicyGate.isDisabled(url: url, policy: latestPolicy) else { return }
+                        guard let trigger = self.resolveSynchronousTrigger(
+                            frontmostApp: frontmostApp,
+                            settingsStore: settingsStore,
+                            skipWebsiteCheck: true
+                        ) else { return }
+                        self.selectionMonitor?.cancelPendingSelection()
+                        self.showSearch(for: trigger)
+                    }
+                    return
+                }
+            }
+        }
+
+        guard let trigger = resolveSynchronousTrigger(
+            frontmostApp: frontmostApp,
+            settingsStore: settingsStore
+        ) else { return }
         // A focused palette must never receive a synthetic copy from an in-flight passive read.
         selectionMonitor?.cancelPendingSelection()
         showSearch(for: trigger)
@@ -146,7 +208,8 @@ public final class HotkeyManager {
     /// A nil `frontmostApp` skips per-app gating; the global pause still applies.
     internal func resolveSynchronousTrigger(
         frontmostApp: NSRunningApplication? = NSWorkspace.shared.frontmostApplication,
-        settingsStore: SettingsStore = DefaultSettingsStore.shared
+        settingsStore: SettingsStore = DefaultSettingsStore.shared,
+        skipWebsiteCheck: Bool = false
     ) -> (context: SelectionContext, canPaste: Bool?)? {
         if settingsStore.get(.pauseUntilTimestamp) > Date().timeIntervalSince1970 {
             return nil
@@ -161,6 +224,13 @@ public final class HotkeyManager {
             if let bundleID = identity.bundleIdentifier, AppFilter.isExcluded(bundleID: bundleID) { return nil }
             let resolved = RuleEngine.shared.resolvePolicies(for: identity)
             if resolved.disabled { return nil }
+            if !skipWebsiteCheck,
+               let frontmostApp,
+               WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: identity.bundleIdentifier, policy: resolved),
+               case .some(let cachedURL) = cachedDocumentURLProvider(frontmostApp),
+               WebsitePolicyGate.isDisabled(url: cachedURL, policy: resolved) {
+                return nil
+            }
             appIdentity = identity
             policy = resolved
             canUseMonitoredSelection = true
@@ -338,7 +408,19 @@ public final class HotkeyManager {
             return finish(.init(status: status, traceID: retrievalTraceID))
         }
 
+        guard isTriggerAuthorized() else { return denied() }
+
         let appIdentity = AppIdentity(frontApp)
+        var policy = RuleEngine.shared.resolvePolicies(for: appIdentity)
+        if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: appIdentity.bundleIdentifier, policy: policy) {
+            let url = await documentURLProvider(frontApp)
+            guard isTriggerAuthorized() else { return denied() }
+            policy = RuleEngine.shared.resolvePolicies(for: appIdentity)
+            if policy.disabled || WebsitePolicyGate.isDisabled(url: url, policy: policy) {
+                return finish(.init(status: .policyBlocked))
+            }
+        }
+
         // Fast path: reuse active monitored selection without blocking on AX tree walk
         if let monitored = await selectionMonitor?.currentSelection(for: appIdentity) {
             guard isTriggerAuthorized() else { return denied() }
@@ -352,7 +434,8 @@ public final class HotkeyManager {
         }
 
         guard isTriggerAuthorized() else { return denied() }
-        let policy = RuleEngine.shared.resolvePolicies(for: appIdentity)
+        policy = RuleEngine.shared.resolvePolicies(for: appIdentity)
+        guard !policy.disabled else { return denied() }
         let probeTask = popupController?.preparePasteProbe(for: frontApp, policy: policy)
 
         var retrievedText = ""
@@ -361,37 +444,23 @@ public final class HotkeyManager {
         var selectionRTF: String?
         var selectionFlavors: [RichPasteboardFlavor] = []
 
-        let canReadPasteboard = !pasteboardAccess.deniesReads
-        let canSnapshotPasteboard: Bool
-        if !canReadPasteboard {
-            if !didLogPasteboardDenied {
-                didLogPasteboardDenied = true
-                Log.selection.notice("automatic copy withheld: clipboard reads are denied by the system pasteboard access policy")
-            }
-            canSnapshotPasteboard = false
-        } else {
-            canSnapshotPasteboard = PasteboardCopySafety.canSnapshot(clipboardPasteboard)
-            if !canSnapshotPasteboard, !didLogSlowPasteboard {
-                didLogSlowPasteboard = true
-                Log.selection.notice("automatic copy withheld: clipboard declares a slow or lazy pasteboard type")
-            }
-        }
-        let copyCapture: SelectionRetrievalCoordinator.DetailedCopyCapture = { request in
-            guard canReadPasteboard, canSnapshotPasteboard else {
-                return SelectionReadResponse(status: .copyBlocked)
-            }
-            return await PasteboardCopyEngine(authorizationFailure: {
-                if Task.isCancelled { return .cancelled }
-                return isTriggerAuthorized() ? nil : .targetChanged
-            }, isCopyAuthorized: isTriggerAuthorized).captureResponse(trigger: request.trigger)
-        }
+        let allowCopyFallback = PasteboardCopySafety.evaluateExplicitCopyEligibility(
+            access: pasteboardAccess,
+            pasteboard: clipboardPasteboard,
+            didLogDenied: &didLogPasteboardDenied,
+            didLogSlow: &didLogSlowPasteboard
+        )
+        let copyCapture = PasteboardCopySafety.makeExplicitCopyCapture(
+            allowCopy: allowCopyFallback,
+            isTriggerAuthorized: isTriggerAuthorized
+        )
 
         let coordinator = retriever ?? SelectionRetrievalCoordinator(detailedCopyCapture: copyCapture)
         let read = await coordinator.retrieveResponse(
             for: appIdentity,
             policy: policy,
             cursor: CursorClassifier.current.asCore,
-            allowCopyFallback: canReadPasteboard && canSnapshotPasteboard,
+            allowCopyFallback: allowCopyFallback,
             requireCopyEvidence: false,
             trigger: .keyboardShortcut
         )
@@ -411,7 +480,7 @@ public final class HotkeyManager {
         }
         var isClipboardFallback = false
         if retrievedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           canSnapshotPasteboard {
+           allowCopyFallback {
             let pasteboard = clipboardPasteboard
             let currentChangeCount = pasteboard.changeCount
             if let clipboard = clipboardString(from: pasteboard),

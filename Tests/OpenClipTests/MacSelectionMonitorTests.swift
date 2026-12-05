@@ -23,27 +23,38 @@ final class MacSelectionMonitorTests: XCTestCase {
         let app = NSRunningApplication.current
         monitor.documentURLProvider = { _ in URL(string: "https://www.google.com/maps/@37.7,-122.4,15z") }
 
-        let mapsBlocked = await monitor.isBlockedWebsite(
-            AppPolicyContext(blockedWebsitePatterns: ["google.com/maps*"]), app: app
+        let mapsMode = await monitor.websiteMode(
+            for: AppPolicyContext(websiteRules: [WebsiteRule(pattern: "google.com/maps*", mode: .disabled)]),
+            app: app
         )
-        let searchBlocked = await monitor.isBlockedWebsite(
-            AppPolicyContext(blockedWebsitePatterns: ["google.com/search*"]), app: app
+        let hotkeyOnlyMode = await monitor.websiteMode(
+            for: AppPolicyContext(websiteRules: [
+                WebsiteRule(pattern: "google.com", mode: .disabled),
+                WebsiteRule(pattern: "google.com/maps*", mode: .hotkeyOnly)
+            ]),
+            app: app
         )
-        let defaultBlocked = await monitor.isBlockedWebsite(.default, app: app)
+        let searchMode = await monitor.websiteMode(
+            for: AppPolicyContext(websiteRules: [WebsiteRule(pattern: "google.com/search*", mode: .disabled)]),
+            app: app
+        )
+        let defaultMode = await monitor.websiteMode(for: .default, app: app)
 
-        XCTAssertTrue(mapsBlocked)
-        XCTAssertFalse(searchBlocked)
-        XCTAssertFalse(defaultBlocked)
+        XCTAssertEqual(mapsMode, .disabled)
+        XCTAssertEqual(hotkeyOnlyMode, .hotkeyOnly)
+        XCTAssertNil(searchMode)
+        XCTAssertNil(defaultMode)
     }
 
     func testWebsiteRuleFailsOpenWhenThePageIsUnknown() async {
         let monitor = MacSelectionMonitor(settingsStore: MemorySettingsStore())
         monitor.documentURLProvider = { _ in nil }
 
-        let blocked = await monitor.isBlockedWebsite(
-            AppPolicyContext(blockedWebsitePatterns: ["google.com"]), app: .current
+        let mode = await monitor.websiteMode(
+            for: AppPolicyContext(websiteRules: [WebsiteRule(pattern: "google.com", mode: .disabled)]),
+            app: .current
         )
-        XCTAssertFalse(blocked)
+        XCTAssertNil(mode)
     }
 
     func testANewGestureInvalidatesTheCachedPageURL() {
@@ -2536,6 +2547,156 @@ final class MacSelectionMonitorTests: XCTestCase {
         XCTAssertTrue(slowLogs.isEmpty, "must not inspect pasteboardItems when gated off")
     }
 
+    func testWebsiteDisabledAndHotkeyOnlySuppressHoldTrigger() async throws {
+        for mode in [WebsiteRuleMode.disabled, .hotkeyOnly] {
+            let monitor = makeHoldMonitor()
+            let point = CGPoint(x: 150, y: 150)
+            let safari = MockTestApp(bundleID: "com.apple.Safari", pid: 71717)
+            monitor.frontmostAppProvider = { safari }
+            monitor.currentMouseLocation = { point }
+            monitor.documentURLProvider = { _ in URL(string: "https://claude.ai/new") }
+            monitor.policyResolver = { _ in
+                AppPolicyContext(websiteRules: [WebsiteRule(pattern: "claude.ai", mode: mode)])
+            }
+            monitor.retriever = SelectionRetrievalCoordinator(
+                inspect: {
+                    XCTFail("Hold must not retrieve when website mode is \(mode.rawValue)")
+                    return Self.fixtureTarget(role: "AXTextField", selectedText: "held")
+                },
+                copyCapture: { _ in nil }
+            )
+            var delivered: SelectionContext?
+            monitor.onSelection = { context, _ in delivered = context }
+
+            monitor.handleMouseDown(at: point)
+            await monitor.mouseHoldTask?.value
+
+            XCTAssertNil(delivered)
+            XCTAssertEqual(monitor.lastReadResponse?.status, .policyBlocked)
+            XCTAssertFalse(monitor.triggeredByHold)
+        }
+    }
+
+    func testWebsiteDisabledIsCompletelyOffOnMouseUpAndKeyboardSelection() async {
+        let store = MemorySettingsStore()
+        store.set(.isAppEnabled, value: true)
+        store.set(.isMouseHoldEnabled, value: false)
+        let monitor = makeMonitor(settingsStore: store)
+        let safari = MockTestApp(bundleID: "com.apple.Safari", pid: 72727)
+        monitor.isExcludedBundle = { _ in false }
+        monitor.frontmostAppProvider = { safari }
+        monitor.documentURLProvider = { _ in URL(string: "https://claude.ai/chat/1") }
+        monitor.policyResolver = { _ in
+            AppPolicyContext(
+                retrievalMode: .axWebArea,
+                websiteRules: [WebsiteRule(pattern: "claude.ai", mode: .disabled)]
+            )
+        }
+        monitor.retriever = SelectionRetrievalCoordinator(
+            inspect: {
+                XCTFail("Disabled website must not passively retrieve on mouse up or keyboard selection")
+                return Self.fixtureTarget(role: "AXTextArea", selectedText: "should not read")
+            },
+            copyCapture: { _ in nil }
+        )
+        var onSelectionFired = false
+        monitor.onSelection = { _, _ in onSelectionFired = true }
+
+        // Mouse up path clears any prior cached selection and records policyBlocked.
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.latestSelection = (
+            context: SelectionContext(text: "stale cached", sourceApp: AppIdentity(safari)),
+            canPaste: true
+        )
+        let generationBeforeMouseUp = monitor.selectionGeneration
+        monitor.handleMouseUp(app: safari, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertFalse(onSelectionFired)
+        XCTAssertNil(monitor.latestSelection)
+        XCTAssertNotEqual(monitor.selectionGeneration, generationBeforeMouseUp)
+        XCTAssertEqual(monitor.lastReadResponse?.status, .policyBlocked)
+
+        // Keyboard selection path also clears selection and avoids passive retrieval.
+        monitor.handleSelectionTrigger(isSelectAll: true)
+        await monitor.debounceTask?.value
+
+        XCTAssertFalse(onSelectionFired)
+        XCTAssertNil(monitor.latestSelection)
+        XCTAssertEqual(monitor.lastReadResponse?.status, .policyBlocked)
+    }
+
+    func testWebsiteHotkeyOnlyCachesAXButSuppressesCopyAndPopup() async throws {
+        let store = MemorySettingsStore()
+        store.set(.isAppEnabled, value: true)
+        store.set(.isMouseHoldEnabled, value: false)
+        let safari = MockTestApp(bundleID: "com.apple.Safari", pid: 73737)
+
+        // 1. AX selection stays cached without firing popup on mouse-up or keyboard selection.
+        let axMonitor = makeMonitor(settingsStore: store)
+        axMonitor.isExcludedBundle = { _ in false }
+        axMonitor.frontmostAppProvider = { safari }
+        axMonitor.documentURLProvider = { _ in URL(string: "https://claude.ai/chat/2") }
+        axMonitor.policyResolver = { _ in
+            AppPolicyContext(
+                retrievalMode: .axWebArea,
+                websiteRules: [WebsiteRule(pattern: "claude.ai", mode: .hotkeyOnly)]
+            )
+        }
+        axMonitor.retriever = SelectionRetrievalCoordinator(
+            inspect: { Self.fixtureTarget(role: "AXTextArea", selectedText: "hotkey-only cached") },
+            copyCapture: { _ in
+                XCTFail("Hotkey-only website must not post synthetic copy")
+                return nil
+            }
+        )
+        var onSelectionFired = false
+        axMonitor.onSelection = { _, _ in onSelectionFired = true }
+
+        axMonitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        axMonitor.handleMouseUp(app: safari, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await axMonitor.debounceTask?.value
+
+        XCTAssertFalse(onSelectionFired)
+        XCTAssertEqual(axMonitor.latestSelection?.context.text, "hotkey-only cached")
+        XCTAssertEqual(axMonitor.lastReadResponse?.status, .policyBlocked)
+
+        axMonitor.handleSelectionTrigger(isSelectAll: false)
+        await axMonitor.debounceTask?.value
+
+        XCTAssertFalse(onSelectionFired)
+        XCTAssertEqual(axMonitor.latestSelection?.context.text, "hotkey-only cached")
+        XCTAssertEqual(axMonitor.lastReadResponse?.status, .policyBlocked)
+
+        // 2. When AX cannot read the selection, copy fallback is withheld on hotkey-only sites.
+        let copyMonitor = makeMonitor(settingsStore: store)
+        copyMonitor.isExcludedBundle = { _ in false }
+        copyMonitor.frontmostAppProvider = { safari }
+        copyMonitor.currentCursorProvider = { .beam }
+        copyMonitor.documentURLProvider = { _ in URL(string: "https://claude.ai/chat/3") }
+        copyMonitor.policyResolver = { _ in
+            AppPolicyContext(
+                retrievalMode: .axWebArea,
+                websiteRules: [WebsiteRule(pattern: "claude.ai", mode: .hotkeyOnly)]
+            )
+        }
+        copyMonitor.retriever = SelectionRetrievalCoordinator(
+            inspect: { Self.copyEvidenceTarget(role: "AXGroup") },
+            copyCapture: { _ in
+                XCTFail("Hotkey-only website must suppress passive copy fallback")
+                return SelectionResult(text: "should not copy", strategy: .keyboardCopy)
+            }
+        )
+        copyMonitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        copyMonitor.handleMouseUp(app: safari, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await copyMonitor.debounceTask?.value
+        XCTAssertNil(copyMonitor.latestSelection)
+
+        copyMonitor.handleSelectionTrigger(isSelectAll: false)
+        await copyMonitor.debounceTask?.value
+        XCTAssertNil(copyMonitor.latestSelection)
+    }
+
     // MARK: - Early mouse-event gating
 
     @MainActor
@@ -2862,6 +3023,18 @@ final class MacSelectionMonitorTests: XCTestCase {
         XCTAssertEqual(counts.cursor, 2)
         XCTAssertEqual(onSelectionCalls, 0)
         XCTAssertEqual(monitor.latestSelection?.context.text, "hotkey cached")
+    }
+
+    func testCommandOrControlKeyDownInvalidatesPageURLCache() {
+        let monitor = makeMonitor()
+        var invalidated = 0
+        monitor.invalidatePageURLCache = { invalidated += 1 }
+
+        monitor.handleKeyDown(keyCode: 0x30, flags: [.control]) // Control-Tab
+        monitor.handleKeyDown(keyCode: 0x12, flags: [.command]) // Cmd-1
+        monitor.handleKeyDown(keyCode: 0x00, flags: [])         // Plain 'a'
+
+        XCTAssertEqual(invalidated, 2)
     }
 }
 
