@@ -392,6 +392,92 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         XCTAssertFalse(controller.isVisible)
     }
 
+    // MARK: - Page Shifting & Resize Regressions
+
+    func testFocusFirstRespectsVisiblePageAndManualChevronShiftUpdatesKeyboardPage() {
+        let std0 = MockNavAction(id: "page0.a", title: "P0A")
+        let std1 = MockNavAction(id: "page0.b", title: "P0B")
+        let std2 = MockNavAction(id: "page1.a", title: "P1A")
+        let std3 = MockNavAction(id: "page1.b", title: "P1B")
+
+        let layout = PopupBarNavigationLayout.build(
+            contextualActions: [],
+            standardPages: [[std0, std1], [std2, std3]],
+            contextualIslandTrailing: false,
+            showsInlineCompletionChevron: false
+        )
+
+        var state = PopupKeyboardNavigationState()
+        XCTAssertTrue(state.focusFirst(in: layout, currentPage: 1))
+        XCTAssertEqual(state.mainBarPage, 1)
+        XCTAssertEqual(state.focusedMainActionID, "page1.a")
+        XCTAssertEqual(state.mainBarTarget, .action(0))
+
+        // Stepping left from page1.a returns cleanly to page0.b
+        XCTAssertTrue(state.stepMainBar(delta: -1, in: layout))
+        XCTAssertEqual(state.mainBarPage, 0)
+        XCTAssertEqual(state.focusedMainActionID, "page0.b")
+        XCTAssertEqual(state.mainBarTarget, .action(1))
+
+        // Manual chevron page change to page 1 focuses page1.a
+        XCTAssertTrue(state.selectMainBarPage(1, in: layout))
+        XCTAssertEqual(state.mainBarPage, 1)
+        XCTAssertEqual(state.focusedMainActionID, "page1.a")
+    }
+
+    func testControllerKeepsFocusOnPageShiftEvenWhenTrackingMouseMovedFiresStationaryAndSyncsChevronPage() async {
+        let coordinator = ActionCoordinator.shared
+        let originalActions = coordinator.actions
+        defer {
+            coordinator.replaceActions(matching: { _ in true }, with: originalActions)
+        }
+
+        let performed = LockedBox<[String]>([])
+        let actions: [any Action] = (0..<5).map { idx in
+            MockPerformAction(id: "test.page.item\(idx)", title: "Item \(idx)") { _ in
+                performed.append("test.page.item\(idx)")
+            }
+        }
+        coordinator.replaceActions(matching: { _ in true }, with: actions)
+
+        let settings = MemorySettingsStore()
+        settings.set(.popupPageSize, value: 3)
+        let controller = PopupWindowController(
+            resultHandler: MockNavResultHandler(),
+            pasteProbe: NavImmediatePasteProbe(),
+            settingsStore: settings
+        )
+        activeController = controller
+
+        let selection = SelectionContext(
+            text: "paginate",
+            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9004)
+        )
+        controller.show(for: selection, pasteAvailable: true)
+
+        XCTAssertTrue(controller.enterBarKeyboardNavigation())
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.mainBarPage, 0)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedMainActionID, "test.page.item0")
+
+        // Arrow across page 0 (0 -> 1 -> 2 -> 3 on page 1)
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 124)))
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 124)))
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 124)))
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.mainBarPage, 1)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedMainActionID, "test.page.item3")
+
+        // Stationary NSTrackingArea relayout mouseMoved must NOT populate hover location or hijack focus.
+        controller.handleTrackingMouseMoved()
+        XCTAssertNil(PopupHoverState.shared.location)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedMainActionID, "test.page.item3")
+
+        // Hold Cmd + press "1" while on page 1 -> executes item3 (first item on page 1, not page 0).
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        XCTAssertTrue(controller.runPaletteRow(1))
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(performed.value, ["test.page.item3"])
+    }
+
     // MARK: - Helpers
 
     private func makeFlagsChangedEvent(modifiers: NSEvent.ModifierFlags) -> NSEvent {

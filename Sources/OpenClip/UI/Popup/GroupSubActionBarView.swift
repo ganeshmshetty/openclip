@@ -365,6 +365,7 @@ public struct GroupSubActionBarView: View {
 
     private func useLocalHoverFallback(for target: PopupHoverTarget, isHovering: Bool) {
         guard !hoverState.usesGlobalMouseMonitoring else { return }
+        if modeStore.keyboardNavigation.isActive, hoverState.location == nil { return }
         onHoverTarget(target, isHovering)
     }
 }

@@ -52,6 +52,10 @@ public class PopupWindowController {
     private var hoveredBarSlotIndex: Int?
     /// Latest rendered button frames keyed by target in `popupHoverSpace`, reported by `PopupView`.
     private var barHoverFrames: [PopupHoverTarget: CGRect] = [:]
+    /// Latest page index rendered by `PopupView` so double-tap and chevron clicks stay in sync.
+    private var lastVisibleMainBarPage: Int = 0
+    /// Screen-space cursor location frozen on the last keyboard action so resize/page-shift relayout under a stationary pointer doesn't hijack focus.
+    private var keyboardPointerFreezeOrigin: CGPoint? = nil
 
     /// Last two pointer samples for sub-bar menu-aim. `previous` is the sample before `latest`.
     private var latestPointerLocation: CGPoint?
@@ -331,6 +335,8 @@ public class PopupWindowController {
         modeStore.keyboardNavigation = PopupKeyboardNavigationState()
         modeStore.subBarNavigationLayout = PopupSubBarNavigationLayout()
         barHoverFrames = [:]
+        lastVisibleMainBarPage = 0
+        keyboardPointerFreezeOrigin = nil
         modeStore.searchResultsAbove = cardAbove
         modeStore.subBarAbove = PopupPositioner.isPlacedAbove(frame: tempFrame, releasePoint: selectionContext.cursorPosition)
         // Probed before this frame so Paste/Cut are gated on the first render; nil keeps them visible.
@@ -408,8 +414,8 @@ public class PopupWindowController {
             onHoveredActionChanged: { [weak self] action, targetID, slotIndex in
                 self?.updateHoveredAction(action, targetID: targetID, slotIndex: slotIndex)
             },
-            onBarNavigationContextChanged: { [weak self] layout, frames in
-                self?.updateBarNavigationContext(layout: layout, frames: frames)
+            onBarNavigationContextChanged: { [weak self] layout, frames, visiblePage in
+                self?.updateBarNavigationContext(layout: layout, frames: frames, visiblePage: visiblePage)
             },
             onPointerSelectedTarget: { [weak self] target, currentPage in
                 self?.syncKeyboardSelectionFromPointer(target: target, currentPage: currentPage)
@@ -619,6 +625,8 @@ public class PopupWindowController {
         modeStore.keyboardNavigation = PopupKeyboardNavigationState()
         modeStore.subBarNavigationLayout = PopupSubBarNavigationLayout()
         barHoverFrames = [:]
+        lastVisibleMainBarPage = 0
+        keyboardPointerFreezeOrigin = nil
         modeStore.canPaste = pasteAvailable
         openedDirectlyInSearch = (initialMode == .search)
     }
@@ -682,6 +690,8 @@ public class PopupWindowController {
         PaletteRowShortcuts.setActive(true)
         modeStore.keyboardNavigation = PopupKeyboardNavigationState()
         modeStore.subBarNavigationLayout = PopupSubBarNavigationLayout()
+        lastVisibleMainBarPage = 0
+        keyboardPointerFreezeOrigin = nil
 
         if let buttonLocalFrame {
             panel.horizontalAnchor = .none
@@ -899,6 +909,9 @@ public class PopupWindowController {
         if origin != panel.frame.origin {
             panel.setFrameOrigin(origin)
         }
+        if modeStore.keyboardNavigation.isActive, modeStore.mode == .actions {
+            syncKeyboardSubBarIfNeeded()
+        }
     }
 
     // MARK: - Resizable Surfaces
@@ -1112,6 +1125,9 @@ public class PopupWindowController {
             panel.setFrame(CGRect(x: panel.frame.minX, y: newOriginY,
                                   width: size.width, height: size.height), display: true)
         }
+        if modeStore.keyboardNavigation.isActive, modeStore.mode == .actions {
+            syncKeyboardSubBarIfNeeded()
+        }
         updateToastPlacement()
     }
 
@@ -1197,6 +1213,8 @@ public class PopupWindowController {
         modeStore.keyboardNavigation = PopupKeyboardNavigationState()
         modeStore.subBarNavigationLayout = PopupSubBarNavigationLayout()
         barHoverFrames = [:]
+        lastVisibleMainBarPage = 0
+        keyboardPointerFreezeOrigin = nil
         modeStore.isSubBarActive = false
         modeStore.activeSubGroupID = nil
         modeStore.scope = nil
@@ -1346,9 +1364,11 @@ public class PopupWindowController {
         switch event.type {
         case .mouseMoved:
             let cursorLoc = NSEvent.mouseLocation
-            updatePopupHover(at: cursorLoc)
-            updateSubBarHover(at: cursorLoc)
-            trackPointerForGroupAim(at: cursorLoc)
+            if !shouldIgnoreStationaryPointerDuringKeyboardNav(cursorLoc) {
+                updatePopupHover(at: cursorLoc)
+                updateSubBarHover(at: cursorLoc)
+                trackPointerForGroupAim(at: cursorLoc)
+            }
             // Distance dismissal is suspended in search mode, during keyboard bar navigation, while the card is modal, while AI processes, and during onboarding.
             let inArrivalGrace = PopupDismissalGrace.isActive(
                 now: ProcessInfo.processInfo.systemUptime,
@@ -1393,6 +1413,7 @@ public class PopupWindowController {
             }
             return false
         case .leftMouseDown:
+            keyboardPointerFreezeOrigin = nil
             let clickLoc = NSEvent.mouseLocation
             // Content test, not frame test: clicks in the shadow ring count as outside clicks.
             let inMain = isOverPanelContent(clickLoc)
@@ -1646,9 +1667,27 @@ public class PopupWindowController {
     /// Skips click-through: with no monitor, ignoring events would strand the panel.
     func handleTrackingMouseMoved() {
         let cursorLoc = NSEvent.mouseLocation
+        guard !shouldIgnoreStationaryPointerDuringKeyboardNav(cursorLoc) else { return }
         updatePopupHover(at: cursorLoc, toggleClickThrough: false)
         updateSubBarHover(at: cursorLoc, toggleClickThrough: false)
         trackPointerForGroupAim(at: cursorLoc)
+    }
+
+    private func freezePointerHoverForKeyboardNavigation() {
+        keyboardPointerFreezeOrigin = NSEvent.mouseLocation
+        PopupHoverState.shared.location = nil
+        SubBarHoverState.shared.location = nil
+    }
+
+    private func shouldIgnoreStationaryPointerDuringKeyboardNav(_ cursorLoc: CGPoint) -> Bool {
+        guard modeStore.keyboardNavigation.isActive, let origin = keyboardPointerFreezeOrigin else {
+            return false
+        }
+        if hypot(cursorLoc.x - origin.x, cursorLoc.y - origin.y) < 2.0 {
+            return true
+        }
+        keyboardPointerFreezeOrigin = nil
+        return false
     }
 
     private func handleCancelSubBarDwell() {
@@ -3043,20 +3082,19 @@ public class PopupWindowController {
 
     // MARK: - Bar Keyboard Navigation
 
-    /// Gives the Action Bar key focus on the first navigable action (typically from a second double-tap).
+    /// Gives the Action Bar key focus on the first navigable action (typically from a double-tap).
     @discardableResult
     public func enterBarKeyboardNavigation() -> Bool {
         guard isVisible, modeStore.mode == .actions else { return false }
         let layout = ensureMainBarNavigationLayout()
         guard !layout.isEmpty else { return false }
 
-        PopupHoverState.shared.location = nil
-        SubBarHoverState.shared.location = nil
+        freezePointerHoverForKeyboardNavigation()
         clearPendingGroupAim()
         subBarController.cancelDwell(startGrace: false)
         subBarController.cancelGrace()
 
-        guard modeStore.keyboardNavigation.focusFirst(in: layout, currentPage: modeStore.keyboardNavigation.mainBarPage) else {
+        guard modeStore.keyboardNavigation.focusFirst(in: layout, currentPage: lastVisibleMainBarPage) else {
             return false
         }
         enterKeyMode()
@@ -3064,10 +3102,20 @@ public class PopupWindowController {
         return true
     }
 
-    private func updateBarNavigationContext(layout: PopupBarNavigationLayout, frames: [PopupHoverTarget: CGRect]) {
+    private func updateBarNavigationContext(
+        layout: PopupBarNavigationLayout,
+        frames: [PopupHoverTarget: CGRect],
+        visiblePage: Int
+    ) {
+        lastVisibleMainBarPage = visiblePage
         modeStore.mainBarNavigationLayout = layout
         barHoverFrames = frames
         guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
+        if modeStore.keyboardNavigation.zone == .mainBar && visiblePage != modeStore.keyboardNavigation.mainBarPage {
+            modeStore.keyboardNavigation.selectMainBarPage(visiblePage, in: layout)
+            syncKeyboardPresentation()
+            return
+        }
         syncKeyboardSubBarIfNeeded()
     }
 
@@ -3213,8 +3261,7 @@ public class PopupWindowController {
     }
 
     private func activateKeyboardDigit(_ digit: Int, isSecondaryClick: Bool) -> Bool {
-        PopupHoverState.shared.location = nil
-        SubBarHoverState.shared.location = nil
+        freezePointerHoverForKeyboardNavigation()
         clearPendingGroupAim()
         subBarController.cancelDwell(startGrace: false)
 
@@ -3244,8 +3291,7 @@ public class PopupWindowController {
 
     private func stepKeyboardFocus(delta: Int) {
         let layout = ensureMainBarNavigationLayout()
-        PopupHoverState.shared.location = nil
-        SubBarHoverState.shared.location = nil
+        freezePointerHoverForKeyboardNavigation()
         clearPendingGroupAim()
         subBarController.cancelDwell(startGrace: false)
 
@@ -3262,8 +3308,7 @@ public class PopupWindowController {
     }
 
     private func handleKeyboardVerticalNavigation(keyCode: UInt16) {
-        PopupHoverState.shared.location = nil
-        SubBarHoverState.shared.location = nil
+        freezePointerHoverForKeyboardNavigation()
 
         if modeStore.keyboardNavigation.zone == .subBar {
             let returnsToMainBar = modeStore.subBarAbove ? (keyCode == 125) : (keyCode == 126)

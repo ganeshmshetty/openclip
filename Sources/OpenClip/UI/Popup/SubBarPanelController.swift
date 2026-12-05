@@ -103,6 +103,7 @@ public final class SubBarPanelController {
 
         let contentView = SubBarContentView(
             subActions: subActions,
+            subPages: subPages,
             effectiveTheme: effectiveTheme,
             effectiveColorScheme: effectiveColorScheme,
             scale: scale,
@@ -401,6 +402,7 @@ public final class SubBarPanelController {
 /// The inner content view rendered in SubBarPanel.
 private struct SubBarContentView: View {
     let subActions: [any Action]
+    let subPages: [[any Action]]
     let effectiveTheme: String
     let effectiveColorScheme: ColorScheme
     let scale: CGFloat
@@ -480,11 +482,17 @@ private struct SubBarContentView: View {
             .onPreferenceChange(PopupHoverFramePreferenceKey.self) { frames in
                 hoverFrames = frames
                 updateHoveredTarget(for: hoverState.location)
+                if modeStore.keyboardNavigation.isActive {
+                    updateTooltip(for: hoveredTarget)
+                }
             }
             .onPreferenceChange(PopupContentSizePreferenceKey.self) { size in
                 MainActor.assumeIsolated {
                     guard size.width > 0, size.height > 0 else { return }
                     onContentSizeChange?(size)
+                    if modeStore.keyboardNavigation.isActive {
+                        updateTooltip(for: hoveredTarget)
+                    }
                 }
             }
             .onReceive(hoverState.$location) { location in
@@ -495,6 +503,12 @@ private struct SubBarContentView: View {
             }
             .onChange(of: modeStore.keyboardNavigation) { _, nav in
                 syncSubBarKeyboardHighlight(nav)
+            }
+            .onChange(of: currentPage) { _, _ in
+                hoverFrames = [:]
+                if modeStore.keyboardNavigation.isActive {
+                    updateTooltip(for: hoveredTarget)
+                }
             }
         .contentShape(Rectangle())
         .onHover { isHovering in
@@ -508,6 +522,12 @@ private struct SubBarContentView: View {
         }
     }
 
+    private var activePageSubActions: [any Action] {
+        guard !subPages.isEmpty else { return subActions }
+        let clamped = max(0, min(currentPage, subPages.count - 1))
+        return subPages[clamped]
+    }
+
     private func syncSubBarKeyboardHighlight(_ nav: PopupKeyboardNavigationState) {
         guard nav.isActive else { return }
         if nav.zone == .subBar {
@@ -518,6 +538,7 @@ private struct SubBarContentView: View {
             if hoveredTarget != nav.subBarTarget {
                 hoveredTarget = nav.subBarTarget
             }
+            updateTooltip(for: nav.subBarTarget)
         } else if hoverState.location == nil {
             if hoveredTarget != nil {
                 hoveredTarget = nil
@@ -546,8 +567,9 @@ private struct SubBarContentView: View {
             let text: String? = {
                 switch target {
                 case .subAction(let index):
-                    guard index < subActions.count else { return nil }
-                    return subActions[index].displayTitle(using: presenter)
+                    let visible = activePageSubActions
+                    guard index >= 0, index < visible.count else { return nil }
+                    return visible[index].displayTitle(using: presenter)
                 case .chevron("chevron.left.sub"):
                     return String(localized: "Previous page")
                 case .chevron("chevron.right.sub"):
