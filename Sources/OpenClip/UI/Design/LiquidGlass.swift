@@ -78,8 +78,7 @@ public struct NativeGlassBackground: NSViewRepresentable {
     }
 }
 
-/// Crisp single-pass outer contour + inner specular bevel for `NativeGlassBackground`.
-@available(macOS 26.0, *)
+/// Crisp single-pass outer contour + inner specular bevel for popup cards and toasts.
 public struct NativeGlassBorder: View {
     public let cornerRadius: CGFloat
     public let colorScheme: ColorScheme
