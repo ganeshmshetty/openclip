@@ -35,6 +35,12 @@ public final class PopupModeStore: ObservableObject {
     @Published public var activeSubGroupID: String? = nil
     /// Typed inline results for `chrome.isInlineResult` actions, keyed by action ID.
     @Published public var inlineResults: [String: InlineResultValue] = [:]
+    /// Keyboard navigation state while the Action Bar has keyboard focus.
+    @Published public var keyboardNavigation = PopupKeyboardNavigationState()
+    /// Main-bar slot layout kept in sync by `PopupView` (or computed by `PopupWindowController` fallback).
+    public var mainBarNavigationLayout = PopupBarNavigationLayout()
+    /// Open sub-bar slot layout kept in sync by `SubBarPanelController`.
+    public var subBarNavigationLayout = PopupSubBarNavigationLayout()
 
     public init() {}
 }

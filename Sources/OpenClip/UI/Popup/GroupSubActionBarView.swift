@@ -157,12 +157,23 @@ public struct GroupSubActionBarView: View {
     private var hasLeftChevron: Bool { currentPage > 0 }
     private var hasRightChevron: Bool { currentPage < totalPages - 1 }
 
+    private var visibleKeyboardDigitByActionID: [String: Int] {
+        guard modeStore.keyboardNavigation.isActive,
+              modeStore.keyboardNavigation.zone == .subBar else { return [:] }
+        var map: [String: Int] = [:]
+        for (offset, action) in pagedSubActions.filter({ !$0.chrome.displayOnly }).prefix(9).enumerated() {
+            map[action.id] = offset + 1
+        }
+        return map
+    }
+
     public var body: some View {
+        let digits = visibleKeyboardDigitByActionID
         HStack(spacing: 0) {
             // Identity by action id, not slot: page turns must replace rows, not cross-fade them.
             ForEach(Array(pagedSubActions.enumerated()), id: \.element.id) { index, action in
                 let isHovered = hoveredTarget == .subAction(index)
-                subActionButton(action: action, index: index, isHovered: isHovered)
+                subActionButton(action: action, index: index, isHovered: isHovered, shortcutDigit: digits[action.id])
             }
 
             if hasLeftChevron {
@@ -192,7 +203,7 @@ public struct GroupSubActionBarView: View {
     }
 
     @ViewBuilder
-    private func subActionButton(action: any Action, index: Int, isHovered: Bool) -> some View {
+    private func subActionButton(action: any Action, index: Int, isHovered: Bool, shortcutDigit: Int? = nil) -> some View {
         let restForeground = PopupThemeModel.restForeground(for: effectiveTheme)
         let foregroundColor: Color = (isHovered && !action.chrome.displayOnly) ? .white : restForeground
         let backgroundColor: Color = (isHovered && !action.chrome.displayOnly) ? PopupThemeModel.barHoverFill : Color.clear
@@ -242,6 +253,16 @@ public struct GroupSubActionBarView: View {
                     .frame(minWidth: buttonWidth, maxWidth: 150 * scale, minHeight: barButtonHeight)
                     .popupBarHighlight(backgroundColor, scale: scale, isText: isTextIcon, leadingEdge: leadingEdge, trailingEdge: trailingEdge, outerInset: outerInset, isHovered: isHovered, namespace: hoverHighlightNamespace)
                     .transition(.opacity)
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if let shortcutDigit, !action.chrome.displayOnly {
+                KeyboardShortcutHintBadge(
+                    digit: shortcutDigit,
+                    scale: scale,
+                    isHovered: isHovered,
+                    colorScheme: effectiveColorScheme
+                )
             }
         }
         .contentShape(Rectangle())

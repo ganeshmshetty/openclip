@@ -228,15 +228,28 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         XCTAssertEqual(retrievals.withLock { $0 }, 0)
         controller.hide()
 
-        // 8. Opens Action Bar, and a second double-tap dismisses it
+        // 8. Opens Action Bar, 2nd double-tap enters keyboard navigation, 3rd double-tap dismisses
+        let copyAction = CopyAction()
+        ActionCoordinator.shared.register(action: copyAction)
+        defer { ActionCoordinator.shared.unregister(actionID: copyAction.id) }
         performDoubleTap(.option, on: monitor, startAt: 8.0)
         await monitor.triggerTask?.value
         XCTAssertTrue(controller.isVisible)
         XCTAssertEqual(controller.modeStore.mode, .actions)
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isActive)
         XCTAssertEqual(retrievals.withLock { $0 }, 1)
 
         performDoubleTap(.option, on: monitor, startAt: 9.0)
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertTrue(controller.modeStore.keyboardNavigation.isActive)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.zone, .mainBar)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedMainActionID, copyAction.id)
+        XCTAssertNotNil(controller.modeStore.keyboardNavigation.mainBarTarget)
+        XCTAssertEqual(retrievals.withLock { $0 }, 1)
+
+        performDoubleTap(.option, on: monitor, startAt: 10.0)
         XCTAssertFalse(controller.isVisible)
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isActive)
         XCTAssertEqual(retrievals.withLock { $0 }, 1)
     }
 
