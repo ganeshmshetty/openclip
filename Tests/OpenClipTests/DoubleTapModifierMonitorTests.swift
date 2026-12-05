@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import OpenSelection
 import os
 @testable import OpenClip
 @testable import Core
@@ -514,6 +515,39 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         await monitor.triggerTask?.value
         XCTAssertTrue(controller.isVisible)
         XCTAssertEqual(controller.currentActionContext?.selection.text, "scroll check")
+    }
+
+    func testSyntheticCopyKeyDownDoesNotCancelInFlightTrigger() async {
+        let store = MemorySettingsStore()
+        store.set(.doubleTapModifier, value: DoubleTapModifier.command.rawValue)
+        let controller = makeController()
+        let monitor = makeMonitor(settingsStore: store, popupController: controller)
+        let whatsapp = MockApp(bundleID: "net.whatsapp.WhatsApp", pid: 7002)
+        monitor.frontmostAppProvider = { whatsapp }
+        monitor.policyResolver = { _ in AppPolicyContext(retrievalMode: .keyboardCopy) }
+        monitor.retriever = SelectionRetrievalCoordinator(
+            inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: nil) },
+            copyCapture: { _ in
+                try? await Task.sleep(nanoseconds: 40_000_000)
+                return TextResult(text: "copied from whatsapp")
+            }
+        )
+
+        performDoubleTap(.command, on: monitor, startAt: 1.0)
+        XCTAssertNotNil(monitor.triggerTask)
+        monitor.handleKeyDown(keyCode: 0x08, eventSourceUserData: KeyboardEventPoster.syntheticEventTag)
+        XCTAssertNotNil(monitor.triggerTask)
+        await monitor.triggerTask?.value
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.currentActionContext?.selection.text, "copied from whatsapp")
+
+        controller.hide()
+        performDoubleTap(.command, on: monitor, startAt: 2.0)
+        XCTAssertNotNil(monitor.triggerTask)
+        monitor.handleKeyDown(keyCode: 0x08)
+        XCTAssertNil(monitor.triggerTask)
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertFalse(controller.isVisible)
     }
 
     // MARK: - Helpers
