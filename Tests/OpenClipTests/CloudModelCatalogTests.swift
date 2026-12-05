@@ -57,22 +57,49 @@ final class CloudModelCatalogTests: XCTestCase {
         XCTAssertEqual(CloudModelCatalog.choices(live: ["live-1"], cached: nil, provider: .openai, current: "retired").first, "retired")
     }
 
-    func testRetiredOpenAIModelsMapToTheirReplacements() {
+    func testRetiredModelsMapPerProviderToTheirReplacements() {
         XCTAssertEqual(CloudServiceProvider.openai.replacementForRetiredModel("gpt-5-mini"), "gpt-6.1-terra")
         XCTAssertEqual(CloudServiceProvider.openai.replacementForRetiredModel(" GPT-5 "), "gpt-6.2-sol")
         XCTAssertEqual(CloudServiceProvider.openai.replacementForRetiredModel("gpt-5-nano-2025-08-07"), "gpt-6-luna")
         XCTAssertNil(CloudServiceProvider.openai.replacementForRetiredModel("gpt-5-pro"))
         XCTAssertNil(CloudServiceProvider.openai.replacementForRetiredModel("gpt-6.1-terra"))
         XCTAssertNil(CloudServiceProvider.openrouter.replacementForRetiredModel("gpt-5-mini"))
-        for model in CloudServiceProvider.openai.defaultModels {
-            XCTAssertNil(CloudServiceProvider.openai.replacementForRetiredModel(model), model)
+
+        XCTAssertEqual(CloudServiceProvider.groq.replacementForRetiredModel("llama-3.3-70b-versatile"), "openai/gpt-oss-120b")
+        XCTAssertNil(CloudServiceProvider.groq.replacementForRetiredModel("openai/gpt-oss-120b"))
+
+        XCTAssertEqual(CloudServiceProvider.deepseek.replacementForRetiredModel("deepseek-chat"), "deepseek-flash")
+        XCTAssertEqual(CloudServiceProvider.deepseek.replacementForRetiredModel("deepseek-coder"), "deepseek-flash")
+        XCTAssertEqual(CloudServiceProvider.deepseek.replacementForRetiredModel("deepseek-reasoner"), "deepseek-flash")
+
+        XCTAssertEqual(CloudServiceProvider.together.replacementForRetiredModel("openai/gpt-oss-120b"), "zai-org/GLM-5.3-Flash")
+
+        for provider in CloudServiceProvider.allCases {
+            for model in provider.defaultModels {
+                XCTAssertNil(provider.replacementForRetiredModel(model), "\(provider.rawValue): \(model)")
+            }
         }
+    }
+
+    func testUnlistedCheckUsesLiveListOrCachedFallback() {
+        let cached = CloudModelCatalog.Snapshot(fetchedAt: Date(), models: ["cached-a", "cached-b"])
+        XCTAssertFalse(CloudModelCatalog.isUnlisted(nil, live: ["live-a"], cached: cached))
+        XCTAssertFalse(CloudModelCatalog.isUnlisted("", live: ["live-a"], cached: cached))
+        XCTAssertFalse(CloudModelCatalog.isUnlisted("default", live: ["live-a"], cached: cached))
+        XCTAssertFalse(CloudModelCatalog.isUnlisted("custom", live: ["live-a"], cached: cached))
+        XCTAssertFalse(CloudModelCatalog.isUnlisted("anything", live: [], cached: nil))
+        XCTAssertTrue(CloudModelCatalog.isUnlisted("retired", live: [], cached: cached))
+        XCTAssertFalse(CloudModelCatalog.isUnlisted("cached-a", live: [], cached: cached))
+        XCTAssertTrue(CloudModelCatalog.isUnlisted("cached-a", live: ["live-a"], cached: cached))
+        XCTAssertFalse(CloudModelCatalog.isUnlisted("live-a", live: ["live-a"], cached: cached))
     }
 
     @MainActor
     func testCloudProviderResolvesRetiredModelOnlyOnDefaultEndpoint() {
         let official = CloudAPIProvider(apiKey: "k", model: "gpt-5-mini", serviceProvider: .openai)
         XCTAssertEqual(official.model, "gpt-6.1-terra")
+        let groqOfficial = CloudAPIProvider(apiKey: "k", model: "llama-3.3-70b-versatile", serviceProvider: .groq)
+        XCTAssertEqual(groqOfficial.model, "openai/gpt-oss-120b")
         let proxied = CloudAPIProvider(apiKey: "k", model: "gpt-5-mini", serviceProvider: .openai, customBaseURL: "http://localhost:8080/v1")
         XCTAssertEqual(proxied.model, "gpt-5-mini")
     }

@@ -100,4 +100,12 @@ enum CloudModelCatalog {
         }
         return list
     }
+
+    /// True when `model` is a concrete model ID missing from the provider's known (live or cached) list.
+    static func isUnlisted(_ model: String?, live: [String], cached: Snapshot?) -> Bool {
+        guard let model, !model.isEmpty, model != "default", model != "custom" else { return false }
+        let known = live.isEmpty ? (cached?.models ?? []) : live
+        guard !known.isEmpty else { return false }
+        return !known.contains(model)
+    }
 }
