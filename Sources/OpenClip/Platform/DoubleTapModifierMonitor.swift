@@ -5,6 +5,7 @@
 // the action bar for the current selection.
 import AppKit
 import Core
+import OpenSelection
 
 @MainActor
 internal final class DoubleTapModifierMonitor {
@@ -144,7 +145,8 @@ internal final class DoubleTapModifierMonitor {
         case .flagsChanged:
             handleFlagsChanged(event.modifierFlags, timestamp: event.timestamp)
         case .keyDown:
-            handleKeyDown(keyCode: event.keyCode)
+            let userData = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
+            handleKeyDown(keyCode: event.keyCode, eventSourceUserData: userData)
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             handleMouseDown()
         case .scrollWheel:
@@ -170,7 +172,9 @@ internal final class DoubleTapModifierMonitor {
         }
     }
 
-    internal func handleKeyDown(keyCode: UInt16 = 0x00) {
+    internal func handleKeyDown(keyCode: UInt16 = 0x00, eventSourceUserData: Int64 = 0) {
+        // Ignore synthetic ⌘C/⌘X posted by PasteboardCopyEngine so keyboard-copy apps don't self-cancel.
+        guard eventSourceUserData != KeyboardEventPoster.syntheticEventTag else { return }
         guard !Self.modifierKeyCodes.contains(keyCode) else { return }
         stateMachine.interrupt()
         cancelTrigger()
