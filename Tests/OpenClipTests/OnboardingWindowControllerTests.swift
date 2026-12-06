@@ -45,8 +45,7 @@ final class OnboardingWindowControllerTests: XCTestCase {
             selectionFired = true
         })
 
-        let notification = Notification(name: NSTextView.didChangeSelectionNotification, object: textView, userInfo: nil)
-        coordinator.textViewDidChangeSelection(notification)
+        coordinator.emitSelectionIfNeeded(for: textView)
 
         XCTAssertTrue(selectionFired)
     }
@@ -61,8 +60,7 @@ final class OnboardingWindowControllerTests: XCTestCase {
             selectionFired = true
         })
 
-        let notification = Notification(name: NSTextView.didChangeSelectionNotification, object: textView, userInfo: nil)
-        coordinator.textViewDidChangeSelection(notification)
+        coordinator.emitSelectionIfNeeded(for: textView)
 
         XCTAssertFalse(selectionFired)
     }

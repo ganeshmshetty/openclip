@@ -439,7 +439,7 @@ public class PopupWindowController {
                 self?.panel?.horizontalAnchor = anchor
             },
             onActionPerformed: { [weak self] actionID in
-                self?.usageStore.record(actionID)
+                self?.recordActionPerformed(actionID)
             },
             onWillPerformAction: { [weak self] action, clickIntent in
                 guard let self, let context = self.currentActionContext,
@@ -1111,6 +1111,13 @@ public class PopupWindowController {
         panel?.pinBottomEdgeOnResize = modeStore.searchResultsAbove
         panel?.heightCap = PopupMetrics.popupMaxHeight
         exitKeyMode()
+    }
+
+    private func recordActionPerformed(_ actionID: String) {
+        usageStore.record(actionID)
+        if isOnboardingVisible {
+            NotificationCenter.default.post(name: .openClipSandboxActionPerformed, object: actionID)
+        }
     }
 
     // MARK: - Hovered Action
@@ -2042,7 +2049,7 @@ public class PopupWindowController {
                 self?.deliverResult(result)
             },
             onRunAI: { [weak self] actionID in
-                self?.usageStore.record(actionID)
+                self?.recordActionPerformed(actionID)
                 guard let self, let preset = AIServiceManager.shared.preset(forActionID: actionID) else { return }
                 self.subBarController.hide()
                 self.modeStore.isSubBarActive = false
@@ -2073,7 +2080,7 @@ public class PopupWindowController {
                 return true
             },
             onActionPerformed: { [weak self] actionID in
-                self?.usageStore.record(actionID)
+                self?.recordActionPerformed(actionID)
             },
             onClickIntent: { [weak self] in self?.pendingClickIntent ?? .primary },
             onPointerSelectedTarget: { [weak self] target, page in
@@ -2117,7 +2124,7 @@ public class PopupWindowController {
         let manager = AIServiceManager.shared
         let existing = manager.preset(matchingPrompt: prompt)
         var preset = existing ?? manager.addCustomPreset(title: PaletteAIPrompt.toolTitle(for: prompt), prompt: prompt)
-        usageStore.record(AIAction(presetID: preset.id, title: preset.title).id)
+        recordActionPerformed(AIAction(presetID: preset.id, title: preset.title).id)
         if existing == nil {
             Log.ai.notice("Saved a palette prompt as AI tool \(preset.id, privacy: .public)")
         }
@@ -2920,7 +2927,7 @@ public class PopupWindowController {
         // Snapshot the declared delivery and title into the DeliveryContext. Pending state stays untouched: no onWillPerformAction precedes this path.
         let delivery = deliverySnapshot(for: action, clickIntent: clickIntent)
         inFlightDeliveryContext = delivery
-        usageStore.record(action.id)
+        recordActionPerformed(action.id)
         let match = action.matchInfo(for: context)
         let performContext = ActionContext(
             selection: context.selection,
@@ -2971,7 +2978,7 @@ public class PopupWindowController {
         // Snapshot the declared delivery and title into the DeliveryContext; pending state stays untouched.
         let delivery = deliverySnapshot(for: action, clickIntent: clickIntent)
         inFlightDeliveryContext = delivery
-        usageStore.record(action.id)
+        recordActionPerformed(action.id)
         let match = action.matchInfo(for: context)
         let performContext = ActionContext(
             selection: context.selection,
@@ -3489,7 +3496,7 @@ public class PopupWindowController {
     private func executeKeyboardLeafAction(_ action: any Action, context: ActionContext, isSecondaryClick: Bool) {
         guard canPerformAction(action, in: context) else { return }
         if ActionIdentity.isAIPreset(action) {
-            usageStore.record(action.id)
+            recordActionPerformed(action.id)
             guard let preset = AIServiceManager.shared.preset(forActionID: action.id) else { return }
             runAIPreset(prompt: AIServiceManager.shared.promptForPreset(preset), title: preset.title, presetID: preset.id)
             return

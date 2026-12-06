@@ -842,6 +842,7 @@
   "Select text anywhere to get instant actions.": "在任何位置选中文本，即可获得即时操作。",
   "Try it": "试一试",
   "Select any text below.": "选中下方任意文本。",
+  "Select the text below and click an action.": "选中下方文本并点击一个操作。",
   "Nice, that's it.": "很好，就是这样。",
   "Loading extensions": "正在加载扩展",
   "Detected content: %@": "检测到的内容：%@",

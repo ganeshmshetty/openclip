@@ -842,6 +842,7 @@
   "Select text anywhere to get instant actions.": "Sélectionnez du texte n’importe où pour obtenir des actions instantanées.",
   "Try it": "Essayez",
   "Select any text below.": "Sélectionnez un texte ci-dessous.",
+  "Select the text below and click an action.": "Sélectionnez le texte ci-dessous et cliquez sur une action.",
   "Nice, that's it.": "Bravo, c’est tout.",
   "Loading extensions": "Chargement des extensions",
   "Detected content: %@": "Contenu détecté : %@",
