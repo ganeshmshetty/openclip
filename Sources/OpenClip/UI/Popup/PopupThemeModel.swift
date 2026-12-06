@@ -159,43 +159,49 @@ struct PopupEdgeFade: View {
     }
 }
 
-// MARK: - Bottom Dissolve
+// MARK: - Edge Dissolve
 
-/// Fades scroll content into the card at the bottom by masking it. No blur or tint band: the footer
-/// sits on the card surface.
-struct PopupBottomDissolve: ViewModifier {
-    let height: CGFloat
+/// Fades scroll content out into the card at the top and bottom edges by masking the content
+/// itself, rather than painting a material band over empty space.
+struct PopupVerticalDissolve: ViewModifier {
+    let topHeight: CGFloat
+    let bottomHeight: CGFloat
+
+    private static let edgeStops: [Gradient.Stop] = [
+        .init(color: .clear, location: 0.0),
+        .init(color: .clear, location: 0.22),
+        .init(color: .black.opacity(0.28), location: 0.52),
+        .init(color: .black.opacity(0.75), location: 0.80),
+        .init(color: .black, location: 1.0)
+    ]
 
     func body(content: Content) -> some View {
         content.mask(
             VStack(spacing: 0) {
+                if topHeight > 0 {
+                    edgeFade(height: topHeight, fromTop: true)
+                }
                 Rectangle().fill(.black)
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: height)
+                if bottomHeight > 0 {
+                    edgeFade(height: bottomHeight, fromTop: false)
+                }
             }
         )
+    }
+
+    private func edgeFade(height: CGFloat, fromTop: Bool) -> some View {
+        LinearGradient(
+            stops: Self.edgeStops,
+            startPoint: fromTop ? .top : .bottom,
+            endPoint: fromTop ? .bottom : .top
+        )
+        .frame(height: height)
     }
 }
 
 extension View {
-    func popupBottomDissolve(height: CGFloat) -> some View {
-        modifier(PopupBottomDissolve(height: height))
-    }
-
-    @ViewBuilder
-    func paletteSafeAreaBar<Content: View>(
-        edge: VerticalEdge,
-        spacing: CGFloat? = 0,
-        @ViewBuilder content: () -> Content
-    ) -> some View {
-        if #available(macOS 26.0, *), !ProcessInfo.processInfo.arguments.contains("-XCTest") && NSClassFromString("XCTestCase") == nil {
-            safeAreaBar(edge: edge, spacing: spacing, content: content)
-        } else {
-            safeAreaInset(edge: edge, spacing: spacing) {
-                content()
-                    .background(.ultraThinMaterial)
-            }
-        }
+    func popupVerticalDissolve(topHeight: CGFloat = 0, bottomHeight: CGFloat = 0) -> some View {
+        modifier(PopupVerticalDissolve(topHeight: topHeight, bottomHeight: bottomHeight))
     }
 }
 
