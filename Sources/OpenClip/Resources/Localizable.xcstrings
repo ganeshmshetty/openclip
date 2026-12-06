@@ -4621,6 +4621,62 @@
         }
       }
     },
+    "Classic is a solid, opaque card. Frosted blurs what sits behind the popup.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "经典为纯色不透明卡片；磨砂会模糊弹出栏背后的内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "經典為純色不透明卡片；霧面會模糊彈出列背後的內容。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Classique est une carte opaque. Dépoli floute ce qui se trouve derrière la barre."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラシックは不透明なカードで、フロストはポップアップの背面をぼかします。"
+          }
+        }
+      }
+    },
+    "Classic is a solid, opaque card. Frosted uses a consistent blur across states. Glass uses macOS Liquid Glass.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "经典为纯色不透明卡片；磨砂在各种状态下保持一致模糊；玻璃使用 macOS 液态玻璃。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "經典為純色不透明卡片；霧面在各種狀態下保持一致模糊；毛玻璃使用 macOS 液態玻璃。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Classique est une carte opaque. Dépoli applique un flou constant. Verre utilise Liquid Glass de macOS."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クラシックは不透明なカード、フロストは状態に関わらず一定のぼかし、グラスは macOS Liquid Glass を使用します。"
+          }
+        }
+      }
+    },
     "Claude (Anthropic)": {
       "localizations": {
         "zh-Hans": {
@@ -10245,6 +10301,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "フランス語 (français)"
+          }
+        }
+      }
+    },
+    "Frosted": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磨砂"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "霧面"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dépoli"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フロスト"
           }
         }
       }

@@ -92,18 +92,17 @@ public struct PopupView: View {
     @Setting(SettingKey.popupAlignment) private var popupAlignment
     @Environment(\.colorScheme) private var colorScheme
 
-    private var themeCategory: PopupThemeModel.Category {
-        PopupThemeModel.category(fromStored: selectedTheme)
-    }
-
     /// Color scheme matching the effective theme, so `.primary` and glass agree with the chosen appearance.
     private var effectiveColorScheme: ColorScheme {
         PopupThemeModel.effectiveScheme(appearance: themeColor, systemIsDark: colorScheme == .dark)
     }
 
     private var effectiveTheme: String {
-        if themeCategory == .glass { return "glass" }
-        return PopupThemeModel.classicToken(appearance: themeColor, systemIsDark: colorScheme == .dark)
+        PopupThemeModel.effectiveTheme(
+            storedTheme: selectedTheme,
+            appearance: themeColor,
+            systemIsDark: colorScheme == .dark
+        )
     }
     
     @Setting(SettingKey.completionCopyToClipboard) private var completionCopyToClipboard
