@@ -394,7 +394,7 @@ public struct PopupSearchView: View {
 
     private var sourceIndicator: some View {
         activeSourceIcon
-            .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme).opacity(0.85))
+            .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.82))
             .frame(width: 24 * windowScale, height: 24 * windowScale)
             .help(activeContextTitle)
             .accessibilityElement()
@@ -402,7 +402,11 @@ public struct PopupSearchView: View {
     }
 
     private var searchFieldRow: some View {
-        HStack(spacing: 12 * windowScale) {
+        let placeholderText = scope == nil
+            ? String(localized: "Search all actions…")
+            : String(localized: "Search within \(scope?.parent.displayTitle(using: presenter) ?? "")…")
+
+        return HStack(spacing: 12 * windowScale) {
             searchIcon
                 .frame(width: 20 * windowScale, height: headerHeight - 4 * windowScale, alignment: .center)
                 .contentShape(Rectangle())
@@ -414,10 +418,10 @@ public struct PopupSearchView: View {
                 .help(String(localized: "Drag to move"))
 
             TextField(
-                scope == nil
-                    ? String(localized: "Search all actions…")
-                    : String(localized: "Search within \(scope?.parent.displayTitle(using: presenter) ?? "")…"),
-                text: $query
+                "",
+                text: $query,
+                prompt: Text(placeholderText)
+                    .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.72))
             )
             .textFieldStyle(.plain)
             .font(.system(size: 14 * textScale, weight: .regular))
@@ -513,12 +517,12 @@ public struct PopupSearchView: View {
 
     private var restSearchIcon: some View {
         if let parent = scope?.parent {
-            return AnyView(actionIcon(parent).foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme)))
+            return AnyView(actionIcon(parent).foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.82)))
         } else {
             return AnyView(
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 14 * textScale, weight: .medium))
-                    .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
+                    .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.82))
             )
         }
     }

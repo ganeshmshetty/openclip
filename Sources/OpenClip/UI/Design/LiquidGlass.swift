@@ -234,15 +234,18 @@ public struct VisualEffectView: NSViewRepresentable {
     public var material: NSVisualEffectView.Material
     public var blendingMode: NSVisualEffectView.BlendingMode
     public var state: NSVisualEffectView.State
+    public var colorScheme: ColorScheme?
 
     public init(
         material: NSVisualEffectView.Material = .sidebar,
         blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
-        state: NSVisualEffectView.State = .active
+        state: NSVisualEffectView.State = .active,
+        colorScheme: ColorScheme? = nil
     ) {
         self.material = material
         self.blendingMode = blendingMode
         self.state = state
+        self.colorScheme = colorScheme
     }
 
     public func makeNSView(context: Context) -> NSView {
@@ -256,6 +259,9 @@ public struct VisualEffectView: NSViewRepresentable {
         view.material = material
         view.blendingMode = blendingMode
         view.state = state
+        if let colorScheme {
+            view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        }
         return view
     }
 
@@ -264,6 +270,14 @@ public struct VisualEffectView: NSViewRepresentable {
             ve.material = material
             ve.blendingMode = blendingMode
             ve.state = state
+            if let colorScheme {
+                let targetName: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
+                if ve.appearance?.name != targetName {
+                    ve.appearance = NSAppearance(named: targetName)
+                }
+            } else if ve.appearance != nil {
+                ve.appearance = nil
+            }
         } else {
             nsView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         }
