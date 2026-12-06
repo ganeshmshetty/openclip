@@ -231,7 +231,7 @@ public enum ExtensionTrustGate {
         )
     }
 
-    static func isCompatible(appVersion: String, required: String?) -> Bool {
+    public static func isCompatible(appVersion: String, required: String?) -> Bool {
         guard let required, let requirement = SemanticVersion.parse(required),
               let running = SemanticVersion.parse(appVersion) else {
             // Absent/malformed requirement or unreadable running version → treat as compatible.

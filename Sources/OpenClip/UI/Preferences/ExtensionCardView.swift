@@ -227,6 +227,9 @@ struct ExtensionCardView: View {
             installError = String(localized: "Invalid download URL.")
             return
         }
+        guard RemoteExtensionInstaller.shared.confirmInstall(name: item.name, packageID: item.id, downloadURL: url) else {
+            return
+        }
         withAnimation(.easeInOut(duration: 0.2)) {
             isInstalling = true
         }
