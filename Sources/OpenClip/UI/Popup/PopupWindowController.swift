@@ -439,7 +439,7 @@ public class PopupWindowController {
                 self?.panel?.horizontalAnchor = anchor
             },
             onActionPerformed: { [weak self] actionID in
-                self?.usageStore.record(actionID)
+                self?.recordActionPerformed(actionID)
             },
             onWillPerformAction: { [weak self] action, clickIntent in
                 guard let self, let context = self.currentActionContext,
@@ -1117,6 +1117,13 @@ public class PopupWindowController {
 
     /// Tracks the hovered bar control and its visual slot index so right-click and sub-bar neighbor
     /// checks agree with `PopupView`. Re-entry with the same target and slot is a no-op.
+    private func recordActionPerformed(_ actionID: String) {
+        usageStore.record(actionID)
+        if isOnboardingVisible {
+            NotificationCenter.default.post(name: .openClipSandboxActionPerformed, object: actionID)
+        }
+    }
+
     private func updateHoveredAction(_ action: (any Action)?, targetID: String?, slotIndex: Int?) {
         let resolvedTargetID = targetID ?? action?.id
         guard action?.id != hoveredAction?.id || resolvedTargetID != hoveredBarTargetID || slotIndex != hoveredBarSlotIndex else { return }
@@ -2073,7 +2080,7 @@ public class PopupWindowController {
                 return true
             },
             onActionPerformed: { [weak self] actionID in
-                self?.usageStore.record(actionID)
+                self?.recordActionPerformed(actionID)
             },
             onClickIntent: { [weak self] in self?.pendingClickIntent ?? .primary },
             onPointerSelectedTarget: { [weak self] target, page in

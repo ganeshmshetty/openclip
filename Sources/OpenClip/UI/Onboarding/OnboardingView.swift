@@ -64,10 +64,10 @@ public struct MacSecondaryButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 12.5, weight: .medium))
+            .font(.system(size: 13, weight: .medium))
             .foregroundColor(.primary.opacity(0.85))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
             .settingsGlassCapsule()
             .contentShape(Capsule())
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
@@ -81,6 +81,7 @@ public struct MacSecondaryButtonStyle: ButtonStyle {
 public struct OnboardingView: View {
     @ObservedObject private var permissionManager = PermissionManager.shared
     public var onComplete: @MainActor () -> Void
+    public var onResize: (@MainActor (CGSize) -> Void)?
 
     @State private var step: OnboardingStep = .welcome
     @State private var slideEdge: Edge = .trailing
@@ -88,20 +89,35 @@ public struct OnboardingView: View {
     @State private var isSkipHovered = false
     @State private var didRequestScreenRecording = false
 
-    public init(onComplete: @escaping @MainActor () -> Void) {
+    public init(
+        onComplete: @escaping @MainActor () -> Void,
+        onResize: (@MainActor (CGSize) -> Void)? = nil
+    ) {
         self.onComplete = onComplete
+        self.onResize = onResize
+    }
+
+    private var isMinimizedDone: Bool {
+        step == .done && hasDetectedSelection
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            // ── Top Header: Step Indicator ─────────────────────────────
-            topBar
-                .padding(.horizontal, 28)
-                .padding(.top, 20)
-                .padding(.bottom, 12)
+            // ── Top Header ─────────────────────────────────────────────
+            if step != .done && step != .permission {
+                topBar
+                    .padding(.horizontal, 24)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
+            } else if !isMinimizedDone {
+                Spacer()
+                    .frame(height: 18)
+            }
 
             // ── Center Content Area ────────────────────────────────────
             VStack {
+                Spacer(minLength: 0)
+
                 Group {
                     switch step {
                     case .welcome: welcomeStep
@@ -111,19 +127,21 @@ public struct OnboardingView: View {
                     }
                 }
                 .transition(.push(from: slideEdge))
-                .padding(.top, 8)
 
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 28)
 
             // ── Bottom Navigation Bar ──────────────────────────────────
-            bottomBar
-                .padding(.horizontal, 28)
-                .padding(.bottom, 20)
-                .padding(.top, 12)
+            if !isMinimizedDone {
+                bottomBar
+                    .padding(.horizontal, 28)
+                    .padding(.bottom, 18)
+                    .padding(.top, 12)
+            }
         }
-        .frame(width: 520, height: 470)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(.container, edges: isMinimizedDone ? .top : [])
         .background {
             // Same translucent surface as the Settings window.
             ZStack {
@@ -142,37 +160,23 @@ public struct OnboardingView: View {
         HStack(alignment: .center, spacing: 12) {
             Spacer()
 
-            // Compact Apple-style Progress Track
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    Capsule()
-                        .fill(Color.primary.opacity(0.08))
-                        .frame(height: 3)
-
-                    Capsule()
-                        .fill(Color.accentColor)
-                        .frame(
-                            width: max(8, geo.size.width * CGFloat(step.rawValue + 1) / CGFloat(OnboardingStep.allCases.count)),
-                            height: 3
-                        )
-                        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: step)
-                }
-                .frame(maxHeight: .infinity, alignment: .center)
-            }
-            .frame(width: 72, height: 8)
-
             if step != .done && step != .permission {
                 Button {
                     completeOnboarding()
                 } label: {
                     Text("Skip")
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundColor(isSkipHovered ? .primary : .secondary)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundColor(isSkipHovered ? .primary : .primary.opacity(0.85))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 4.5)
+                        .settingsGlassCapsule()
+                        .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .onHover { isSkipHovered = $0 }
             }
         }
+        .frame(minHeight: 24)
     }
 
     // MARK: - Bottom Navigation Bar
@@ -181,14 +185,18 @@ public struct OnboardingView: View {
         HStack {
             if step != .welcome {
                 Button {
+                    let wasMinimized = isMinimizedDone
                     slideEdge = .leading
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         step = OnboardingStep(rawValue: step.rawValue - 1) ?? .welcome
                     }
+                    if wasMinimized {
+                        onResize?(CGSize(width: 470, height: 435))
+                    }
                 } label: {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 9.5, weight: .bold))
+                            .font(.system(size: 10.5, weight: .bold))
                         Text("Back")
                     }
                 }
@@ -197,24 +205,26 @@ public struct OnboardingView: View {
 
             Spacer()
 
-            Button {
-                if step == .done {
-                    completeOnboarding()
-                } else {
-                    slideEdge = .trailing
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                        step = OnboardingStep(rawValue: step.rawValue + 1) ?? .done
+            if !(step == .done && hasDetectedSelection) {
+                Button {
+                    if step == .done {
+                        completeOnboarding()
+                    } else {
+                        slideEdge = .trailing
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                            step = OnboardingStep(rawValue: step.rawValue + 1) ?? .done
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(continueTitle)
+                        Image(systemName: "return")
+                            .font(.system(size: 9.5, weight: .bold))
                     }
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Text(continueTitle)
-                    Image(systemName: step == .done ? "arrow.right.circle.fill" : "chevron.right")
-                        .font(.system(size: 9.5, weight: .bold))
-                }
+                .buttonStyle(MacPrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
             }
-            .buttonStyle(MacPrimaryButtonStyle())
-            .keyboardShortcut(.defaultAction)
         }
     }
 
@@ -258,7 +268,6 @@ public struct OnboardingView: View {
                     .font(.body)
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
-                    .frame(minHeight: 40, alignment: .top)
             }
         }
     }
@@ -267,78 +276,22 @@ public struct OnboardingView: View {
 
     private var welcomeStep: some View {
         VStack(spacing: 16) {
-            stepHero(icon: Image(systemName: "cursorarrow.rays"), title: "Welcome to OpenClip", subtitle: "Select text anywhere to get instant actions.")
+            HoverTiltAppIcon()
+                .frame(width: 112, height: 112)
 
-            // Realistic Selection & Floating Action Bar Mock
-            VStack(spacing: 10) {
-                VStack(spacing: 14) {
-                    // Floating OpenClip Action Bar HUD
-                    HStack(spacing: 6) {
-                        // Calculated math result badge
-                        HStack(spacing: 4) {
-                            Image(systemName: "equal.circle.fill")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.accentColor)
-                            Text("1,590")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundColor(.primary)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4.5)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.accentColor.opacity(0.14))
-                        )
+            VStack(spacing: 8) {
+                Text("Welcome")
+                    .font(.system(size: 26, weight: .bold))
+                    .foregroundColor(.primary)
 
-                        actionPill(icon: "doc.on.doc", label: "Copy")
-                        actionPill(icon: "character.book.closed.fill", label: "Translate")
-                        actionPill(icon: "speaker.wave.2.fill", label: "Speak")
-                        actionPill(icon: "sparkle", label: "AI")
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(SettingsDesignTokens.sectionCardBackground)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 1)
-                    )
-                    .shadow(color: Color.black.opacity(0.06), radius: 4, x: 0, y: 2)
-
-                    // Mock Selected Text Line
-                    HStack(spacing: 0) {
-                        Text("Total estimate: ")
-                            .font(.system(size: 13.5))
-                            .foregroundColor(.secondary)
-                        Text("1250 + 340")
-                            .font(.system(size: 13.5, weight: .semibold))
-                            .foregroundColor(.primary)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                    .fill(Color.accentColor.opacity(0.25))
-                            )
-                        Text(" USD for redesign")
-                            .font(.system(size: 13.5))
-                            .foregroundColor(.secondary)
-                    }
-                }
-                .padding(.vertical, 16)
-                .padding(.horizontal, 14)
-                .frame(maxWidth: .infinity)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(SettingsDesignTokens.sectionCardBackground)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(SettingsDesignTokens.sectionCardBorder, lineWidth: 1)
-                )
+                Text("Select text anywhere to get instant actions.")
+                    .font(.system(size: 14))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(.container, edges: isMinimizedDone ? .top : [])
     }
 
     private func actionPill(icon: String, label: LocalizedStringKey) -> some View {
@@ -480,52 +433,118 @@ public struct OnboardingView: View {
     // MARK: - Screen 4: Live Interactive Payoff Sandbox
 
     private var doneStep: some View {
-        VStack(spacing: 14) {
-            stepHero(icon: Image("MenuBarIcon"), title: "Try it", subtitle: "Select any text below.")
+        VStack(spacing: 16) {
+            if hasDetectedSelection {
+                Spacer(minLength: 0)
 
-            // One bordered box, large enough to select from comfortably.
-            SandboxTextView(
-                text: "Our team sync is Friday at 2:30pm — project budget is 1250 + 340. Check https://getopenclip.app for details.",
-                fontSize: 16,
-                onSelection: {
-                    if !hasDetectedSelection {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                            hasDetectedSelection = true
+                VStack(spacing: 16) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 48, weight: .medium))
+                        .foregroundColor(.green)
+                        .symbolEffect(.bounce, value: hasDetectedSelection)
+                        .transition(.scale(scale: 0.5).combined(with: .opacity))
+
+                    Text("Nice, that's it.")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundColor(.primary)
+
+                    HStack(spacing: 12) {
+                        Button {
+                            slideEdge = .leading
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                step = .extensions
+                            }
+                            onResize?(CGSize(width: 470, height: 435))
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                Text("Back")
+                            }
                         }
+                        .buttonStyle(MacSecondaryButtonStyle())
+
+                        Button {
+                            completeOnboarding()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text("Get Started")
+                                Image(systemName: "return")
+                                    .font(.system(size: 9.5, weight: .bold))
+                            }
+                        }
+                        .buttonStyle(MacPrimaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                    }
+                    .padding(.top, 2)
+                }
+                .transition(.scale(scale: 0.92).combined(with: .opacity))
+
+                Spacer(minLength: 0)
+            } else {
+                stepHero(icon: Image("MenuBarIcon"), title: "Try it", subtitle: "Select the text below and click an action.")
+
+                SandboxTextView(
+                    text: "1250 + 340",
+                    fontSize: 13
+                )
+                .frame(height: 54)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(SettingsDesignTokens.sectionCardBackground)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 1.5)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(.container, edges: isMinimizedDone ? .top : [])
+        .onReceive(NotificationCenter.default.publisher(for: .openClipSandboxActionPerformed)) { _ in
+            if !hasDetectedSelection {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.75)) {
+                    hasDetectedSelection = true
+                }
+                onResize?(CGSize(width: 340, height: 230))
+            }
+        }
+    }
+}
+
+private struct HoverTiltAppIcon: View {
+    @State private var tiltX: Double = 0
+    @State private var tiltY: Double = 0
+    @State private var isHovered = false
+
+    var body: some View {
+        GeometryReader { geo in
+            Image(nsImage: AppIcon.image)
+                .resizable()
+                .interpolation(.high)
+                .aspectRatio(contentMode: .fit)
+                .shadow(color: .black.opacity(isHovered ? 0.34 : 0.24), radius: isHovered ? 20 : 14, y: isHovered ? 12 : 8)
+                .rotation3DEffect(.degrees(tiltX), axis: (x: 1, y: 0, z: 0), perspective: 0.5)
+                .rotation3DEffect(.degrees(tiltY), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+                .scaleEffect(isHovered ? 1.03 : 1.0)
+                .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.78), value: tiltX)
+                .animation(.interactiveSpring(response: 0.28, dampingFraction: 0.78), value: tiltY)
+                .animation(.easeOut(duration: 0.2), value: isHovered)
+                .onContinuousHover { phase in
+                    switch phase {
+                    case .active(let location):
+                        let nx = ((location.x / max(geo.size.width, 1)) - 0.5) * 2.0
+                        let ny = ((location.y / max(geo.size.height, 1)) - 0.5) * 2.0
+                        isHovered = true
+                        tiltX = -ny * 7.0
+                        tiltY = nx * 7.0
+                    case .ended:
+                        isHovered = false
+                        tiltX = 0
+                        tiltY = 0
                     }
                 }
-            )
-            .frame(height: 150)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(SettingsDesignTokens.sectionCardBackground)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(hasDetectedSelection ? Color.green.opacity(0.5) : Color.accentColor.opacity(0.35), lineWidth: 1.5)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-            // Selection Feedback or Shortcut hint
-            if hasDetectedSelection {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.green)
-                    Text("Nice, that's it.")
-                        .font(.callout.weight(.medium))
-                        .foregroundColor(.green)
-                }
-                .transition(.scale.combined(with: .opacity))
-            } else {
-                HStack(spacing: 4) {
-                    Image(systemName: "command")
-                        .font(.system(size: 10))
-                        .foregroundColor(.secondary)
-                    Text("Press ⌥⌘C anytime to open OpenClip manually.")
-                        .font(.callout)
-                        .foregroundColor(.secondary)
-                }
-            }
         }
     }
 }

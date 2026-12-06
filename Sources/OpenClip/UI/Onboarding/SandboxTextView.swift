@@ -14,46 +14,74 @@ struct SandboxTextView: NSViewRepresentable {
     var fontSize: CGFloat = 13
     var onSelection: (() -> Void)? = nil
 
+    @MainActor
     final class Coordinator: NSObject, NSTextViewDelegate {
         var onSelection: (() -> Void)?
+        weak var textView: NSTextView?
+        private var mouseDownLocation: CGPoint?
+        nonisolated(unsafe) private var monitors: [Any] = []
 
         init(onSelection: (() -> Void)?) {
             self.onSelection = onSelection
+            super.init()
+            let downMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                let location = NSEvent.mouseLocation
+                Task { @MainActor [weak self] in
+                    self?.mouseDownLocation = location
+                }
+                return event
+            }
+            let upMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+                Task { @MainActor [weak self] in
+                    self?.handleMouseUp()
+                }
+                return event
+            }
+            monitors = [downMonitor, upMonitor].compactMap { $0 }
         }
 
-        func textViewDidChangeSelection(_ notification: Notification) {
-            guard let textView = notification.object as? NSTextView else { return }
+        deinit {
+            for monitor in monitors {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+
+        private func handleMouseUp() {
+            guard let textView,
+                  let window = textView.window,
+                  window.firstResponder === textView else { return }
+            emitSelectionIfNeeded(for: textView)
+        }
+
+        internal func emitSelectionIfNeeded(for textView: NSTextView) {
             let range = textView.selectedRange()
             guard range.length > 0, let string = textView.string as NSString? else { return }
             let selectedText = string.substring(with: range)
             onSelection?()
 
-            // Calculate screen coordinates for the selection
             var selectionBounds: CGRect? = nil
             if let layoutManager = textView.layoutManager, let textContainer = textView.textContainer {
                 let glyphRange = layoutManager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
                 let rect = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
                 let rectInWindow = textView.convert(rect, to: nil)
                 if let window = textView.window {
-                    let screenRect = window.convertToScreen(rectInWindow)
-                    selectionBounds = screenRect
+                    selectionBounds = window.convertToScreen(rectInWindow)
                 }
             }
 
-            let cursor = selectionBounds.map { CGPoint(x: $0.midX, y: $0.maxY) } ?? NSEvent.mouseLocation
             let appIdentity = AppIdentity(bundleIdentifier: Bundle.main.bundleIdentifier, localizedName: "OpenClip")
             let context = SelectionContext(
                 text: selectedText,
                 sourceApp: appIdentity,
-                cursorPosition: cursor,
-                mouseDownLocation: nil,
+                cursorPosition: NSEvent.mouseLocation,
+                mouseDownLocation: mouseDownLocation,
                 selectionBounds: selectionBounds,
                 timestamp: Date(),
                 appPolicy: .default,
                 isEditable: textView.isEditable
             )
 
-            NotificationCenter.default.post(name: Notification.Name("OpenClipShowSandboxPopup"), object: context)
+            NotificationCenter.default.post(name: .openClipShowSandboxPopup, object: context)
         }
     }
 
@@ -67,20 +95,16 @@ struct SandboxTextView: NSViewRepresentable {
             return scrollView
         }
 
+        context.coordinator.textView = textView
         textView.delegate = context.coordinator
         textView.string = text
-        textView.isEditable = false
+        textView.isEditable = true
         textView.isSelectable = true
         textView.isRichText = false
         textView.font = .systemFont(ofSize: fontSize, weight: .regular)
         textView.textColor = .labelColor
-        // Hint what to try: the sum is tinted, so selecting it shows the math action.
-        if let hint = textView.string.range(of: "1250 + 340"), let storage = textView.textStorage {
-            storage.addAttribute(.backgroundColor, value: NSColor.controlAccentColor.withAlphaComponent(0.25),
-                                 range: NSRange(hint, in: textView.string))
-        }
         textView.backgroundColor = .clear
-        textView.textContainerInset = NSSize(width: fontSize > 14 ? 14 : 8, height: fontSize > 14 ? 14 : 8)
+        textView.textContainerInset = NSSize(width: 12, height: 14)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
         textView.textContainer?.widthTracksTextView = true
