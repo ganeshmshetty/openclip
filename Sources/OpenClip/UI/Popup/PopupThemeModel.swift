@@ -218,6 +218,15 @@ public extension EnvironmentValues {
         get { self[PopupEffectiveThemeKey.self] }
         set { self[PopupEffectiveThemeKey.self] = newValue }
     }
+
+    var popupInWindowGlass: Bool {
+        get { self[PopupInWindowGlassKey.self] }
+        set { self[PopupInWindowGlassKey.self] = newValue }
+    }
+}
+
+private struct PopupInWindowGlassKey: EnvironmentKey {
+    static let defaultValue = false
 }
 
 // MARK: - Shared Card Chrome
@@ -372,6 +381,7 @@ public struct PopupCardChromeModifier: ViewModifier {
     public let cornerRadius: CGFloat
     public let effectiveTheme: String
     public let colorScheme: ColorScheme
+    @Environment(\.popupInWindowGlass) private var inWindowGlass
 
     public init(
         cornerRadius: CGFloat = PopupMetrics.cardCornerRadius,
@@ -388,14 +398,18 @@ public struct PopupCardChromeModifier: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if effectiveTheme == "glass" && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
             content
-                .background(
-                    VisualEffectView(
-                        material: .popover,
-                        blendingMode: .behindWindow,
-                        state: .active,
-                        colorScheme: colorScheme
-                    )
-                )
+                .background {
+                    if inWindowGlass {
+                        LayeredGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme)
+                    } else {
+                        VisualEffectView(
+                            material: .popover,
+                            blendingMode: .behindWindow,
+                            state: .active,
+                            colorScheme: colorScheme
+                        )
+                    }
+                }
                 .clipShape(shape)
                 .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
                 .shadow(
