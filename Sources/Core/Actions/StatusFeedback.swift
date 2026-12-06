@@ -22,13 +22,16 @@ public struct StatusFeedback: Sendable, Equatable {
     public var isLoading: Bool
     /// True keeps the popup open and stops auto-dismiss; defaults to dismissing.
     public var keepVisible: Bool
+    /// False suppresses click-to-copy (used for copy-confirmation toasts so clicking doesn't overwrite the clipboard).
+    public var isCopyable: Bool
 
-    public init(message: String, style: Style, symbolName: String? = nil, isLoading: Bool = false, keepVisible: Bool = false) {
+    public init(message: String, style: Style, symbolName: String? = nil, isLoading: Bool = false, keepVisible: Bool = false, isCopyable: Bool = true) {
         self.message = message
         self.style = style
         self.symbolName = symbolName
         self.isLoading = isLoading
         self.keepVisible = keepVisible
+        self.isCopyable = isCopyable
     }
 
     /// Builds an `.error` status for a thrown error, using the localized description when available.

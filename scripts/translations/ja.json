@@ -952,5 +952,6 @@
   "Files & Links": "ファイルとリンク",
   "Auto opens links in the browser you're currently using, or your Mac's default browser from other apps.": "「自動」では現在使用中のブラウザでリンクを開き、他のアプリからはMacのデフォルトブラウザで開きます。",
   "System Default": "システムデフォルト",
-  "%@ (Not Installed)": "%@（未インストール）"
+  "%@ (Not Installed)": "%@（未インストール）",
+  "Click to copy": "クリックしてコピー"
 }

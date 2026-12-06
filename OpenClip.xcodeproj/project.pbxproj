@@ -501,6 +501,7 @@
 		F17B2E55EBF68390452AF5A2 /* VisibilityMemo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8397A1F3219F76ACF71C6CFE /* VisibilityMemo.swift */; };
 		F1F3954D6FA609E1F9A1D41F /* TextDiffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F550B3391CB67E294AE13EC /* TextDiffTests.swift */; };
 		F2C695C2AE2DC5E209DF8E29 /* SettingsCatalog+App.swift in Sources */ = {isa = PBXBuildFile; fileRef = D78ECD0EE9D85A99ADC32BF3 /* SettingsCatalog+App.swift */; };
+		F2D2AD876832AC4A69927EC6 /* ToastClickCopyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31BDB1C889A7A5A40C3BF555 /* ToastClickCopyTests.swift */; };
 		F3605465C595AC6C4AD817D6 /* SettingKey+MenuBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 34FD5FB4055A0801CFE23340 /* SettingKey+MenuBar.swift */; };
 		F3838DAB280C70F3FF8196FF /* OpenClipJSHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B2196A93CE938E3BCD2D73F /* OpenClipJSHost.swift */; };
 		F499E888422C2452E64E2F06 /* ExtensionsStoreViewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A9596443229B1173DAB2434 /* ExtensionsStoreViewTests.swift */; };
@@ -667,6 +668,7 @@
 		313621DB2FBED62C661AA3AD /* PermissionCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionCopy.swift; sourceTree = "<group>"; };
 		31413D1B3A41341818B8B6F6 /* ManifestValidationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManifestValidationTests.swift; sourceTree = "<group>"; };
 		31BA6EC72D0F0B9DB692C71A /* CustomActionSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomActionSound.swift; sourceTree = "<group>"; };
+		31BDB1C889A7A5A40C3BF555 /* ToastClickCopyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToastClickCopyTests.swift; sourceTree = "<group>"; };
 		3359F30EB7FC15DFC02A4D9B /* OpenClipSnippetParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenClipSnippetParserTests.swift; sourceTree = "<group>"; };
 		336067B05C52B87CD8C9DA9F /* ExtensionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionManager.swift; sourceTree = "<group>"; };
 		33A507C3080F697E3E6C63A7 /* InlineResultActivation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineResultActivation.swift; sourceTree = "<group>"; };
@@ -1942,6 +1944,7 @@
 				EDD81FEADD6D3A4AC7AA1BE9 /* TextLanguageDetectorTests.swift */,
 				95F4335DD4C3C026D8A6AEBA /* TextPlaceholderEngineTests.swift */,
 				25F5B1000D24EE8852A91066 /* TextSanitizerTests.swift */,
+				31BDB1C889A7A5A40C3BF555 /* ToastClickCopyTests.swift */,
 				5B0EA4FAF87DCF45BF298A18 /* ToastPlacementTests.swift */,
 				D472E48BB7CBCC599EE48E92 /* TopLevelActionResolverTests.swift */,
 				0235AF27623A8278DC4F747E /* TypedInlineResultsTests.swift */,
@@ -2283,6 +2286,7 @@
 				34F24CE868E04FA4773CD94E /* TextLanguageDetectorTests.swift in Sources */,
 				9A7F163119972B733595F05C /* TextPlaceholderEngineTests.swift in Sources */,
 				2BA13E2C55DB83FBD4B84666 /* TextSanitizerTests.swift in Sources */,
+				F2D2AD876832AC4A69927EC6 /* ToastClickCopyTests.swift in Sources */,
 				D2DB90384DD3BA15D4FC2910 /* ToastPlacementTests.swift in Sources */,
 				1FE3827A972D8AE670A453F4 /* TopLevelActionResolverTests.swift in Sources */,
 				DD643471ECCF08B5884A7C79 /* TypedInlineResultsTests.swift in Sources */,
