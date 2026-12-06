@@ -34,13 +34,15 @@ struct PopupThemeSelector: View {
         PopupThemeModel.category(fromStored: theme)
     }
 
-    private var isGlassOn: Bool { category == .glass }
-
     private var themeOptions: [AppearanceOption] {
-        [
+        var options = [
             AppearanceOption(label: "Classic", value: "classic"),
-            AppearanceOption(label: "Glass", value: "glass")
+            AppearanceOption(label: "Frosted", value: "frosted")
         ]
+        if PopupThemeModel.supportsLiquidGlass {
+            options.append(AppearanceOption(label: "Glass", value: "glass"))
+        }
+        return options
     }
 
     private var appearanceOptions: [AppearanceOption] {
@@ -87,7 +89,12 @@ struct PopupThemeSelector: View {
 
     private var themeSelection: Binding<String> {
         Binding(
-            get: { isGlassOn ? "glass" : "classic" },
+            get: {
+                if category == .glass && !PopupThemeModel.supportsLiquidGlass {
+                    return PopupThemeModel.Category.frosted.rawValue
+                }
+                return category.rawValue
+            },
             set: { theme = $0 }
         )
     }
@@ -112,9 +119,11 @@ struct PopupThemeSelector: View {
 
                 appearanceControlRow(
                     title: "Popup Theme",
-                    info: "Classic is a solid, opaque card. Glass blurs and tints what sits behind the popup."
+                    info: PopupThemeModel.supportsLiquidGlass
+                        ? "Classic is a solid, opaque card. Frosted uses a consistent blur across states. Glass uses macOS Liquid Glass."
+                        : "Classic is a solid, opaque card. Frosted blurs what sits behind the popup."
                 ) {
-                    segmentedPicker(selection: themeSelection, options: themeOptions, label: "Popup Theme", width: 200)
+                    segmentedPicker(selection: themeSelection, options: themeOptions, label: "Popup Theme", width: 210)
                 }
 
                 SettingsDivider()
@@ -123,7 +132,7 @@ struct PopupThemeSelector: View {
                     title: "Color Mode",
                     info: "Follow the system appearance, or pin the popup to light or dark regardless of the Mac."
                 ) {
-                    iconPicker(selection: $themeColor, options: appearanceOptions, label: "Color Mode", width: 200)
+                    iconPicker(selection: $themeColor, options: appearanceOptions, label: "Color Mode", width: 210)
                 }
             }
 

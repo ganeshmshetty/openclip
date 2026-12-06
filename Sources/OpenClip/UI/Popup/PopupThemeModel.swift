@@ -2,27 +2,52 @@
 // OpenClip
 //
 // Pure resolution logic for popup theme storage, shared by PopupView, ResultCardView and
-// PopupThemeSelector. Two axes: category ("classic" | "glass") and appearance ("system" | "light" | "dark").
+// PopupThemeSelector. Two axes: category ("classic" | "frosted" | "glass") and appearance ("system" | "light" | "dark").
 //
 // Storage:
 //   "popupTheme": category. Legacy "system"/"light"/"dark" values mean classic.
-//   "popupThemeColor": appearance, shared by both categories.
+//   "popupThemeColor": appearance, shared by all categories.
 import SwiftUI
 
 enum PopupThemeModel {
     enum Category: String {
         case classic
+        case frosted
         case glass
     }
 
     /// Maps a stored `popupTheme` value to a category; legacy colour values mean classic.
     static func category(fromStored raw: String) -> Category {
         switch raw {
-        case "glass", "classic":
-            return raw == "glass" ? .glass : .classic
+        case "glass":
+            return .glass
+        case "frosted":
+            return .frosted
         default:
             return .classic
         }
+    }
+
+    static var supportsLiquidGlass: Bool {
+        if #available(macOS 26.0, *) { return true }
+        return false
+    }
+
+    static func effectiveTheme(
+        storedTheme: String,
+        appearance: String,
+        systemIsDark: Bool,
+        supportsLiquidGlass: Bool = supportsLiquidGlass
+    ) -> String {
+        switch category(fromStored: storedTheme) {
+        case .glass: return supportsLiquidGlass ? "glass" : "frosted"
+        case .frosted: return "frosted"
+        case .classic: return classicToken(appearance: appearance, systemIsDark: systemIsDark)
+        }
+    }
+
+    static func isTranslucent(_ effectiveTheme: String) -> Bool {
+        effectiveTheme == "glass" || effectiveTheme == "frosted"
     }
 
     static func classicToken(appearance: String, systemIsDark: Bool) -> String {
@@ -104,7 +129,7 @@ struct PopupEdgeFade: View {
 
     var body: some View {
         Group {
-            if effectiveTheme == "glass" && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            if PopupThemeModel.isTranslucent(effectiveTheme) && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
                 LayeredGlassBackground(cornerRadius: 0, colorScheme: colorScheme)
                     .mask(fadeMask)
             } else {
@@ -244,7 +269,7 @@ struct PopupFooterButtonChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         Group {
-            if effectiveTheme == "glass",
+            if PopupThemeModel.isTranslucent(effectiveTheme),
                #available(macOS 26.0, *),
                !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
                 if let tint {
@@ -333,7 +358,7 @@ private struct PopupHeaderButtonChrome: ViewModifier {
 
     func body(content: Content) -> some View {
         Group {
-            if effectiveTheme == "glass",
+            if PopupThemeModel.isTranslucent(effectiveTheme),
                #available(macOS 26.0, *),
                !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
                 if let tint {
@@ -396,7 +421,21 @@ public struct PopupCardChromeModifier: ViewModifier {
     @ViewBuilder
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if effectiveTheme == "glass" && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+        if effectiveTheme == "glass",
+           #available(macOS 26.0, *),
+           !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            if inWindowGlass {
+                content
+                    .clipShape(shape)
+                    .glassEffect(.regular, in: shape)
+                    .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
+            } else {
+                content
+                    .background(NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
+                    .clipShape(shape)
+                    .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
+            }
+        } else if PopupThemeModel.isTranslucent(effectiveTheme) && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
             content
                 .background {
                     if inWindowGlass {

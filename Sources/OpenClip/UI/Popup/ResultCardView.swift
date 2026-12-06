@@ -84,9 +84,11 @@ public struct ResultCardView: View {
         if !environmentEffectiveTheme.isEmpty {
             return environmentEffectiveTheme
         }
-        let category = PopupThemeModel.category(fromStored: selectedTheme)
-        if category == .glass { return "glass" }
-        return PopupThemeModel.classicToken(appearance: themeColor, systemIsDark: colorScheme == .dark)
+        return PopupThemeModel.effectiveTheme(
+            storedTheme: selectedTheme,
+            appearance: themeColor,
+            systemIsDark: colorScheme == .dark
+        )
     }
     @FocusState private var isCardFocused: Bool
     @FocusState private var isFollowUpFocused: Bool

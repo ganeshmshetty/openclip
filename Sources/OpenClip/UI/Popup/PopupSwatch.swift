@@ -38,13 +38,12 @@ struct PopupSwatch: View {
     @Setting(SettingKey.popupThemeColor) private var storedColor
     @Environment(\.colorScheme) private var systemScheme
 
-    private var category: PopupThemeModel.Category {
-        PopupThemeModel.category(fromStored: storedTheme)
-    }
-
     private var effectiveTheme: String {
-        if category == .glass { return "glass" }
-        return PopupThemeModel.classicToken(appearance: storedColor, systemIsDark: systemScheme == .dark)
+        PopupThemeModel.effectiveTheme(
+            storedTheme: storedTheme,
+            appearance: storedColor,
+            systemIsDark: systemScheme == .dark
+        )
     }
 
     private var effectiveScheme: ColorScheme {

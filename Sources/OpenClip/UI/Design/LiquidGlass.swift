@@ -82,10 +82,12 @@ public struct NativeGlassBackground: NSViewRepresentable {
 public struct NativeGlassBorder: View {
     public let cornerRadius: CGFloat
     public let colorScheme: ColorScheme
+    public let sideHighlightOpacity: Double?
 
-    public init(cornerRadius: CGFloat = 14, colorScheme: ColorScheme) {
+    public init(cornerRadius: CGFloat = 14, colorScheme: ColorScheme, sideHighlightOpacity: Double? = nil) {
         self.cornerRadius = cornerRadius
         self.colorScheme = colorScheme
+        self.sideHighlightOpacity = sideHighlightOpacity
     }
 
     private var shape: RoundedRectangle {
@@ -93,28 +95,29 @@ public struct NativeGlassBorder: View {
     }
 
     public var body: some View {
+        let isProminent = sideHighlightOpacity != nil
+        let midOpacity = sideHighlightOpacity ?? (colorScheme == .dark ? 0.12 : 0.22)
+        // `.glassEffect` already lights top/bottom edges; boost the middle stops for vertical sides
+        // and inset past the outer hairline so the dark contour does not dim the inner bevel.
+        let topOpacity = isProminent ? (colorScheme == .dark ? 0.34 : 0.68) : (colorScheme == .dark ? 0.36 : 0.68)
+        let bottomOpacity = isProminent ? (colorScheme == .dark ? 0.28 : 0.56) : (colorScheme == .dark ? max(0.18, midOpacity) : max(0.30, midOpacity))
+        let outerOpacity = isProminent ? (colorScheme == .dark ? 0.34 : 0.18) : (colorScheme == .dark ? 0.28 : 0.14)
         ZStack {
-            shape.inset(by: 0.5).strokeBorder(
+            shape.inset(by: isProminent ? 0.75 : 0.5).strokeBorder(
                 LinearGradient(
-                    colors: colorScheme == .dark
-                        ? [
-                            Color.white.opacity(0.36),
-                            Color.white.opacity(0.12),
-                            Color.white.opacity(0.18)
-                        ]
-                        : [
-                            Color.white.opacity(0.68),
-                            Color.white.opacity(0.22),
-                            Color.white.opacity(0.30)
-                        ],
+                    colors: [
+                        Color.white.opacity(topOpacity),
+                        Color.white.opacity(midOpacity),
+                        Color.white.opacity(bottomOpacity)
+                    ],
                     startPoint: .top,
                     endPoint: .bottom
                 ),
-                lineWidth: 0.75
+                lineWidth: isProminent ? 1.0 : 0.75
             )
             shape.strokeBorder(
-                Color.black.opacity(colorScheme == .dark ? 0.28 : 0.14),
-                lineWidth: 0.5
+                Color.black.opacity(outerOpacity),
+                lineWidth: isProminent ? 0.75 : 0.5
             )
         }
         .allowsHitTesting(false)
