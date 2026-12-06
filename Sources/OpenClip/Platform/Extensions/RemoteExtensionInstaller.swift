@@ -57,7 +57,6 @@ public final class RemoteExtensionInstaller: Sendable {
     public func installFromRemoteURL(
         _ downloadURL: URL,
         extensionID: String,
-        preserveRevoked: Bool = false,
         requireCompatibleAppVersion: Bool = false
     ) async throws -> [any Action] {
         Log.extensions.notice("Starting installation for extension '\(extensionID, privacy: .public)'. Initial API URL: \(downloadURL, privacy: .public)")
@@ -102,7 +101,8 @@ public final class RemoteExtensionInstaller: Sendable {
         defer { try? FileManager.default.removeItem(at: zipTempURL) }
         let installedActions = try await ExtensionManager.shared.installExtension(
             from: zipTempURL,
-            preserveRevoked: preserveRevoked,
+            source: ExtensionSource.store.rawValue,
+            expectedPackageID: extensionID,
             requireCompatibleAppVersion: requireCompatibleAppVersion
         )
         Log.extensions.notice("Successfully installed extension '\(extensionID, privacy: .public)'. Total actions added: \(installedActions.count)")

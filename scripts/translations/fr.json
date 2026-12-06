@@ -105,6 +105,8 @@
   "This extension was modified externally. Toggle on to verify and re-enable.": "Cette extension a été modifiée en externe. Activez-la pour la vérifier et la réactiver.",
   "New extension found in folder. Toggle on to enable.": "Nouvelle extension trouvée dans le dossier. Activez-la pour l’activer.",
   "This extension requires OpenClip %@ or newer.": "Cette extension nécessite OpenClip %@ ou version ultérieure.",
+  "This extension package does not match the requested identifier.": "Ce paquet d’extension ne correspond pas à l’identifiant demandé.",
+  "This extension update could not be read or is incompatible with this version of OpenClip.": "Cette mise à jour d’extension est illisible ou incompatible avec cette version d’OpenClip.",
   "Create Action Group": "Créer un groupe d’actions",
   "New Group": "Nouveau groupe",
   "Install Extension": "Installer une extension",

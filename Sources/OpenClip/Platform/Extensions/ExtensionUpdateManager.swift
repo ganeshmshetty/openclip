@@ -144,13 +144,12 @@ public final class ExtensionUpdateManager: ObservableObject {
         guard ExtensionTrustGate.isCompatible(appVersion: appVersionProvider(), required: item.minOpenClipVersion) else {
             let required = item.minOpenClipVersion ?? ""
             throw NSError(domain: "ExtensionUpdateManager", code: 426,
-                          userInfo: [NSLocalizedDescriptionKey: "This extension needs OpenClip \(required) or newer."])
+                          userInfo: [NSLocalizedDescriptionKey: String(localized: "This extension requires OpenClip \(required) or newer.")])
         }
         ExtensionManager.shared.prepareInstall(source: "store", packageID: packageID)
         _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(
             url,
             extensionID: packageID,
-            preserveRevoked: true,
             requireCompatibleAppVersion: true
         )
         await checkForUpdates()

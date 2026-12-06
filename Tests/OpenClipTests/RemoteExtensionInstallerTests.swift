@@ -3,6 +3,11 @@ import XCTest
 @testable import OpenClip
 
 final class RemoteExtensionInstallerTests: XCTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+        await MainActor.run { TestIsolation.reset() }
+    }
+
     func testValidateDestinationPathPreventsZipSlip() {
         let targetDir = URL(fileURLWithPath: "/Users/test/.openclip/extensions")
         let validPath = URL(fileURLWithPath: "/Users/test/.openclip/extensions/my_extension.openclipext")

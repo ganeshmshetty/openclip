@@ -35,10 +35,14 @@ public final class ExtensionManager: Sendable {
     /// Called after a reload swaps the registered action set; the app target clears compiled predicates here.
     public var onReloaded: (@MainActor () -> Void)?
     
+    private var activeLoadTask: Task<Void, Never>?
+
     private init() {}
 
     /// Returns the manager to its pristine state; test-isolation hook for the shared singleton.
     public func reset() {
+        activeLoadTask?.cancel()
+        activeLoadTask = nil
         loadedActions = []
         onRegister = nil
         onUnregister = nil
@@ -54,6 +58,20 @@ public final class ExtensionManager: Sendable {
     }
     
     public func loadExtensions(from url: URL = Constants.extensionsDirectory) async {
+        while let inFlight = activeLoadTask {
+            await inFlight.value
+        }
+        let task = Task { @MainActor in
+            await self.performLoadExtensions(from: url)
+        }
+        activeLoadTask = task
+        await task.value
+        if activeLoadTask == task {
+            activeLoadTask = nil
+        }
+    }
+
+    private func performLoadExtensions(from url: URL) async {
         let factory = self.actionFactory
         let scanned = await Task.detached {
             // Use the type name, not `Self`: `Self.X` in a Task.detached closure trips a Swift 6 isolation bug.
@@ -97,14 +115,15 @@ public final class ExtensionManager: Sendable {
     }
     
     /// Installs a package (.openclipext folder, .zip, or script file) into ~/.openclip/extensions.
-    /// Set `preserveRevoked` for automated updates so an explicitly revoked package stays disabled.
-    /// Set `requireCompatibleAppVersion` to abort before replacing an installed package if the
-    /// incoming manifest's `minOpenClipVersion` exceeds the running app version.
+    /// Explicitly revoked packages stay revoked across installs and updates until re-enabled in Preferences
+    /// (or uninstalled first). When `expectedPackageID` is set, rejects packages whose identifier differs.
+    /// Set `requireCompatibleAppVersion` to abort before replacing an installed package if the incoming
+    /// manifest is unreadable/invalid or declares a `minOpenClipVersion` newer than the running app.
     public func installExtension(
         from sourceURL: URL,
         targetDir: URL = Constants.extensionsDirectory,
         source: String? = nil,
-        preserveRevoked: Bool = false,
+        expectedPackageID: String? = nil,
         requireCompatibleAppVersion: Bool = false
     ) async throws -> [any Action] {
         let fm = FileManager.default
@@ -120,11 +139,11 @@ public final class ExtensionManager: Sendable {
         let destinationURL: URL
         let hadExistingPackageOnDisk: Bool
         if isDir.boolValue {
-            if requireCompatibleAppVersion,
-               let manifestURL = ExtensionManifestStore.manifestFileURL(in: sourceURL),
-               let manifest = ExtensionManifestStore.readManifest(at: manifestURL) {
-                try verifyCompatibility(manifest: manifest)
-            }
+            try validateIncomingPackage(
+                at: sourceURL,
+                expectedPackageID: expectedPackageID,
+                requireCompatibleAppVersion: requireCompatibleAppVersion
+            )
             let folderName = sourceURL.lastPathComponent
             destinationURL = targetDir.appendingPathComponent(folderName)
             hadExistingPackageOnDisk = fm.fileExists(atPath: destinationURL.path)
@@ -165,11 +184,11 @@ public final class ExtensionManager: Sendable {
             guard Constants.isPathSafe(destinationURL: packageURL, baseDirectory: stagingDir) else {
                 throw NSError(domain: "ExtensionManager", code: 400, userInfo: [NSLocalizedDescriptionKey: "Archive contains an unsafe path."])
             }
-            if requireCompatibleAppVersion,
-               let manifestURL = ExtensionManifestStore.manifestFileURL(in: packageURL),
-               let manifest = ExtensionManifestStore.readManifest(at: manifestURL) {
-                try verifyCompatibility(manifest: manifest)
-            }
+            try validateIncomingPackage(
+                at: packageURL,
+                expectedPackageID: expectedPackageID,
+                requireCompatibleAppVersion: requireCompatibleAppVersion
+            )
 
             let folderName = packageURL.lastPathComponent
             destinationURL = targetDir.appendingPathComponent(folderName)
@@ -182,6 +201,21 @@ public final class ExtensionManager: Sendable {
             }
             try fm.moveItem(at: packageURL, to: destinationURL)
         } else {
+            if let expectedPackageID {
+                let resolvedID: String
+                if let action = await Self.loadStandaloneScriptExtension(scriptURL: sourceURL) {
+                    resolvedID = ActionIdentity.extensionPackageID(of: action) ?? action.id
+                } else {
+                    resolvedID = "\(Constants.customIdentifierPrefix)\(sourceURL.lastPathComponent)"
+                }
+                guard resolvedID == expectedPackageID else {
+                    throw NSError(
+                        domain: "ExtensionManager",
+                        code: 400,
+                        userInfo: [NSLocalizedDescriptionKey: String(localized: "This extension package does not match the requested identifier.")]
+                    )
+                }
+            }
             let fileName = sourceURL.lastPathComponent
             destinationURL = targetDir.appendingPathComponent(fileName)
             hadExistingPackageOnDisk = fm.fileExists(atPath: destinationURL.path)
@@ -193,23 +227,26 @@ public final class ExtensionManager: Sendable {
         
         // Return only this package's actions.
         let installedPackageID: String?
-        let installedManifest: ExtensionMetadata?
+        let installedActionIDs: Set<String>
         var isDestDir: ObjCBool = false
         if fm.fileExists(atPath: destinationURL.path, isDirectory: &isDestDir), isDestDir.boolValue {
             if let manifestURL = ExtensionManifestStore.manifestFileURL(in: destinationURL),
                let manifest = ExtensionManifestStore.readManifest(at: manifestURL) {
                 installedPackageID = manifest.identifier
-                installedManifest = manifest
+                installedActionIDs = Self.allActionIDs(in: manifest)
             } else {
                 installedPackageID = nil
-                installedManifest = nil
+                installedActionIDs = []
             }
         } else {
-            installedManifest = nil
-            if let action = await Self.loadStandaloneScriptExtension(scriptURL: destinationURL, factory: self.actionFactory) {
-                installedPackageID = ActionIdentity.extensionPackageID(of: action) ?? action.id
+            if let action = await Self.loadStandaloneScriptExtension(scriptURL: destinationURL) {
+                let resolvedID = ActionIdentity.extensionPackageID(of: action) ?? action.id
+                installedPackageID = resolvedID
+                installedActionIDs = [resolvedID, action.id]
             } else {
-                installedPackageID = "\(Constants.customIdentifierPrefix)\(destinationURL.lastPathComponent)"
+                let synthesized = "\(Constants.customIdentifierPrefix)\(destinationURL.lastPathComponent)"
+                installedPackageID = synthesized
+                installedActionIDs = [synthesized]
             }
         }
 
@@ -223,26 +260,24 @@ public final class ExtensionManager: Sendable {
 
             if let settings = self.settingsStore {
                 let effectiveSource = settings.get(.extensionSources)[installedPackageID].flatMap(ExtensionSource.init)
-                if effectiveSource == .store || effectiveSource == .package {
-                    var trust = settings.get(.extensionTrust)
-                    let currentTrust = trust[installedPackageID]
-                    if !preserveRevoked || currentTrust != ExtensionTrustState.revoked.rawValue {
-                        if currentTrust != nil {
-                            trust.removeValue(forKey: installedPackageID)
-                            settings.set(.extensionTrust, value: trust)
-                        }
-                        var hashes = settings.get(.extensionTrustHashes)
-                        if hashes.removeValue(forKey: installedPackageID) != nil {
-                            settings.set(.extensionTrustHashes, value: hashes)
-                        }
+                let currentTrust = settings.get(.extensionTrust)[installedPackageID]
+                let isRevoked = currentTrust == ExtensionTrustState.revoked.rawValue
+                if (effectiveSource == .store || effectiveSource == .package), !isRevoked {
+                    if currentTrust != nil {
+                        var trust = settings.get(.extensionTrust)
+                        trust.removeValue(forKey: installedPackageID)
+                        settings.set(.extensionTrust, value: trust)
+                    }
+                    var hashes = settings.get(.extensionTrustHashes)
+                    if hashes.removeValue(forKey: installedPackageID) != nil {
+                        settings.set(.extensionTrustHashes, value: hashes)
                     }
                 }
                 let wasLoadedBeforeInstall = loadedActions.contains {
                     ActionIdentity.extensionPackageID(of: $0) == installedPackageID || $0.id == installedPackageID
                 }
-                if !preserveRevoked && !hadExistingPackageOnDisk && !wasLoadedBeforeInstall {
-                    let declaredIDs = installedManifest.map(Self.allActionIDs(in:)) ?? []
-                    clearDisableSettings(for: installedPackageID, actionIDs: declaredIDs)
+                if !isRevoked && !hadExistingPackageOnDisk && !wasLoadedBeforeInstall {
+                    clearDisableSettings(for: installedPackageID, actionIDs: installedActionIDs)
                 }
             }
         }
@@ -260,15 +295,81 @@ public final class ExtensionManager: Sendable {
         return loadedActions
     }
 
-    private func verifyCompatibility(manifest: ExtensionMetadata) throws {
-        guard !ExtensionTrustGate.isCompatible(appVersion: appVersionProvider(), required: manifest.minOpenClipVersion) else {
+    private func validateIncomingPackage(
+        at packageDir: URL,
+        expectedPackageID: String?,
+        requireCompatibleAppVersion: Bool
+    ) throws {
+        guard expectedPackageID != nil || requireCompatibleAppVersion else { return }
+
+        guard let manifestURL = ExtensionManifestStore.manifestFileURL(in: packageDir),
+              let data = try? Data(contentsOf: manifestURL) else {
+            if requireCompatibleAppVersion {
+                throw NSError(
+                    domain: "ExtensionManager",
+                    code: 422,
+                    userInfo: [NSLocalizedDescriptionKey: String(localized: "This extension update could not be read or is incompatible with this version of OpenClip.")]
+                )
+            }
+            throw NSError(
+                domain: "ExtensionManager",
+                code: 400,
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "This extension package does not match the requested identifier.")]
+            )
+        }
+
+        // Check raw minOpenClipVersion before strict decoding so newer schema enums don't mask a version bump.
+        if requireCompatibleAppVersion,
+           let rawObject = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let rawMinVersion = rawObject["minOpenClipVersion"] as? String {
+            try verifyCompatibility(required: rawMinVersion)
+        }
+
+        let manifest: ExtensionMetadata
+        do {
+            manifest = try ExtensionManifestStore.decodeManifest(from: data)
+        } catch {
+            if requireCompatibleAppVersion {
+                throw NSError(
+                    domain: "ExtensionManager",
+                    code: 422,
+                    userInfo: [NSLocalizedDescriptionKey: String(localized: "This extension update could not be read or is incompatible with this version of OpenClip.")]
+                )
+            }
+            throw error
+        }
+
+        if let expectedPackageID, manifest.identifier != expectedPackageID {
+            throw NSError(
+                domain: "ExtensionManager",
+                code: 400,
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "This extension package does not match the requested identifier.")]
+            )
+        }
+
+        if requireCompatibleAppVersion {
+            try verifyCompatibility(required: manifest.minOpenClipVersion)
+            var issues = ManifestValidator.shared.validate(manifest)
+            issues.append(contentsOf: ManifestPackageValidation.validate(manifest, directory: packageDir))
+            if !issues.isEmpty {
+                throw NSError(
+                    domain: "ExtensionManager",
+                    code: 422,
+                    userInfo: [NSLocalizedDescriptionKey: String(localized: "This extension update could not be read or is incompatible with this version of OpenClip.")]
+                )
+            }
+        }
+    }
+
+    private func verifyCompatibility(required: String?) throws {
+        guard !ExtensionTrustGate.isCompatible(appVersion: appVersionProvider(), required: required) else {
             return
         }
-        let required = manifest.minOpenClipVersion ?? ""
+        let versionText = required ?? ""
         throw NSError(
             domain: "ExtensionManager",
             code: 426,
-            userInfo: [NSLocalizedDescriptionKey: "This extension needs OpenClip \(required) or newer."]
+            userInfo: [NSLocalizedDescriptionKey: String(localized: "This extension requires OpenClip \(versionText) or newer.")]
         )
     }
     
@@ -433,7 +534,7 @@ public final class ExtensionManager: Sendable {
             settings.set(.disabledPackages, value: disabledPackages)
         }
         let matchesPackage: (String) -> Bool = { id in
-            id == packageID || id.hasPrefix(packageID + ".") || actionIDs.contains(id)
+            id == packageID || actionIDs.contains(id)
         }
         let disabledActionIDs = settings.get(.disabledActionIDs)
         let filteredDisabled = disabledActionIDs.filter { !matchesPackage($0) }
@@ -716,7 +817,7 @@ public final class ExtensionManager: Sendable {
                             for childURL in dirItems where !childURL.lastPathComponent.hasPrefix(".") {
                                 let childResource = try? childURL.resourceValues(forKeys: [.isDirectoryKey])
                                 if childResource?.isDirectory != true {
-                                    if let action = await loadStandaloneScriptExtension(scriptURL: childURL, factory: factory) {
+                                    if let action = await loadStandaloneScriptExtension(scriptURL: childURL) {
                                         newActions.append(action)
                                     }
                                 }
@@ -724,7 +825,7 @@ public final class ExtensionManager: Sendable {
                         }
                     }
                 } else {
-                    if let action = await loadStandaloneScriptExtension(scriptURL: itemURL, factory: factory) {
+                    if let action = await loadStandaloneScriptExtension(scriptURL: itemURL) {
                         newActions.append(action)
                     }
                 }
@@ -810,9 +911,9 @@ public final class ExtensionManager: Sendable {
         return actions
     }
 
-    nonisolated private static func loadStandaloneScriptExtension(scriptURL: URL, factory: (any ActionFactory)? = nil) async -> (any Action)? {
+    nonisolated private static func loadStandaloneScriptExtension(scriptURL: URL) async -> (any Action)? {
         let content = (try? String(contentsOf: scriptURL, encoding: .utf8)) ?? ""
-        if let parsedAction = await OpenClipSnippetParser.parse(snippet: content, factory: factory, directoryURL: scriptURL.deletingLastPathComponent()) {
+        if let parsedAction = await OpenClipSnippetParser.parse(snippet: content) {
             return parsedAction
         }
         
@@ -842,20 +943,6 @@ public final class ExtensionManager: Sendable {
         guard let parsedTitle = title, !parsedTitle.isEmpty else { return nil }
         
         let actionId = identifier ?? "\(Constants.customIdentifierPrefix)\(scriptURL.lastPathComponent)"
-        let actionMeta = ExtensionActionMetadata(
-            id: actionId,
-            title: parsedTitle,
-            icon: iconStr,
-            script: scriptURL.lastPathComponent,
-            url: urlTemplate,
-            regex: regexPattern,
-            type: urlTemplate != nil ? "url" : "script"
-        )
-        let manifest = ExtensionMetadata(identifier: actionId, name: parsedTitle, actions: [actionMeta])
-        if let factory, let action = await factory.createAction(metadata: actionMeta, manifest: manifest, directoryURL: scriptURL.deletingLastPathComponent(), index: 0) {
-            return action
-        }
-        
         let icon = parseIcon(iconStr, directoryURL: scriptURL.deletingLastPathComponent())
         if let template = urlTemplate, !template.isEmpty {
             return URLTemplateAction(id: actionId, title: parsedTitle, icon: icon, urlTemplate: template, regexPattern: regexPattern)

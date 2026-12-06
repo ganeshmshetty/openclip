@@ -105,6 +105,8 @@
   "This extension was modified externally. Toggle on to verify and re-enable.": "此扩展在外部被修改。请开启以验证并重新启用。",
   "New extension found in folder. Toggle on to enable.": "在文件夹中发现新扩展。请开启以启用。",
   "This extension requires OpenClip %@ or newer.": "此扩展需要 OpenClip %@ 或更高版本。",
+  "This extension package does not match the requested identifier.": "此扩展包与请求的标识符不匹配。",
+  "This extension update could not be read or is incompatible with this version of OpenClip.": "无法读取此扩展更新，或它与当前版本的 OpenClip 不兼容。",
   "Create Action Group": "创建动作分组",
   "New Group": "新建分组",
   "Install Extension": "安装扩展",

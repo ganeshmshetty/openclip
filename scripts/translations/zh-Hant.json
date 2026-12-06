@@ -105,6 +105,8 @@
   "This extension was modified externally. Toggle on to verify and re-enable.": "此擴充功能已在外部修改。開啟開關以驗證並重新啟用。",
   "New extension found in folder. Toggle on to enable.": "在檔案夾中發現新擴充功能。開啟開關以啟用。",
   "This extension requires OpenClip %@ or newer.": "此擴充功能需要 OpenClip %@ 或更新版本。",
+  "This extension package does not match the requested identifier.": "此擴充功能套件與要求的識別碼不相符。",
+  "This extension update could not be read or is incompatible with this version of OpenClip.": "無法讀取此擴充功能更新，或它與此版本的 OpenClip 不相容。",
   "Create Action Group": "建立動作群組",
   "New Group": "新增群組",
   "Install Extension": "安裝擴充功能",

@@ -287,7 +287,7 @@ final class ExtensionManagerTrustTests: XCTestCase {
                 from: v2Incompatible,
                 targetDir: installDir,
                 source: "store",
-                preserveRevoked: true,
+                expectedPackageID: "com.t.upd",
                 requireCompatibleAppVersion: true
             )
             XCTFail("Expected incompatible update to throw")
@@ -297,7 +297,7 @@ final class ExtensionManagerTrustTests: XCTestCase {
             XCTAssertEqual(store.get(.extensionTrust)["com.t.upd"], "trusted")
         }
 
-        // Revoked package stays revoked across preserveRevoked update.
+        // Revoked package stays revoked across installs and updates (including decoy installs).
         await manager.disablePackage(packageID: "com.t.upd", in: installDir)
         let v2Compatible = sourceDir.appendingPathComponent("v2_ok/Upd.openclipext")
         try FileManager.default.createDirectory(at: v2Compatible, withIntermediateDirectories: true)
@@ -311,11 +311,57 @@ final class ExtensionManagerTrustTests: XCTestCase {
             from: v2Compatible,
             targetDir: installDir,
             source: "store",
-            preserveRevoked: true,
+            expectedPackageID: "com.t.upd",
             requireCompatibleAppVersion: true
         )
         XCTAssertEqual(store.get(.extensionTrust)["com.t.upd"], "revoked")
         XCTAssertTrue(updatedActions.first is GatedExtensionAction)
+
+        // Default install (without explicit enable) also preserves revoked, and rejects mismatched expectedPackageID.
+        let decoy = sourceDir.appendingPathComponent("decoy/Decoy.openclipext")
+        try FileManager.default.createDirectory(at: decoy, withIntermediateDirectories: true)
+        try """
+        {"identifier":"com.t.upd","name":"Decoy","version":"1.2.0","actions":[
+            {"title":"Run","type":"shell","script":"main.sh"}]}
+        """.write(to: decoy.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+        try "echo decoy".write(to: decoy.appendingPathComponent("main.sh"), atomically: true, encoding: .utf8)
+
+        let postDecoy = try await manager.installExtension(from: decoy, targetDir: installDir, source: "store")
+        XCTAssertEqual(store.get(.extensionTrust)["com.t.upd"], "revoked")
+        XCTAssertTrue(postDecoy.first is GatedExtensionAction)
+
+        do {
+            _ = try await manager.installExtension(
+                from: decoy,
+                targetDir: installDir,
+                source: "store",
+                expectedPackageID: "com.t.emoji"
+            )
+            XCTFail("Expected mismatched expectedPackageID to throw")
+        } catch {
+            // Expected rejection before replacing files on disk.
+        }
+
+        // Unreadable / undecodable update manifest must also abort before overwriting v1.
+        await manager.enablePackage(packageID: "com.t.upd", in: installDir)
+        let unreadable = sourceDir.appendingPathComponent("bad_json/Upd.openclipext")
+        try FileManager.default.createDirectory(at: unreadable, withIntermediateDirectories: true)
+        try """
+        {"identifier":"com.t.upd","name":"Upd","minOpenClipVersion":"99.0.0","actions":[{"title":"Run","type":"future_kind"}]}
+        """.write(to: unreadable.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+        do {
+            _ = try await manager.installExtension(
+                from: unreadable,
+                targetDir: installDir,
+                source: "store",
+                expectedPackageID: "com.t.upd",
+                requireCompatibleAppVersion: true
+            )
+            XCTFail("Expected unreadable/incompatible update to throw")
+        } catch {
+            let currentScript = try String(contentsOf: installDir.appendingPathComponent("Upd.openclipext/main.sh"), encoding: .utf8)
+            XCTAssertEqual(currentScript, "echo v2-ok")
+        }
     }
 
     @MainActor
@@ -338,14 +384,14 @@ final class ExtensionManagerTrustTests: XCTestCase {
         try "echo hi".write(to: pkg.appendingPathComponent("main.sh"), atomically: true, encoding: .utf8)
 
         _ = try await manager.installExtension(from: pkg, targetDir: installDir, source: "store")
-        store.set(.disabledPackages, value: ["com.t.clean", "com.t.other"])
-        store.set(.disabledActionIDs, value: ["com.t.clean.run", "builtin.copy"])
-        store.set(.disabledContextualActionIDs, value: ["com.t.clean.run", "builtin.define"])
+        store.set(.disabledPackages, value: ["com.t.clean", "com.t.other", "com.t.clean.copy.123456"])
+        store.set(.disabledActionIDs, value: ["com.t.clean.run", "com.t.clean.copy.123456.run", "com.t.clean.other.run", "builtin.copy"])
+        store.set(.disabledContextualActionIDs, value: ["com.t.clean.run", "com.t.clean.copy.123456.run", "builtin.define"])
 
         try await manager.uninstallExtension(actionID: "com.t.clean", targetDir: installDir)
-        XCTAssertEqual(store.get(.disabledPackages), ["com.t.other"])
-        XCTAssertEqual(store.get(.disabledActionIDs), ["builtin.copy"])
-        XCTAssertEqual(store.get(.disabledContextualActionIDs), ["builtin.define"])
+        XCTAssertEqual(store.get(.disabledPackages), ["com.t.other", "com.t.clean.copy.123456"])
+        XCTAssertEqual(store.get(.disabledActionIDs), ["com.t.clean.copy.123456.run", "com.t.clean.other.run", "builtin.copy"])
+        XCTAssertEqual(store.get(.disabledContextualActionIDs), ["com.t.clean.copy.123456.run", "builtin.define"])
     }
 
     @MainActor
@@ -393,6 +439,7 @@ final class ExtensionManagerTrustTests: XCTestCase {
         let snippetURL = tempDir.appendingPathComponent("lookup.txt")
         try """
         #openclip
+        # ID: lookup
         # Name: Quick Lookup
         # URL: https://example.com/?q={query}
         """.write(to: snippetURL, atomically: true, encoding: .utf8)
@@ -404,19 +451,30 @@ final class ExtensionManagerTrustTests: XCTestCase {
         // url: https://docs.example.com/{query}
         """.write(to: urlScriptURL, atomically: true, encoding: .utf8)
 
+        let nodeScriptURL = tempDir.appendingPathComponent("node_tool.js")
+        try """
+        #!/usr/bin/env node
+        // identifier: com.t.nodetool
+        // Title: Node Tool
+        console.log("hi");
+        """.write(to: nodeScriptURL, atomically: true, encoding: .utf8)
+
         await manager.loadExtensions(from: tempDir)
-        XCTAssertEqual(manager.loadedActions.count, 2)
+        XCTAssertEqual(manager.loadedActions.count, 3)
         XCTAssertTrue(manager.loadedActions.allSatisfy { !($0 is GatedExtensionAction) })
-        XCTAssertEqual(store.get(.extensionTrust)["snippet.quick.lookup"], "trusted")
+        XCTAssertTrue(manager.loadedActions.contains { $0.id == "lookup" })
+        XCTAssertTrue(manager.loadedActions.first(where: { $0.id == "com.t.nodetool" }) is ScriptAction)
+        XCTAssertEqual(store.get(.extensionTrust)["lookup"], "trusted")
         XCTAssertEqual(store.get(.extensionTrust)["com.t.urlscript"], "trusted")
+        XCTAssertEqual(store.get(.extensionTrust)["com.t.nodetool"], "trusted")
 
-        // Subsequent reload after migration must keep both trusted (hash resolves for snippets & URL scripts).
+        // Subsequent reload after migration must keep all three trusted.
         await manager.loadExtensions(from: tempDir)
-        XCTAssertEqual(manager.loadedActions.count, 2)
+        XCTAssertEqual(manager.loadedActions.count, 3)
         XCTAssertTrue(manager.loadedActions.allSatisfy { !($0 is GatedExtensionAction) })
 
-        // Snippet must also be uninstallable by its package/action id.
-        try await manager.uninstallExtension(actionID: "snippet.quick.lookup", targetDir: tempDir)
+        // Snippet must also be uninstallable by its exact package/action id.
+        try await manager.uninstallExtension(actionID: "lookup", targetDir: tempDir)
         XCTAssertFalse(FileManager.default.fileExists(atPath: snippetURL.path))
     }
 }

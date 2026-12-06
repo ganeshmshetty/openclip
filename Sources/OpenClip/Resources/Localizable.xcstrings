@@ -23269,6 +23269,34 @@
         }
       }
     },
+    "This extension package does not match the requested identifier.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此扩展包与请求的标识符不匹配。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此擴充功能套件與要求的識別碼不相符。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ce paquet d’extension ne correspond pas à l’identifiant demandé."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この拡張機能パッケージは要求された識別子と一致しません。"
+          }
+        }
+      }
+    },
     "This extension requires OpenClip %@ or newer.": {
       "localizations": {
         "zh-Hans": {
@@ -23293,6 +23321,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "この拡張機能には OpenClip %@ 以降が必要です。"
+          }
+        }
+      }
+    },
+    "This extension update could not be read or is incompatible with this version of OpenClip.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取此扩展更新，或它与当前版本的 OpenClip 不兼容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法讀取此擴充功能更新，或它與此版本的 OpenClip 不相容。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cette mise à jour d’extension est illisible ou incompatible avec cette version d’OpenClip."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この拡張機能のアップデートを読み取れないか、このバージョンの OpenClip と互換性がありません。"
           }
         }
       }

@@ -105,6 +105,8 @@
   "This extension was modified externally. Toggle on to verify and re-enable.": "この拡張機能は外部で変更されました。オンに切り替えて検証し、再度有効にしてください。",
   "New extension found in folder. Toggle on to enable.": "フォルダ内に新しい拡張機能が見つかりました。オンに切り替えて有効にしてください。",
   "This extension requires OpenClip %@ or newer.": "この拡張機能には OpenClip %@ 以降が必要です。",
+  "This extension package does not match the requested identifier.": "この拡張機能パッケージは要求された識別子と一致しません。",
+  "This extension update could not be read or is incompatible with this version of OpenClip.": "この拡張機能のアップデートを読み取れないか、このバージョンの OpenClip と互換性がありません。",
   "Create Action Group": "アクショングループを作成",
   "New Group": "新規グループ",
   "Install Extension": "拡張機能をインストール",

@@ -65,6 +65,7 @@ final class DeepLinkRouter {
                 ExtensionManager.shared.prepareInstall(source: "store", packageID: id)
                 _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(downloadURL, extensionID: id)
                 await ExtensionUpdateManager.shared.checkForUpdates()
+                NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
             } catch {
                 Log.extensions.error("Failed to install extension '\(id, privacy: .public)' from \(downloadURL, privacy: .public): \(error.localizedDescription, privacy: .private)")
                 let failure = NSAlert()
