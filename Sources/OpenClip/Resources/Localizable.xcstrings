@@ -9661,6 +9661,34 @@
         }
       }
     },
+    "Extensions can run scripts when you select text.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扩展可在你选中文本时运行脚本。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "擴充功能可在你選取文字時執行腳本。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les extensions peuvent exécuter des scripts lorsque vous sélectionnez du texte."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拡張機能はテキスト選択時にスクリプトを実行できます。"
+          }
+        }
+      }
+    },
     "Extract URLs": {
       "localizations": {
         "zh-Hans": {
@@ -11365,6 +11393,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "インストール"
+          }
+        }
+      }
+    },
+    "Install \"%@\"?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装“%@”？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要安裝「%@」嗎？"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Installer « %@ » ?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」をインストールしますか？"
           }
         }
       }

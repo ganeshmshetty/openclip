@@ -23,9 +23,9 @@ public final class RemoteExtensionInstaller: Sendable {
         let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName = trimmedName.flatMap { $0.isEmpty ? nil : $0 } ?? packageID
         let alert = NSAlert()
-        alert.messageText = String(localized: "Install Extension?")
-        alert.informativeText = String(localized: "OpenClip wants to install the extension \"\(displayName)\" from \(downloadURL.absoluteString). Extensions can run scripts when you select text. Only proceed if you trust this source.")
-        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Install \"\(displayName)\"?")
+        alert.informativeText = String(localized: "Extensions can run scripts when you select text.")
+        alert.alertStyle = .informational
         alert.addButton(withTitle: String(localized: "Install"))
         alert.addButton(withTitle: String(localized: "Cancel"))
         return promptHandler(alert) == .alertFirstButtonReturn

@@ -426,6 +426,8 @@
   "Required option not set.": "Option requise non définie.",
   "Required options not set.": "Options requises non définies.",
   "Install Extension?": "Installer l’extension ?",
+  "Install \"%@\"?": "Installer « %@ » ?",
+  "Extensions can run scripts when you select text.": "Les extensions peuvent exécuter des scripts lorsque vous sélectionnez du texte.",
   "OpenClip wants to install the extension \"%@\" from %@. Extensions can run scripts when you select text. Only proceed if you trust this source.": "OpenClip souhaite installer l’extension « %1$@ » depuis %2$@. Les extensions peuvent exécuter des scripts lorsque vous sélectionnez du texte. Ne continuez que si vous faites confiance à cette source.",
   "OpenClip could not install \"%@\": %@": "OpenClip n’a pas pu installer « %@ » : %@",
   "Extension Installed": "Extension installée",

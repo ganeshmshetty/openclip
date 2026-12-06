@@ -426,6 +426,8 @@
   "Required option not set.": "尚未設定必要選項。",
   "Required options not set.": "尚未設定必要選項。",
   "Install Extension?": "要安裝擴充功能嗎？",
+  "Install \"%@\"?": "要安裝「%@」嗎？",
+  "Extensions can run scripts when you select text.": "擴充功能可在你選取文字時執行腳本。",
   "OpenClip wants to install the extension \"%@\" from %@. Extensions can run scripts when you select text. Only proceed if you trust this source.": "OpenClip 想要從 %2$@ 安裝擴充功能「%1$@」。擴充功能可在你選取文字時執行腳本。請確認你信任該來源後再繼續。",
   "OpenClip could not install \"%@\": %@": "OpenClip 無法安裝「%@」：%@",
   "Extension Installed": "擴充功能已安裝",

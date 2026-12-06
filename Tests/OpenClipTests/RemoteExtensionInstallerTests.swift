@@ -120,9 +120,8 @@ final class RemoteExtensionInstallerTests: XCTestCase {
 
         let url = URL(string: "https://www.getopenclip.app/packages/test.zip")!
         XCTAssertTrue(RemoteExtensionInstaller.shared.confirmInstall(name: "Test Ext", packageID: "com.test.ext", downloadURL: url))
-        XCTAssertEqual(capturedTitle, String(localized: "Install Extension?"))
-        XCTAssertTrue(capturedMessage?.contains("Test Ext") == true)
-        XCTAssertTrue(capturedMessage?.contains(url.absoluteString) == true)
+        XCTAssertEqual(capturedTitle, String(localized: "Install \"Test Ext\"?"))
+        XCTAssertEqual(capturedMessage, String(localized: "Extensions can run scripts when you select text."))
         XCTAssertEqual(capturedButtons, [String(localized: "Install"), String(localized: "Cancel")])
 
         RemoteExtensionInstaller.shared.promptHandler = { _ in .alertSecondButtonReturn }
