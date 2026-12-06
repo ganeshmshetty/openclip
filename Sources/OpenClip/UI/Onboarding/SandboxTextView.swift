@@ -19,6 +19,7 @@ struct SandboxTextView: NSViewRepresentable {
         var onSelection: (() -> Void)?
         weak var textView: NSTextView?
         private var mouseDownLocation: CGPoint?
+        private var isTrackingSandboxDrag = false
         nonisolated(unsafe) private var monitors: [Any] = []
 
         init(onSelection: (() -> Void)?) {
@@ -26,14 +27,28 @@ struct SandboxTextView: NSViewRepresentable {
             super.init()
             let downMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
                 let location = NSEvent.mouseLocation
-                Task { @MainActor [weak self] in
-                    self?.mouseDownLocation = location
+                let eventWindow = event.window
+                let windowPoint = event.locationInWindow
+                MainActor.assumeIsolated {
+                    guard let self, let textView = self.textView, eventWindow === textView.window else {
+                        self?.isTrackingSandboxDrag = false
+                        return
+                    }
+                    let localPoint = textView.convert(windowPoint, from: nil)
+                    if textView.bounds.contains(localPoint) {
+                        self.mouseDownLocation = location
+                        self.isTrackingSandboxDrag = true
+                    } else {
+                        self.isTrackingSandboxDrag = false
+                    }
                 }
                 return event
             }
             let upMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
                 Task { @MainActor [weak self] in
-                    self?.handleMouseUp()
+                    guard let self, self.isTrackingSandboxDrag else { return }
+                    self.isTrackingSandboxDrag = false
+                    self.handleMouseUp()
                 }
                 return event
             }

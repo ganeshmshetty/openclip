@@ -452,6 +452,7 @@ public struct OnboardingView: View {
                         Button {
                             slideEdge = .leading
                             withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                hasDetectedSelection = false
                                 step = .extensions
                             }
                             onResize?(CGSize(width: 470, height: 435))

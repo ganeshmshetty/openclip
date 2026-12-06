@@ -842,6 +842,7 @@
   "Select text anywhere to get instant actions.": "どこでもテキストを選択すると、すぐにアクションを実行できます。",
   "Try it": "試してみる",
   "Select any text below.": "下のテキストを選択してください。",
+  "Select the text below and click an action.": "下のテキストを選択してアクションをクリックしてください。",
   "Nice, that's it.": "できました。",
   "Loading extensions": "拡張機能を読み込み中",
   "Detected content: %@": "検出された内容：%@",
