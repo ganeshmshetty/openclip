@@ -1453,10 +1453,11 @@ public class PopupWindowController {
             // Content test, not frame test: clicks in the shadow ring count as outside clicks.
             let inMain = isOverPanelContent(clickLoc)
             let inSub = subBarController.isShowing && subBarController.isOverContent(clickLoc)
+            let inToast = toastController.isOverContent(clickLoc)
             // Capture ⇧ at click time: the button runs on mouse-up and must deliver a copy when ⇧ is held.
             let isShift = event.modifierFlags.contains(.shift)
             pendingClickIntent = isShift ? .secondary : .primary
-            if !inMain && !inSub && !cardIsModal {
+            if !inMain && !inSub && !inToast && !cardIsModal {
                 // A third press belongs to the same gesture that just opened the word popup.
                 // Keep it up; the paragraph result replaces its content when the button is
                 // released. A fresh click sequence starts at clickCount 1 and still dismisses.
@@ -1474,12 +1475,13 @@ public class PopupWindowController {
             let clickLoc = NSEvent.mouseLocation
             let inMain = isOverPanelContent(clickLoc)
             let inSub = subBarController.isShowing && subBarController.isOverContent(clickLoc)
+            let inToast = toastController.isOverContent(clickLoc)
             if inMain || inSub {
                 pendingClickIntent = .secondary
                 isRightClickInProgress = true
             } else {
                 isRightClickInProgress = false
-                if !cardIsModal { hide() }
+                if !cardIsModal && !inToast { hide() }
             }
             return false
         case .rightMouseUp:
@@ -2754,7 +2756,7 @@ public class PopupWindowController {
                             let folderName = !saveDir.isEmpty ? URL(fileURLWithPath: (saveDir as NSString).expandingTildeInPath).lastPathComponent : "Downloads"
                             return StatusFeedback(message: String(localized: "Saved to \(folderName)"), style: .success, symbolName: "arrow.down.circle")
                         case .copyFile:
-                            return StatusFeedback(message: String(localized: "Copied File"), style: .success, symbolName: "doc.on.doc")
+                            return StatusFeedback(message: String(localized: "Copied File"), style: .success, symbolName: "doc.on.doc", isCopyable: false)
                         default:
                             return nil
                         }
