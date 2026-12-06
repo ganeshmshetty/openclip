@@ -2007,10 +2007,9 @@ public class PopupWindowController {
 
         let scale = PopupMetrics.scaleMultiplier(for: settingsStore.get(SettingKey.popupScale))
         let rawTheme = settingsStore.get(SettingKey.popupTheme)
-        let themeCategory = PopupThemeModel.category(fromStored: rawTheme)
         let appearance = settingsStore.get(SettingKey.popupThemeColor)
         let systemIsDark = NSApp.effectiveAppearance.name.rawValue.contains("Dark")
-        let effectiveTheme = themeCategory == .glass ? "glass" : PopupThemeModel.classicToken(appearance: appearance, systemIsDark: systemIsDark)
+        let effectiveTheme = PopupThemeModel.effectiveTheme(storedTheme: rawTheme, appearance: appearance, systemIsDark: systemIsDark)
         let effectiveColorScheme = PopupThemeModel.effectiveScheme(appearance: appearance, systemIsDark: systemIsDark)
 
         let mainBarAbove: Bool

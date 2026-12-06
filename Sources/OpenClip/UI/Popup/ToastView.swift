@@ -37,13 +37,12 @@ struct ToastView: View {
 
     private var cornerRadius: CGFloat { PopupMetrics.toastCornerRadius * scale }
 
-    private var isGlass: Bool {
-        PopupThemeModel.category(fromStored: selectedTheme) == .glass
-    }
-
     private var effectiveTheme: String {
-        if isGlass { return "glass" }
-        return PopupThemeModel.classicToken(appearance: themeColor, systemIsDark: colorScheme == .dark)
+        PopupThemeModel.effectiveTheme(
+            storedTheme: selectedTheme,
+            appearance: themeColor,
+            systemIsDark: colorScheme == .dark
+        )
     }
 
     private var effectiveColorScheme: ColorScheme {
@@ -109,30 +108,34 @@ struct ToastView: View {
         }
 
         Group {
-            if isGlass {
-                let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                if #available(macOS 26.0, *), !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-                    content
-                        .background(
-                            NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
+            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            if effectiveTheme == "glass",
+               #available(macOS 26.0, *),
+               !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                content
+                    .background(
+                        NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
+                    )
+                    .clipShape(shape)
+                    .overlay(
+                        NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
+                    )
+            } else if PopupThemeModel.isTranslucent(effectiveTheme) && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                content
+                    .background(
+                        VisualEffectView(
+                            material: .popover,
+                            blendingMode: .behindWindow,
+                            state: .active,
+                            colorScheme: effectiveColorScheme
                         )
-                        .clipShape(shape)
-                        .overlay(
-                            NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
-                        )
-                } else {
-                    content
-                        .background(
-                            LayeredGlassBackground(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
-                        )
-                        .clipShape(shape)
-                        .overlay(
-                            LayeredGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
-                        )
-                        .shadow(color: Color.black.opacity(effectiveColorScheme == .dark ? 0.25 : 0.15), radius: 4, x: 0, y: 1)
-                }
+                    )
+                    .clipShape(shape)
+                    .overlay(
+                        NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
+                    )
+                    .shadow(color: Color.black.opacity(effectiveColorScheme == .dark ? 0.14 : 0.08), radius: 3, x: 0, y: 1)
             } else {
-                let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 content
                     .background(
                         PopupThemeModel.classicSurfaceBackground(for: effectiveColorScheme, in: shape)
