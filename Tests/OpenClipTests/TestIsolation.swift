@@ -13,6 +13,7 @@ enum TestIsolation {
         ActionBindingStore.shared.reset()
         RuleEngine.shared.reset()
         ExtensionManager.shared.reset()
+        RemoteExtensionInstaller.shared.promptHandler = { $0.runModal() }
         VisibilityPredicateRuntime.shared.invalidate()
         // Warm cache persists across popup sessions; start clean so a prior preview can't leak.
         InlineResultEvaluator.shared.clearPrewarmed()

@@ -18,6 +18,7 @@ public final class ExtensionUpdateManager: ObservableObject {
     @Published public private(set) var lastBatchResult: ExtensionUpdateBatchResult?
 
     private let settings: any SettingsStore
+    private let appVersionProvider: @MainActor () -> String
     private var automaticUpdateTask: Task<Void, Never>?
     private var isUpdating = false
     private var updatingPackageIDs: Set<String> = []
@@ -28,8 +29,12 @@ public final class ExtensionUpdateManager: ObservableObject {
         }
     }
 
-    init(settings: any SettingsStore = DefaultSettingsStore.shared) {
+    init(
+        settings: any SettingsStore = DefaultSettingsStore.shared,
+        appVersionProvider: @escaping @MainActor () -> String = { ExtensionManager.shared.appVersionProvider() }
+    ) {
         self.settings = settings
+        self.appVersionProvider = appVersionProvider
         automaticallyUpdatesExtensions = settings.get(.automaticallyUpdatesExtensions)
     }
 
@@ -81,12 +86,16 @@ public final class ExtensionUpdateManager: ObservableObject {
         let items = (try? fm.contentsOfDirectory(at: Constants.extensionsDirectory, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         var candidateIDs = Set<String>()
         for item in items {
-            guard !item.lastPathComponent.hasPrefix(".") else { continue }
-            if let manifest = ExtensionManifestStore.readManifest(at: item.appendingPathComponent(Constants.manifestFileName)) ??
-                              ExtensionManifestStore.readManifest(at: item.appendingPathComponent("extension.json")) {
+            let name = item.lastPathComponent
+            guard !name.hasPrefix("."), name != "__MACOSX" else { continue }
+            let manifestURL = ExtensionManifestStore.manifestFileURL(in: item) ?? {
+                let legacy = item.appendingPathComponent("extension.json")
+                return fm.fileExists(atPath: legacy.path) ? legacy : nil
+            }()
+            if let manifestURL, let manifest = ExtensionManifestStore.readManifest(at: manifestURL) {
                 candidateIDs.insert(manifest.identifier)
             } else {
-                candidateIDs.insert("\(Constants.customIdentifierPrefix)\(item.lastPathComponent)")
+                candidateIDs.insert("\(Constants.customIdentifierPrefix)\(name)")
             }
         }
         for packageID in sources.keys where sources[packageID] == "store" {
@@ -113,11 +122,15 @@ public final class ExtensionUpdateManager: ObservableObject {
         }
         // Keep the previous updatable set rather than computing from partial data.
         guard page > totalPages else { return }
-        updatablePackageIDs = ExtensionUpdatePlanner.updatablePackageIDs(storeItems: allItems, installed: installed)
+        updatablePackageIDs = ExtensionUpdatePlanner.updatablePackageIDs(
+            storeItems: allItems,
+            installed: installed,
+            appVersion: appVersionProvider()
+        )
     }
 
     /// Re-installs from the store URL and re-trusts the package, except a revoked package stays revoked.
-    /// Restores the prior trust state and hash if the install fails.
+    /// Rejects updates whose `minOpenClipVersion` exceeds the running app version before touching disk.
     public func update(packageID: String) async throws {
         guard updatingPackageIDs.insert(packageID).inserted else {
             throw NSError(domain: "ExtensionUpdateManager", code: 409,
@@ -128,39 +141,18 @@ public final class ExtensionUpdateManager: ObservableObject {
             throw NSError(domain: "ExtensionUpdateManager", code: 404,
                           userInfo: [NSLocalizedDescriptionKey: "No store listing for \(packageID)."])
         }
-        let wasRevoked = settings.get(.extensionTrust)[packageID] == ExtensionTrustState.revoked.rawValue
-        let originalTrust = settings.get(.extensionTrust)[packageID]
-        let originalHash = settings.get(.extensionTrustHashes)[packageID]
-        if !wasRevoked {
-            // Mark seen and drop the hash so the intermediate load doesn't raise a tamper event.
-            var trust = settings.get(.extensionTrust)
-            trust[packageID] = ExtensionTrustState.seen.rawValue
-            settings.set(.extensionTrust, value: trust)
-            var hashes = settings.get(.extensionTrustHashes)
-            hashes.removeValue(forKey: packageID)
-            settings.set(.extensionTrustHashes, value: hashes)
+        guard ExtensionTrustGate.isCompatible(appVersion: appVersionProvider(), required: item.minOpenClipVersion) else {
+            let required = item.minOpenClipVersion ?? ""
+            throw NSError(domain: "ExtensionUpdateManager", code: 426,
+                          userInfo: [NSLocalizedDescriptionKey: "This extension needs OpenClip \(required) or newer."])
         }
         ExtensionManager.shared.prepareInstall(source: "store", packageID: packageID)
-        do {
-            _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(url, extensionID: packageID)
-        } catch {
-            if !wasRevoked {
-                if let originalTrust {
-                    var trust = settings.get(.extensionTrust)
-                    trust[packageID] = originalTrust
-                    settings.set(.extensionTrust, value: trust)
-                }
-                if let originalHash {
-                    var hashes = settings.get(.extensionTrustHashes)
-                    hashes[packageID] = originalHash
-                    settings.set(.extensionTrustHashes, value: hashes)
-                }
-            }
-            throw error
-        }
-        if !wasRevoked {
-            await ExtensionManager.shared.enablePackage(packageID: packageID)
-        }
+        _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(
+            url,
+            extensionID: packageID,
+            preserveRevoked: true,
+            requireCompatibleAppVersion: true
+        )
         await checkForUpdates()
     }
 

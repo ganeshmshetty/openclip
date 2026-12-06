@@ -46,6 +46,9 @@ public final class ExtensionManager: Sendable {
         optionWriter = nil
         optionReader = nil
         settingsStore = nil
+        appVersionProvider = {
+            (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "0.0.0"
+        }
         onTrustChange = nil
         onReloaded = nil
     }
@@ -94,7 +97,16 @@ public final class ExtensionManager: Sendable {
     }
     
     /// Installs a package (.openclipext folder, .zip, or script file) into ~/.openclip/extensions.
-    public func installExtension(from sourceURL: URL, targetDir: URL = Constants.extensionsDirectory, source: String? = nil) async throws -> [any Action] {
+    /// Set `preserveRevoked` for automated updates so an explicitly revoked package stays disabled.
+    /// Set `requireCompatibleAppVersion` to abort before replacing an installed package if the
+    /// incoming manifest's `minOpenClipVersion` exceeds the running app version.
+    public func installExtension(
+        from sourceURL: URL,
+        targetDir: URL = Constants.extensionsDirectory,
+        source: String? = nil,
+        preserveRevoked: Bool = false,
+        requireCompatibleAppVersion: Bool = false
+    ) async throws -> [any Action] {
         let fm = FileManager.default
         if !fm.fileExists(atPath: targetDir.path) {
             try fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
@@ -104,12 +116,19 @@ public final class ExtensionManager: Sendable {
         guard fm.fileExists(atPath: sourceURL.path, isDirectory: &isDir) else {
             throw NSError(domain: "ExtensionManager", code: 404, userInfo: [NSLocalizedDescriptionKey: "Extension file does not exist."])
         }
-        
+
         let destinationURL: URL
+        let hadExistingPackageOnDisk: Bool
         if isDir.boolValue {
+            if requireCompatibleAppVersion,
+               let manifestURL = ExtensionManifestStore.manifestFileURL(in: sourceURL),
+               let manifest = ExtensionManifestStore.readManifest(at: manifestURL) {
+                try verifyCompatibility(manifest: manifest)
+            }
             let folderName = sourceURL.lastPathComponent
             destinationURL = targetDir.appendingPathComponent(folderName)
-            if fm.fileExists(atPath: destinationURL.path) {
+            hadExistingPackageOnDisk = fm.fileExists(atPath: destinationURL.path)
+            if hadExistingPackageOnDisk {
                 try fm.removeItem(at: destinationURL)
             }
             try fm.copyItem(at: sourceURL, to: destinationURL)
@@ -128,16 +147,28 @@ public final class ExtensionManager: Sendable {
                 arguments: ["-q", sourceURL.path, "-d", stagingDir.path],
                 environment: [:]
             ))
-            // Find the .openclipext folder within the staging dir (zip may contain it at root)
-            let stagedItems = (try? fm.contentsOfDirectory(at: stagingDir, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-            let packageURL = stagedItems.first {
+            // Find the .openclipext folder within the staging dir, skipping __MACOSX and hidden dirs.
+            let stagedItems = ((try? fm.contentsOfDirectory(at: stagingDir, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            let candidateDirs = stagedItems.filter { item in
+                let name = item.lastPathComponent
+                guard !name.hasPrefix("."), name != "__MACOSX" else { return false }
                 var d: ObjCBool = false
-                fm.fileExists(atPath: $0.path, isDirectory: &d)
-                return d.boolValue && Constants.isPathSafe(destinationURL: $0, baseDirectory: stagingDir)
-            } ?? stagingDir
+                fm.fileExists(atPath: item.path, isDirectory: &d)
+                return d.boolValue && Constants.isPathSafe(destinationURL: item, baseDirectory: stagingDir)
+            }
+            let packageURL = candidateDirs.first(where: { ExtensionManifestStore.manifestFileURL(in: $0) != nil })
+                ?? candidateDirs.first(where: { $0.pathExtension.lowercased() == "openclipext" })
+                ?? candidateDirs.first
+                ?? stagingDir
 
             guard Constants.isPathSafe(destinationURL: packageURL, baseDirectory: stagingDir) else {
                 throw NSError(domain: "ExtensionManager", code: 400, userInfo: [NSLocalizedDescriptionKey: "Archive contains an unsafe path."])
+            }
+            if requireCompatibleAppVersion,
+               let manifestURL = ExtensionManifestStore.manifestFileURL(in: packageURL),
+               let manifest = ExtensionManifestStore.readManifest(at: manifestURL) {
+                try verifyCompatibility(manifest: manifest)
             }
 
             let folderName = packageURL.lastPathComponent
@@ -145,14 +176,16 @@ public final class ExtensionManager: Sendable {
             guard Constants.isPathSafe(destinationURL: destinationURL, baseDirectory: targetDir) else {
                 throw NSError(domain: "ExtensionManager", code: 400, userInfo: [NSLocalizedDescriptionKey: "Archive destination is unsafe."])
             }
-            if fm.fileExists(atPath: destinationURL.path) {
+            hadExistingPackageOnDisk = fm.fileExists(atPath: destinationURL.path)
+            if hadExistingPackageOnDisk {
                 try fm.removeItem(at: destinationURL)
             }
             try fm.moveItem(at: packageURL, to: destinationURL)
         } else {
             let fileName = sourceURL.lastPathComponent
             destinationURL = targetDir.appendingPathComponent(fileName)
-            if fm.fileExists(atPath: destinationURL.path) {
+            hadExistingPackageOnDisk = fm.fileExists(atPath: destinationURL.path)
+            if hadExistingPackageOnDisk {
                 try fm.removeItem(at: destinationURL)
             }
             try fm.copyItem(at: sourceURL, to: destinationURL)
@@ -160,15 +193,19 @@ public final class ExtensionManager: Sendable {
         
         // Return only this package's actions.
         let installedPackageID: String?
+        let installedManifest: ExtensionMetadata?
         var isDestDir: ObjCBool = false
         if fm.fileExists(atPath: destinationURL.path, isDirectory: &isDestDir), isDestDir.boolValue {
             if let manifestURL = ExtensionManifestStore.manifestFileURL(in: destinationURL),
                let manifest = ExtensionManifestStore.readManifest(at: manifestURL) {
                 installedPackageID = manifest.identifier
+                installedManifest = manifest
             } else {
                 installedPackageID = nil
+                installedManifest = nil
             }
         } else {
+            installedManifest = nil
             if let action = await Self.loadStandaloneScriptExtension(scriptURL: destinationURL, factory: self.actionFactory) {
                 installedPackageID = ActionIdentity.extensionPackageID(of: action) ?? action.id
             } else {
@@ -183,6 +220,31 @@ public final class ExtensionManager: Sendable {
             } else if self.settingsStore?.get(.extensionSources)[installedPackageID] == nil {
                 prepareInstall(source: ExtensionSource.package.rawValue, packageID: installedPackageID)
             }
+
+            if let settings = self.settingsStore {
+                let effectiveSource = settings.get(.extensionSources)[installedPackageID].flatMap(ExtensionSource.init)
+                if effectiveSource == .store || effectiveSource == .package {
+                    var trust = settings.get(.extensionTrust)
+                    let currentTrust = trust[installedPackageID]
+                    if !preserveRevoked || currentTrust != ExtensionTrustState.revoked.rawValue {
+                        if currentTrust != nil {
+                            trust.removeValue(forKey: installedPackageID)
+                            settings.set(.extensionTrust, value: trust)
+                        }
+                        var hashes = settings.get(.extensionTrustHashes)
+                        if hashes.removeValue(forKey: installedPackageID) != nil {
+                            settings.set(.extensionTrustHashes, value: hashes)
+                        }
+                    }
+                }
+                let wasLoadedBeforeInstall = loadedActions.contains {
+                    ActionIdentity.extensionPackageID(of: $0) == installedPackageID || $0.id == installedPackageID
+                }
+                if !preserveRevoked && !hadExistingPackageOnDisk && !wasLoadedBeforeInstall {
+                    let declaredIDs = installedManifest.map(Self.allActionIDs(in:)) ?? []
+                    clearDisableSettings(for: installedPackageID, actionIDs: declaredIDs)
+                }
+            }
         }
 
         await loadExtensions(from: targetDir)
@@ -196,6 +258,18 @@ public final class ExtensionManager: Sendable {
             }
         }
         return loadedActions
+    }
+
+    private func verifyCompatibility(manifest: ExtensionMetadata) throws {
+        guard !ExtensionTrustGate.isCompatible(appVersion: appVersionProvider(), required: manifest.minOpenClipVersion) else {
+            return
+        }
+        let required = manifest.minOpenClipVersion ?? ""
+        throw NSError(
+            domain: "ExtensionManager",
+            code: 426,
+            userInfo: [NSLocalizedDescriptionKey: "This extension needs OpenClip \(required) or newer."]
+        )
     }
     
     /// Seeds the source for `packageID` before a load, so store installs auto-trust during gating.
@@ -267,10 +341,11 @@ public final class ExtensionManager: Sendable {
         } ?? items
         var removed = false
         var removedPackageID: String?
+        var removedActionIDs = Set<String>()
 
         for itemURL in searchItems {
             // Skip hidden/staging dirs
-            guard !itemURL.lastPathComponent.hasPrefix(".") else { continue }
+            guard !itemURL.lastPathComponent.hasPrefix("."), itemURL.lastPathComponent != "__MACOSX" else { continue }
 
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: itemURL.path, isDirectory: &isDir) else { continue }
@@ -292,6 +367,7 @@ public final class ExtensionManager: Sendable {
                         if matchesIdentifier || matchesAction {
                             matched = true
                             removedPackageID = meta.identifier
+                            removedActionIDs.formUnion(Self.allActionIDs(in: meta))
                             for (index, actionMeta) in meta.actions.enumerated() {
                                 let id = ExtensionManager.uniformActionID(metadata: actionMeta, manifest: meta, index: index)
                                 clearOptions(for: actionMeta, manifest: meta, actionID: id)
@@ -302,11 +378,11 @@ public final class ExtensionManager: Sendable {
                 }
             } else {
                 // Match by the loader's exact id rules, never a filename substring: "a" is contained in "com.custom.alpha.sh".
-                let synthesized = "\(Constants.customIdentifierPrefix)\(itemURL.lastPathComponent)"
-                if actionID == synthesized || ExtensionPackageHashResolver.declaredIdentifier(of: itemURL) == actionID {
+                if ExtensionPackageHashResolver.matchesStandaloneFile(itemURL, packageID: actionID) {
                     matched = true
                     // The standalone script's chrome package id equals its action id.
                     removedPackageID = actionID
+                    removedActionIDs.insert(actionID)
                 }
             }
 
@@ -331,6 +407,7 @@ public final class ExtensionManager: Sendable {
             var hashes = settings.get(.extensionTrustHashes)
             hashes.removeValue(forKey: packageID)
             settings.set(.extensionTrustHashes, value: hashes)
+            clearDisableSettings(for: packageID, actionIDs: removedActionIDs)
         }
         if let packageID = removedPackageID {
             let actionsToUnregister = loadedActions.filter {
@@ -347,6 +424,45 @@ public final class ExtensionManager: Sendable {
             loadedActions.removeAll(where: { $0.id == actionID })
         }
         await loadExtensions(from: targetDir)
+    }
+
+    private func clearDisableSettings(for packageID: String, actionIDs: Set<String>) {
+        guard let settings = self.settingsStore else { return }
+        var disabledPackages = settings.get(.disabledPackages)
+        if disabledPackages.remove(packageID) != nil {
+            settings.set(.disabledPackages, value: disabledPackages)
+        }
+        let matchesPackage: (String) -> Bool = { id in
+            id == packageID || id.hasPrefix(packageID + ".") || actionIDs.contains(id)
+        }
+        let disabledActionIDs = settings.get(.disabledActionIDs)
+        let filteredDisabled = disabledActionIDs.filter { !matchesPackage($0) }
+        if filteredDisabled.count != disabledActionIDs.count {
+            settings.set(.disabledActionIDs, value: filteredDisabled)
+        }
+        let disabledContextualIDs = settings.get(.disabledContextualActionIDs)
+        let filteredContextual = disabledContextualIDs.filter { !matchesPackage($0) }
+        if filteredContextual.count != disabledContextualIDs.count {
+            settings.set(.disabledContextualActionIDs, value: filteredContextual)
+        }
+    }
+
+    nonisolated private static func allActionIDs(in manifest: ExtensionMetadata) -> Set<String> {
+        var ids = Set<String>()
+        func collectSubActions(_ subActions: [ExtensionActionMetadata], parentID: String) {
+            for (subIndex, sub) in subActions.enumerated() where sub.kind != .group {
+                let subID = "\(parentID).\(sub.id ?? String(subIndex))"
+                ids.insert(subID)
+            }
+        }
+        for (index, meta) in manifest.actions.enumerated() {
+            let actionID = uniformActionID(metadata: meta, manifest: manifest, index: index)
+            ids.insert(actionID)
+            if let subActions = meta.subActions {
+                collectSubActions(subActions, parentID: actionID)
+            }
+        }
+        return ids
     }
 
     private func clearOptions(for metadata: ExtensionActionMetadata, manifest: ExtensionMetadata, actionID: String) {
@@ -582,6 +698,8 @@ public final class ExtensionManager: Sendable {
         }
         
         for itemURL in items {
+            let itemName = itemURL.lastPathComponent
+            guard !itemName.hasPrefix("."), itemName != "__MACOSX" else { continue }
             do {
                 let resourceValues = try itemURL.resourceValues(forKeys: [.isDirectoryKey])
                 let isDirectory = resourceValues.isDirectory ?? false
@@ -595,10 +713,10 @@ public final class ExtensionManager: Sendable {
                         newActions.append(contentsOf: actions)
                     } else {
                         if let dirItems = try? fileManager.contentsOfDirectory(at: itemURL, includingPropertiesForKeys: [.isDirectoryKey]) {
-                            for childURL in dirItems {
+                            for childURL in dirItems where !childURL.lastPathComponent.hasPrefix(".") {
                                 let childResource = try? childURL.resourceValues(forKeys: [.isDirectoryKey])
                                 if childResource?.isDirectory != true {
-                                    if let action = await loadStandaloneScriptExtension(scriptURL: childURL) {
+                                    if let action = await loadStandaloneScriptExtension(scriptURL: childURL, factory: factory) {
                                         newActions.append(action)
                                     }
                                 }
@@ -606,7 +724,7 @@ public final class ExtensionManager: Sendable {
                         }
                     }
                 } else {
-                    if let action = await loadStandaloneScriptExtension(scriptURL: itemURL) {
+                    if let action = await loadStandaloneScriptExtension(scriptURL: itemURL, factory: factory) {
                         newActions.append(action)
                     }
                 }
@@ -694,7 +812,7 @@ public final class ExtensionManager: Sendable {
 
     nonisolated private static func loadStandaloneScriptExtension(scriptURL: URL, factory: (any ActionFactory)? = nil) async -> (any Action)? {
         let content = (try? String(contentsOf: scriptURL, encoding: .utf8)) ?? ""
-        if let parsedAction = await OpenClipSnippetParser.parse(snippet: content) {
+        if let parsedAction = await OpenClipSnippetParser.parse(snippet: content, factory: factory, directoryURL: scriptURL.deletingLastPathComponent()) {
             return parsedAction
         }
         

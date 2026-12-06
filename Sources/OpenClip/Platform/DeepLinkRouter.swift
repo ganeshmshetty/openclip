@@ -58,15 +58,7 @@ final class DeepLinkRouter {
             return
         }
 
-        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let displayName = trimmedName.flatMap { $0.isEmpty ? nil : $0 } ?? id
-        let alert = NSAlert()
-        alert.messageText = String(localized: "Install Extension?")
-        alert.informativeText = String(localized: "OpenClip wants to install the extension \"\(displayName)\" from \(downloadURL.absoluteString). Extensions can run scripts when you select text. Only proceed if you trust this source.")
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: String(localized: "Install"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard RemoteExtensionInstaller.shared.confirmInstall(name: name, packageID: id, downloadURL: downloadURL) else { return }
 
         Task { @MainActor in
             do {
