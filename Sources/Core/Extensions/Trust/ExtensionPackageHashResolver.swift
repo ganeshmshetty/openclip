@@ -104,13 +104,16 @@ public enum ExtensionPackageHashResolver {
     }
 
     /// Hash of the package backing an already-loaded action: manifest packages via
-    /// `locateManifest`, standalone scripts via their script URL.
+    /// `locateManifest`, standalone scripts via their script URL, or package-id lookup.
     public static func packageHash(for action: any Action, in directory: URL) -> String? {
         if let located = ExtensionManifestStore.locateManifest(for: action, in: directory) {
             return packageHash(manifestURL: located.manifestURL, manifest: located.manifest)
         }
         if let script = action as? ScriptAction {
             return fileHash(script.scriptURL)
+        }
+        if let packageID = ActionIdentity.extensionPackageID(of: action) {
+            return packageHash(forPackageID: packageID, in: directory)
         }
         return nil
     }
@@ -121,25 +124,46 @@ public enum ExtensionPackageHashResolver {
             return nil
         }
         for item in items {
+            let name = item.lastPathComponent
+            guard !name.hasPrefix("."), name != "__MACOSX" else { continue }
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: item.path, isDirectory: &isDir) else { continue }
             if isDir.boolValue {
-                guard let manifestFile = ExtensionManifestStore.manifestFileURL(in: item),
-                      let manifest = ExtensionManifestStore.readManifest(at: manifestFile),
-                      manifest.identifier == forPackageID else { continue }
-                return packageHash(manifestURL: manifestFile, manifest: manifest)
-            } else {
-                let synthesized = "\(Constants.customIdentifierPrefix)\(item.lastPathComponent)"
-                if synthesized == forPackageID {
-                    return fileHash(item)
+                if let manifestFile = ExtensionManifestStore.manifestFileURL(in: item),
+                   let manifest = ExtensionManifestStore.readManifest(at: manifestFile) {
+                    if manifest.identifier == forPackageID {
+                        return packageHash(manifestURL: manifestFile, manifest: manifest)
+                    }
+                    continue
                 }
-                // Standalone scripts may also declare their id in the header, as the loader does.
-                if declaredIdentifier(of: item) == forPackageID {
-                    return fileHash(item)
+                if let dirItems = try? FileManager.default.contentsOfDirectory(at: item, includingPropertiesForKeys: [.isDirectoryKey]) {
+                    for child in dirItems where !child.lastPathComponent.hasPrefix(".") {
+                        var childIsDir: ObjCBool = false
+                        guard FileManager.default.fileExists(atPath: child.path, isDirectory: &childIsDir),
+                              !childIsDir.boolValue else { continue }
+                        if matchesStandaloneFile(child, packageID: forPackageID) {
+                            return fileHash(child)
+                        }
+                    }
                 }
+            } else if matchesStandaloneFile(item, packageID: forPackageID) {
+                return fileHash(item)
             }
         }
         return nil
+    }
+
+    static func matchesStandaloneFile(_ fileURL: URL, packageID: String) -> Bool {
+        let synthesized = "\(Constants.customIdentifierPrefix)\(fileURL.lastPathComponent)"
+        if synthesized == packageID { return true }
+        if declaredIdentifier(of: fileURL) == packageID { return true }
+        if snippetIdentifier(of: fileURL) == packageID { return true }
+        return false
+    }
+
+    static func snippetIdentifier(of fileURL: URL) -> String? {
+        guard let content = try? String(contentsOf: fileURL, encoding: .utf8) else { return nil }
+        return OpenClipSnippetParser.parseSnippetMetadata(snippet: content)?.manifest.identifier
     }
 
     /// The id a standalone script declares in its header. Shared with uninstall matching; never use filename heuristics.

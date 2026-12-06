@@ -2,6 +2,7 @@
 // OpenClip
 //
 // Downloads and unpacks remote extension packages from the extension store into the local Application Support directory.
+import AppKit
 import Foundation
 import os
 import Core
@@ -9,8 +10,26 @@ import Core
 @MainActor
 public final class RemoteExtensionInstaller: Sendable {
     public static let shared = RemoteExtensionInstaller()
-    
+
+    /// Prompt handler for install confirmation; overridable in tests.
+    public var promptHandler: (NSAlert) -> NSApplication.ModalResponse = { alert in
+        alert.runModal()
+    }
+
     private init() {}
+
+    /// Confirms downloading and installing an extension from a remote URL (Store or website deep link).
+    public func confirmInstall(name: String?, packageID: String, downloadURL: URL) -> Bool {
+        let trimmedName = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayName = trimmedName.flatMap { $0.isEmpty ? nil : $0 } ?? packageID
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Install \"\(displayName)\"?")
+        alert.informativeText = String(localized: "Extensions can run scripts when you select text.")
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: String(localized: "Install"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        return promptHandler(alert) == .alertFirstButtonReturn
+    }
     
     public nonisolated static func isPathSafe(destinationURL: URL, baseDirectory: URL) -> Bool {
         Constants.isPathSafe(destinationURL: destinationURL, baseDirectory: baseDirectory)
@@ -35,7 +54,11 @@ public final class RemoteExtensionInstaller: Sendable {
     nonisolated private static let officialGitHubReleaseSegments =
         officialGitHubReleasePathPrefix.split(separator: "/").map(String.init)
 
-    public func installFromRemoteURL(_ downloadURL: URL, extensionID: String) async throws -> [any Action] {
+    public func installFromRemoteURL(
+        _ downloadURL: URL,
+        extensionID: String,
+        requireCompatibleAppVersion: Bool = false
+    ) async throws -> [any Action] {
         Log.extensions.notice("Starting installation for extension '\(extensionID, privacy: .public)'. Initial API URL: \(downloadURL, privacy: .public)")
 
         guard Self.isAllowedSource(downloadURL) else {
@@ -76,7 +99,12 @@ public final class RemoteExtensionInstaller: Sendable {
         try FileManager.default.moveItem(at: tempLocalURL, to: zipTempURL)
         
         defer { try? FileManager.default.removeItem(at: zipTempURL) }
-        let installedActions = try await ExtensionManager.shared.installExtension(from: zipTempURL)
+        let installedActions = try await ExtensionManager.shared.installExtension(
+            from: zipTempURL,
+            source: ExtensionSource.store.rawValue,
+            expectedPackageID: extensionID,
+            requireCompatibleAppVersion: requireCompatibleAppVersion
+        )
         Log.extensions.notice("Successfully installed extension '\(extensionID, privacy: .public)'. Total actions added: \(installedActions.count)")
         return installedActions
     }

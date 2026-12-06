@@ -3,6 +3,11 @@ import XCTest
 @testable import OpenClip
 
 final class RemoteExtensionInstallerTests: XCTestCase {
+    override func setUp() async throws {
+        try await super.setUp()
+        await MainActor.run { TestIsolation.reset() }
+    }
+
     func testValidateDestinationPathPreventsZipSlip() {
         let targetDir = URL(fileURLWithPath: "/Users/test/.openclip/extensions")
         let validPath = URL(fileURLWithPath: "/Users/test/.openclip/extensions/my_extension.openclipext")
@@ -102,5 +107,29 @@ final class RemoteExtensionInstallerTests: XCTestCase {
             hop2Expectation.fulfill()
         }
         wait(for: [hop2Expectation], timeout: 1.0)
+    }
+
+    @MainActor
+    func testConfirmInstallUsesPromptHandlerAndFormatsAlert() {
+        var capturedTitle: String?
+        var capturedMessage: String?
+        var capturedButtons: [String] = []
+
+        RemoteExtensionInstaller.shared.promptHandler = { alert in
+            capturedTitle = alert.messageText
+            capturedMessage = alert.informativeText
+            capturedButtons = alert.buttons.map(\.title)
+            return .alertFirstButtonReturn
+        }
+        defer { RemoteExtensionInstaller.shared.promptHandler = { $0.runModal() } }
+
+        let url = URL(string: "https://www.getopenclip.app/packages/test.zip")!
+        XCTAssertTrue(RemoteExtensionInstaller.shared.confirmInstall(name: "Test Ext", packageID: "com.test.ext", downloadURL: url))
+        XCTAssertEqual(capturedTitle, String(localized: "Install \"Test Ext\"?"))
+        XCTAssertEqual(capturedMessage, String(localized: "Extensions can run scripts when you select text."))
+        XCTAssertEqual(capturedButtons, [String(localized: "Install"), String(localized: "Cancel")])
+
+        RemoteExtensionInstaller.shared.promptHandler = { _ in .alertSecondButtonReturn }
+        XCTAssertFalse(RemoteExtensionInstaller.shared.confirmInstall(name: nil, packageID: "com.test.ext", downloadURL: url))
     }
 }

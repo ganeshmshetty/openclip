@@ -2,8 +2,43 @@ import XCTest
 @testable import Core
 
 final class ExtensionUpdatePlannerTests: XCTestCase {
-    private func item(_ id: String, version: String?) -> ExtensionItem {
-        ExtensionItem(id: id, name: id, description: "", author: "x", icon: "", downloadCount: 0, downloadURL: "https://example.com/\(id).zip", version: version)
+    private func item(_ id: String, version: String?, minOpenClipVersion: String? = nil) -> ExtensionItem {
+        ExtensionItem(id: id, name: id, description: "", author: "x", icon: "", downloadCount: 0, downloadURL: "https://example.com/\(id).zip", version: version, minOpenClipVersion: minOpenClipVersion)
+    }
+
+    func testIncompatibleMinOpenClipVersionIsSkipped() {
+        let items = [
+            item("com.a", version: "2.0.0", minOpenClipVersion: "2.5.0"),
+            item("com.b", version: "2.0.0", minOpenClipVersion: "1.9.0"),
+            item("com.c", version: "2.0.0", minOpenClipVersion: nil)
+        ]
+        let installed = [
+            InstalledPackageVersion(packageID: "com.a", installedVersion: "1.0.0", source: "store"),
+            InstalledPackageVersion(packageID: "com.b", installedVersion: "1.0.0", source: "store"),
+            InstalledPackageVersion(packageID: "com.c", installedVersion: "1.0.0", source: "store")
+        ]
+        XCTAssertEqual(
+            ExtensionUpdatePlanner.updatablePackageIDs(storeItems: items, installed: installed, appVersion: "1.9.0"),
+            ["com.b", "com.c"]
+        )
+    }
+
+    func testExtensionItemDecodesMinOpenClipVersion() throws {
+        let json = Data("""
+        {
+            "id": "com.openclip.render-mermaid",
+            "name": "Render Mermaid",
+            "description": "Diagrams",
+            "author": "OpenClip Team",
+            "icon": "icon.svg",
+            "downloadCount": 10,
+            "downloadURL": "https://example.com/a.zip",
+            "version": "1.1.0",
+            "minOpenClipVersion": "1.7.0"
+        }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(ExtensionItem.self, from: json)
+        XCTAssertEqual(decoded.minOpenClipVersion, "1.7.0")
     }
 
     func testNewerStoreVersionMarksUpdatable() {

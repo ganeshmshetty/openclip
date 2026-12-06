@@ -19,6 +19,8 @@ public struct ExtensionItem: Sendable, Codable, Identifiable {
     public let publishedAt: String?
     /// First-appearance timestamp, stable across releases; nil in older snapshots.
     public let addedAt: String?
+    /// Minimum OpenClip version declared by the store catalog entry; nil if unrestricted or omitted.
+    public let minOpenClipVersion: String?
 
     public init(
         id: String,
@@ -31,7 +33,8 @@ public struct ExtensionItem: Sendable, Codable, Identifiable {
         version: String? = nil,
         iconURL: String? = nil,
         publishedAt: String? = nil,
-        addedAt: String? = nil
+        addedAt: String? = nil,
+        minOpenClipVersion: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -44,6 +47,7 @@ public struct ExtensionItem: Sendable, Codable, Identifiable {
         self.iconURL = iconURL
         self.publishedAt = publishedAt
         self.addedAt = addedAt
+        self.minOpenClipVersion = minOpenClipVersion
     }
 
     public var publishedDate: Date? {
