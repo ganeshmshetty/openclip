@@ -20581,6 +20581,34 @@
         }
       }
     },
+    "Select the text below and click an action.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选中下方文本并点击一个操作。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選取下方文字並點擊一個動作。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sélectionnez le texte ci-dessous et cliquez sur une action."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下のテキストを選択してアクションをクリックしてください。"
+          }
+        }
+      }
+    },
     "Select which provider powers AI features when invoked.": {
       "localizations": {
         "zh-Hans": {

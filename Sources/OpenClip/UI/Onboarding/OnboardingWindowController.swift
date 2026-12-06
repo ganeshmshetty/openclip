@@ -17,7 +17,7 @@ public final class OnboardingWindowController: NSWindowController {
 
     public convenience init(onComplete: @escaping @MainActor () -> Void) {
         let window = KeyableWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 470),
+            contentRect: NSRect(x: 0, y: 0, width: 470, height: 435),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -34,10 +34,25 @@ public final class OnboardingWindowController: NSWindowController {
 
         self.init(window: window)
 
-        let view = OnboardingView {
-            window.close()
-            onComplete()
-        }
+        let view = OnboardingView(
+            onComplete: {
+                window.close()
+                onComplete()
+            },
+            onResize: { size in
+                let current = window.frame
+                let newOrigin = NSPoint(
+                    x: current.midX - size.width / 2,
+                    y: current.midY - size.height / 2
+                )
+                let targetFrame = NSRect(origin: newOrigin, size: size)
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.28
+                    context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                    window.animator().setFrame(targetFrame, display: true)
+                }
+            }
+        )
 
         let hosting = NSHostingView(rootView: view)
         hosting.translatesAutoresizingMaskIntoConstraints = false

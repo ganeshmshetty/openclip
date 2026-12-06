@@ -24,6 +24,9 @@ extension Notification.Name {
     /// Posted when selection inside onboarding sandbox triggers a popup.
     static let openClipShowSandboxPopup = Notification.Name("OpenClipShowSandboxPopup")
 
+    /// Posted when an action is performed while the onboarding sandbox is visible.
+    static let openClipSandboxActionPerformed = Notification.Name("OpenClipSandboxActionPerformed")
+
     /// Posted to switch the active tab in the Preferences window. The target `PreferenceTab` travels in `object`.
     static let openClipSelectPreferencesTab = Notification.Name("OpenClipSelectPreferencesTab")
 
