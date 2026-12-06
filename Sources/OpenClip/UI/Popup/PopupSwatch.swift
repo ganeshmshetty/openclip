@@ -1,7 +1,7 @@
 // PopupSwatch.swift
 // OpenClip
 //
-// Live preview for the Appearance settings: the real `PopupView` over a procedural silk-ribbon
+// Live preview for the Appearance settings: the real `PopupView` over a procedural fluted-glass
 // backdrop, reading the same theme, color mode and scale as the live popup.
 
 import SwiftUI
@@ -96,9 +96,9 @@ struct PopupSwatch: View {
         .animation(.easeInOut(duration: 0.15), value: effectiveScheme)
     }
 
-    /// Procedural flowing silk ribbons for the glass to blur; palette follows color mode.
+    /// Procedural fluted optical-glass backdrop shared across light and dark popup previews.
     private var backdrop: some View {
-        SilkRibbonBackdrop(colorScheme: effectiveScheme)
+        BlueDistortionBackdrop()
     }
 
     private var mockContext: ActionContext {
@@ -114,142 +114,119 @@ struct PopupSwatch: View {
     }
 }
 
-/// Procedural flowing silk ribbons for the swatch backdrop, avoiding disk reads and bundle assets.
-private struct SilkRibbonBackdrop: View {
-    let colorScheme: ColorScheme
-
-    private static let darkBaseColors: [Color] = [
-        Color(red: 0.039, green: 0.059, blue: 0.141),
-        Color(red: 0.098, green: 0.078, blue: 0.204),
-        Color(red: 0.149, green: 0.063, blue: 0.161)
-    ]
-
-    private static let lightBaseColors: [Color] = [
-        Color(red: 0.957, green: 0.969, blue: 1.000),
-        Color(red: 0.933, green: 0.945, blue: 0.988),
-        Color(red: 0.984, green: 0.949, blue: 0.969)
-    ]
-
-    private static let darkPalettes: [[Color]] = [
-        [
-            Color(red: 0.231, green: 0.510, blue: 0.965, opacity: 0.58),
-            Color(red: 0.545, green: 0.361, blue: 0.965, opacity: 0.52),
-            Color(red: 0.925, green: 0.282, blue: 0.600, opacity: 0.45)
-        ],
-        [
-            Color(red: 0.024, green: 0.714, blue: 0.831, opacity: 0.52),
-            Color(red: 0.231, green: 0.510, blue: 0.965, opacity: 0.45),
-            Color(red: 0.576, green: 0.200, blue: 0.918, opacity: 0.42)
-        ],
-        [
-            Color(red: 0.976, green: 0.451, blue: 0.086, opacity: 0.42),
-            Color(red: 0.925, green: 0.282, blue: 0.600, opacity: 0.48),
-            Color(red: 0.486, green: 0.227, blue: 0.929, opacity: 0.38)
-        ],
-        [
-            Color(red: 0.204, green: 0.827, blue: 0.600, opacity: 0.36),
-            Color(red: 0.220, green: 0.741, blue: 0.973, opacity: 0.45),
-            Color(red: 0.388, green: 0.400, blue: 0.945, opacity: 0.42)
-        ]
-    ]
-
-    private static let lightPalettes: [[Color]] = [
-        [
-            Color(red: 0.376, green: 0.647, blue: 0.980, opacity: 0.48),
-            Color(red: 0.655, green: 0.545, blue: 0.980, opacity: 0.45),
-            Color(red: 0.957, green: 0.447, blue: 0.714, opacity: 0.38)
-        ],
-        [
-            Color(red: 0.133, green: 0.827, blue: 0.933, opacity: 0.42),
-            Color(red: 0.506, green: 0.549, blue: 0.973, opacity: 0.42),
-            Color(red: 0.753, green: 0.518, blue: 0.988, opacity: 0.38)
-        ],
-        [
-            Color(red: 0.984, green: 0.573, blue: 0.235, opacity: 0.35),
-            Color(red: 0.957, green: 0.447, blue: 0.714, opacity: 0.40),
-            Color(red: 0.655, green: 0.545, blue: 0.980, opacity: 0.32)
-        ],
-        [
-            Color(red: 0.431, green: 0.906, blue: 0.718, opacity: 0.38),
-            Color(red: 0.490, green: 0.827, blue: 0.988, opacity: 0.44),
-            Color(red: 0.647, green: 0.706, blue: 0.988, opacity: 0.40)
-        ]
-    ]
+/// Renders the fluted optical-glass cobalt backdrop once into an in-memory `CGImage` (zero assets/disk I/O).
+private struct BlueDistortionBackdrop: View {
+    private static let cachedImage: CGImage? = renderImage(width: 520, height: 160)
 
     var body: some View {
-        Canvas { context, size in
-            guard size.width > 0, size.height > 0 else { return }
-            let isDark = colorScheme == .dark
-            let baseColors = isDark ? Self.darkBaseColors : Self.lightBaseColors
-            let palettes = isDark ? Self.darkPalettes : Self.lightPalettes
-            let rect = CGRect(origin: .zero, size: size)
-
-            context.fill(
-                Path(rect),
-                with: .linearGradient(
-                    Gradient(colors: baseColors),
-                    startPoint: .zero,
-                    endPoint: CGPoint(x: size.width, y: size.height)
-                )
-            )
-
-            var crestPaths: [Path] = []
-            crestPaths.reserveCapacity(palettes.count)
-
-            context.drawLayer { layer in
-                layer.blendMode = isDark ? .screen : .multiply
-                for index in palettes.indices {
-                    let crest = ribbonCrestPath(in: size, index: index)
-                    crestPaths.append(crest)
-
-                    var fillPath = crest
-                    fillPath.addLine(to: CGPoint(x: size.width, y: size.height))
-                    fillPath.addLine(to: CGPoint(x: 0, y: size.height))
-                    fillPath.closeSubpath()
-
-                    layer.fill(
-                        fillPath,
-                        with: .linearGradient(
-                            Gradient(colors: palettes[index]),
-                            startPoint: .zero,
-                            endPoint: CGPoint(x: size.width, y: size.height)
-                        )
-                    )
-                }
-            }
-
-            let strokeColor = Color.white.opacity(isDark ? 0.22 : 0.72)
-            for crest in crestPaths {
-                context.stroke(crest, with: .color(strokeColor), lineWidth: 1.0)
-            }
+        if let image = Self.cachedImage {
+            Image(decorative: image, scale: 1.0)
+                .resizable()
+                .interpolation(.high)
+        } else {
+            Color(red: 0.09, green: 0.14, blue: 0.24)
         }
     }
 
-    private func ribbonCrestPath(in size: CGSize, index: Int) -> Path {
-        let baseY = size.height * (0.22 + CGFloat(index) * 0.14)
-        let phase = Double(index) * 1.3
-        let step: CGFloat = 6
+    private static func renderImage(width: Int, height: Int) -> CGImage? {
+        let byteCount = width * height * 4
+        var bytes = [UInt8](repeating: 255, count: byteCount)
 
-        var path = Path()
-        var x: CGFloat = 0
-        while x <= size.width {
-            let nx = Double(x / size.width)
-            let wave1 = sin(nx * 3.4 + phase) * size.height * 0.22
-            let wave2 = cos(nx * 5.1 - phase * 0.7) * size.height * 0.10
-            let y = baseY + wave1 + wave2
-            if x == 0 {
-                path.move(to: CGPoint(x: 0, y: y))
-            } else {
-                path.addLine(to: CGPoint(x: x, y: y))
+        let deep: (Double, Double, Double) = (15, 22, 38)
+        let slate: (Double, Double, Double) = (28, 39, 64)
+        let indigo: (Double, Double, Double) = (67, 84, 214)
+        let cobalt: (Double, Double, Double) = (58, 128, 247)
+        let sky: (Double, Double, Double) = (108, 176, 255)
+        let ice: (Double, Double, Double) = (214, 234, 255)
+
+        @inline(__always)
+        func clamp01(_ x: Double) -> Double {
+            min(1.0, max(0.0, x))
+        }
+
+        @inline(__always)
+        func smoothstep(_ e0: Double, _ e1: Double, _ x: Double) -> Double {
+            let t = clamp01((x - e0) / (e1 - e0))
+            return t * t * (3.0 - 2.0 * t)
+        }
+
+        @inline(__always)
+        func mixRGB(_ a: (Double, Double, Double), _ b: (Double, Double, Double), _ t: Double) -> (Double, Double, Double) {
+            let k = clamp01(t)
+            return (
+                a.0 + (b.0 - a.0) * k,
+                a.1 + (b.1 - a.1) * k,
+                a.2 + (b.2 - a.2) * k
+            )
+        }
+
+        @inline(__always)
+        func evalFluid(u: Double, v: Double) -> (Double, Double, Double) {
+            var px = u * 2.4 - 1.2
+            var py = v * 1.4 - 0.7
+            for i in 0..<3 {
+                let fi = Double(i)
+                let nx = px + 0.42 * sin(py * 2.4 + fi * 1.3)
+                let ny = py + 0.42 * cos(px * 2.1 - fi * 0.9)
+                px = nx
+                py = ny
             }
-            x += step
+            let f1 = 0.5 + 0.5 * sin(px * 1.8 + py * 1.2)
+            let f2 = 0.5 + 0.5 * cos(py * 2.3 - px * 1.1)
+
+            var col = mixRGB(deep, slate, smoothstep(0.1, 0.9, f1))
+            col = mixRGB(col, indigo, smoothstep(0.35, 0.85, f2) * 0.65)
+            col = mixRGB(col, cobalt, smoothstep(0.28, 0.88, f1 * 0.65 + f2 * 0.45))
+            col = mixRGB(col, sky, smoothstep(0.68, 1.0, f1 * f2 * 1.35) * 0.75)
+            return col
         }
-        if x - step < size.width {
-            let wave1 = sin(3.4 + phase) * size.height * 0.22
-            let wave2 = cos(5.1 - phase * 0.7) * size.height * 0.10
-            path.addLine(to: CGPoint(x: size.width, y: baseY + wave1 + wave2))
+
+        let fluteCount = 26.0
+        let invW = 1.0 / Double(width)
+        let invH = 1.0 / Double(height)
+
+        for y in 0..<height {
+            let v = Double(y) * invH
+            let rowOffset = y * width * 4
+            for x in 0..<width {
+                let u = Double(x) * invW
+                let phase = (u * fluteCount).truncatingRemainder(dividingBy: 1.0)
+                let fluteProfile = (phase - 0.5) * 2.0
+                let refractU = clamp01(u - fluteProfile * 0.022)
+                let refractV = clamp01(v + sin(u * 6.0) * 0.03)
+
+                let fluid = evalFluid(u: refractU, v: refractV)
+                let shade = 0.82 + 0.28 * cos(fluteProfile * 1.25)
+                let specBase = max(0.0, 1.0 - abs(fluteProfile + 0.52) * 3.4)
+                let spec = specBase * specBase * specBase
+
+                let r = min(255.0, max(0.0, fluid.0 * shade + ice.0 * spec * 0.28))
+                let g = min(255.0, max(0.0, fluid.1 * shade + ice.1 * spec * 0.28))
+                let b = min(255.0, max(0.0, fluid.2 * shade + ice.2 * spec * 0.28))
+
+                let idx = rowOffset + x * 4
+                bytes[idx] = UInt8(r)
+                bytes[idx + 1] = UInt8(g)
+                bytes[idx + 2] = UInt8(b)
+                bytes[idx + 3] = 255
+            }
         }
-        return path
+
+        let data = Data(bytes)
+        guard let provider = CGDataProvider(data: data as CFData) else { return nil }
+        return CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
     }
 }
 
