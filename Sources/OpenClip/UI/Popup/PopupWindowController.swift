@@ -145,6 +145,9 @@ public class PopupWindowController {
 
     /// Last on-screen popup frame (screen coords), kept after hide() so toasts stay where the popup was.
     var lastPopupFrame: NSRect?
+    /// Horizontal pointer coordinate captured on mouse-triggered actions so toasts align with the clicked button.
+    private var lastToastFocusX: CGFloat?
+    var pointerLocationProvider: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
 
     /// Settings store for the per-click result-delivery preference.
     private let settingsStore: SettingsStore
@@ -279,6 +282,7 @@ public class PopupWindowController {
         }
 
         isMenuTracking = false
+        lastToastFocusX = nil
         let selectionContext = Self.anchoredContext(context.with(
             pasteTargetAvailable: PasteAvailability.effective(policy: context.appPolicy, probe: pasteAvailable)
         ))
@@ -448,6 +452,7 @@ public class PopupWindowController {
                 self.pendingActionOutputKind = action.chrome.outputKind
                 self.pendingActionPresentation = action.chrome.presentation
                 self.inFlightDeliveryContext = self.deliverySnapshot(for: action, clickIntent: clickIntent)
+                self.captureToastFocusXIfPointerTriggered()
                 return true
             },
             onRunLoadingAction: { [weak self] action, clickIntent in
@@ -620,6 +625,7 @@ public class PopupWindowController {
         didAttemptSpaceRecovery = false
         spaceRecoveryAttempts = 0
         isMenuTracking = false
+        lastToastFocusX = nil
         let selectionContext = Self.anchoredContext(context.with(
             pasteTargetAvailable: PasteAvailability.effective(policy: context.appPolicy, probe: pasteAvailable)
         ))
@@ -1272,6 +1278,7 @@ public class PopupWindowController {
         lastPointerMoveTime = nil
         clearPendingGroupAim()
         isMenuTracking = false
+        lastToastFocusX = nil
         PopupHoverState.shared.location = nil
         SubBarHoverState.shared.location = nil
     }
@@ -1332,6 +1339,7 @@ public class PopupWindowController {
     
     @objc private func menuDidEndTracking() {
         isMenuTracking = false
+        lastToastFocusX = nil
     }
     
     private func removeMonitors() {
@@ -2045,6 +2053,7 @@ public class PopupWindowController {
             },
             onRunLoadingAction: { [weak self] action, clickIntent in
                 guard let self, let context = self.currentActionContext else { return }
+                self.captureToastFocusXIfPointerTriggered()
                 self.subBarController.hide()
                 self.modeStore.isSubBarActive = false
                 self.modeStore.activeSubGroupID = nil
@@ -2061,6 +2070,7 @@ public class PopupWindowController {
                 self.pendingActionOutputKind = action.chrome.outputKind
                 self.pendingActionPresentation = action.chrome.presentation
                 self.inFlightDeliveryContext = self.deliverySnapshot(for: action, clickIntent: clickIntent)
+                self.captureToastFocusXIfPointerTriggered()
                 return true
             },
             onActionPerformed: { [weak self] actionID in
@@ -2157,9 +2167,11 @@ public class PopupWindowController {
         let targetCanPaste = PasteAvailability.effective(policy: selection.appPolicy, probe: modeStore.canPaste)
         let sourceBundleID = selection.sourceApp.bundleIdentifier
 
+        captureToastFocusXIfPointerTriggered()
+        let focusX = lastToastFocusX
         hide()
         let session = aiSessionID
-        toastController.showLoading(message: loadingMessage ?? String(localized: "Replacing…"), anchorFrame: anchorFrame) { [weak self] in
+        toastController.showLoading(message: loadingMessage ?? String(localized: "Replacing…"), anchorFrame: anchorFrame, placement: anchorFrame != nil ? .overlay : nil, preferredX: focusX) { [weak self] in
             self?.cancelActiveTasks()
         }
 
@@ -2303,7 +2315,11 @@ public class PopupWindowController {
                 let finalResponse = AIRequestSupport.extractResultText(accumulated)
                 if finalResponse.isEmpty {
                     self.restoreRefiningCard()
-                    self.toastController.show(StatusFeedback(message: String(localized: "No response generated"), style: .error), anchorFrame: self.panel?.frame)
+                    if let anchor = self.openWindowToastAnchor {
+                        self.toastController.show(StatusFeedback(message: String(localized: "No response generated"), style: .error), anchorFrame: anchor.frame, placement: anchor.placement, avoidanceRects: anchor.avoidance, preferredX: anchor.preferredX)
+                    } else {
+                        self.toastController.show(StatusFeedback(message: String(localized: "No response generated"), style: .error))
+                    }
                 } else {
                     self.refiningPrevious = nil
                     self.redoSteps = []
@@ -2318,7 +2334,11 @@ public class PopupWindowController {
                 guard stillRefining() else { return }
                 Log.ai.error("Follow-up failed in the result card: \(error.localizedDescription)")
                 self.restoreRefiningCard()
-                self.toastController.show(StatusFeedback(error: error), anchorFrame: self.panel?.frame)
+                if let anchor = self.openWindowToastAnchor {
+                    self.toastController.show(StatusFeedback(error: error), anchorFrame: anchor.frame, placement: anchor.placement, avoidanceRects: anchor.avoidance, preferredX: anchor.preferredX)
+                } else {
+                    self.toastController.show(StatusFeedback(error: error))
+                }
             }
         }
         activeStreamingTask = task
@@ -2408,10 +2428,12 @@ public class PopupWindowController {
         let anchorFrame = panel?.frame ?? lastPopupFrame
         let targetCanPaste = PasteAvailability.effective(policy: selection.appPolicy, probe: modeStore.canPaste)
 
+        captureToastFocusXIfPointerTriggered()
+        let focusX = lastToastFocusX
         hide()
         let session = aiSessionID
 
-        toastController.showLoading(message: loadingMessage ?? String(localized: "Generating…"), anchorFrame: anchorFrame) { [weak self] in
+        toastController.showLoading(message: loadingMessage ?? String(localized: "Generating…"), anchorFrame: anchorFrame, placement: anchorFrame != nil ? .overlay : nil, preferredX: focusX) { [weak self] in
             self?.cancelActiveTasks()
         }
 
@@ -2741,7 +2763,11 @@ public class PopupWindowController {
                     return nil
                 }()
                 if let toast = toastToShow, !suppressDeliveryToast {
-                    toastController.show(toast, anchorFrame: panel?.frame ?? lastPopupFrame)
+                    if let anchor = openWindowToastAnchor {
+                        toastController.show(toast, anchorFrame: anchor.frame, placement: anchor.placement, avoidanceRects: anchor.avoidance, preferredX: anchor.preferredX)
+                    } else {
+                        toastController.show(toast)
+                    }
                 }
             } catch {
                 handleActionResult(.toast(StatusFeedback(error: error)))
@@ -2956,9 +2982,13 @@ public class PopupWindowController {
         )
         // Capture before the early hide so the spinner attaches to where the popup actually was.
         let anchorFrame = panel?.frame ?? lastPopupFrame
+        if lastToastFocusX == nil {
+            captureToastFocusXIfPointerTriggered()
+        }
+        let focusX = lastToastFocusX
         hide()
         let message = action.chrome.loadingMessage ?? String(localized: "Opening \(action.title)…")
-        toastController.showLoading(message: message, anchorFrame: anchorFrame) { [weak self] in
+        toastController.showLoading(message: message, anchorFrame: anchorFrame, placement: anchorFrame != nil ? .overlay : nil, preferredX: focusX) { [weak self] in
             self?.cancelActiveTasks()
         }
         let runID = UUID()
@@ -3067,12 +3097,34 @@ public class PopupWindowController {
                 if let toast = toastToShow, !effectiveSuppressToast {
                     toastController.swapTo(toast)
                 } else if !effectiveSuppressToast {
-                    toastController.hide()
+                    toastController.finishLoading()
                 }
             } catch {
                 await settleLoadingResult(.toast(StatusFeedback(error: error)), delivery: effectiveDelivery)
             }
         }
+    }
+
+    private func captureToastFocusXIfPointerTriggered() {
+        guard !modeStore.keyboardNavigation.isActive else {
+            lastToastFocusX = nil
+            return
+        }
+        let pointer = pointerLocationProvider()
+        let inMain = panel?.isVisible == true && panel?.frame.contains(pointer) == true
+        let inSubBar = subBarController.isShowing && subBarController.panelFrame.contains(pointer)
+        lastToastFocusX = (inMain || inSubBar) ? pointer.x : nil
+    }
+
+    private var openWindowToastAnchor: (frame: NSRect, placement: ToastPlacement, avoidance: [CGRect], preferredX: CGFloat?)? {
+        if let panel, panel.isVisible {
+            let avoidance = subBarController.isShowing ? [subBarController.panelFrame] : []
+            return (panel.frame, .anchored, avoidance, lastToastFocusX)
+        }
+        if let lastPopupFrame {
+            return (lastPopupFrame, .overlay, [], lastToastFocusX)
+        }
+        return nil
     }
 
     /// Feedback lives in its own window; the action panel never grows or shrinks for it.
@@ -3095,13 +3147,21 @@ public class PopupWindowController {
         captureToastPresentationID = nil
     }
 
-    /// Shows feedback near an explicit point or the current cursor; popup/group frames are
-    /// avoidance rectangles, not the position of the toast.
+    /// Shows feedback anchored to the open window, centered on the last popup frame if closed, or near the cursor otherwise.
     public func showToast(_ feedback: StatusFeedback, at point: CGPoint? = nil) {
-        let avoidance = subBarController.isShowing ? [subBarController.panelFrame] : []
-        let placement = point.map { ToastPlacement.nearCursor($0) }
-        toastController.show(feedback, anchorFrame: panel?.frame ?? lastPopupFrame,
-                             placement: placement, avoidanceRects: avoidance)
+        if let point {
+            let avoidance = subBarController.isShowing ? [subBarController.panelFrame] : []
+            toastController.show(feedback, anchorFrame: panel?.frame ?? lastPopupFrame,
+                                 placement: .nearCursor(point), avoidanceRects: avoidance)
+            return
+        }
+        if let anchor = openWindowToastAnchor {
+            toastController.show(feedback, anchorFrame: anchor.frame,
+                                 placement: anchor.placement, avoidanceRects: anchor.avoidance,
+                                 preferredX: anchor.preferredX)
+        } else {
+            toastController.show(feedback)
+        }
     }
 
     /// Status feedback uses its own cursor-relative window even after the popup has hidden.
