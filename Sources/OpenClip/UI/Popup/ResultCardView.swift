@@ -808,44 +808,68 @@ public struct ResultCardView: View {
 
     @ViewBuilder
     private var cardContent: some View {
-        Group {
-            if let file = payload.file {
-                // Native scrolling previews sit outside the outer ScrollView (nested scrollers make
-                // wheel input ambiguous). Text needs the outer scroll; an image scales to fit.
-                if embedsScrollablePreview(file) {
-                    filePreviewContent(file)
-                        .frame(maxWidth: .infinity)
-                } else {
-                    ScrollView {
-                        filePreviewContent(file)
-                            .frame(maxWidth: .infinity)
-                    }
-                }
-            } else if let color = payload.color {
-                colorPreviewContent(color)
-                    .frame(maxWidth: .infinity)
-            } else {
-                ScrollView {
-                    bodyText
-                        .font(.system(size: 13.5 * scale, weight: .regular))
-                        .lineSpacing(3.5 * scale)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, horizontalTextInset)
-                        .padding(.vertical, 8 * scale)
-                        .draggable(payload.text)
-                }
+        ZStack {
+            cardBody
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            VStack(spacing: 0) {
+                header
+                Spacer(minLength: 0)
+                footer
             }
         }
-        .scrollContentBackground(.hidden)
-        .paletteSafeAreaBar(edge: .top, spacing: 0) {
-            header
-        }
-        .paletteSafeAreaBar(edge: .bottom, spacing: 0) {
-            footer
-        }
         .frame(height: dynamicCardHeight)
+    }
+
+    @ViewBuilder
+    private var cardBody: some View {
+        if let file = payload.file {
+            // Native scrolling previews sit outside the outer ScrollView (nested scrollers make
+            // wheel input ambiguous). Text needs the outer scroll; an image scales to fit.
+            if embedsScrollablePreview(file) {
+                filePreviewContent(file)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.top, headerTotalHeight)
+                    .padding(.bottom, Self.baseBottomInset)
+            } else {
+                cardScrollView {
+                    filePreviewContent(file)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        } else if let color = payload.color {
+            colorPreviewContent(color)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.top, headerTotalHeight)
+                .padding(.bottom, Self.baseBottomInset)
+        } else {
+            cardScrollView {
+                bodyText
+                    .font(.system(size: 13.5 * scale, weight: .regular))
+                    .lineSpacing(3.5 * scale)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, horizontalTextInset)
+                    .padding(.vertical, 8 * scale)
+                    .draggable(payload.text)
+            }
+        }
+    }
+
+    private func cardScrollView<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            content()
+        }
+        .scrollContentBackground(.hidden)
+        .contentMargins(.top, headerTotalHeight, for: .scrollContent)
+        .contentMargins(.bottom, Self.baseBottomInset, for: .scrollContent)
+        .contentMargins(.top, headerTotalHeight, for: .scrollIndicators)
+        .contentMargins(.bottom, Self.baseBottomInset, for: .scrollIndicators)
+        .popupVerticalDissolve(
+            topHeight: headerTotalHeight + 4 * scale,
+            bottomHeight: Self.baseBottomInset + 4 * scale
+        )
     }
 
     @ViewBuilder

@@ -533,42 +533,46 @@ public struct PopupSearchView: View {
 
     private var resultsList: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                if results.isEmpty, promptRows.isEmpty {
-                    VStack {
-                        Spacer()
-                        VStack(spacing: 4 * windowScale) {
-                            Text(query.isEmpty ? String(localized: "No matching actions") : String(localized: "No matches for “\(query)”"))
-                                .font(.system(size: 13 * textScale))
-                                .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
-                            Text("Press esc to go back")
-                                .font(.system(size: 11 * textScale))
-                                .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme).opacity(0.7))
+            ZStack(alignment: .bottom) {
+                ScrollView {
+                    if results.isEmpty, promptRows.isEmpty {
+                        VStack {
+                            Spacer()
+                            VStack(spacing: 4 * windowScale) {
+                                Text(query.isEmpty ? String(localized: "No matching actions") : String(localized: "No matches for “\(query)”"))
+                                    .font(.system(size: 13 * textScale))
+                                    .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
+                                Text("Press esc to go back")
+                                    .font(.system(size: 11 * textScale))
+                                    .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme).opacity(0.7))
+                            }
+                            Spacer()
                         }
-                        Spacer()
+                        .accessibilityElement(children: .combine)
+                        .frame(maxWidth: .infinity, minHeight: max(0, resultsCardHeight - footerHeight - 16 * windowScale))
+                        .padding(.vertical, 4 * windowScale)
+                    } else {
+                        LazyVStack(spacing: Self.rowSpacing * windowScale) {
+                            ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
+                                resultRow(item: item, index: index)
+                                    .padding(.top, index == contextualBoundary ? contextualSpacing : 0)
+                                    .id(item.id)
+                            }
+                            // AI rows follow the results (Ask + Save, or Save after recent-prompt matches).
+                            ForEach(Array(promptRows.enumerated()), id: \.element) { offset, row in
+                                promptRow(row, index: results.count + offset)
+                            }
+                        }
+                        .padding(.horizontal, 5 * windowScale)
+                        .padding(.top, topPadding)
+                        .padding(.bottom, 4 * windowScale)
                     }
-                    .accessibilityElement(children: .combine)
-                    .frame(maxWidth: .infinity, minHeight: max(0, resultsCardHeight - footerHeight - 16 * windowScale))
-                    .padding(.vertical, 4 * windowScale)
-                } else {
-                    LazyVStack(spacing: Self.rowSpacing * windowScale) {
-                        ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
-                            resultRow(item: item, index: index)
-                                .padding(.top, index == contextualBoundary ? contextualSpacing : 0)
-                                .id(item.id)
-                        }
-                        // AI rows follow the results (Ask + Save, or Save after recent-prompt matches).
-                        ForEach(Array(promptRows.enumerated()), id: \.element) { offset, row in
-                            promptRow(row, index: results.count + offset)
-                        }
-                    }
-                    .padding(.horizontal, 5 * windowScale)
-                    .padding(.top, topPadding)
-                    .padding(.bottom, 4 * windowScale)
                 }
-            }
-            .scrollContentBackground(.hidden)
-            .paletteSafeAreaBar(edge: .bottom, spacing: 0) {
+                .scrollContentBackground(.hidden)
+                .contentMargins(.bottom, footerHeight, for: .scrollContent)
+                .contentMargins(.bottom, footerHeight, for: .scrollIndicators)
+                .popupVerticalDissolve(bottomHeight: footerHeight + 2 * windowScale)
+
                 bottomBarRow
             }
             .frame(height: resultsCardHeight)
