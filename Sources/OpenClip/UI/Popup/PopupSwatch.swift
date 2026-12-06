@@ -1,12 +1,11 @@
 // PopupSwatch.swift
 // OpenClip
 //
-// Live preview for the Appearance settings: the real `PopupView` over a soft gradient, reading the
-// same theme, color mode and scale as the live popup.
+// Live preview for the Appearance settings: the real `PopupView` over a procedural silk-ribbon
+// backdrop, reading the same theme, color mode and scale as the live popup.
 
 import SwiftUI
 import AppKit
-import ImageIO
 import Core
 
 @MainActor
@@ -30,9 +29,6 @@ struct PopupSwatch: View {
 
     /// Resting hover state; the preview never observes it, so it can't leak into the real popup.
     private static let hoverState = PopupHoverState()
-
-    /// Shared wallpaper thumbnail, decoded once.
-    @MainActor private static let wallpaper: NSImage? = loadWallpaper()
 
     var height: CGFloat = 116
     /// Extra headroom above the bar so the drop shadow doesn't make the preview look top-heavy.
@@ -94,50 +90,15 @@ struct PopupSwatch: View {
                 .strokeBorder(SettingsDesignTokens.sectionCardBorder, lineWidth: 0.5)
         )
         .environment(\.colorScheme, effectiveScheme)
+        .environment(\.popupInWindowGlass, true)
         .allowsHitTesting(false)
         .animation(.easeInOut(duration: 0.15), value: effectiveTheme)
         .animation(.easeInOut(duration: 0.15), value: effectiveScheme)
     }
 
-    /// Blurred wallpaper for the glass to blur; tint follows color mode. Gradient fallback if unreadable.
-    @ViewBuilder
+    /// Procedural flowing silk ribbons for the glass to blur; palette follows color mode.
     private var backdrop: some View {
-        if let image = Self.wallpaper {
-            Image(nsImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .blur(radius: 6)
-                .overlay(Color.black.opacity(effectiveScheme == .dark ? 0.32 : 0.12))
-        } else {
-            let stops: [Color] = effectiveScheme == .dark
-                ? [
-                    Color(red: 0.20, green: 0.17, blue: 0.34),
-                    Color(red: 0.13, green: 0.15, blue: 0.28),
-                    Color(red: 0.09, green: 0.10, blue: 0.20)
-                ]
-                : [
-                    Color(red: 0.85, green: 0.82, blue: 0.95),
-                    Color(red: 0.78, green: 0.82, blue: 0.94),
-                    Color(red: 0.72, green: 0.80, blue: 0.92)
-                ]
-            LinearGradient(colors: stops, startPoint: .topLeading, endPoint: .bottomTrailing)
-        }
-    }
-
-    /// Decodes the current wallpaper to a thumbnail; nil when it can't be resolved.
-    private static func loadWallpaper() -> NSImage? {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first,
-              let url = NSWorkspace.shared.desktopImageURL(for: screen) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 800
-        ]
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return NSImage(contentsOf: url)
-        }
-        return NSImage(cgImage: cgImage, size: NSSize(width: cgImage.width, height: cgImage.height))
+        SilkRibbonBackdrop(colorScheme: effectiveScheme)
     }
 
     private var mockContext: ActionContext {
@@ -150,6 +111,145 @@ struct PopupSwatch: View {
             appPolicy: .default
         )
         return ActionContext(selection: context, modifiers: [])
+    }
+}
+
+/// Procedural flowing silk ribbons for the swatch backdrop, avoiding disk reads and bundle assets.
+private struct SilkRibbonBackdrop: View {
+    let colorScheme: ColorScheme
+
+    private static let darkBaseColors: [Color] = [
+        Color(red: 0.039, green: 0.059, blue: 0.141),
+        Color(red: 0.098, green: 0.078, blue: 0.204),
+        Color(red: 0.149, green: 0.063, blue: 0.161)
+    ]
+
+    private static let lightBaseColors: [Color] = [
+        Color(red: 0.957, green: 0.969, blue: 1.000),
+        Color(red: 0.933, green: 0.945, blue: 0.988),
+        Color(red: 0.984, green: 0.949, blue: 0.969)
+    ]
+
+    private static let darkPalettes: [[Color]] = [
+        [
+            Color(red: 0.231, green: 0.510, blue: 0.965, opacity: 0.58),
+            Color(red: 0.545, green: 0.361, blue: 0.965, opacity: 0.52),
+            Color(red: 0.925, green: 0.282, blue: 0.600, opacity: 0.45)
+        ],
+        [
+            Color(red: 0.024, green: 0.714, blue: 0.831, opacity: 0.52),
+            Color(red: 0.231, green: 0.510, blue: 0.965, opacity: 0.45),
+            Color(red: 0.576, green: 0.200, blue: 0.918, opacity: 0.42)
+        ],
+        [
+            Color(red: 0.976, green: 0.451, blue: 0.086, opacity: 0.42),
+            Color(red: 0.925, green: 0.282, blue: 0.600, opacity: 0.48),
+            Color(red: 0.486, green: 0.227, blue: 0.929, opacity: 0.38)
+        ],
+        [
+            Color(red: 0.204, green: 0.827, blue: 0.600, opacity: 0.36),
+            Color(red: 0.220, green: 0.741, blue: 0.973, opacity: 0.45),
+            Color(red: 0.388, green: 0.400, blue: 0.945, opacity: 0.42)
+        ]
+    ]
+
+    private static let lightPalettes: [[Color]] = [
+        [
+            Color(red: 0.376, green: 0.647, blue: 0.980, opacity: 0.48),
+            Color(red: 0.655, green: 0.545, blue: 0.980, opacity: 0.45),
+            Color(red: 0.957, green: 0.447, blue: 0.714, opacity: 0.38)
+        ],
+        [
+            Color(red: 0.133, green: 0.827, blue: 0.933, opacity: 0.42),
+            Color(red: 0.506, green: 0.549, blue: 0.973, opacity: 0.42),
+            Color(red: 0.753, green: 0.518, blue: 0.988, opacity: 0.38)
+        ],
+        [
+            Color(red: 0.984, green: 0.573, blue: 0.235, opacity: 0.35),
+            Color(red: 0.957, green: 0.447, blue: 0.714, opacity: 0.40),
+            Color(red: 0.655, green: 0.545, blue: 0.980, opacity: 0.32)
+        ],
+        [
+            Color(red: 0.431, green: 0.906, blue: 0.718, opacity: 0.38),
+            Color(red: 0.490, green: 0.827, blue: 0.988, opacity: 0.44),
+            Color(red: 0.647, green: 0.706, blue: 0.988, opacity: 0.40)
+        ]
+    ]
+
+    var body: some View {
+        Canvas { context, size in
+            guard size.width > 0, size.height > 0 else { return }
+            let isDark = colorScheme == .dark
+            let baseColors = isDark ? Self.darkBaseColors : Self.lightBaseColors
+            let palettes = isDark ? Self.darkPalettes : Self.lightPalettes
+            let rect = CGRect(origin: .zero, size: size)
+
+            context.fill(
+                Path(rect),
+                with: .linearGradient(
+                    Gradient(colors: baseColors),
+                    startPoint: .zero,
+                    endPoint: CGPoint(x: size.width, y: size.height)
+                )
+            )
+
+            var crestPaths: [Path] = []
+            crestPaths.reserveCapacity(palettes.count)
+
+            context.drawLayer { layer in
+                layer.blendMode = isDark ? .screen : .multiply
+                for index in palettes.indices {
+                    let crest = ribbonCrestPath(in: size, index: index)
+                    crestPaths.append(crest)
+
+                    var fillPath = crest
+                    fillPath.addLine(to: CGPoint(x: size.width, y: size.height))
+                    fillPath.addLine(to: CGPoint(x: 0, y: size.height))
+                    fillPath.closeSubpath()
+
+                    layer.fill(
+                        fillPath,
+                        with: .linearGradient(
+                            Gradient(colors: palettes[index]),
+                            startPoint: .zero,
+                            endPoint: CGPoint(x: size.width, y: size.height)
+                        )
+                    )
+                }
+            }
+
+            let strokeColor = Color.white.opacity(isDark ? 0.22 : 0.72)
+            for crest in crestPaths {
+                context.stroke(crest, with: .color(strokeColor), lineWidth: 1.0)
+            }
+        }
+    }
+
+    private func ribbonCrestPath(in size: CGSize, index: Int) -> Path {
+        let baseY = size.height * (0.22 + CGFloat(index) * 0.14)
+        let phase = Double(index) * 1.3
+        let step: CGFloat = 6
+
+        var path = Path()
+        var x: CGFloat = 0
+        while x <= size.width {
+            let nx = Double(x / size.width)
+            let wave1 = sin(nx * 3.4 + phase) * size.height * 0.22
+            let wave2 = cos(nx * 5.1 - phase * 0.7) * size.height * 0.10
+            let y = baseY + wave1 + wave2
+            if x == 0 {
+                path.move(to: CGPoint(x: 0, y: y))
+            } else {
+                path.addLine(to: CGPoint(x: x, y: y))
+            }
+            x += step
+        }
+        if x - step < size.width {
+            let wave1 = sin(3.4 + phase) * size.height * 0.22
+            let wave2 = cos(5.1 - phase * 0.7) * size.height * 0.10
+            path.addLine(to: CGPoint(x: size.width, y: baseY + wave1 + wave2))
+        }
+        return path
     }
 }
 
