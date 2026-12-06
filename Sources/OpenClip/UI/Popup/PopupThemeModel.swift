@@ -381,20 +381,23 @@ public struct PopupCardChromeModifier: ViewModifier {
     public func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if effectiveTheme == "glass" && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            if #available(macOS 26.0, *) {
-                content
-                    .background(NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
-                    .clipShape(shape)
-                    .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
-            } else {
-                shadowed(
-                    content
-                        .background(LayeredGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
-                        .clipShape(shape)
-                        .overlay(outerBorder(shape))
-                        .overlay(rimHighlight(shape))
+            content
+                .background(
+                    VisualEffectView(
+                        material: .popover,
+                        blendingMode: .behindWindow,
+                        state: .active,
+                        colorScheme: colorScheme
+                    )
                 )
-            }
+                .clipShape(shape)
+                .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
+                .shadow(
+                    color: .black.opacity(colorScheme == .dark ? 0.14 : 0.08),
+                    radius: 3.0,
+                    x: 0,
+                    y: 1
+                )
         } else {
             content
                 .clipShape(shape)
@@ -425,41 +428,6 @@ public struct PopupCardChromeModifier: ViewModifier {
                 x: 0,
                 y: PopupMetrics.cardShadowAmbientYOffset
             )
-    }
-
-    /// Outer hairline; glass keeps its lit gradient, classic brightens at the top.
-    @ViewBuilder
-    private func outerBorder(_ shape: RoundedRectangle) -> some View {
-        if effectiveTheme == "glass" {
-            LayeredGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme)
-        } else {
-            shape.stroke(
-                LinearGradient(
-                    colors: colorScheme == .dark
-                        ? [Color.white.opacity(0.20), Color.white.opacity(0.08)]
-                        : [Color.black.opacity(0.16), Color.black.opacity(0.06)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                lineWidth: 1.0
-            )
-        }
-    }
-
-    /// 1px top highlight fading out by the bottom; inset so it never touches the hairline.
-    private func rimHighlight(_ shape: RoundedRectangle) -> some View {
-        shape.inset(by: 0.5).stroke(
-            LinearGradient(
-                colors: [
-                    Color.white.opacity(colorScheme == .dark ? 0.32 : 0.65),
-                    Color.white.opacity(0.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            ),
-            lineWidth: 1.0
-        )
-        .allowsHitTesting(false)
     }
 }
 
