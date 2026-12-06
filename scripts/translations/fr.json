@@ -952,5 +952,6 @@
   "Files & Links": "Fichiers et liens",
   "Auto opens links in the browser you're currently using, or your Mac's default browser from other apps.": "Auto ouvre les liens dans le navigateur en cours d’utilisation, ou dans le navigateur par défaut du Mac depuis les autres apps.",
   "System Default": "Par défaut du système",
-  "%@ (Not Installed)": "%@ (Non installé)"
+  "%@ (Not Installed)": "%@ (Non installé)",
+  "Click to copy": "Cliquer pour copier"
 }

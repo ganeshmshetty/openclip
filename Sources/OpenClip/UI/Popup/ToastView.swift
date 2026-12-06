@@ -9,6 +9,7 @@ import Core
 struct ToastView: View {
     let feedback: StatusFeedback
     var onCancel: (() -> Void)? = nil
+    var onCopy: (() -> Void)? = nil
     var reservedWidth: CGFloat? = nil
     /// Pointer enter/leave; the controller holds the toast while hovered.
     var onHover: ((Bool) -> Void)? = nil
@@ -21,10 +22,12 @@ struct ToastView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     init(feedback: StatusFeedback, onCancel: (() -> Void)? = nil,
+         onCopy: (() -> Void)? = nil,
          reservedWidth: CGFloat? = nil, onHover: ((Bool) -> Void)? = nil,
          settingsStore: SettingsStore = DefaultSettingsStore.shared) {
         self.feedback = feedback
         self.onCancel = onCancel
+        self.onCopy = onCopy
         self.reservedWidth = reservedWidth
         self.onHover = onHover
         _selectedTheme = Setting(SettingKey.popupTheme, store: settingsStore)
@@ -73,8 +76,10 @@ struct ToastView: View {
 
     var body: some View {
         let isInteractive = feedback.isLoading && onCancel != nil
+        let isCopyable = !isInteractive && onCopy != nil
         let formattedMessage = Self.formatMessage(feedback.message)
         let isCancelHovered = isInteractive && isHovered
+        let isCopyHovered = isCopyable && isHovered
         let displayedMessage = isCancelHovered ? String(localized: "Cancel Task") : formattedMessage
         let activeForeground = textColor
 
@@ -103,7 +108,7 @@ struct ToastView: View {
             RoundedRectangle(cornerRadius: max(0, cornerRadius - 2 * scale), style: .continuous)
                 .fill(effectiveColorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06))
                 .padding(2 * scale)
-                .opacity(isCancelHovered ? 1 : 0)
+                .opacity((isCancelHovered || isCopyHovered) ? 1 : 0)
                 .allowsHitTesting(false)
         }
 
@@ -153,8 +158,16 @@ struct ToastView: View {
             onHover?(hovering)
         }
         .onTapGesture {
-            guard isInteractive else { return }
-            onCancel?()
+            if isInteractive {
+                onCancel?()
+            } else if isCopyable {
+                onCopy?()
+            }
+        }
+        .accessibilityAddTraits(isInteractive || isCopyable ? .isButton : [])
+        .accessibilityHint(isCopyable ? String(localized: "Click to copy") : "")
+        .onChange(of: feedback) { _, _ in
+            isHovered = false
         }
         .environment(\.colorScheme, effectiveColorScheme)
     }

@@ -20,9 +20,9 @@ public class ToastPanel: NSPanel {
         self.backgroundColor = .clear
         self.isOpaque = false
         self.hasShadow = false
-        // Defaults to passive pass-through. ToastPanelController sets ignoresMouseEvents = false
-        // for interactive loading toasts (clicks cancel the task) and for auto-dismissing toasts,
-        // so the cursor can hold the toast by hovering it.
+        // Defaults to passive pass-through. ToastPanelController enables pointer events
+        // for interactive loading toasts (click to cancel), dismissible toasts (hover to hold),
+        // and copyable toasts (click to copy).
         self.ignoresMouseEvents = true
         self.isMovable = false
         self.hidesOnDeactivate = false

@@ -24,8 +24,8 @@ public enum ActionResultDelivery {
     }
 
     /// Default toast for copy outcomes when the click declares none.
-    private static let copiedToast = StatusFeedback(message: String(localized: "Copied"), style: .success, symbolName: "checkmark")
-    private static let copiedFileToast = StatusFeedback(message: String(localized: "Copied File"), style: .success, symbolName: "doc.on.doc")
+    private static let copiedToast = StatusFeedback(message: String(localized: "Copied"), style: .success, symbolName: "checkmark", isCopyable: false)
+    private static let copiedFileToast = StatusFeedback(message: String(localized: "Copied File"), style: .success, symbolName: "doc.on.doc", isCopyable: false)
     private static let savedFileToast = StatusFeedback(message: String(localized: "File Saved"), style: .success, symbolName: "arrow.down.circle")
 
     /// Final result and companion toast for a raw outcome. Pipeline details are in the file header.

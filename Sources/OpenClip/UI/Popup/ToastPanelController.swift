@@ -10,6 +10,7 @@
 import AppKit
 import SwiftUI
 import Core
+import OpenSelection
 
 public enum ToastPlacement: Sendable, Equatable {
     case overlay
@@ -48,6 +49,7 @@ public final class ToastPanelController {
     private var didAttemptSpaceRecovery = false
     private let autoDismissNanoseconds: UInt64
     private let minimumLoadingNanoseconds: UInt64
+    private let copyToPasteboard: @MainActor (String) -> Void
     /// Whether an auto-dismiss is pending (nil once it fires, is cancelled by hover, or cleared by `hide`).
     var hasPendingDismissal: Bool { dismissTask != nil }
     private var dismissTask: Task<Void, Never>?
@@ -63,11 +65,13 @@ public final class ToastPanelController {
     public init(panel: ToastPanel = ToastPanel(),
                 autoDismissNanoseconds: UInt64 = PopupMetrics.toastDurationNanoseconds,
                 minimumLoadingNanoseconds: UInt64 = PopupMetrics.toastMinimumLoadingNanoseconds,
-                cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation }) {
+                cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
+                copyToPasteboard: (@MainActor (String) -> Void)? = nil) {
         self.panel = panel
         self.autoDismissNanoseconds = autoDismissNanoseconds
         self.minimumLoadingNanoseconds = minimumLoadingNanoseconds
         self.cursorLocation = cursorLocation
+        self.copyToPasteboard = copyToPasteboard ?? Self.defaultCopyToPasteboard
         let view = ToastHostingView(rootView: ToastView(feedback: StatusFeedback(message: "", style: .info)))
         // Frame-based sizing: `.preferredContentSize` reports fittingSize as 0 and truncates the message.
         self.hostingView = view
@@ -127,9 +131,10 @@ public final class ToastPanelController {
         }
 
         let isInteractive = feedback.isLoading && onCancel != nil
-        // Timed toasts accept pointer events so the cursor can hold them; interactive loading toasts accept them to cancel.
+        let isCopyable = Self.canCopy(feedback)
         let isDismissible = !feedback.isLoading && !feedback.keepVisible
         let hoverRelay: (Bool) -> Void = { [weak self] hovering in self?.handleHover(hovering) }
+        let copyRelay: (() -> Void)? = isCopyable ? { [weak self] in self?.handleCopy() } : nil
         let fit: CGSize
         if isInteractive {
             let scale = PopupMetrics.scaleMultiplier(for: DefaultSettingsStore.shared.get(SettingKey.popupScale))
@@ -150,7 +155,7 @@ public final class ToastPanelController {
             hostingView.rootView = ToastView(feedback: feedback, onCancel: onCancel, reservedWidth: targetWidth, onHover: hoverRelay)
             hostingView.layoutSubtreeIfNeeded()
         } else {
-            hostingView.rootView = ToastView(feedback: feedback, onHover: hoverRelay)
+            hostingView.rootView = ToastView(feedback: feedback, onCopy: copyRelay, onHover: hoverRelay)
             hostingView.layoutSubtreeIfNeeded()
             fit = hostingView.fittingSize
         }
@@ -162,7 +167,7 @@ public final class ToastPanelController {
                                           size: NSSize(width: fit.width + inset * 2,
                                                        height: fit.height + inset * 2))
         place(at: fit, inset: inset)
-        panel.ignoresMouseEvents = !(isInteractive || isDismissible)
+        panel.ignoresMouseEvents = !(isInteractive || isDismissible || isCopyable)
         _isShowing = true
         if NSClassFromString("XCTestCase") == nil {
             panel.orderFrontRegardless()
@@ -287,6 +292,45 @@ public final class ToastPanelController {
             dismissTask = nil
         } else {
             scheduleDismissal()
+        }
+    }
+
+    static func canCopy(_ feedback: StatusFeedback) -> Bool {
+        !feedback.isLoading
+            && feedback.isCopyable
+            && !feedback.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Copies the active non-loading toast's full message and swaps to a non-copyable "Copied" confirmation.
+    @discardableResult
+    func handleCopy() -> Bool {
+        guard _isShowing, let feedback = currentFeedback, Self.canCopy(feedback) else { return false }
+        copyToPasteboard(feedback.message)
+        swapTo(StatusFeedback(
+            message: String(localized: "Copied"),
+            style: .success,
+            symbolName: "checkmark",
+            isCopyable: false
+        ))
+        return true
+    }
+
+    func isOverContent(_ screenLocation: CGPoint) -> Bool {
+        guard isShowing, !panel.ignoresMouseEvents, panel.frame.contains(screenLocation) else { return false }
+        let windowPoint = panel.convertPoint(fromScreen: screenLocation)
+        let contentPoint = hostingView.convert(windowPoint, from: nil)
+        return hostingView.bounds.contains(contentPoint)
+    }
+
+    private static func defaultCopyToPasteboard(_ text: String) {
+        Task { @MainActor in
+            let session = try? await OpenSelection.ClipboardCoordinator.shared.acquireSession(
+                priority: .userAction,
+                pasteboard: .general
+            )
+            defer { session?.commitPermanent() }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(text, forType: .string)
         }
     }
 

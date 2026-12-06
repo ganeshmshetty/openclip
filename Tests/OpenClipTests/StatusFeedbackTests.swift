@@ -36,4 +36,13 @@ final class StatusFeedbackTests: XCTestCase {
             StatusFeedback(message: "Stick", style: .info, keepVisible: false)
         )
     }
+
+    func testIsCopyableDefaultsToTrueAndAffectsEquality() {
+        XCTAssertTrue(StatusFeedback(message: "Hello", style: .info).isCopyable)
+        XCTAssertFalse(StatusFeedback(message: "Copied", style: .success, isCopyable: false).isCopyable)
+        XCTAssertNotEqual(
+            StatusFeedback(message: "Copied", style: .success, isCopyable: true),
+            StatusFeedback(message: "Copied", style: .success, isCopyable: false)
+        )
+    }
 }
