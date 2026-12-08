@@ -567,12 +567,15 @@ public final class CLIProvider: AIProvider {
         return raw.count > 500 ? String(raw.prefix(500)) : raw
     }
 
-    nonisolated private static func parseOutputLine(_ line: String, output: CLIOutputKind) -> String? {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-
+    nonisolated static func parseOutputLine(_ line: String, output: CLIOutputKind) -> String? {
         switch output {
+        case .plainText:
+            // Blank and whitespace-only lines are paragraph structure, not noise.
+            return line + "\n"
+
         case .codexJSONL:
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return nil }
             guard trimmed.hasPrefix("{"), trimmed.hasSuffix("}") else { return nil }
             guard let data = trimmed.data(using: .utf8) else { return nil }
 
@@ -603,9 +606,6 @@ public final class CLIProvider: AIProvider {
                 }
             }
             return nil
-
-        case .plainText:
-            return line + "\n"
         }
     }
 }
