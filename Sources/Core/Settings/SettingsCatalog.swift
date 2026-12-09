@@ -27,6 +27,7 @@ public enum SettingsCatalog {
             SettingKey.extensionTrustHashes.erased,
             SettingKey.extensionSources.erased,
             SettingKey.extensionTrustMigrated.erased,
+            SettingKey.extensionTrustHashSchemes.erased,
 
             // App / behavior toggles
             SettingKey.isAppEnabled.erased,
