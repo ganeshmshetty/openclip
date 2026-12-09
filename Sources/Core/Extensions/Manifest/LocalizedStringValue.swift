@@ -64,62 +64,29 @@ public struct LocalizedStringValue: Codable, Sendable, Equatable, ExpressibleByS
         }
     }
 
-    /// Best match for `locale`: script tag, exact, normalized, language, English, default, then first value.
-    public func resolve(for locale: Locale = .current) -> String {
-        guard !values.isEmpty else { return "" }
-        if let def = values["default"], values.count == 1 { return def }
+    /// Best match for the app's active UI language (`AppLocale.preferredLanguageTags()`).
+    public func resolve() -> String {
+        AppLocale.bestMatch(in: values)
+    }
 
-        let activeTag = locale.identifier
-        let langCode = locale.language.languageCode?.identifier ?? "en"
-        let scriptCode = locale.language.script?.identifier
+    /// Best match for an explicit `locale`: script tag, exact, normalized, language, English, default, then sorted first.
+    public func resolve(for locale: Locale) -> String {
+        AppLocale.bestMatch(in: values, preferredTags: [locale.identifier])
+    }
 
-        // Script tag first: distinguishes zh-Hans from zh-Hant.
-        if let scriptCode {
-            let scriptTagHyphen = "\(langCode)-\(scriptCode)"
-            for (k, v) in values {
-                let norm = k.replacingOccurrences(of: "_", with: "-")
-                if norm.caseInsensitiveCompare(scriptTagHyphen) == .orderedSame {
-                    return v
-                }
-            }
-            // Region aliases: CN/SG -> zh-Hans, TW/HK -> zh-Hant
-            if langCode.lowercased() == "zh" {
-                if scriptCode.lowercased() == "hans" {
-                    if let v = values["zh-CN"] ?? values["zh_CN"] ?? values["zh-SG"] ?? values["zh_SG"] { return v }
-                } else if scriptCode.lowercased() == "hant" {
-                    if let v = values["zh-TW"] ?? values["zh_TW"] ?? values["zh-HK"] ?? values["zh_HK"] { return v }
-                }
-            }
+    /// Best match for an explicit ordered list of BCP 47 language tags.
+    public func resolve(preferredTags: [String]) -> String {
+        AppLocale.bestMatch(in: values, preferredTags: preferredTags)
+    }
+
+    /// Replaces `{name}` placeholders in `template` using `vars`.
+    public static func interpolate(_ template: String, vars: [String: String]) -> String {
+        guard !vars.isEmpty else { return template }
+        var result = template
+        for (key, value) in vars {
+            result = result.replacingOccurrences(of: "{\(key)}", with: value)
         }
-
-        if let val = values[activeTag] {
-            return val
-        }
-
-        let normalizedActive = activeTag.lowercased().replacingOccurrences(of: "_", with: "-")
-        for (k, v) in values {
-            let normKey = k.lowercased().replacingOccurrences(of: "_", with: "-")
-            if normKey == normalizedActive {
-                return v
-            }
-        }
-
-        for (k, v) in values {
-            let normKey = k.lowercased().replacingOccurrences(of: "_", with: "-")
-            if normKey == langCode.lowercased() {
-                return v
-            }
-        }
-
-        if let val = values["en"] ?? values["en-US"] ?? values["en_US"] {
-            return val
-        }
-
-        if let val = values["default"] {
-            return val
-        }
-
-        return values.values.first ?? ""
+        return result
     }
 
     public var description: String {

@@ -83,8 +83,8 @@ public struct ScriptAction: ConfigurableAction, ActionWithRules {
                 env[Constants.envVarCapturePrefix + "\(index + 1)"] = capture
             }
         }
-        env[Constants.envVarLocale] = Locale.current.identifier
-        env[Constants.envVarLanguage] = Locale.current.language.languageCode?.identifier ?? "en"
+        env[Constants.envVarLocale] = AppLocale.primaryLocaleIdentifier()
+        env[Constants.envVarLanguage] = AppLocale.primaryLanguageTag()
         TextLanguageDetector.assignTextLanguage(of: text, to: &env)
 
         for option in actionOptions {

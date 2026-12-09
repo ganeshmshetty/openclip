@@ -316,6 +316,50 @@ public struct ExtensionSecondaryDeclaration: Codable, Sendable, Equatable {
     public let type: String      // "copy" | "paste" | "openURL" | "toast" | "success" | "none"
     public let value: String?    // for copy/paste/openURL
     public let message: String?  // for toast
+    public let localizedMessage: LocalizedStringValue?
+
+    public init(
+        type: String,
+        value: String? = nil,
+        message: String? = nil,
+        localizedMessage: LocalizedStringValue? = nil
+    ) {
+        self.type = type
+        self.value = value
+        self.message = message ?? localizedMessage?.resolve()
+        self.localizedMessage = localizedMessage ?? message.map { LocalizedStringValue(string: $0) }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.type = try container.decode(String.self, forKey: .type)
+        self.value = try container.decodeIfPresent(String.self, forKey: .value)
+        let baseMessage = try? container.decodeIfPresent(LocalizedStringValue.self, forKey: .message)
+        let messageLocales = (try? container.decodeIfPresent([String: String].self, forKey: .messageLocales))
+            ?? (try? container.decodeIfPresent([String: String].self, forKey: .messages))
+        let resolved = LocalizedStringValue.merge(base: baseMessage, locales: messageLocales)
+        self.localizedMessage = resolved
+        self.message = resolved?.resolve()
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(type, forKey: .type)
+        try container.encodeIfPresent(value, forKey: .value)
+        if let localizedMessage, localizedMessage.values.count > 1 {
+            try container.encode(localizedMessage, forKey: .message)
+        } else {
+            try container.encodeIfPresent(message, forKey: .message)
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case type
+        case value
+        case message
+        case messageLocales = "messageLocales"
+        case messages = "messages"
+    }
 }
 
 public struct ExtensionToastDeclaration: Codable, Sendable, Equatable {
@@ -363,6 +407,49 @@ public struct ExtensionToastDeclaration: Codable, Sendable, Equatable {
     }
 }
 
+public struct ExtensionOptionChoiceMetadata: Sendable, Codable, Equatable {
+    public let value: String
+    public let label: String
+    public let localizedLabel: LocalizedStringValue?
+
+    public init(
+        value: String,
+        label: String,
+        localizedLabel: LocalizedStringValue? = nil
+    ) {
+        self.value = value
+        self.label = label
+        self.localizedLabel = localizedLabel ?? LocalizedStringValue(string: label)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.value = try container.decode(String.self, forKey: .value)
+        if let locLabel = try? container.decodeIfPresent(LocalizedStringValue.self, forKey: .label) {
+            self.localizedLabel = locLabel
+            self.label = locLabel.resolve()
+        } else {
+            self.localizedLabel = LocalizedStringValue(string: self.value)
+            self.label = self.value
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(value, forKey: .value)
+        if let localizedLabel, localizedLabel.values.count > 1 {
+            try container.encode(localizedLabel, forKey: .label)
+        } else {
+            try container.encode(label, forKey: .label)
+        }
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case value
+        case label
+    }
+}
+
 public struct ExtensionOptionMetadata: Sendable, Codable, Equatable {
     public let identifier: String
     public let label: String
@@ -370,6 +457,7 @@ public struct ExtensionOptionMetadata: Sendable, Codable, Equatable {
     public let type: String
     public let defaultValue: String?
     public let values: [String]?
+    public let choices: [ExtensionOptionChoiceMetadata]?
     
     public init(
         identifier: String,
@@ -377,6 +465,7 @@ public struct ExtensionOptionMetadata: Sendable, Codable, Equatable {
         type: String,
         defaultValue: String? = nil,
         values: [String]? = nil,
+        choices: [ExtensionOptionChoiceMetadata]? = nil,
         localizedLabel: LocalizedStringValue? = nil
     ) {
         self.identifier = identifier
@@ -385,6 +474,7 @@ public struct ExtensionOptionMetadata: Sendable, Codable, Equatable {
         self.type = type
         self.defaultValue = defaultValue
         self.values = values
+        self.choices = choices
     }
     
     public init(from decoder: Decoder) throws {
@@ -412,6 +502,7 @@ public struct ExtensionOptionMetadata: Sendable, Codable, Equatable {
         self.values = try container.decodeIfPresent([String].self, forKey: .values)
             ?? container.decodeIfPresent([String].self, forKey: .valuesOptions)
             ?? container.decodeIfPresent([String].self, forKey: .valuesLegacyOptions)
+        self.choices = try container.decodeIfPresent([ExtensionOptionChoiceMetadata].self, forKey: .choices)
     }
     
     public func encode(to encoder: Encoder) throws {
@@ -425,6 +516,7 @@ public struct ExtensionOptionMetadata: Sendable, Codable, Equatable {
         try container.encode(type, forKey: .type)
         try container.encodeIfPresent(defaultValue, forKey: .defaultValue)
         try container.encodeIfPresent(values, forKey: .values)
+        try container.encodeIfPresent(choices, forKey: .choices)
     }
     
     enum CodingKeys: String, CodingKey {
@@ -442,6 +534,7 @@ public struct ExtensionOptionMetadata: Sendable, Codable, Equatable {
         case values = "values"
         case valuesOptions = "options"
         case valuesLegacyOptions = "Options"
+        case choices = "choices"
     }
 }
 

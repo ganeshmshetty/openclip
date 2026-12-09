@@ -146,10 +146,9 @@ public struct NewGroupPage: View {
     }
 
     private var memberCountText: String {
-        switch memberActionIDs.count {
-        case 0: return String(localized: "No actions yet. Drag actions into this group in the Actions list.")
-        case 1: return String(localized: "1 action will be grouped.")
-        default: return String(localized: "\(memberActionIDs.count) actions will be grouped.")
+        if memberActionIDs.isEmpty {
+            return String(localized: "No actions yet. Drag actions into this group in the Actions list.")
         }
+        return String(localized: "\(memberActionIDs.count) actions will be grouped.")
     }
 }

@@ -151,8 +151,15 @@ struct PopupPreview: View {
 
     /// Floating text selection with a soft translucent highlight and no harsh shadows.
     private var selectionTextView: some View {
-        HStack(spacing: 0) {
-            Text("Transform ")
+        let template = String(localized: "Transform %@ instantly.")
+        let parts = template.components(separatedBy: "%@")
+        let prefix = parts.first ?? ""
+        let suffix = parts.count > 1 ? parts.dropFirst().joined(separator: "%@") : ""
+
+        return HStack(spacing: 0) {
+            if !prefix.isEmpty {
+                Text(verbatim: prefix)
+            }
 
             HStack(spacing: 2.5) {
                 if selectionAlignment == .left {
@@ -172,7 +179,9 @@ struct PopupPreview: View {
                     .fill(Color.accentColor.opacity(0.45))
             )
 
-            Text(" instantly.")
+            if !suffix.isEmpty {
+                Text(verbatim: suffix)
+            }
         }
         .font(.system(size: 16, weight: .regular))
         .foregroundStyle(Color.white.opacity(0.90))

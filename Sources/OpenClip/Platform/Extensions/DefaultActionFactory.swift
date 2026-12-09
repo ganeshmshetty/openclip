@@ -31,14 +31,18 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
         }
     }
 
-    /// Maps option metadata to `ExtensionOption`; `values` become `.multiple` picker choices.
+    /// Maps option metadata to `ExtensionOption`; `choices` (or legacy `values`) become `.multiple` picker choices.
     private func makeExtensionOption(from metadata: ExtensionOptionMetadata) -> ExtensionOption {
-        ExtensionOption(
+        let mappedChoices = metadata.choices?.map {
+            ExtensionOptionChoice(value: $0.value, label: $0.localizedLabel?.resolve() ?? $0.label)
+        }
+        return ExtensionOption(
             identifier: metadata.identifier,
-            label: metadata.label,
+            label: metadata.localizedLabel?.resolve() ?? metadata.label,
             type: ExtensionOptionType(rawValue: metadata.type.lowercased()) ?? .string,
             defaultValue: metadata.defaultValue,
-            options: metadata.values
+            options: metadata.values,
+            choices: mappedChoices
         )
     }
 
