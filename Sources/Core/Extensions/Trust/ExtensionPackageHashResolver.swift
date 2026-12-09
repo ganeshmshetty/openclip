@@ -8,9 +8,28 @@
 import Foundation
 
 public enum ExtensionPackageHashResolver {
+    /// Which files feed `packageHash` and how the payload is framed. Bump this whenever the digest
+    /// changes for unchanged content, so stored trust baselines are re-recorded instead of read as tampering.
+    public static let currentSchemeVersion = 1
+
     /// SHA-256 over the manifest, then each referenced script's bytes (recursively through sub-actions).
     /// Length-prefixed framing keeps the payload unambiguous; unreadable scripts are skipped.
     public static func packageHash(manifestURL: URL, manifest: ExtensionMetadata) -> String? {
+        digest(manifestURL: manifestURL, manifest: manifest, includeHiddenFiles: true)
+    }
+
+    /// Digest a retired scheme produced for the current content, used only to verify a stored baseline
+    /// before re-recording it. Scheme 0 reproduces the 1.10 digest (same payload, hidden files skipped);
+    /// baselines from older releases whose digest differed stay gated. Nil means this build cannot
+    /// reproduce the scheme, so the caller must fail closed.
+    public static func baselineHash(for action: any Action, in directory: URL, scheme: Int) -> String? {
+        guard scheme == 0 else { return nil }
+        return resolveDigest(for: action, in: directory) { manifestURL, manifest in
+            digest(manifestURL: manifestURL, manifest: manifest, includeHiddenFiles: false)
+        }
+    }
+
+    private static func digest(manifestURL: URL, manifest: ExtensionMetadata, includeHiddenFiles: Bool) -> String? {
         guard let manifestData = try? Data(contentsOf: manifestURL) else { return nil }
         let directory = manifestURL.deletingLastPathComponent()
         let canonicalDirectory = directory.resolvingSymlinksInPath().standardizedFileURL
@@ -37,11 +56,11 @@ public enum ExtensionPackageHashResolver {
         if let enumerator = FileManager.default.enumerator(
             at: canonicalDirectory,
             includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
-            options: []
+            options: includeHiddenFiles ? [] : [.skipsHiddenFiles]
         ) {
             var extraFiles: [(relativePath: String, url: URL)] = []
             for case let fileURL as URL in enumerator {
-                if isIgnoredMetadata(fileURL) {
+                if includeHiddenFiles, isIgnoredMetadata(fileURL) {
                     if (try? fileURL.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true {
                         enumerator.skipDescendants()
                     }
@@ -106,20 +125,40 @@ public enum ExtensionPackageHashResolver {
     /// Hash of the package backing an already-loaded action: manifest packages via
     /// `locateManifest`, standalone scripts via their script URL, or package-id lookup.
     public static func packageHash(for action: any Action, in directory: URL) -> String? {
+        resolveDigest(for: action, in: directory) { manifestURL, manifest in
+            packageHash(manifestURL: manifestURL, manifest: manifest)
+        }
+    }
+
+    private static func resolveDigest(
+        for action: any Action,
+        in directory: URL,
+        manifestDigest: (URL, ExtensionMetadata) -> String?
+    ) -> String? {
         if let located = ExtensionManifestStore.locateManifest(for: action, in: directory) {
-            return packageHash(manifestURL: located.manifestURL, manifest: located.manifest)
+            return manifestDigest(located.manifestURL, located.manifest)
         }
         if let script = action as? ScriptAction {
             return fileHash(script.scriptURL)
         }
         if let packageID = ActionIdentity.extensionPackageID(of: action) {
-            return packageHash(forPackageID: packageID, in: directory)
+            return packageHash(forPackageID: packageID, in: directory, manifestDigest: manifestDigest)
         }
         return nil
     }
 
     /// Hash of the package with `packageID` in `directory`, resolved the way the loader does.
     public static func packageHash(forPackageID: String, in directory: URL) -> String? {
+        packageHash(forPackageID: forPackageID, in: directory) { manifestURL, manifest in
+            packageHash(manifestURL: manifestURL, manifest: manifest)
+        }
+    }
+
+    static func packageHash(
+        forPackageID: String,
+        in directory: URL,
+        manifestDigest: (URL, ExtensionMetadata) -> String?
+    ) -> String? {
         guard let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey]) else {
             return nil
         }
@@ -132,7 +171,7 @@ public enum ExtensionPackageHashResolver {
                 if let manifestFile = ExtensionManifestStore.manifestFileURL(in: item),
                    let manifest = ExtensionManifestStore.readManifest(at: manifestFile) {
                     if manifest.identifier == forPackageID {
-                        return packageHash(manifestURL: manifestFile, manifest: manifest)
+                        return manifestDigest(manifestFile, manifest)
                     }
                     continue
                 }

@@ -91,6 +91,66 @@ final class ExtensionManagerTrustTests: XCTestCase {
     }
 
     @MainActor
+    func testFingerprintSchemeUpgradeKeepsTrustedPackageEnabled() async throws {
+        let store = MemorySettingsStore()
+        let manager = ExtensionManager.shared
+        manager.settingsStore = store
+        try writePackage(packageID: "com.t.scheme", name: "Scheme")
+        // Mirrors the reported store package: a hidden dotfile the v1.11 fingerprint started hashing.
+        try "node_modules\n".write(
+            to: tempDir.appendingPathComponent("Scheme.openclipext/.gitignore"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        // Pre-upgrade state: a trusted package and the baseline the retired scheme produced for
+        // these bytes (hidden files excluded).
+        let scanned = await ExtensionManager.scanActionsForTest(in: tempDir)
+        let legacyHash = try XCTUnwrap(ExtensionPackageHashResolver.baselineHash(for: scanned[0], in: tempDir, scheme: 0))
+        store.set(.extensionTrustMigrated, value: true)
+        store.set(.extensionTrust, value: ["com.t.scheme": "trusted"])
+        store.set(.extensionTrustHashes, value: ["com.t.scheme": legacyHash])
+
+        await manager.loadExtensions(from: tempDir)
+        XCTAssertFalse(manager.loadedActions[0] is GatedExtensionAction, "a verified fingerprint-scheme upgrade must not disable a trusted package")
+        XCTAssertEqual(store.get(.extensionTrust)["com.t.scheme"], "trusted")
+        XCTAssertEqual(store.get(.extensionTrustHashes)["com.t.scheme"]?.count, 64)
+        XCTAssertEqual(store.get(.extensionTrustHashSchemes)["com.t.scheme"], ExtensionPackageHashResolver.currentSchemeVersion)
+
+        // Under the current scheme the tamper-watch still works.
+        try writePackage(packageID: "com.t.scheme", name: "Scheme", script: "echo edited")
+        await manager.loadExtensions(from: tempDir)
+        let gated = try XCTUnwrap(manager.loadedActions.first as? GatedExtensionAction)
+        XCTAssertEqual(gated.reason, .filesChanged)
+        XCTAssertEqual(store.get(.extensionTrust)["com.t.scheme"], "seen")
+    }
+
+    @MainActor
+    func testFingerprintSchemeMigrationWaitsForMissingPackage() async throws {
+        let store = MemorySettingsStore()
+        let manager = ExtensionManager.shared
+        manager.settingsStore = store
+        store.set(.extensionTrustMigrated, value: true)
+
+        // Record a legacy baseline, then remove the package: the first upgraded launch sees nothing.
+        try writePackage(packageID: "com.t.late", name: "Late")
+        let scanned = await ExtensionManager.scanActionsForTest(in: tempDir)
+        let legacyHash = try XCTUnwrap(ExtensionPackageHashResolver.baselineHash(for: scanned[0], in: tempDir, scheme: 0))
+        store.set(.extensionTrust, value: ["com.t.late": "trusted"])
+        store.set(.extensionTrustHashes, value: ["com.t.late": legacyHash])
+        try FileManager.default.removeItem(at: tempDir.appendingPathComponent("Late.openclipext"))
+
+        await manager.loadExtensions(from: tempDir)
+        XCTAssertNil(store.get(.extensionTrustHashSchemes)["com.t.late"], "a package missing from the scan must not advance any global marker")
+
+        // When it reappears, the per-package migration still runs and the package stays enabled.
+        try writePackage(packageID: "com.t.late", name: "Late")
+        await manager.loadExtensions(from: tempDir)
+        XCTAssertFalse(manager.loadedActions[0] is GatedExtensionAction)
+        XCTAssertEqual(store.get(.extensionTrustHashSchemes)["com.t.late"], ExtensionPackageHashResolver.currentSchemeVersion)
+    }
+
+    @MainActor
     func testDeveloperLiveHotReloadAutoRehashes() async throws {
         let store = MemorySettingsStore()
         let manager = ExtensionManager.shared

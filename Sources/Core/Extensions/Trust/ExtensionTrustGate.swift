@@ -86,8 +86,10 @@ public struct ExtensionGatePlan: Sendable {
     public let hashesChanged: Bool
     public let sourcesChanged: Bool
     public let migratedChanged: Bool
+    public let hashSchemes: [String: Int]
+    public let hashSchemesChanged: Bool
 
-    public init(actions: [any Action], trust: [String: String], hashes: [String: String], sources: [String: String], isMigrated: Bool, events: [ExtensionTrustChange], trustChanged: Bool, hashesChanged: Bool, sourcesChanged: Bool, migratedChanged: Bool) {
+    public init(actions: [any Action], trust: [String: String], hashes: [String: String], sources: [String: String], isMigrated: Bool, events: [ExtensionTrustChange], trustChanged: Bool, hashesChanged: Bool, sourcesChanged: Bool, migratedChanged: Bool, hashSchemes: [String: Int], hashSchemesChanged: Bool) {
         self.actions = actions
         self.trust = trust
         self.hashes = hashes
@@ -98,6 +100,8 @@ public struct ExtensionGatePlan: Sendable {
         self.hashesChanged = hashesChanged
         self.sourcesChanged = sourcesChanged
         self.migratedChanged = migratedChanged
+        self.hashSchemes = hashSchemes
+        self.hashSchemesChanged = hashSchemesChanged
     }
 }
 
@@ -109,15 +113,19 @@ public enum ExtensionTrustGate {
         hashes: [String: String],
         sources: [String: String],
         isMigrated: Bool,
+        hashSchemes: [String: Int],
         appVersion: String
     ) -> ExtensionGatePlan {
         var trust = trust
         var hashes = hashes
+        var hashSchemes = hashSchemes
         let sources = sources
+        let currentScheme = ExtensionPackageHashResolver.currentSchemeVersion
         var newMigrated = isMigrated
         var migratedChanged = false
         var trustChanged = false
         var hashesChanged = false
+        var hashSchemesChanged = false
         let sourcesChanged = false
         var events: [ExtensionTrustChange] = []
         var result: [any Action] = []
@@ -145,6 +153,7 @@ public enum ExtensionTrustGate {
                 source: .extensionPkg(packageID: packageID)
             )
             let currentHash = ExtensionPackageHashResolver.packageHash(for: representative, in: directory)
+            let baselineScheme = hashSchemes[packageID] ?? 0
             let record = trust[packageID]
             let source = sources[packageID].flatMap(ExtensionSource.init)
             let isDeveloperSource = source?.isDeveloper ?? false
@@ -157,6 +166,14 @@ public enum ExtensionTrustGate {
             func real() {
                 result.append(contentsOf: packageActions)
             }
+            /// Records that the stored baseline now uses the current digest, so a package that was
+            /// missing from an earlier scan still migrates when it reappears.
+            func markSchemeCurrent() {
+                if hashSchemes[packageID] != currentScheme {
+                    hashSchemes[packageID] = currentScheme
+                    hashSchemesChanged = true
+                }
+            }
             /// Trusts only when the content fingerprint resolved; otherwise persists nothing.
             func writeTrusted() -> Bool {
                 guard let currentHash else { return false }
@@ -166,6 +183,7 @@ public enum ExtensionTrustGate {
                     trustChanged = true
                     hashesChanged = true
                 }
+                markSchemeCurrent()
                 return true
             }
 
@@ -180,12 +198,24 @@ public enum ExtensionTrustGate {
                 // Explicit user "no" survives updates regardless of source.
                 gated(.revoked)
             } else if record == "trusted", let currentHash, hashes[packageID] == currentHash {
+                markSchemeCurrent()
                 if compatible { real() } else { gated(.needsNewerApp(required: required ?? "")) }
             } else if record == "trusted" {
                 if isDeveloperSource, let currentHash {
                     // Developer workspace: hot-reload on edits, so refresh the stored fingerprint.
                     hashes[packageID] = currentHash
                     hashesChanged = true
+                    markSchemeCurrent()
+                    if compatible { real() } else { gated(.needsNewerApp(required: required ?? "")) }
+                } else if let currentHash,
+                          baselineScheme != currentScheme,
+                          let baselineHash = ExtensionPackageHashResolver.baselineHash(for: representative, in: directory, scheme: baselineScheme),
+                          hashes[packageID] == baselineHash {
+                    // The retired scheme reproduces the stored baseline, so only the digest format
+                    // changed. A mismatch means the files drifted and stays gated.
+                    hashes[packageID] = currentHash
+                    hashesChanged = true
+                    markSchemeCurrent()
                     if compatible { real() } else { gated(.needsNewerApp(required: required ?? "")) }
                 } else {
                     // Store/packaged: unexpected drift disables silently; only update or user toggle re-trusts.
@@ -227,7 +257,9 @@ public enum ExtensionTrustGate {
             trustChanged: trustChanged,
             hashesChanged: hashesChanged,
             sourcesChanged: sourcesChanged,
-            migratedChanged: migratedChanged
+            migratedChanged: migratedChanged,
+            hashSchemes: hashSchemes,
+            hashSchemesChanged: hashSchemesChanged
         )
     }
 

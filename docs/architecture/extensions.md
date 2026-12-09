@@ -29,6 +29,13 @@ Consequences of this model:
 - **Installing = trusting.** `installExtension` copies a folder/archive/script into
   `~/.openclip/extensions` with no integrity or origin checks. Only the user decides what to
   install.
+- **Tamper-watch.** Trusted packages keep a SHA-256 content fingerprint; a later mismatch
+  auto-disables the package until the user re-enables it. The fingerprint composition is
+  versioned (`extension.trustHashSchemes`, one scheme per package): when an app update changes
+  which files the digest covers, an unchanged package is re-recorded only if the retired digest
+  still reproduces its stored baseline; a mismatch is treated as drift. Filesystem metadata
+  (`.DS_Store`, `.git`, `._*`) is excluded, but other hidden files are hashed because `require()`
+  can load any file inside the package, not just `.js` ones.
 - **No sandbox.** Every runtime executes with the app's user context:
   - `shell`/`scriptfile` actions spawn real subprocesses (`/bin/zsh`).
   - `applescript` runs `/usr/bin/osascript` with the user's Apple Events automation rights.
