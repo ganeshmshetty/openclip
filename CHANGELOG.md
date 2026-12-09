@@ -4,6 +4,46 @@ All notable user-facing changes to OpenClip.
 
 ---
 
+## v1.12.0 - 2026-12-09
+
+OpenClip 1.12 focuses on the popup: a new default Frosted theme, native Liquid Glass on macOS 26, keyboard navigation, a two-card command palette, and a refreshed onboarding flow. Extensions gain icon/title display modes and safer trust handling, and AI presets move off retired models.
+
+### Popup & Appearance
+- Frosted is now the default popup theme on every macOS version; native Liquid Glass (`NSGlassEffectView`) returns as the opt-in **Glass** theme on macOS 26, with legibility fixes for key-window and Clear/Tinted modes.
+- The appearance swatch uses a procedural Blue Distortion backdrop instead of reading the desktop wallpaper, and Classic/Frosted surfaces share the glass border.
+- Result card and command palette scrolling use a gradual vertical edge dissolve instead of the macOS 26 blur shelf.
+- **Popup Scale** now also scales the command palette and result card, and the smallest scale levels are raised.
+
+### Keyboard & Command Palette
+- Double-tap a configured modifier (⌥ Option, ⌘ Command, ⌃ Control, or ⇧ Shift) to summon and keyboard-focus the bar; arrows, Tab, Return, and Escape navigate it.
+- `⌘1…⌘9` executes bar and sub-bar actions; hints stay hidden until Command is held, and pages and sub-bars follow focus.
+- The command palette is now a detached search pill plus a results card, with `⌘1…⌘9` hints shown only while Command is held.
+- Fixed focus, tooltips, and sub-bar sync across page changes, and double-tap triggers no longer cancel their own synthetic copy keystroke.
+
+### Updates, Rules & Settings
+- Scheduled update checks no longer open Sparkle automatically; About exposes **Automatically Check for Updates**, and installs that had notifications off stop checking.
+- Added a global **Browser** preference (Auto, System Default, or a specific browser/link router) for `http`/`https` links.
+- Website rules gain **Hotkey Only** alongside **Disabled**, per site or section; explicit triggers keep working where automatic popups are suppressed.
+
+### Extensions
+- Package, group, and action manifests can set **Show as** icon, title, or both, with per-action overrides in Preferences.
+- Install, reinstall, and update gating is stricter: store installs confirm first, stale disabled/trust records are cleared on reinstall, and revoked extensions stay revoked across updates.
+- Fingerprint-scheme upgrades now re-record unchanged trusted packages instead of reporting them as modified (#328).
+
+### Onboarding & Selection
+- Onboarding has an animated Welcome hero, a real-cursor Try It sandbox, and a completion card.
+- Selection monitoring gates cheap checks before system probes, cutting main-thread work on every click.
+- Clicking a floating toast copies its message.
+
+### AI & CLI
+- OpenAI `gpt-5` family presets move to their replacements before the December 11 shutdown; retired Groq, DeepSeek, and Together models are updated, and unlisted preset models warn before a live fetch.
+- Plain-text CLI output preserves blank lines, so OpenCode and other presets keep paragraph structure.
+
+### Contributors
+- **@romaaurora787** — retargeting retired OpenAI model presets and the unlisted-model warning (#316).
+
+---
+
 ## v1.11.0 - 2026-11-30
 
 OpenClip 1.11 adds per-website and per-section disabling rules, a dark app icon variant, native system-selection OCR, and macOS 27 compatibility, alongside selection, popup, AI settings, and security fixes.
