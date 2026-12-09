@@ -87,10 +87,12 @@ public final class ExtensionManager: Sendable {
                 hashes: settings.get(.extensionTrustHashes),
                 sources: settings.get(.extensionSources),
                 isMigrated: settings.get(.extensionTrustMigrated),
+                hashSchemes: settings.get(.extensionTrustHashSchemes),
                 appVersion: self.appVersionProvider()
             )
             if plan.trustChanged { settings.set(.extensionTrust, value: plan.trust) }
             if plan.hashesChanged { settings.set(.extensionTrustHashes, value: plan.hashes) }
+            if plan.hashSchemesChanged { settings.set(.extensionTrustHashSchemes, value: plan.hashSchemes) }
             if plan.sourcesChanged { settings.set(.extensionSources, value: plan.sources) }
             if plan.migratedChanged { settings.set(.extensionTrustMigrated, value: plan.isMigrated) }
             finalActions = plan.actions
@@ -272,6 +274,10 @@ public final class ExtensionManager: Sendable {
                     if hashes.removeValue(forKey: installedPackageID) != nil {
                         settings.set(.extensionTrustHashes, value: hashes)
                     }
+                    var schemes = settings.get(.extensionTrustHashSchemes)
+                    if schemes.removeValue(forKey: installedPackageID) != nil {
+                        settings.set(.extensionTrustHashSchemes, value: schemes)
+                    }
                 }
                 let wasLoadedBeforeInstall = loadedActions.contains {
                     ActionIdentity.extensionPackageID(of: $0) == installedPackageID || $0.id == installedPackageID
@@ -399,6 +405,9 @@ public final class ExtensionManager: Sendable {
         var hashes = settings.get(.extensionTrustHashes)
         hashes[packageID] = hash
         settings.set(.extensionTrustHashes, value: hashes)
+        var schemes = settings.get(.extensionTrustHashSchemes)
+        schemes[packageID] = ExtensionPackageHashResolver.currentSchemeVersion
+        settings.set(.extensionTrustHashSchemes, value: schemes)
         await loadExtensions(from: directory)
     }
     
@@ -508,6 +517,9 @@ public final class ExtensionManager: Sendable {
             var hashes = settings.get(.extensionTrustHashes)
             hashes.removeValue(forKey: packageID)
             settings.set(.extensionTrustHashes, value: hashes)
+            var schemes = settings.get(.extensionTrustHashSchemes)
+            schemes.removeValue(forKey: packageID)
+            settings.set(.extensionTrustHashSchemes, value: schemes)
             clearDisableSettings(for: packageID, actionIDs: removedActionIDs)
         }
         if let packageID = removedPackageID {
@@ -731,6 +743,9 @@ public final class ExtensionManager: Sendable {
                                 var hashes = settings.get(.extensionTrustHashes)
                                 hashes[newPackageID] = currentHash
                                 settings.set(.extensionTrustHashes, value: hashes)
+                                var schemes = settings.get(.extensionTrustHashSchemes)
+                                schemes[newPackageID] = ExtensionPackageHashResolver.currentSchemeVersion
+                                settings.set(.extensionTrustHashSchemes, value: schemes)
                             }
                         }
 
@@ -773,6 +788,9 @@ public final class ExtensionManager: Sendable {
                             var hashes = settings.get(.extensionTrustHashes)
                             hashes[newPackageID] = currentHash
                             settings.set(.extensionTrustHashes, value: hashes)
+                            var schemes = settings.get(.extensionTrustHashSchemes)
+                            schemes[newPackageID] = ExtensionPackageHashResolver.currentSchemeVersion
+                            settings.set(.extensionTrustHashSchemes, value: schemes)
                         }
                     }
 

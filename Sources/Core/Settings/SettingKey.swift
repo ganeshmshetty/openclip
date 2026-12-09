@@ -113,6 +113,9 @@ public extension SettingKey where Value == Set<String> {
 
 public extension SettingKey where Value == [String: Int] {
     static var actionUsageRecency: SettingKey<[String: Int]> { SettingKey<[String: Int]>("actionUsageRecency", defaultValue: [:]) }
+    /// packageID -> fingerprint scheme that produced its `extension.trustHashes` baseline.
+    /// Missing entries are scheme 0, the pre-1.11 digest.
+    static var extensionTrustHashSchemes: SettingKey<[String: Int]> { SettingKey<[String: Int]>("extension.trustHashSchemes", defaultValue: [:]) }
 }
 
 public extension SettingKey where Value == [String: [String]] {

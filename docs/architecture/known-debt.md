@@ -254,8 +254,12 @@ areas; stale debt notes are worse than none.
 - The consent gate has landed. Capability *enforcement* remains future work. Nothing runs until
   a package is enabled (fail-closed trust states `seen`/`trusted`/`revoked` behind a single
   trust-model consent surface), and a tamper-watch auto-disables a trusted package whose content
-  hash changed at a later load. Still future: JIT permission prompts, gating `fetch`/`keyPress`/
-  `runShortcut`, seeding `ManifestCapabilityGate`, and a JS honesty-scan acting on mismatches.
+  hash changed at a later load. The digest composition is versioned
+  (`ExtensionPackageHashResolver.currentSchemeVersion` ↔ `extension.trustHashSchemes`, tracked per
+  package); any change to which files the digest covers must bump the constant and retire the old
+  verifier, so an unchanged package is re-recorded only after its stored baseline is reproduced.
+  Still future: JIT permission prompts, gating `fetch`/`keyPress`/`runShortcut`, seeding
+  `ManifestCapabilityGate`, and a JS honesty-scan acting on mismatches.
   Extensions still execute in-process with the app's user context; module containment bounds file
   reads but is not a privilege boundary.
 

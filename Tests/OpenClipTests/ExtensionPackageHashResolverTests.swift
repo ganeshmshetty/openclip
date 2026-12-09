@@ -210,6 +210,31 @@ final class ExtensionPackageHashResolverTests: XCTestCase {
         XCTAssertEqual(before, after, "Finder/VCS metadata must not look like package drift")
     }
 
+    @MainActor
+    func testRetiredSchemeVerifiesContentWithoutHiddenFiles() async throws {
+        let pkg = tempDir.appendingPathComponent("legacy.openclipext")
+        try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
+        let manifestURL = pkg.appendingPathComponent("openclip.json")
+        let scriptURL = pkg.appendingPathComponent("main.sh")
+        try writePackage(identifier: "com.t.legacy", manifestURL: manifestURL, scriptURL: scriptURL, script: "echo main")
+
+        let actions = await ExtensionManager.scanActionsForTest(in: tempDir)
+        let action = try XCTUnwrap(actions.first)
+        let baseline = try XCTUnwrap(ExtensionPackageHashResolver.baselineHash(for: action, in: tempDir, scheme: 0))
+
+        try "node_modules\n".write(to: pkg.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        let legacyAfter = try XCTUnwrap(ExtensionPackageHashResolver.baselineHash(for: action, in: tempDir, scheme: 0))
+        let manifest = try XCTUnwrap(ExtensionManifestStore.readManifest(at: manifestURL))
+        let currentAfter = try XCTUnwrap(ExtensionPackageHashResolver.packageHash(manifestURL: manifestURL, manifest: manifest))
+
+        XCTAssertEqual(baseline, legacyAfter, "scheme 0 must keep ignoring hidden files")
+        XCTAssertNotEqual(baseline, currentAfter, "the current scheme must cover the hidden file")
+        XCTAssertNil(
+            ExtensionPackageHashResolver.baselineHash(for: action, in: tempDir, scheme: ExtensionPackageHashResolver.currentSchemeVersion),
+            "the current scheme is not a retired baseline"
+        )
+    }
+
     private func writePackage(identifier: String, manifestURL: URL, scriptURL: URL, script: String) throws {
         try """
         {"identifier":"\(identifier)","name":"Pkg","actions":[{"title":"A","type":"script","script":"main.sh"}]}

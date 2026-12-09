@@ -35,12 +35,12 @@ final class ExtensionTrustGateTests: XCTestCase {
     }
 
     @MainActor
-    private func plan(packageID: String, name: String, trust: [String: String], hashes: [String: String], sources: [String: String], isMigrated: Bool, script: String = "echo hi", appVersion: String = "1.4.0", minOpenClipVersion: String? = nil) async throws -> ExtensionGatePlan {
+    private func plan(packageID: String, name: String, trust: [String: String], hashes: [String: String], sources: [String: String], isMigrated: Bool, hashSchemes: [String: Int] = [:], script: String = "echo hi", appVersion: String = "1.4.0", minOpenClipVersion: String? = nil) async throws -> ExtensionGatePlan {
         let actions = await scannedActions(for: packageID, name: name, script: script, minOpenClipVersion: minOpenClipVersion)
         return ExtensionTrustGate.evaluate(
             actions: actions, in: tempDir,
             trust: trust, hashes: hashes, sources: sources,
-            isMigrated: isMigrated, appVersion: appVersion
+            isMigrated: isMigrated, hashSchemes: hashSchemes, appVersion: appVersion
         )
     }
 
@@ -86,6 +86,98 @@ final class ExtensionTrustGateTests: XCTestCase {
         XCTAssertEqual(gated.reason, .filesChanged)
         XCTAssertEqual(p.trust["com.t.tam"], "seen")
         XCTAssertTrue(p.events.isEmpty)
+    }
+
+    @MainActor
+    func testFingerprintSchemeUpgradeReRecordsVerifiedBaseline() async throws {
+        // Baseline recorded before 1.11 did not cover the hidden `.gitignore`. Once verified against
+        // the retired scheme, the unchanged package must be re-recorded, not reported as tampering.
+        let actions = await scannedActions(for: "com.t.scheme", name: "Scheme")
+        let legacyHash = try XCTUnwrap(ExtensionPackageHashResolver.baselineHash(for: actions[0], in: tempDir, scheme: 0))
+        try "node_modules\n".write(
+            to: tempDir.appendingPathComponent("Scheme.openclipext/.gitignore"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let p = ExtensionTrustGate.evaluate(
+            actions: actions, in: tempDir,
+            trust: ["com.t.scheme": "trusted"],
+            hashes: ["com.t.scheme": legacyHash],
+            sources: ["com.t.scheme": "store"],
+            isMigrated: true,
+            hashSchemes: ["com.t.scheme": 0],
+            appVersion: "1.4.0"
+        )
+        XCTAssertFalse(p.actions[0] is GatedExtensionAction, "a verified scheme change must keep a trusted package running")
+        XCTAssertEqual(p.trust["com.t.scheme"], "trusted")
+        XCTAssertEqual(p.hashes["com.t.scheme"]?.count, 64)
+        XCTAssertNotEqual(p.hashes["com.t.scheme"], legacyHash)
+        XCTAssertTrue(p.hashesChanged)
+        XCTAssertFalse(p.trustChanged)
+        XCTAssertEqual(p.hashSchemes["com.t.scheme"], ExtensionPackageHashResolver.currentSchemeVersion)
+        XCTAssertTrue(p.hashSchemesChanged)
+
+        // Matching current-scheme loads report no scheme change.
+        let hash = try XCTUnwrap(p.hashes["com.t.scheme"])
+        let next = try await plan(
+            packageID: "com.t.scheme", name: "Scheme",
+            trust: ["com.t.scheme": "trusted"],
+            hashes: ["com.t.scheme": hash],
+            sources: ["com.t.scheme": "store"],
+            isMigrated: true,
+            hashSchemes: ["com.t.scheme": ExtensionPackageHashResolver.currentSchemeVersion]
+        )
+        XCTAssertFalse(next.actions[0] is GatedExtensionAction)
+        XCTAssertFalse(next.hashesChanged)
+        XCTAssertFalse(next.hashSchemesChanged)
+    }
+
+    @MainActor
+    func testFingerprintSchemeUpgradeGatesTamperedPackage() async throws {
+        // Content edited while the app was on the old scheme: the retired digest no longer matches
+        // the stored baseline, so the package must be gated, never re-recorded.
+        let actions = await scannedActions(for: "com.t.scheme.tamper", name: "SchemeTamper", script: "echo v1")
+        let legacyHash = try XCTUnwrap(ExtensionPackageHashResolver.baselineHash(for: actions[0], in: tempDir, scheme: 0))
+        try "echo v2".write(
+            to: tempDir.appendingPathComponent("SchemeTamper.openclipext/main.sh"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let p = ExtensionTrustGate.evaluate(
+            actions: actions, in: tempDir,
+            trust: ["com.t.scheme.tamper": "trusted"],
+            hashes: ["com.t.scheme.tamper": legacyHash],
+            sources: ["com.t.scheme.tamper": "store"],
+            isMigrated: true,
+            hashSchemes: ["com.t.scheme.tamper": 0],
+            appVersion: "1.4.0"
+        )
+        let gated = try XCTUnwrap(p.actions[0] as? GatedExtensionAction)
+        XCTAssertEqual(gated.reason, .filesChanged)
+        XCTAssertEqual(p.trust["com.t.scheme.tamper"], "seen")
+        XCTAssertEqual(p.hashSchemes["com.t.scheme.tamper"], 0, "an unverified baseline must not advance its scheme")
+        XCTAssertFalse(p.hashSchemesChanged)
+    }
+
+    @MainActor
+    func testFingerprintSchemeUpgradeDoesNotAutoEnableSeenPackage() async throws {
+        // A package previously gated after drift stays gated across a scheme bump; the upgrade
+        // re-records consent, it does not manufacture it.
+        let p = try await plan(
+            packageID: "com.t.scheme.seen", name: "SchemeSeen",
+            trust: ["com.t.scheme.seen": "seen"],
+            hashes: ["com.t.scheme.seen": "legacy-scheme-digest"],
+            sources: ["com.t.scheme.seen": "store"],
+            isMigrated: true,
+            hashSchemes: ["com.t.scheme.seen": 0]
+        )
+        let gated = try XCTUnwrap(p.actions[0] as? GatedExtensionAction)
+        XCTAssertEqual(gated.reason, .notEnabled)
+        XCTAssertEqual(p.trust["com.t.scheme.seen"], "seen")
+        XCTAssertFalse(p.hashesChanged)
+        XCTAssertFalse(p.hashSchemesChanged)
     }
 
     @MainActor
@@ -170,7 +262,7 @@ final class ExtensionTrustGateTests: XCTestCase {
         let p = ExtensionTrustGate.evaluate(
             actions: actions, in: tempDir,
             trust: [:], hashes: [:], sources: ["com.t.nilhash": "store"],
-            isMigrated: true, appVersion: "1.4.0"
+            isMigrated: true, hashSchemes: [:], appVersion: "1.4.0"
         )
         let gated = try XCTUnwrap(p.actions[0] as? GatedExtensionAction)
         XCTAssertEqual(gated.reason, .filesChanged)
@@ -188,7 +280,7 @@ final class ExtensionTrustGateTests: XCTestCase {
         let p = ExtensionTrustGate.evaluate(
             actions: actions, in: tempDir,
             trust: ["com.t.niltrust": "trusted"], hashes: ["com.t.niltrust": "oldhash"],
-            sources: [:], isMigrated: true, appVersion: "1.4.0"
+            sources: [:], isMigrated: true, hashSchemes: [:], appVersion: "1.4.0"
         )
         let gated = try XCTUnwrap(p.actions[0] as? GatedExtensionAction)
         XCTAssertEqual(gated.reason, .filesChanged)

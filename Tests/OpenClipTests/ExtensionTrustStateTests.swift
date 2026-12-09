@@ -25,15 +25,18 @@ final class ExtensionTrustSettingKeyTests: XCTestCase {
         XCTAssertEqual(store.get(.extensionTrustHashes), [:])
         XCTAssertEqual(store.get(.extensionSources), [:])
         XCTAssertFalse(store.get(.extensionTrustMigrated))
+        XCTAssertEqual(store.get(.extensionTrustHashSchemes), [:])
 
         store.set(.extensionTrust, value: ["com.example.words": "trusted"])
         store.set(.extensionTrustHashes, value: ["com.example.words": "abc123"])
         store.set(.extensionSources, value: ["com.example.words": "store"])
         store.set(.extensionTrustMigrated, value: true)
+        store.set(.extensionTrustHashSchemes, value: ["com.example.words": 1])
 
         XCTAssertEqual(store.get(.extensionTrust), ["com.example.words": "trusted"])
         XCTAssertEqual(store.get(.extensionTrustHashes), ["com.example.words": "abc123"])
         XCTAssertEqual(store.get(.extensionSources), ["com.example.words": "store"])
         XCTAssertTrue(store.get(.extensionTrustMigrated))
+        XCTAssertEqual(store.get(.extensionTrustHashSchemes), ["com.example.words": 1])
     }
 }
