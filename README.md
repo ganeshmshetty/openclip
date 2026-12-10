@@ -30,13 +30,6 @@ Select text in any app, and OpenClip pops up with contextual actions — transfo
 <table>
   <tr height="160">
     <td align="center" valign="middle" width="150" height="160">
-      <a href="https://www.infistar.cc/register?aff=CWD4X8S4&ref_source=link">
-        <img src="https://assets.getopenclip.app/sponsor-infistar.png" alt="Infistar" width="80" />
-      </a>
-      <br />
-      <b>Infistar</b>
-    </td>
-    <td align="center" valign="middle" width="150" height="160">
       <a href="https://github.com/sponsors/ganeshmshetty" title="Become a GitHub Sponsor">
         <img src="./assets/sponsor-plus.svg" alt="Become a GitHub Sponsor" width="80" height="80" />
       </a>
