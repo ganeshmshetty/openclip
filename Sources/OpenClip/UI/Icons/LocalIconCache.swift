@@ -23,7 +23,7 @@ final class LocalIconCache {
 
     /// SVGs are templates so they tint to the foreground; raster images keep their colors.
     func image(for url: URL) -> NSImage? {
-        let key = url.path as NSString
+        let key = Self.cacheKey(for: url)
         if let cached = cache.object(forKey: key) {
             return cached.image
         }
@@ -37,9 +37,20 @@ final class LocalIconCache {
         return image
     }
 
+    /// Installs and extension reloads rewrite icon files in place, so the path alone is not an
+    /// identity: including the file's date and size makes a replaced icon miss the cache.
+    static func cacheKey(for url: URL) -> NSString {
+        let path = url.path
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: path) else {
+            return "\(path)|missing" as NSString
+        }
+        let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
+        return "\(path)|\(modified)|\(size)" as NSString
+    }
+
     func invalidate(for url: URL) {
-        let key = url.path as NSString
-        cache.removeObject(forKey: key)
+        cache.removeObject(forKey: Self.cacheKey(for: url))
     }
 
     func clear() {
