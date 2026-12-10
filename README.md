@@ -77,7 +77,7 @@ Extensions are simple folders in `~/.openclip/extensions/`. A basic URL lookup e
 }
 ```
 
-Install community extensions from **Preferences → Extension Store**, or read the [extension docs](docs/developer-guide/index.md).
+Install community extensions from **Preferences → Extension Store**, or read the [extension docs](docs/index.md).
 
 ## Building from Source
 
