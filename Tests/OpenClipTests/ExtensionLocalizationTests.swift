@@ -154,6 +154,36 @@ final class ExtensionLocalizationTests: XCTestCase {
         XCTAssertEqual(manifest.actions.first?.title, "Inline Action")
     }
 
+    func testLocaleBundleRejectsSymlinksOutsideThePackage() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openclip-locale-symlink-\(UUID().uuidString)", isDirectory: true)
+        let package = root.appendingPathComponent("package", isDirectory: true)
+        let outside = root.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: package, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try #"{"aiCloudAPIKey": "secret"}"#.data(using: .utf8)!
+            .write(to: outside.appendingPathComponent("secrets.json"))
+
+        // A symlinked locales directory must not become a catalog rooted anywhere else.
+        try FileManager.default.createSymbolicLink(
+            at: package.appendingPathComponent("locales"),
+            withDestinationURL: outside
+        )
+        XCTAssertNil(ExtensionLocaleBundle.load(from: package))
+
+        // A real locales directory with a symlinked file is also rejected.
+        try FileManager.default.removeItem(at: package.appendingPathComponent("locales"))
+        let locales = package.appendingPathComponent("locales", isDirectory: true)
+        try FileManager.default.createDirectory(at: locales, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: locales.appendingPathComponent("en.json"),
+            withDestinationURL: outside.appendingPathComponent("secrets.json")
+        )
+        XCTAssertNil(ExtensionLocaleBundle.load(from: package))
+    }
+
     func testBackwardCompatibilityWithInlineDictionariesAndPlainStrings() throws {
         let manifestJSON = """
         {

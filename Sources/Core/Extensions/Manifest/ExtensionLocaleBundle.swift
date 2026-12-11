@@ -19,6 +19,9 @@ public struct ExtensionLocaleBundle: Sendable, Equatable {
     /// Loads `<packageDirectory>/locales/*.json`. Returns nil when the directory is absent or empty.
     public static func load(from packageDirectory: URL) -> ExtensionLocaleBundle? {
         let localesDir = packageDirectory.appendingPathComponent(directoryName, isDirectory: true)
+        guard Constants.isPathSafe(destinationURL: localesDir, baseDirectory: packageDirectory) else {
+            return nil
+        }
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: localesDir.path, isDirectory: &isDir), isDir.boolValue else {
             return nil
@@ -33,7 +36,7 @@ public struct ExtensionLocaleBundle: Sendable, Equatable {
 
         var tables: [String: [String: String]] = [:]
         for fileURL in items where fileURL.pathExtension.lowercased() == "json" {
-            guard Constants.isPathSafe(destinationURL: fileURL, baseDirectory: localesDir) else { continue }
+            guard Constants.isPathSafe(destinationURL: fileURL, baseDirectory: packageDirectory) else { continue }
             let localeTag = fileURL.deletingPathExtension().lastPathComponent
             guard !localeTag.isEmpty,
                   let data = try? Data(contentsOf: fileURL),

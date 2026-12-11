@@ -50,6 +50,7 @@ final class ExtensionLocalizationJSHostTests: XCTestCase {
             optionStore: optionStore,
             rules: ExtensionActionRules(),
             packageDirectory: package,
+            pasteboardContent: OpenClipJSHost.PasteboardContent(),
             preferredLanguageTags: preferredTags
         )
     }
@@ -71,6 +72,12 @@ final class ExtensionLocalizationJSHostTests: XCTestCase {
           "dict": "简体中文"
         }
         """.data(using: .utf8)!.write(to: locales.appendingPathComponent("zh-Hans.json"))
+        try """
+        {
+          "greeting": "こんにちは、{name}",
+          "dict": "日本語"
+        }
+        """.data(using: .utf8)!.write(to: locales.appendingPathComponent("ja.json"))
         addTeardownBlock { try? FileManager.default.removeItem(at: package) }
         return package
     }
@@ -95,6 +102,44 @@ final class ExtensionLocalizationJSHostTests: XCTestCase {
             return XCTFail("Expected .text, got \(enResult)")
         }
         XCTAssertEqual(enText, "Hello, Ada|English dict")
+    }
+
+    func testTranslationKeepsPreferredLanguageFallbacks() async throws {
+        let package = try makeTemporaryPackage()
+        let script = """
+        function action() {
+            return openclip.t("greeting", { name: "Ada" });
+        }
+        """
+
+        let result = try await host.run(
+            makeRequest(script: script, package: package, preferredTags: ["fr", "ja", "en"])
+        )
+        guard case .text(let text) = result else {
+            return XCTFail("Expected .text, got \(result)")
+        }
+        XCTAssertEqual(text, "こんにちは、Ada")
+    }
+
+    func testLocaleDirectoryWorksWithoutPackageModuleMode() async throws {
+        let package = try makeTemporaryPackage()
+        let request = OpenClipJSHost.Request(
+            actionID: "test.inline",
+            scriptCode: #"function action() { return openclip.t("greeting", { name: "Ada" }); }"#,
+            context: makeContext(),
+            options: [],
+            optionStore: optionStore,
+            rules: ExtensionActionRules(),
+            localeDirectory: package,
+            pasteboardContent: OpenClipJSHost.PasteboardContent(),
+            preferredLanguageTags: ["en"]
+        )
+
+        let result = try await host.run(request)
+        guard case .text(let text) = result else {
+            return XCTFail("Expected .text, got \(result)")
+        }
+        XCTAssertEqual(text, "Hello, Ada")
     }
 
     func testMissingTranslationKeyFallsBackToTheKey() async throws {

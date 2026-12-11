@@ -405,7 +405,8 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
                     chrome: extensionChrome,
                     optionStore: optionStore,
                     rules: rules,
-                    isAsync: metadata.isAsync ?? false
+                    isAsync: metadata.isAsync ?? false,
+                    localeDirectory: directoryURL
                 )
             case "applescript", "scpt":
                 return AppleScriptAction(

@@ -44,6 +44,21 @@ def iter_localized_values(loc_obj: dict) -> list[str]:
     return values
 
 
+def iter_variation_values(loc_obj: dict) -> list[tuple[str, str]]:
+    values: list[tuple[str, str]] = []
+    for var_group in loc_obj.get("variations", {}).values():
+        if not isinstance(var_group, dict):
+            continue
+        for name, form in var_group.items():
+            if not isinstance(form, dict):
+                continue
+            if "stringUnit" in form:
+                values.append((name, form["stringUnit"].get("value", "")))
+            if "variations" in form:
+                values.extend((f"{name}.{nested}", value) for nested, value in iter_variation_values(form))
+    return values
+
+
 def unescape_swift_literal(raw: str) -> str:
     return raw.replace(r'\"', '"').replace(r"\n", "\n").replace(r"\t", "\t")
 
@@ -92,14 +107,24 @@ def check_catalog(path: Path, check_placeholders: bool = True) -> list[str]:
             if not vals or any(not v for v in vals):
                 errors.append(f"{rel}: empty '{lang}' translation for {key!r}")
                 continue
-            if check_placeholders and en_specs and "variations" not in loc:
-                for v in vals:
-                    tr_specs = extract_specs(v)
-                    if tr_specs != en_specs:
-                        errors.append(
-                            f"{rel}: placeholder mismatch in '{lang}' for {key!r} "
-                            f"(expected {en_specs}, got {tr_specs})"
-                        )
+            if check_placeholders and en_specs:
+                if "variations" in loc:
+                    for variant, v in iter_variation_values(loc):
+                        tr_specs = extract_specs(v)
+                        # A fixed singular form may legitimately omit the count placeholder.
+                        if tr_specs and tr_specs != en_specs:
+                            errors.append(
+                                f"{rel}: placeholder mismatch in '{lang}' variation '{variant}' for {key!r} "
+                                f"(expected {en_specs}, got {tr_specs})"
+                            )
+                else:
+                    for v in vals:
+                        tr_specs = extract_specs(v)
+                        if tr_specs != en_specs:
+                            errors.append(
+                                f"{rel}: placeholder mismatch in '{lang}' for {key!r} "
+                                f"(expected {en_specs}, got {tr_specs})"
+                            )
     return errors
 
 

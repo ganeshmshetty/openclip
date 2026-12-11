@@ -87,6 +87,8 @@ public final class OpenClipJSHost: @unchecked Sendable {
         public var packageDirectory: URL?
         /// Defaults to packageDirectory when nil.
         public var entryDirectory: URL?
+        /// Package whose `locales/` tree backs `openclip.t`; defaults to packageDirectory.
+        public var localeDirectory: URL?
         /// Pre-captured pasteboard content; injectable for tests.
         public var pasteboardContent: PasteboardContent?
         /// Ordered BCP 47 tags for `openclip.language`, `openclip.locale`, and `openclip.t`.
@@ -106,6 +108,7 @@ public final class OpenClipJSHost: @unchecked Sendable {
             timeout: TimeInterval? = nil,
             packageDirectory: URL? = nil,
             entryDirectory: URL? = nil,
+            localeDirectory: URL? = nil,
             pasteboardContent: PasteboardContent? = nil,
             preferredLanguageTags: [String]? = nil,
             restrictedToPreview: Bool = false
@@ -120,6 +123,7 @@ public final class OpenClipJSHost: @unchecked Sendable {
             self.timeout = timeout
             self.packageDirectory = packageDirectory
             self.entryDirectory = entryDirectory
+            self.localeDirectory = localeDirectory
             self.pasteboardContent = pasteboardContent
             self.preferredLanguageTags = preferredLanguageTags
             self.restrictedToPreview = restrictedToPreview
@@ -498,17 +502,23 @@ public final class OpenClipJSHost: @unchecked Sendable {
             installPasteboardBridge(in: jsContext)
         }
         jsContext.evaluateScript("openclip.option = function(id) { return openclip.options[id]; }")
-        let localeBundle = request.packageDirectory.flatMap { ExtensionLocaleBundle.load(from: $0) }
+        let localeBundle = (request.localeDirectory ?? request.packageDirectory)
+            .flatMap { ExtensionLocaleBundle.load(from: $0) }
 
         func activeTags(language: String, locale: String) -> [String] {
             var tags: [String] = []
-            for tag in [language, locale] where !tag.isEmpty {
+            func append(_ tag: String) {
+                guard !tag.isEmpty else { return }
                 let key = tag.lowercased().replacingOccurrences(of: "_", with: "-")
-                if !tags.contains(where: { $0.lowercased().replacingOccurrences(of: "_", with: "-") == key }) {
-                    tags.append(tag)
-                }
+                guard !tags.contains(where: {
+                    $0.lowercased().replacingOccurrences(of: "_", with: "-") == key
+                }) else { return }
+                tags.append(tag)
             }
-            return tags.isEmpty ? preferredTags : tags
+            append(language)
+            append(locale)
+            for tag in preferredTags { append(tag) }
+            return tags.isEmpty ? ["en"] : tags
         }
 
         let i18nBlock: @convention(block) (JSValue?, String, String) -> String = { dictVal, language, locale in

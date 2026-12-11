@@ -79,12 +79,28 @@ public struct LocalizedStringValue: Codable, Sendable, Equatable, ExpressibleByS
         AppLocale.bestMatch(in: values, preferredTags: preferredTags)
     }
 
-    /// Replaces `{name}` placeholders in `template` using `vars`.
+    /// Replaces `{name}` placeholders in `template` using `vars` in one pass, so inserted values are never re-expanded.
     public static func interpolate(_ template: String, vars: [String: String]) -> String {
         guard !vars.isEmpty else { return template }
-        var result = template
-        for (key, value) in vars {
-            result = result.replacingOccurrences(of: "{\(key)}", with: value)
+        var result = ""
+        var index = template.startIndex
+        while index < template.endIndex {
+            guard let open = template[index...].firstIndex(of: "{") else {
+                result += String(template[index...])
+                break
+            }
+            result += String(template[index..<open])
+            guard let close = template[open...].firstIndex(of: "}") else {
+                result += String(template[open...])
+                break
+            }
+            let key = String(template[template.index(after: open)..<close])
+            if let value = vars[key] {
+                result += value
+            } else {
+                result += String(template[open...close])
+            }
+            index = template.index(after: close)
         }
         return result
     }

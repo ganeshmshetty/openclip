@@ -68,14 +68,15 @@ dictionary. For packages with several languages, prefer one flat JSON table per 
 `locales/` and reference its keys from the manifest with `%key%`:
 
 ```text
-locales/en.json       { "name": "Word Counter", "action.count.title": "Count Words" }
-locales/zh-Hans.json  { "name": "字数统计",    "action.count.title": "统计字数" }
+locales/en.json       { "action.count.title": "Count Words" }
+locales/zh-Hans.json  { "action.count.title": "统计字数" }
 ```
 
 ```json
 {
   "identifier": "com.example.counter",
-  "name": "%name%",
+  "name": "Word Counter",
+  "description": "Counts words and characters",
   "actions": [
     { "id": "count", "title": "%action.count.title%", "type": "javascript", "script": "main.js" }
   ]
@@ -88,6 +89,10 @@ are filled from the optional second argument. Resolution follows the active app 
 normalized, primary-language, English, and `default` fallbacks. External locale files, `%key%`
 tokens, `openclip.t`, and `options[].choices` require `minOpenClipVersion: "1.13.0"`.
 Inline dictionaries remain supported and require `minOpenClipVersion: "1.1.0"`.
+
+Top-level `name` and `description` accept `%key%` tokens at runtime, but the current extension
+catalog publisher copies them as literal strings. Keep those two fields plain in catalog packages
+until the publisher resolves `locales/` files.
 
 ## Manifest fields reference
 
