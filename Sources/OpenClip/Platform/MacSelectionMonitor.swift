@@ -147,7 +147,10 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     private func noteSlowPasteboard() {
         guard !didReportSlowPasteboard else { return }
         didReportSlowPasteboard = true
-        Log.selection.notice("automatic copy withheld: clipboard declares a slow or lazy pasteboard type")
+        let matched = PasteboardCopySafety.matchedSlowTypes(in: fallbackPasteboard)
+            .map(\.rawValue)
+            .joined(separator: ", ")
+        Log.selection.notice("automatic copy withheld: clipboard declares a slow or lazy pasteboard type (\(matched, privacy: .public))")
     }
 
     /// Policy resolution for the target app; tests fix it to `.default` so real user rules
@@ -607,9 +610,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 if !self.canReadPasteboard {
                     self.notePasteboardAccessDenied()
                     Log.selection.debug("monitor: hold clipboard fallback skipped, pasteboard reads are denied")
-                } else if !self.canSnapshotPasteboard {
-                    self.noteSlowPasteboard()
-                    Log.selection.debug("monitor: hold clipboard fallback skipped, clipboard declares a slow or lazy type")
                 } else {
                     let isEditableContext = self.isOverOwnWindow(point)
                         ? false
