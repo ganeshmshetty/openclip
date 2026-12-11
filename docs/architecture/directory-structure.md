@@ -188,7 +188,7 @@ Sources/
     │   └── UnifiedIconProvider.swift         # Unified icon loader and cache
     ├── Resources/
     │   ├── InfoPlist.xcstrings               # Localized Info.plist strings (Automation permission prompt, copyright)
-    │   └── Localizable.xcstrings             # Single source of truth app string catalog (en + zh-Hans, zh-Hant, fr, ja); checked by scripts/check_localization.py
+    │   └── Localizable.xcstrings             # Single source of truth app string catalog; complete locales enforced from scripts/supported-languages.json
     ├── Settings/
     │   └── SettingKey+MenuBar.swift          # Menu bar visibility setting key definition
     └── UI/                                   # User Interface (SwiftUI & AppKit Panels)
