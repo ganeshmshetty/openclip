@@ -456,7 +456,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         let board = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-Slow-\(UUID().uuidString)"))
         board.clearContents()
         let item = NSPasteboardItem()
-        item.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("com.apple.flat-rtfd"))
+        item.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("public.rtfd"))
         board.writeObjects([item])
         monitor.fallbackPasteboard = board
         monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
@@ -2520,7 +2520,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         let board = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-Gated-\(UUID().uuidString)"))
         board.clearContents()
         let item = NSPasteboardItem()
-        item.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("com.apple.flat-rtfd"))
+        item.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("public.rtfd"))
         board.writeObjects([item])
         monitor.fallbackPasteboard = board
 

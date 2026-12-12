@@ -423,26 +423,30 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         monitor.frontmostAppProvider = { textEdit }
 
         // Denied pasteboard disables copy fallback while still permitting AX reads.
+        let copyAttempts = OSAllocatedUnfairLock(initialState: 0)
         monitor.pasteboardAccess = PasteboardAccessPolicy(read: { .denied })
         monitor.retriever = SelectionRetrievalCoordinator(
             inspect: { AXElementInspector.Target(role: "AXWebArea", selectedText: nil) },
             detailedCopyCapture: { _ in
-                XCTFail("Denied pasteboard must withhold copy fallback")
+                copyAttempts.withLock { $0 += 1 }
                 return SelectionReadResponse(status: .copyBlocked)
             }
         )
         performDoubleTap(.option, on: monitor, startAt: 1.0)
         await monitor.triggerTask?.value
         XCTAssertFalse(controller.isVisible)
+        XCTAssertEqual(copyAttempts.withLock { $0 }, 0, "Denied pasteboard must withhold copy fallback")
 
-        // Slow pasteboard type also withholds copy fallback.
+        // Explicit triggers bypass slow pasteboard types, so the copy is attempted (and here
+        // blocked downstream) instead of being withheld like a denied read.
         monitor.pasteboardAccess = PasteboardAccessPolicy(read: { .allowed })
         let item = NSPasteboardItem()
-        item.setData(Data([0x01]), forType: NSPasteboard.PasteboardType("com.apple.flat-rtfd"))
+        item.setData(Data([0x01]), forType: NSPasteboard.PasteboardType("public.rtfd"))
         monitor.clipboardPasteboard.clearContents()
         monitor.clipboardPasteboard.writeObjects([item])
         performDoubleTap(.option, on: monitor, startAt: 2.0)
         await monitor.triggerTask?.value
+        XCTAssertEqual(copyAttempts.withLock { $0 }, 1, "Explicit double-tap must attempt copy despite slow types")
         XCTAssertFalse(controller.isVisible)
 
         // App switch mid-retrieval aborts delivery.
