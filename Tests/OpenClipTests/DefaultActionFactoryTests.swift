@@ -616,4 +616,28 @@ final class DefaultActionFactoryTests: XCTestCase {
 
         try? FileManager.default.removeItem(at: tempDir)
     }
+
+    @MainActor
+    func testInlineJavaScriptActionKeepsLocaleDirectoryWithoutEnablingRequire() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let metadata = ExtensionActionMetadata(
+            id: "inline",
+            title: "Inline",
+            type: "javascript",
+            scriptCode: "function action() { return openclip.t('title'); }"
+        )
+        let manifest = ExtensionMetadata(identifier: "com.test.inline", name: "Inline", actions: [metadata])
+        let action = await DefaultActionFactory().createAction(
+            metadata: metadata,
+            manifest: manifest,
+            directoryURL: directory,
+            index: 0
+        )
+        let javaScript = try XCTUnwrap(action as? JavaScriptAction)
+        XCTAssertEqual(javaScript.localeDirectory, directory)
+        XCTAssertNil(javaScript.packageDirectory)
+    }
 }

@@ -13,6 +13,9 @@ my-extension.openclipext/
 ├── manifest.json
 ├── main.js # Action script file (JavaScript, AppleScript, or Executable)
 ├── icon.png
+├── locales/ # Optional external translations
+│   ├── en.json
+│   └── zh-Hans.json
 └── README.md
 ```
 
@@ -58,6 +61,39 @@ OpenClip decodes extension metadata via [`ExtensionMetadata`](../../Sources/Core
 }
 ```
 
+## Localized strings
+
+Manifest fields that render to the user accept either a plain string or an inline localized
+dictionary. For packages with several languages, prefer one flat JSON table per language in
+`locales/` and reference its keys from the manifest with `%key%`:
+
+```text
+locales/en.json       { "action.count.title": "Count Words" }
+locales/zh-Hans.json  { "action.count.title": "统计字数" }
+```
+
+```json
+{
+  "identifier": "com.example.counter",
+  "name": "Word Counter",
+  "description": "Counts words and characters",
+  "actions": [
+    { "id": "count", "title": "%action.count.title%", "type": "javascript", "script": "main.js" }
+  ]
+}
+```
+
+JavaScript reads the same tables with `openclip.t("action.count.title")`; `{name}` placeholders
+are filled from the optional second argument. Resolution follows the active app UI language
+(`Bundle.main.preferredLocalizations`, then `Locale.preferredLanguages`), with script, exact,
+normalized, primary-language, English, and `default` fallbacks. External locale files, `%key%`
+tokens, `openclip.t`, and `options[].choices` require `minOpenClipVersion: "1.13.0"`.
+Inline dictionaries remain supported and require `minOpenClipVersion: "1.1.0"`.
+
+Top-level `name` and `description` accept `%key%` tokens at runtime, but the current extension
+catalog publisher copies them as literal strings. Keep those two fields plain in catalog packages
+until the publisher resolves `locales/` files.
+
 ## Manifest fields reference
 
 ### Top-level metadata (`ExtensionMetadata`)
@@ -65,8 +101,8 @@ OpenClip decodes extension metadata via [`ExtensionMetadata`](../../Sources/Core
 | Field | Type | Legacy Alias | Description |
 | :--- | :--- | :--- | :--- |
 | `identifier` | String | `id`, `Identifier` | Unique package identifier (e.g. `com.user.ext`). |
-| `name` | String / Object | `Name` | Display name of the extension package. Plain string or localized dictionary (e.g. `{"en": "Word Tools", "zh-Hans": "字词工具"}`). |
-| `description` | String / Object | `Description` | Optional package summary. Plain string or localized dictionary. |
+| `name` | String / Object | `Name` | Display name of the extension package. Plain string, `%key%` token, or localized dictionary (e.g. `{"en": "Word Tools", "zh-Hans": "字词工具"}`). |
+| `description` | String / Object | `Description` | Optional package summary. Plain string, `%key%` token, or localized dictionary. |
 | `actions` | Array / Object | `action`, `Actions` | List of action definitions (or single action object). |
 | `options` | Array | `Options` | Optional array of user-configurable settings. |
 | `keywords` | Array / String | - | Optional search keywords for the package actions in the action-search palette. |
@@ -86,7 +122,7 @@ reject the package, which is then logged (category `extensions`) rather than sil
 | Field | Type | Description |
 | :--- | :--- | :--- |
 | `id` | String | Unique action identifier. If omitted, generated as `<manifest.id>.action.<index>`. |
-| `title` | String / Object | Display title presented in UI surfaces. Plain string or localized dictionary (e.g. `{"en": "Count", "zh-Hans": "统计"}`). |
+| `title` | String / Object | Display title presented in UI surfaces. Plain string, `%key%` token, or localized dictionary (e.g. `{"en": "Count", "zh-Hans": "统计"}`). |
 | `icon` | String | Icon definition. Accepts `symbol:sf_symbol_name`, local filename (`icon.png`), or URL. |
 | `type` | String | Runtime kind (case-insensitive): `"url"` (default when absent), `"javascript"` (`"js"`), `"applescript"`, `"shell"` (`"shellinline"`), `"script"` (`"scriptfile"`), `"textSnippet"` (`"snippet"`/`"text"`), `"webSearch"` (`"web"`/`"search"`), `"keyPress"` (`"keys"`), `"service"` (`"servicemenu"`), `"shortcut"` (`"keyboardshortcut"`), `"group"` (`"subactions"`). **Unknown values reject the manifest** at load. |
 | `script` | String | Path to script file relative to extension directory (defaults to `main.js`). |
@@ -96,7 +132,7 @@ reject the package, which is then logged (category `extensions`) rather than sil
 | `regex` | String | Optional regular expression pattern to gate action visibility. |
 | `keywords` | Array / String | Optional search keywords for the action palette (e.g. `["stats", "length", "字数"]`). |
 | `loading` | Boolean | Optional. Closes popup immediately and shows a spinner toast until the action returns. |
-| `loadingMessage` | String / Object | Optional text for loading spinner toast. Plain string or localized dictionary. |
+| `loadingMessage` | String / Object | Optional text for loading spinner toast. Plain string, `%key%` token, or localized dictionary. |
 | `keyPress` | String | Key-press spec like `"command+shift+o"` (for `type: "keyPress"`). |
 | `shortcutName` | String | Name of a macOS Shortcut to run (for `type: "shortcut"`). |
 | `serviceName` | String | Reserved for the macOS Services menu (for `type: "service"`). |
@@ -218,10 +254,11 @@ Extensions can expose user preferences rendered in the Preferences window under 
 | Field | Type | Legacy Alias | Description |
 | :--- | :--- | :--- | :--- |
 | `identifier` | String | `id`, `Identifier` | Option key used when reading configuration. |
-| `label` | String / Object | `Label` | User-facing title in the Preferences panel. Plain string or localized dictionary. |
-| `type` | String | `Type` | Input control type: `"string"`, `"boolean"`, `"multiple"` (picker; see `options`), `"secret"` (SecretStore-backed). |
+| `label` | String / Object | `Label` | User-facing title in the Preferences panel. Plain string, `%key%` token (resolved from `locales/<bcp47>.json`), or localized dictionary. |
+| `type` | String | `Type` | Input control type: `"string"`, `"boolean"`, `"multiple"` (picker; see `choices` / `options`), `"secret"` (SecretStore-backed). |
 | `default` | String | `Default` | Default value if unspecified by the user. |
-| `options` | Array | `Options` | Candidate choices for `type: "multiple"`. |
+| `choices` | Array | - | Optional structured picker choices `[{ "value": "today", "label": "%option.when.today%" }]` with localizable display labels for `type: "multiple"`. |
+| `options` | Array | `Options` | Legacy plain-string candidate choices for `type: "multiple"` (also accepts `"values"`). |
 
 ### Option storage and retrieval
 - Non-secret option values are saved through [`SettingsStore`](../../Sources/Core/Settings/SettingsStore.swift) using typed setting key strings: `SettingKey<String>("action.<id>.option.<identifier>", defaultValue:)`.

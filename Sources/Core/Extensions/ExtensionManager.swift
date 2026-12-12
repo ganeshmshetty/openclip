@@ -333,7 +333,7 @@ public final class ExtensionManager: Sendable {
 
         let manifest: ExtensionMetadata
         do {
-            manifest = try ExtensionManifestStore.decodeManifest(from: data)
+            manifest = try ExtensionManifestStore.decodeManifest(from: data, in: packageDir)
         } catch {
             if requireCompatibleAppVersion {
                 throw NSError(
@@ -866,7 +866,7 @@ public final class ExtensionManager: Sendable {
         }
         let manifest: ExtensionMetadata
         do {
-            manifest = try ExtensionManifestStore.decodeManifest(from: data)
+            manifest = try ExtensionManifestStore.decodeManifest(from: data, in: directoryURL)
         } catch {
             Log.extensions.error("Failed to decode extension manifest at \(manifestURL.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
             return []

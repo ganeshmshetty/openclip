@@ -190,8 +190,8 @@ public struct CustomAction: ConfigurableAction, ActionWithRules, Codable, Sendab
                     env[Constants.envVarCapturePrefix + "\(index + 1)"] = capture
                 }
             }
-            env[Constants.envVarLocale] = Locale.current.identifier
-            env[Constants.envVarLanguage] = Locale.current.language.languageCode?.identifier ?? "en"
+            env[Constants.envVarLocale] = AppLocale.primaryLocaleIdentifier()
+            env[Constants.envVarLanguage] = AppLocale.primaryLanguageTag()
             TextLanguageDetector.assignTextLanguage(of: text, to: &env)
 
             let output = try await ShellProcessRunner.run(ShellProcessRunner.Invocation(

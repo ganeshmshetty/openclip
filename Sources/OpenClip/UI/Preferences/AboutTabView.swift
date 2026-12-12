@@ -230,15 +230,17 @@ struct AboutTab: View {
     }
 
     private static func shortTimeAgo(_ date: Date) -> String {
-        let seconds = Int(-date.timeIntervalSinceNow)
+        let now = Date()
+        let seconds = Int(now.timeIntervalSince(date))
         if seconds < 60 { return String(localized: "just now") }
-        let minutes = seconds / 60
-        if minutes < 60 { return String(localized: "\(minutes)m ago") }
-        let hours = minutes / 60
-        if hours < 24 { return String(localized: "\(hours)h ago") }
-        let days = hours / 24
-        if days == 1 { return String(localized: "yesterday") }
-        if days < 7 { return String(localized: "\(days)d ago") }
+        let days = seconds / 86_400
+        if days < 7 {
+            let formatter = RelativeDateTimeFormatter()
+            formatter.locale = Locale(identifier: AppLocale.primaryLocaleIdentifier())
+            formatter.dateTimeStyle = .named
+            formatter.unitsStyle = .abbreviated
+            return formatter.localizedString(for: date, relativeTo: now)
+        }
         return date.formatted(.dateTime.month(.abbreviated).day())
     }
 
