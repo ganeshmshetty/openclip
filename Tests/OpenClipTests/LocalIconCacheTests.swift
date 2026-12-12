@@ -26,9 +26,9 @@ final class LocalIconCacheTests: XCTestCase {
         try await super.tearDown()
     }
 
-    /// Writes a square PNG and pins its modification date so key changes are deterministic.
+    // Writes a square PNG; distinct sides produce distinct images.
     @MainActor
-    private func writePNG(side: Int, modified: TimeInterval, to url: URL) throws {
+    private func writePNG(side: Int, to url: URL) throws {
         let rep = try XCTUnwrap(NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: side,
@@ -49,16 +49,12 @@ final class LocalIconCacheTests: XCTestCase {
 
         let pngData = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
         try pngData.write(to: url)
-        try FileManager.default.setAttributes(
-            [.modificationDate: Date(timeIntervalSince1970: modified)],
-            ofItemAtPath: url.path
-        )
     }
 
     @MainActor
     func testValidImageIsCached() throws {
         let fileURL = tempDirectoryURL.appendingPathComponent("valid_icon.png")
-        try writePNG(side: 16, modified: 1_000_000, to: fileURL)
+        try writePNG(side: 16, to: fileURL)
 
         let loaded1 = LocalIconCache.shared.image(for: fileURL)
         let loaded2 = LocalIconCache.shared.image(for: fileURL)
@@ -68,65 +64,53 @@ final class LocalIconCacheTests: XCTestCase {
     }
 
     @MainActor
+    func testCacheHitDoesNotReadTheFile() throws {
+        let fileURL = tempDirectoryURL.appendingPathComponent("memory_icon.png")
+        try writePNG(side: 16, to: fileURL)
+        let first = try XCTUnwrap(LocalIconCache.shared.image(for: fileURL))
+
+        try FileManager.default.removeItem(at: fileURL)
+        let second = try XCTUnwrap(LocalIconCache.shared.image(for: fileURL))
+
+        XCTAssertTrue(first === second, "A cache hit must not depend on the file still being readable")
+    }
+
+    @MainActor
     func testFileAppearingAfterMissingEntryIsLoaded() throws {
         let fileURL = tempDirectoryURL.appendingPathComponent("appearing_icon.png")
 
         XCTAssertNil(LocalIconCache.shared.image(for: fileURL))
 
-        try writePNG(side: 16, modified: 1_000_000, to: fileURL)
+        try writePNG(side: 16, to: fileURL)
 
         XCTAssertNotNil(LocalIconCache.shared.image(for: fileURL), "A file written after a failed load must not stay negatively cached")
     }
 
     @MainActor
-    func testImageIsReloadedAfterFileIsRewritten() throws {
+    func testImageIsReloadedAfterCacheIsCleared() throws {
         let fileURL = tempDirectoryURL.appendingPathComponent("rewritten_icon.png")
-        try writePNG(side: 16, modified: 1_000_000, to: fileURL)
+        try writePNG(side: 16, to: fileURL)
         let first = try XCTUnwrap(LocalIconCache.shared.image(for: fileURL))
 
-        try writePNG(side: 32, modified: 2_000_000, to: fileURL)
+        try writePNG(side: 32, to: fileURL)
+        LocalIconCache.shared.clear()
         let second = try XCTUnwrap(LocalIconCache.shared.image(for: fileURL))
 
-        XCTAssertFalse(first === second, "A rewritten file must miss the cache")
+        XCTAssertFalse(first === second, "A rewritten file must reload after the extension reload hook clears the cache")
         XCTAssertEqual(second.size.width, 32, accuracy: 0.001)
     }
 
     @MainActor
     func testInvalidateDropsTheCurrentEntry() throws {
         let fileURL = tempDirectoryURL.appendingPathComponent("invalidated_icon.png")
-        try writePNG(side: 16, modified: 1_000_000, to: fileURL)
-
+        try writePNG(side: 16, to: fileURL)
         let first = try XCTUnwrap(LocalIconCache.shared.image(for: fileURL))
+
+        try writePNG(side: 32, to: fileURL)
         LocalIconCache.shared.invalidate(for: fileURL)
         let second = try XCTUnwrap(LocalIconCache.shared.image(for: fileURL))
 
         XCTAssertFalse(first === second)
-    }
-
-    @MainActor
-    func testCacheKeyChangesWhenFileIsRewritten() throws {
-        let fileURL = tempDirectoryURL.appendingPathComponent("keyed_icon.png")
-        try writePNG(side: 16, modified: 1_000_000, to: fileURL)
-        let before = LocalIconCache.cacheKey(for: fileURL)
-
-        try writePNG(side: 32, modified: 2_000_000, to: fileURL)
-        let after = LocalIconCache.cacheKey(for: fileURL)
-
-        XCTAssertNotEqual(before, after)
-    }
-
-    @MainActor
-    func testCacheKeyIsStableWithoutChanges() throws {
-        let fileURL = tempDirectoryURL.appendingPathComponent("stable_icon.png")
-        try writePNG(side: 16, modified: 1_000_000, to: fileURL)
-
-        XCTAssertEqual(LocalIconCache.cacheKey(for: fileURL), LocalIconCache.cacheKey(for: fileURL))
-    }
-
-    @MainActor
-    func testMissingFileKeyIsStable() {
-        let missingFileURL = tempDirectoryURL.appendingPathComponent("missing_icon.png")
-
-        XCTAssertEqual(LocalIconCache.cacheKey(for: missingFileURL), LocalIconCache.cacheKey(for: missingFileURL))
+        XCTAssertEqual(second.size.width, 32, accuracy: 0.001)
     }
 }
