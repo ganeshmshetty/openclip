@@ -10,6 +10,45 @@ import Core
 import SDWebImageSwiftUI
 
 
+struct PopupProcessingGlowBorder: View {
+    let cornerRadius: CGFloat
+    let reduceMotion: Bool
+
+    var body: some View {
+        if reduceMotion {
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .stroke(Color.blue, lineWidth: 2)
+                .transition(.identity)
+        } else {
+            AnimatedProcessingGlowBorder(cornerRadius: cornerRadius)
+                .transition(.identity)
+        }
+    }
+}
+
+private struct AnimatedProcessingGlowBorder: View {
+    let cornerRadius: CGFloat
+    @State private var glowOffset: CGFloat = -1
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .stroke(
+                LinearGradient(
+                    colors: [.clear, .blue.opacity(0.3), .blue, .cyan, .blue, .blue.opacity(0.3), .clear],
+                    startPoint: UnitPoint(x: glowOffset, y: 0.5),
+                    endPoint: UnitPoint(x: glowOffset + 1.2, y: 0.5)
+                ),
+                lineWidth: 2
+            )
+            .shadow(color: .blue.opacity(0.8), radius: 6)
+            .onAppear {
+                withAnimation(.linear(duration: 1.3).repeatForever(autoreverses: false)) {
+                    glowOffset = 1
+                }
+            }
+    }
+}
+
 // MARK: - Popup View
 
 @MainActor
@@ -91,6 +130,7 @@ public struct PopupView: View {
     @Setting(SettingKey.contextualPillPosition) private var contextualPillPosition
     @Setting(SettingKey.popupAlignment) private var popupAlignment
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Color scheme matching the effective theme, so `.primary` and glass agree with the chosen appearance.
     private var effectiveColorScheme: ColorScheme {
@@ -131,7 +171,6 @@ public struct PopupView: View {
     @State private var aiTask: Task<Void, Never>? = nil
     /// Captured once per show, never re-read from the mouse, to avoid jitter.
     @State private var aiCardAboveBar: Bool = false
-    @State private var glowOffset: CGFloat = -1.0
     /// Computed once per show and cached, so NSSpellChecker never runs inside `body`.
     @State private var cachedCompletions: [String]
     @State private var tooltipPresenter = TooltipPresenter()
@@ -556,30 +595,7 @@ public struct PopupView: View {
     @ViewBuilder
     private var processingGlowBorder: some View {
         if isProcessingAI {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .stroke(
-                    LinearGradient(
-                        colors: [
-                            Color.clear,
-                            Color.blue.opacity(0.3),
-                            Color.blue,
-                            Color.cyan,
-                            Color.blue,
-                            Color.blue.opacity(0.3),
-                            Color.clear
-                        ],
-                        startPoint: UnitPoint(x: glowOffset, y: 0.5),
-                        endPoint: UnitPoint(x: glowOffset + 1.2, y: 0.5)
-                    ),
-                    lineWidth: 2.0
-                )
-                .shadow(color: Color.blue.opacity(0.8), radius: 6, x: 0, y: 0)
-                .onAppear {
-                    glowOffset = -1.0
-                    withAnimation(.linear(duration: 1.3).repeatForever(autoreverses: false)) {
-                        glowOffset = 1.0
-                    }
-                }
+            PopupProcessingGlowBorder(cornerRadius: cornerRadius, reduceMotion: reduceMotion)
         }
     }
 

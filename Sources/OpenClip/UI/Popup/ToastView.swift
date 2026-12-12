@@ -20,6 +20,7 @@ struct ToastView: View {
     @Setting(SettingKey.popupThemeColor) private var themeColor
     @Setting(SettingKey.popupScale) private var popupScale
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(feedback: StatusFeedback, onCancel: (() -> Void)? = nil,
          onCopy: (() -> Void)? = nil,
@@ -89,7 +90,7 @@ struct ToastView: View {
                     .font(.system(size: 10 * scale, weight: .medium))
                     .frame(width: 16 * scale, height: 16 * scale)
             } else if feedback.isLoading {
-                ToastSpinnerView(color: activeForeground, scale: scale)
+                ToastLoadingIndicator(color: activeForeground, scale: scale, reduceMotion: reduceMotion)
             } else if let symbol = feedback.symbolName {
                 Image(systemName: symbol)
                     .font(.system(size: 10 * scale, weight: .medium))
@@ -170,6 +171,28 @@ struct ToastView: View {
             isHovered = false
         }
         .environment(\.colorScheme, effectiveColorScheme)
+    }
+}
+
+struct ToastLoadingIndicator: View {
+    let color: Color
+    let scale: CGFloat
+    let reduceMotion: Bool
+
+    var body: some View {
+        Group {
+            if reduceMotion {
+                Image(systemName: "hourglass")
+                    .font(.system(size: 10 * scale, weight: .medium))
+                    .foregroundStyle(color)
+                    .transition(.identity)
+            } else {
+                ToastSpinnerView(color: color, scale: scale)
+                    .transition(.identity)
+            }
+        }
+        .frame(width: 16 * scale, height: 16 * scale)
+        .accessibilityHidden(true)
     }
 }
 

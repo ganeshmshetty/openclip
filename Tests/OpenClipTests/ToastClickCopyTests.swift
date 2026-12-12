@@ -3,6 +3,7 @@
 //
 import XCTest
 import AppKit
+import SwiftUI
 import Core
 @testable import OpenClip
 
@@ -11,6 +12,37 @@ final class ToastClickCopyTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         await MainActor.run { TestIsolation.reset() }
+    }
+
+    @MainActor
+    func testLoadingToastShowsStaticHourglassWithReduceMotion() throws {
+        let expected = Image(systemName: "hourglass")
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.black)
+            .frame(width: 16, height: 16)
+        let reduced = try renderPNG(ToastLoadingIndicator(color: .black, scale: 1, reduceMotion: true))
+
+        XCTAssertEqual(reduced, try renderPNG(expected))
+        XCTAssertNotEqual(reduced, try renderPNG(ToastLoadingIndicator(color: .black, scale: 1, reduceMotion: false)))
+    }
+
+    @MainActor
+    func testAIProcessingGlowShowsStaticOutlineWithReduceMotion() throws {
+        let expected = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .stroke(Color.blue, lineWidth: 2)
+            .frame(width: 72, height: 24)
+        let reduced = try renderPNG(PopupProcessingGlowBorder(cornerRadius: 8, reduceMotion: true).frame(width: 72, height: 24))
+
+        XCTAssertEqual(reduced, try renderPNG(expected))
+        XCTAssertNotEqual(reduced, try renderPNG(PopupProcessingGlowBorder(cornerRadius: 8, reduceMotion: false).frame(width: 72, height: 24)))
+    }
+
+    @MainActor
+    private func renderPNG(_ view: some View) throws -> Data {
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 2
+        let image = try XCTUnwrap(renderer.cgImage)
+        return try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
     }
 
     @MainActor
