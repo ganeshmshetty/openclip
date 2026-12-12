@@ -235,13 +235,21 @@ public final class LocalLLMProvider: AIProvider {
     }
 
     public static func fetchAvailableModels(baseURL: String) async throws -> [String] {
+        try await fetchAvailableModels(baseURL: baseURL) { try await URLSession.shared.data(for: $0) }
+    }
+
+    static func fetchAvailableModels(
+        baseURL: String,
+        load: (URLRequest) async throws -> (Data, URLResponse)
+    ) async throws -> [String] {
         let normalized = AIRequestSupport.normalizedBaseURL(baseURL, fallback: "http://localhost:1234/v1")
+        var receivedEmptyList = false
 
         // 1. Try standard OpenAI /v1/models (LM Studio, Jan, Ollama v1, llama.cpp)
         if let modelsURL = resolveModelsURL(baseURL: normalized) {
             var request = URLRequest(url: modelsURL, timeoutInterval: 5)
             request.httpMethod = "GET"
-            if let (data, response) = try? await URLSession.shared.data(for: request),
+            if let (data, response) = try? await load(request),
                let http = response as? HTTPURLResponse, http.statusCode == 200 {
                 struct ModelListResponse: Decodable {
                     struct ModelItem: Decodable {
@@ -250,8 +258,9 @@ public final class LocalLLMProvider: AIProvider {
                     let data: [ModelItem]?
                 }
                 if let decoded = try? JSONDecoder().decode(ModelListResponse.self, from: data),
-                   let items = decoded.data, !items.isEmpty {
-                    return items.map(\.id).sorted()
+                   let items = decoded.data {
+                    if !items.isEmpty { return items.map(\.id).sorted() }
+                    receivedEmptyList = true
                 }
             }
         }
@@ -259,7 +268,7 @@ public final class LocalLLMProvider: AIProvider {
         // 2. Try Ollama /api/tags
         if let tagsURL = resolveOllamaTagsURL(baseURL: normalized) {
             let request = URLRequest(url: tagsURL, timeoutInterval: 5)
-            if let (data, response) = try? await URLSession.shared.data(for: request),
+            if let (data, response) = try? await load(request),
                let http = response as? HTTPURLResponse, http.statusCode == 200 {
                 struct OllamaTagsResponse: Decodable {
                     struct ModelTag: Decodable {
@@ -268,12 +277,14 @@ public final class LocalLLMProvider: AIProvider {
                     let models: [ModelTag]?
                 }
                 if let decoded = try? JSONDecoder().decode(OllamaTagsResponse.self, from: data),
-                   let items = decoded.models, !items.isEmpty {
-                    return items.map(\.name).sorted()
+                   let items = decoded.models {
+                    if !items.isEmpty { return items.map(\.name).sorted() }
+                    receivedEmptyList = true
                 }
             }
         }
 
+        if receivedEmptyList { return [] }
         throw AIError.invalidResponse
     }
 
