@@ -8,8 +8,8 @@ import AppKit
 @MainActor
 final class LocalIconCache {
     private final class Entry {
-        let image: NSImage?
-        init(_ image: NSImage?) { self.image = image }
+        let image: NSImage
+        init(_ image: NSImage) { self.image = image }
     }
 
     static let shared = LocalIconCache()
@@ -22,13 +22,13 @@ final class LocalIconCache {
     }
 
     /// SVGs are templates so they tint to the foreground; raster images keep their colors.
+    /// Hits are memory-only; extension reloads clear the cache before replaced files are read again.
     func image(for url: URL) -> NSImage? {
         let key = url.path as NSString
         if let cached = cache.object(forKey: key) {
             return cached.image
         }
         guard let image = NSImage(contentsOf: url) else {
-            cache.setObject(Entry(nil), forKey: key)
             return nil
         }
         let isSVG = url.pathExtension.lowercased() == "svg"
@@ -38,8 +38,7 @@ final class LocalIconCache {
     }
 
     func invalidate(for url: URL) {
-        let key = url.path as NSString
-        cache.removeObject(forKey: key)
+        cache.removeObject(forKey: url.path as NSString)
     }
 
     func clear() {

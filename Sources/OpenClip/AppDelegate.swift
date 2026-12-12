@@ -169,7 +169,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         ExtensionManager.shared.optionWriter = optionStore
         ExtensionManager.shared.optionReader = optionStore
         ExtensionManager.shared.settingsStore = DefaultSettingsStore.shared
-        ExtensionManager.shared.onReloaded = { VisibilityPredicateRuntime.shared.invalidate() }
+        ExtensionManager.shared.onReloaded = { Self.invalidateCachesAfterExtensionReload() }
         CustomActionJSRunnerRegistry.runner = DefaultCustomActionJSRunner()
         TextSpellCheckerRegistry.checker = SystemTextSpellChecker.shared
 
@@ -423,6 +423,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         NSApp.mainMenu = mainMenu
     }
 
+    private static func invalidateCachesAfterExtensionReload() {
+        VisibilityPredicateRuntime.shared.invalidate()
+        LocalIconCache.shared.clear()
+    }
+
     /// Starts the extensions-directory watcher so extension changes are hot-reloaded without a relaunch.
     private func startExtensionWatcher() {
         let watcher = ExtensionsDirectoryWatcher {
@@ -442,7 +447,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             ExtensionManager.shared.optionWriter = optionStore
             ExtensionManager.shared.optionReader = optionStore
             ExtensionManager.shared.settingsStore = DefaultSettingsStore.shared
-            ExtensionManager.shared.onReloaded = { VisibilityPredicateRuntime.shared.invalidate() }
+            ExtensionManager.shared.onReloaded = { Self.invalidateCachesAfterExtensionReload() }
             CustomActionJSRunnerRegistry.runner = DefaultCustomActionJSRunner()
             TextSpellCheckerRegistry.checker = SystemTextSpellChecker.shared
             await ActionCoordinator.shared.loadInitialState(
@@ -473,7 +478,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             ExtensionManager.shared.optionWriter = optionStore
             ExtensionManager.shared.optionReader = optionStore
             ExtensionManager.shared.settingsStore = DefaultSettingsStore.shared
-            ExtensionManager.shared.onReloaded = { VisibilityPredicateRuntime.shared.invalidate() }
+            ExtensionManager.shared.onReloaded = { Self.invalidateCachesAfterExtensionReload() }
             CustomActionJSRunnerRegistry.runner = DefaultCustomActionJSRunner()
             TextSpellCheckerRegistry.checker = SystemTextSpellChecker.shared
             await ActionCoordinator.shared.loadInitialState(
