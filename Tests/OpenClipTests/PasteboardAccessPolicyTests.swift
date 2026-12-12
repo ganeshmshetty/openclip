@@ -82,7 +82,7 @@ final class HotkeyPasteboardDenialTests: XCTestCase {
         defer { snapshot.restore(to: board) }
         board.clearContents()
         let item = NSPasteboardItem()
-        item.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("com.apple.flat-rtfd"))
+        item.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("public.rtfd"))
         board.writeObjects([item])
 
         let sink = SelectionLogSink()

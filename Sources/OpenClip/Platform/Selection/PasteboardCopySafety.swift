@@ -1,38 +1,36 @@
 import AppKit
 import Core
 
-/// Refuses automatic copy capture when the current clipboard declares a type a source can fulfill
-/// lazily (RTFD packages, PDFs, promised files, large images). The copy engine snapshots every
-/// declared type before posting `⌘C`; reading one of these can block the main actor for seconds,
-/// during which the synthetic selection is exposed and the popup is late. Only the type list is
-/// inspected here, never the data.
+/// Refuses automatic copy capture when the current clipboard declares a compound or promised type
+/// a source can fulfill lazily (RTFD packages, PDFs, promised files). Raster images and Finder file
+/// lists are allowed because they are normally materialized; explicit user triggers bypass this gate
+/// so hotkeys and double-tap remain a reliable escape hatch. Only the declared type list is
+/// inspected here, never the item data.
 internal enum PasteboardCopySafety {
     internal static let slowTypes: Set<NSPasteboard.PasteboardType> = [
-        NSPasteboard.PasteboardType("com.apple.flat-rtfd"),
         NSPasteboard.PasteboardType("public.rtfd"),
         NSPasteboard.PasteboardType("com.adobe.pdf"),
         NSPasteboard.PasteboardType("public.pdf"),
-        NSPasteboard.PasteboardType("public.tiff"),
-        NSPasteboard.PasteboardType("public.png"),
-        NSPasteboard.PasteboardType("public.jpeg"),
-        NSPasteboard.PasteboardType("public.heic"),
-        NSPasteboard.PasteboardType("public.heif"),
-        NSPasteboard.PasteboardType("public.webp"),
-        NSPasteboard.PasteboardType("public.gif"),
-        NSPasteboard.PasteboardType("public.image"),
         NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-url"),
-        NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-content"),
-        NSPasteboard.PasteboardType("NSFilenamesPboardType")
+        NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-content")
     ]
 
+    internal static func matchedSlowTypes(_ types: [NSPasteboard.PasteboardType]) -> [NSPasteboard.PasteboardType] {
+        types.filter { slowTypes.contains($0) }
+    }
+
+    internal static func matchedSlowTypes(in pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+        let types = pasteboard.pasteboardItems?.flatMap(\.types) ?? []
+        return matchedSlowTypes(types)
+    }
+
     internal static func containsSlowType(_ types: [NSPasteboard.PasteboardType]) -> Bool {
-        types.contains { slowTypes.contains($0) }
+        !matchedSlowTypes(types).isEmpty
     }
 
     /// Reads only the declared types. `pasteboardItems` itself is cheap; no item data is fetched.
     internal static func canSnapshot(_ pasteboard: NSPasteboard) -> Bool {
-        let types = pasteboard.pasteboardItems?.flatMap(\.types) ?? []
-        return !containsSlowType(types)
+        matchedSlowTypes(in: pasteboard).isEmpty
     }
 
     @MainActor
@@ -49,12 +47,11 @@ internal enum PasteboardCopySafety {
             }
             return false
         }
-        guard canSnapshot(pasteboard) else {
-            if !didLogSlow {
-                didLogSlow = true
-                Log.selection.notice("automatic copy withheld: clipboard declares a slow or lazy pasteboard type")
-            }
-            return false
+        let matched = matchedSlowTypes(in: pasteboard)
+        if !matched.isEmpty, !didLogSlow {
+            didLogSlow = true
+            let names = matched.map(\.rawValue).joined(separator: ", ")
+            Log.selection.debug("explicit copy proceeding despite slow pasteboard types: \(names, privacy: .public)")
         }
         return true
     }
