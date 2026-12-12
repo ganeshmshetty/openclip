@@ -34,6 +34,18 @@ final class LocalizedStringValueTests: XCTestCase {
         }
     }
 
+    func testInterpolationDoesNotExpandInsertedValues() {
+        XCTAssertEqual(
+            LocalizedStringValue.interpolate("{name}: {count}", vars: ["name": "{count}", "count": "3"]),
+            "{count}: 3"
+        )
+        XCTAssertEqual(
+            LocalizedStringValue.interpolate("{name}: {count}", vars: ["count": "3", "name": "{count}"]),
+            "{count}: 3"
+        )
+        XCTAssertEqual(LocalizedStringValue.interpolate("{missing}", vars: ["name": "Ada"]), "{missing}")
+    }
+
     func testResolveHierarchy() {
         let val = LocalizedStringValue(dictionary: [
             "en": "English",

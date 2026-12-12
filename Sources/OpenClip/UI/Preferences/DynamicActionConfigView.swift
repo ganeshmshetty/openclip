@@ -198,7 +198,16 @@ struct DynamicOptionRowView: View {
                 .missingFieldHighlight(isMissing)
 
             case .multiple:
-                if let choices = option.options, !choices.isEmpty {
+                if let structuredChoices = option.choices, !structuredChoices.isEmpty {
+                    Picker("", selection: binding) {
+                        ForEach(structuredChoices) { choice in
+                            Text(choice.label).tag(choice.value)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                    .missingFieldHighlight(isMissing)
+                } else if let choices = option.options, !choices.isEmpty {
                     Picker("", selection: binding) {
                         ForEach(choices, id: \.self) { choice in
                             Text(Self.choiceDisplayLabel(choice)).tag(choice)

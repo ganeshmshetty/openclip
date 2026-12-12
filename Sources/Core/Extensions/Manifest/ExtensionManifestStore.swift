@@ -44,13 +44,18 @@ public enum ExtensionManifestStore {
 
     /// Like `readManifest`, but surfaces read/decode errors so the loader can log them.
     public static func decodeManifest(at url: URL) throws -> ExtensionMetadata {
-        try decodeManifest(from: Data(contentsOf: url))
+        try decodeManifest(from: Data(contentsOf: url), in: url.deletingLastPathComponent())
     }
 
     /// Decodes from bytes the caller already holds, so it decodes exactly what it fingerprinted.
-    public static func decodeManifest(from data: Data) throws -> ExtensionMetadata {
+    /// When `packageDirectory` is provided, `%key%` tokens are expanded from `<packageDirectory>/locales/*.json`.
+    public static func decodeManifest(from data: Data, in packageDirectory: URL? = nil) throws -> ExtensionMetadata {
         do {
-            return try JSONDecoder().decode(ExtensionMetadata.self, from: data)
+            let manifest = try JSONDecoder().decode(ExtensionMetadata.self, from: data)
+            if let packageDirectory, let localeBundle = ExtensionLocaleBundle.load(from: packageDirectory) {
+                return localeBundle.applying(to: manifest)
+            }
+            return manifest
         } catch DecodingError.dataCorrupted(let context) {
             // Surface migration/requirement diagnostics in the loader's existing error log.
             let path = context.codingPath.map(\.stringValue).joined(separator: ".")

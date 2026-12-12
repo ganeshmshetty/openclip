@@ -1,0 +1,78 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSAppleEventsUsageDescription" : {
+      "comment" : "macOS Automation permission prompt explaining why OpenClip controls other apps.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenClip needs to control other apps to run your AppleScript actions and to paste results back into the app you were using."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenClip doit contrôler d’autres apps pour exécuter vos actions AppleScript et coller les résultats dans l’app que vous utilisiez."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AppleScriptアクションを実行し、結果を元のアプリにペーストするため、OpenClipにはほかのアプリを制御する権限が必要です。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenClip 需要控制其他应用以运行你的 AppleScript 操作，并将结果粘贴回你正在使用的应用中。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenClip 需要控制其他 App 以執行你的 AppleScript 動作，並將結果貼回你正在使用的 App 中。"
+          }
+        }
+      }
+    },
+    "NSHumanReadableCopyright" : {
+      "comment" : "Copyright notice shown in Finder Get Info and About panels.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copyright © 2026 Ganesh M and OpenClip Contributors. AGPL-3.0 licensed."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copyright © 2026 Ganesh M et les contributeurs d’OpenClip. Sous licence AGPL-3.0."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copyright © 2026 Ganesh M and OpenClip Contributors. AGPL-3.0 ライセンス。"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "版权所有 © 2026 Ganesh M 及 OpenClip 贡献者。基于 AGPL-3.0 协议开源。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "版權所有 © 2026 Ganesh M 及 OpenClip 貢獻者。採用 AGPL-3.0 授權。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

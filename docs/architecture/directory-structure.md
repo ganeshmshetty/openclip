@@ -187,7 +187,8 @@ Sources/
     │   │   └── OpenSelectionBridge.swift     # Re-exports OpenSelection, maps Core domain types, logging bridge
     │   └── UnifiedIconProvider.swift         # Unified icon loader and cache
     ├── Resources/
-    │   └── Localizable.xcstrings             # App string catalog (en source + zh-Hans). Regenerate with scripts/generate_localizable.py
+    │   ├── InfoPlist.xcstrings               # Localized Info.plist strings (Automation permission prompt, copyright)
+    │   └── Localizable.xcstrings             # Single source of truth app string catalog (en + zh-Hans, zh-Hant, fr, ja); checked by scripts/check_localization.py
     ├── Settings/
     │   └── SettingKey+MenuBar.swift          # Menu bar visibility setting key definition
     └── UI/                                   # User Interface (SwiftUI & AppKit Panels)

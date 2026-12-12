@@ -171,6 +171,70 @@ final class ExtensionManagerTests: XCTestCase {
     }
 
     @MainActor
+    func testLoadManifestExtensionExpandsLocaleTokens() async throws {
+        let extDir = tempDir.appendingPathComponent("localized_ext.openclipext")
+        let localesDir = extDir.appendingPathComponent("locales", isDirectory: true)
+        try FileManager.default.createDirectory(at: localesDir, withIntermediateDirectories: true)
+
+        let manifestContent = """
+        {
+            "identifier": "com.test.localized",
+            "name": "%name%",
+            "actions": [
+                {
+                    "id": "run",
+                    "title": "%action.title%",
+                    "type": "url",
+                    "url": "https://example.com/?q={query}"
+                }
+            ]
+        }
+        """
+        try manifestContent.write(to: extDir.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+        let enLocale = """
+        {
+            "name": "Localized Extension",
+            "action.title": "Localized Action"
+        }
+        """
+        try enLocale.write(to: localesDir.appendingPathComponent("en.json"), atomically: true, encoding: .utf8)
+
+        let manager = ExtensionManager.shared
+        await manager.loadExtensions(from: tempDir)
+
+        XCTAssertEqual(manager.loadedActions.count, 1)
+        XCTAssertEqual(manager.loadedActions.first?.title, "Localized Action")
+    }
+
+    @MainActor
+    func testLoadManifestExtensionKeepsLegacyInlineLocalizedTitle() async throws {
+        let extDir = tempDir.appendingPathComponent("inline_localized_ext.openclipext")
+        try FileManager.default.createDirectory(at: extDir, withIntermediateDirectories: true)
+
+        let manifestContent = """
+        {
+            "identifier": "com.test.inline",
+            "name": "Inline Localized",
+            "actions": [
+                {
+                    "id": "run",
+                    "title": { "en": "Inline Action" },
+                    "type": "url",
+                    "url": "https://example.com/?q={query}"
+                }
+            ]
+        }
+        """
+        try manifestContent.write(to: extDir.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+
+        let manager = ExtensionManager.shared
+        await manager.loadExtensions(from: tempDir)
+
+        XCTAssertEqual(manager.loadedActions.count, 1)
+        XCTAssertEqual(manager.loadedActions.first?.title, "Inline Action")
+    }
+
+    @MainActor
     func testReloadPreservesActionOrderForRetainedActionIDs() async throws {
         let extDir = tempDir.appendingPathComponent("order_ext.openclipext")
         try FileManager.default.createDirectory(at: extDir, withIntermediateDirectories: true)

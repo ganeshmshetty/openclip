@@ -24,6 +24,8 @@ public struct JavaScriptAction: ConfigurableAction, ActionWithRules {
     public let packageDirectory: URL?
     /// Defaults to packageDirectory when nil.
     public let entryDirectory: URL?
+    /// Package whose `locales/` tree backs `openclip.t`; independent of module mode.
+    public let localeDirectory: URL?
 
     nonisolated public init(
         id: String,
@@ -36,7 +38,8 @@ public struct JavaScriptAction: ConfigurableAction, ActionWithRules {
         rules: ExtensionActionRules? = nil,
         isAsync: Bool = false,
         packageDirectory: URL? = nil,
-        entryDirectory: URL? = nil
+        entryDirectory: URL? = nil,
+        localeDirectory: URL? = nil
     ) {
         self.id = id
         self.title = title
@@ -55,6 +58,7 @@ public struct JavaScriptAction: ConfigurableAction, ActionWithRules {
         self.isAsync = isAsync
         self.packageDirectory = packageDirectory
         self.entryDirectory = entryDirectory
+        self.localeDirectory = localeDirectory
     }
 
     nonisolated public init(
@@ -68,9 +72,10 @@ public struct JavaScriptAction: ConfigurableAction, ActionWithRules {
         rules: ExtensionActionRules? = nil,
         isAsync: Bool = false,
         packageDirectory: URL? = nil,
-        entryDirectory: URL? = nil
+        entryDirectory: URL? = nil,
+        localeDirectory: URL? = nil
     ) {
-        self.init(id: id, title: title, icon: .symbol(iconSymbol), scriptCode: scriptCode, options: options, chrome: chrome, optionStore: optionStore, rules: rules, isAsync: isAsync, packageDirectory: packageDirectory, entryDirectory: entryDirectory)
+        self.init(id: id, title: title, icon: .symbol(iconSymbol), scriptCode: scriptCode, options: options, chrome: chrome, optionStore: optionStore, rules: rules, isAsync: isAsync, packageDirectory: packageDirectory, entryDirectory: entryDirectory, localeDirectory: localeDirectory)
     }
 
     public func isEnabled(for context: ActionContext) -> Bool {
@@ -119,6 +124,7 @@ public struct JavaScriptAction: ConfigurableAction, ActionWithRules {
             timeout: timeout,
             packageDirectory: packageDirectory,
             entryDirectory: entryDirectory,
+            localeDirectory: localeDirectory,
             pasteboardContent: restrictedToPreview ? nil : OpenClipJSHost.PasteboardContent.read(),
             restrictedToPreview: restrictedToPreview
         )

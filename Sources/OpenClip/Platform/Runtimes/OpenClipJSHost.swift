@@ -87,8 +87,13 @@ public final class OpenClipJSHost: @unchecked Sendable {
         public var packageDirectory: URL?
         /// Defaults to packageDirectory when nil.
         public var entryDirectory: URL?
+        /// Package whose `locales/` tree backs `openclip.t`; defaults to packageDirectory.
+        public var localeDirectory: URL?
         /// Pre-captured pasteboard content; injectable for tests.
         public var pasteboardContent: PasteboardContent?
+        /// Ordered BCP 47 tags for `openclip.language`, `openclip.locale`, and `openclip.t`.
+        /// Nil uses `AppLocale.preferredLanguageTags()`; injectable so tests do not depend on the host locale.
+        public var preferredLanguageTags: [String]?
         /// Automatic inline preview mode: effect APIs are removed before top-level code runs.
         public var restrictedToPreview: Bool
 
@@ -103,7 +108,9 @@ public final class OpenClipJSHost: @unchecked Sendable {
             timeout: TimeInterval? = nil,
             packageDirectory: URL? = nil,
             entryDirectory: URL? = nil,
+            localeDirectory: URL? = nil,
             pasteboardContent: PasteboardContent? = nil,
+            preferredLanguageTags: [String]? = nil,
             restrictedToPreview: Bool = false
         ) {
             self.actionID = actionID
@@ -116,7 +123,9 @@ public final class OpenClipJSHost: @unchecked Sendable {
             self.timeout = timeout
             self.packageDirectory = packageDirectory
             self.entryDirectory = entryDirectory
+            self.localeDirectory = localeDirectory
             self.pasteboardContent = pasteboardContent
+            self.preferredLanguageTags = preferredLanguageTags
             self.restrictedToPreview = restrictedToPreview
         }
     }
@@ -308,6 +317,7 @@ public final class OpenClipJSHost: @unchecked Sendable {
         let pbContent = request.restrictedToPreview
             ? PasteboardContent()
             : (request.pasteboardContent ?? PasteboardContent.read())
+        let preferredTags = request.preferredLanguageTags ?? AppLocale.preferredLanguageTags()
         guard let openclip = makeOpenClipObject(
             in: jsContext,
             text: text,
@@ -320,7 +330,8 @@ public final class OpenClipJSHost: @unchecked Sendable {
             isSecondaryClick: request.context.isSecondaryClick,
             options: optionsDict,
             pasteboardContent: pbContent,
-            textLanguage: textLanguage
+            textLanguage: textLanguage,
+            preferredTags: preferredTags
         ) else {
             throw NSError(domain: Constants.actionErrorDomain,
                           code: Constants.actionErrorCode,
@@ -491,7 +502,71 @@ public final class OpenClipJSHost: @unchecked Sendable {
             installPasteboardBridge(in: jsContext)
         }
         jsContext.evaluateScript("openclip.option = function(id) { return openclip.options[id]; }")
-        jsContext.evaluateScript("openclip.i18n = function(dict) { if (!dict) return ''; var baseLang = (openclip.language || '').split('-')[0]; return dict[openclip.language] || dict[openclip.locale] || dict[baseLang] || dict['en'] || Object.values(dict)[0] || ''; }")
+        let localeBundle = (request.localeDirectory ?? request.packageDirectory)
+            .flatMap { ExtensionLocaleBundle.load(from: $0) }
+
+        func activeTags(language: String, locale: String) -> [String] {
+            var tags: [String] = []
+            func append(_ tag: String) {
+                guard !tag.isEmpty else { return }
+                let key = tag.lowercased().replacingOccurrences(of: "_", with: "-")
+                guard !tags.contains(where: {
+                    $0.lowercased().replacingOccurrences(of: "_", with: "-") == key
+                }) else { return }
+                tags.append(tag)
+            }
+            append(language)
+            append(locale)
+            for tag in preferredTags { append(tag) }
+            return tags.isEmpty ? ["en"] : tags
+        }
+
+        let i18nBlock: @convention(block) (JSValue?, String, String) -> String = { dictVal, language, locale in
+            guard let dictVal, dictVal.isObject, !dictVal.isNull, !dictVal.isUndefined,
+                  let raw = dictVal.toDictionary() else {
+                return ""
+            }
+            var map: [String: String] = [:]
+            for (k, v) in raw {
+                if let key = k as? String {
+                    map[key] = String(describing: v)
+                }
+            }
+            return LocalizedStringValue(dictionary: map).resolve(
+                preferredTags: activeTags(language: language, locale: locale)
+            )
+        }
+        let translateBlock: @convention(block) (String, JSValue?, String, String) -> String = { key, varsVal, language, locale in
+            var vars: [String: String] = [:]
+            if let varsVal, varsVal.isObject, !varsVal.isNull, !varsVal.isUndefined,
+               let raw = varsVal.toDictionary() {
+                for (k, v) in raw {
+                    if let name = k as? String {
+                        vars[name] = String(describing: v)
+                    }
+                }
+            }
+            if let resolved = localeBundle?.string(
+                forKey: key,
+                vars: vars,
+                preferredTags: activeTags(language: language, locale: locale)
+            ) {
+                return resolved
+            }
+            return LocalizedStringValue.interpolate(key, vars: vars)
+        }
+        openclip.setObject(i18nBlock, forKeyedSubscript: "__i18n" as NSString)
+        openclip.setObject(translateBlock, forKeyedSubscript: "__t" as NSString)
+        jsContext.evaluateScript("""
+        (function() {
+            var i18n = openclip.__i18n;
+            var translate = openclip.__t;
+            openclip.i18n = function(dict) { return i18n(dict, openclip.language, openclip.locale); };
+            openclip.t = function(key, vars) { return translate(key, vars, openclip.language, openclip.locale); };
+            delete openclip.__i18n;
+            delete openclip.__t;
+        })();
+        """)
         // Remove capabilities before any top-level code or required module runs; a final-result check
         // alone would let script construction perform the effect first.
         if request.restrictedToPreview {
@@ -1134,7 +1209,8 @@ public final class OpenClipJSHost: @unchecked Sendable {
         isSecondaryClick: Bool,
         options: [String: Any],
         pasteboardContent: PasteboardContent,
-        textLanguage: String
+        textLanguage: String,
+        preferredTags: [String]
     ) -> JSValue? {
         guard let openclip = JSValue(newObjectIn: jsContext),
               let input = JSValue(newObjectIn: jsContext),
@@ -1165,16 +1241,8 @@ public final class OpenClipJSHost: @unchecked Sendable {
         app.setObject(sourceApp.bundleIdentifier ?? "", forKeyedSubscript: "bundleID")
         app.setObject(sourceApp.localizedName ?? "", forKeyedSubscript: "name")
         input.setObject(app, forKeyedSubscript: "app")
-        let currentLocale = Locale.current
-        let activeTag = currentLocale.identifier
-        let langCode = currentLocale.language.languageCode?.identifier ?? "en"
-        let scriptCode = currentLocale.language.script?.identifier
-        let fullLangTag: String
-        if let scriptCode {
-            fullLangTag = "\(langCode)-\(scriptCode)"
-        } else {
-            fullLangTag = langCode
-        }
+        let activeTag = AppLocale.primaryLocaleIdentifier(preferredTags: preferredTags)
+        let fullLangTag = AppLocale.primaryLanguageTag(preferredTags: preferredTags)
 
         pasteboard.setObject(pasteboardContent.text, forKeyedSubscript: "text")
         pasteboard.setObject(pasteboardContent.html, forKeyedSubscript: "html")

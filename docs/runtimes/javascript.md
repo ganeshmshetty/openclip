@@ -44,9 +44,10 @@ interface OpenClipBridge {
   };
   options: Record<string, string>; // Resolved option values (values only, read-only)
   option(id: string): string | undefined; // Functional form of options[id]
-  locale: string;          // User's active locale identifier (e.g. "zh_CN", "en_US")
+  locale: string;          // Active app UI locale identifier (e.g. "zh-Hans", "en", "fr-FR")
   language: string;        // Active UI language/script tag (e.g. "zh-Hans", "en")
   textLanguage: string;    // Language of the selected text (e.g. "en", "sv", "zh-Hans"), or "" when unknown
+  t(key: string, vars?: Record<string, string>): string; // Looks up key in the package's locales/<bcp47>.json and interpolates {var}
   i18n(dict: Record<string, string>): string; // Resolves dictionary against active UI language with fallbacks
   pasteboard: {
     text: string;          // Plain text content (getter/setter emits openclip.copy)
@@ -87,12 +88,18 @@ Modifier names accepted by `keyPress`: `command`/`cmd`, `shift`, `option`/`alt`,
 `control`/`ctrl`. The key is a macOS virtual-key name (QWERTY/ANSI layout is assumed), e.g.
 letters `a` through `z`, digits `0` through `9`, or named keys like `return`, `space`, `escape`.
 
-`openclip.language` and `openclip.locale` are the macOS UI language. `openclip.textLanguage`
-is the language of the selected text: a sentence is recognized by the system language
-identifier, and a word or two is reported only when one of the languages of the enabled
-keyboard input sources accepts it. It is an empty string when OpenClip cannot tell (including
-a word that is misspelled in every one of those languages). `openclip.i18n` keeps using
-`language`, not `textLanguage`.
+`openclip.language` and `openclip.locale` are the active app UI language, taken from
+`Bundle.main.preferredLocalizations` (so a per-app language override is honored) with
+`Locale.preferredLanguages` as the fallback list. `openclip.textLanguage` is the language of the
+selected text: a sentence is recognized by the system language identifier, and a word or two is
+reported only when one of the languages of the enabled keyboard input sources accepts it. It is an
+empty string when OpenClip cannot tell (including a word that is misspelled in every one of those
+languages). `openclip.i18n` and `openclip.t` keep using `language`, not `textLanguage`.
+
+`openclip.t("key", vars)` reads flat keys from `<package>/locales/<bcp47>.json` (for example
+`locales/en.json` and `locales/zh-Hans.json`). A missing key returns the key itself. The same
+`%key%` tokens can be used in manifest fields such as `name`, `description`, action `title`, and
+option `label`; see [`package-format.md`](../developer-guide/package-format.md).
 
 The former canvas bridge (`showContent(tree, { size })` / `h()`) has been **removed**; calling
 those names surfaces a JS error (`.toast(.error)`).
