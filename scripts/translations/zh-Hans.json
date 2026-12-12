@@ -850,6 +850,7 @@
   "Custom…": "自定义…",
   "Model identifier": "模型标识符",
   "Run this action on a different provider than the one chosen in AI settings. Keys and endpoints still come from AI settings.": "让此操作使用与 AI 设置中不同的提供方。密钥和端点仍取自 AI 设置。",
+  "The selected model is not listed by the local server.": "所选模型未出现在本地服务器的模型列表中。",
   "This model is not in the provider's current list. It may have been retired.": "此模型不在提供方当前的列表中，可能已停用。",
   "Previous result (⌘Z)": "上一个结果 (⌘Z)",
   "Previous result": "上一个结果",

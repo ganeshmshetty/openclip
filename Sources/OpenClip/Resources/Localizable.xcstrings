@@ -23213,6 +23213,34 @@
         }
       }
     },
+    "The selected model is not listed by the local server.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选模型未出现在本地服务器的模型列表中。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所選模型未出現在本機伺服器的模型清單中。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le modèle sélectionné ne figure pas dans la liste du serveur local."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択したモデルはローカルサーバーの一覧にありません。"
+          }
+        }
+      }
+    },
     "The selected text is appended to the instruction when the action runs.": {
       "localizations": {
         "zh-Hans": {

@@ -21,10 +21,11 @@ public struct AIConfigureForm: View {
     @State private var cloudKeyDebounceTask: Task<Void, Never>?
     @State private var cloudURLDebounceTask: Task<Void, Never>?
 
-    @State private var fetchedLocalModels: [String] = []
+    @State private var fetchedLocalModels: [String]?
     @State private var isFetchingLocalModels: Bool = false
     @State private var localFetchError: String? = nil
     @State private var localFetchGeneration: Int = 0
+    @State private var localFetchEndpoint: String?
 
     @State private var fetchedCLIModels: [String] = []
     @State private var isFetchingCLIModels: Bool = false
@@ -108,10 +109,22 @@ public struct AIConfigureForm: View {
 
                     TextField("Server Endpoint", text: $aiManager.localURL, prompt: Text(aiManager.localPreset.defaultBaseURL))
                         .textFieldStyle(.roundedBorder)
+                        .onChange(of: aiManager.localURL) { _, endpoint in
+                            if localFetchEndpoint != endpoint {
+                                localFetchGeneration += 1
+                                localFetchEndpoint = nil
+                                fetchedLocalModels = nil
+                                localFetchError = nil
+                                isFetchingLocalModels = false
+                            }
+                        }
 
                     HStack(spacing: 8) {
-                        Picker("Model", selection: $aiManager.localModel) {
-                            ForEach(resolvedLocalModels, id: \.self) { m in
+                        Picker("Model", selection: Binding(
+                            get: { aiManager.localModel.isEmpty ? "default" : aiManager.localModel },
+                            set: { aiManager.localModel = $0 }
+                        )) {
+                            ForEach(localModelOptions.models, id: \.self) { m in
                                 Text(modelDisplayName(m)).tag(m)
                             }
                             Text("Custom…").tag("custom")
@@ -134,7 +147,13 @@ public struct AIConfigureForm: View {
                             .textFieldStyle(.roundedBorder)
                     }
 
-                    if let localFetchError {
+                    if localModelOptions.isUnlisted {
+                        Text("The selected model is not listed by the local server.")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                    }
+
+                    if localFetchEndpoint == aiManager.localURL, let localFetchError {
                         HStack(spacing: 4) {
                             Text("Status:")
                                 .foregroundColor(.secondary)
@@ -382,24 +401,28 @@ public struct AIConfigureForm: View {
 
     // MARK: - Intelligent Model Resolution
 
-    private var resolvedLocalModels: [String] {
-        if fetchedLocalModels.isEmpty {
-            let primary = aiManager.localPreset.primaryModel
-            var list = ["default"]
-            if primary != "default" {
-                list.append(primary)
-            }
-            if !aiManager.localModel.isEmpty && aiManager.localModel != "custom" && !list.contains(aiManager.localModel) {
-                list.append(aiManager.localModel)
-            }
-            return list
-        } else {
-            var list = ["default"]
-            for m in fetchedLocalModels where m != "default" {
-                list.append(m)
-            }
-            return list
+    private var localModelOptions: (models: [String], isUnlisted: Bool) {
+        Self.localModelOptions(
+            primary: aiManager.localPreset.primaryModel,
+            current: aiManager.localModel,
+            discovered: localFetchEndpoint == aiManager.localURL ? fetchedLocalModels : nil
+        )
+    }
+
+    nonisolated static func localModelOptions(
+        primary: String,
+        current: String,
+        discovered: [String]?
+    ) -> (models: [String], isUnlisted: Bool) {
+        let source = discovered ?? [primary]
+        var seen: Set<String> = ["", "default", "custom"]
+        var models = ["default"] + source.filter { seen.insert($0).inserted }
+        let hasNamedSelection = !current.isEmpty && current != "default" && current != "custom"
+        if hasNamedSelection && seen.insert(current).inserted {
+            models.append(current)
         }
+        let isUnlisted = hasNamedSelection && discovered.map { !$0.contains(current) } == true
+        return (models, isUnlisted)
     }
 
     private var resolvedCLIModels: [String] {
@@ -685,33 +708,31 @@ public struct AIConfigureForm: View {
         localFetchGeneration += 1
         let currentGeneration = localFetchGeneration
         let targetURL = aiManager.localURL
+        if localFetchEndpoint != targetURL {
+            fetchedLocalModels = nil
+        }
+        localFetchEndpoint = targetURL
 
         isFetchingLocalModels = true
         localFetchError = nil
-        Task {
+        Task { @MainActor in
+            let result: Result<[String], Error>
             do {
-                let models = try await LocalLLMProvider.fetchAvailableModels(baseURL: targetURL)
-                await MainActor.run {
-                    guard currentGeneration == self.localFetchGeneration,
-                          aiManager.localURL == targetURL else {
-                        return
-                    }
-                    self.fetchedLocalModels = models
-                    self.isFetchingLocalModels = false
-                    if let first = models.first, !models.contains(aiManager.localModel), aiManager.localModel != "default", aiManager.localModel != "custom" {
-                        aiManager.localModel = first
-                    }
-                }
+                result = .success(try await LocalLLMProvider.fetchAvailableModels(baseURL: targetURL))
             } catch {
-                await MainActor.run {
-                    guard currentGeneration == self.localFetchGeneration,
-                          aiManager.localURL == targetURL else {
-                        return
-                    }
-                    self.localFetchError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                    self.fetchedLocalModels = []
-                    self.isFetchingLocalModels = false
-                }
+                result = .failure(error)
+            }
+
+            guard currentGeneration == localFetchGeneration else { return }
+            isFetchingLocalModels = false
+            guard aiManager.localURL == targetURL else { return }
+
+            switch result {
+            case .success(let models):
+                fetchedLocalModels = models
+            case .failure(let error):
+                localFetchError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                fetchedLocalModels = nil
             }
         }
     }

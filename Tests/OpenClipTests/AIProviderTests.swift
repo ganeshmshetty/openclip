@@ -34,6 +34,92 @@ final class AIProviderTests: XCTestCase {
 
     // MARK: - Local LLM
 
+    func testLocalModelPickerKeepsAnUnlistedSavedModel() {
+        let options = AIConfigureForm.localModelOptions(
+            primary: "preset-default", current: "saved-model", discovered: ["another-model", "loaded-model"]
+        )
+
+        XCTAssertEqual(options.models, ["default", "another-model", "loaded-model", "saved-model"])
+        XCTAssertTrue(options.isUnlisted)
+    }
+
+    func testLocalModelPickerStopsWarningWhenTheModelIsListed() {
+        let options = AIConfigureForm.localModelOptions(
+            primary: "preset-default", current: "saved-model", discovered: ["saved-model", "another-model", "saved-model"]
+        )
+
+        XCTAssertEqual(options.models, ["default", "saved-model", "another-model"])
+        XCTAssertFalse(options.isUnlisted)
+    }
+
+    func testLocalModelPickerKeepsFallbackChoicesWithoutDiscovery() {
+        let options = AIConfigureForm.localModelOptions(
+            primary: "preset-default", current: "saved-model", discovered: nil
+        )
+
+        XCTAssertEqual(options.models, ["default", "preset-default", "saved-model"])
+        XCTAssertFalse(options.isUnlisted)
+    }
+
+    func testLocalModelPickerWarnsWhenDiscoveryReportsNoModels() {
+        let options = AIConfigureForm.localModelOptions(
+            primary: "preset-default", current: "saved-model", discovered: []
+        )
+
+        XCTAssertEqual(options.models, ["default", "saved-model"])
+        XCTAssertTrue(options.isUnlisted)
+    }
+
+    func testLocalModelPickerTreatsSpecialChoicesAsSeparateFromServerModels() {
+        for selection in ["", "default", "custom"] {
+            let options = AIConfigureForm.localModelOptions(
+                primary: "preset-default", current: selection, discovered: ["default", "", "custom", "loaded-model"]
+            )
+
+            XCTAssertEqual(options.models, ["default", "loaded-model"])
+            XCTAssertFalse(options.isUnlisted)
+        }
+    }
+
+    func testLocalDiscoveryFallsBackToNativeTagsAfterAnEmptyCompatibilityList() async throws {
+        let models = try await discoverLocalModels(
+            compatibility: #"{"data":[]}"#,
+            native: #"{"models":[{"name":"second"},{"name":"first"}]}"#
+        )
+
+        XCTAssertEqual(models, ["first", "second"])
+    }
+
+    func testLocalDiscoveryReturnsAnEmptyListWhenOneEndpointReportsNoModels() async throws {
+        let compatibility = try await discoverLocalModels(compatibility: #"{"data":[]}"#, native: nil)
+        let native = try await discoverLocalModels(compatibility: nil, native: #"{"models":[]}"#)
+
+        XCTAssertEqual(compatibility, [])
+        XCTAssertEqual(native, [])
+    }
+
+    func testLocalDiscoveryFailsWhenNeitherEndpointReturnsAList() async {
+        do {
+            _ = try await discoverLocalModels(compatibility: #"{"error":"unavailable"}"#, native: nil)
+            XCTFail("Expected invalidResponse")
+        } catch let error as AIError {
+            XCTAssertEqual(error, .invalidResponse)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    private func discoverLocalModels(compatibility: String?, native: String?) async throws -> [String] {
+        try await LocalLLMProvider.fetchAvailableModels(baseURL: "http://localhost:1234/v1") { request in
+            let url = try XCTUnwrap(request.url)
+            let body = url.path == "/v1/models" ? compatibility : native
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: url, statusCode: body == nil ? 503 : 200, httpVersion: nil, headerFields: nil
+            ))
+            return (Data((body ?? "").utf8), response)
+        }
+    }
+
     func testLocalLLMNormalizesEmptyBaseURLAndModel() {
         let provider = LocalLLMProvider(baseURL: "", model: "  ")
         XCTAssertEqual(provider.baseURL, "http://localhost:1234/v1")
