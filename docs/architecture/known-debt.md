@@ -527,6 +527,9 @@ areas; stale debt notes are worse than none.
 
 ## AI providers
 
+- The custom loading toast spinner and AI action-bar glow respect macOS Reduce Motion.
+  Reduced motion uses a static hourglass or outline, and the animation is discarded if
+  the setting changes during a run.
 - Apple Intelligence is gated by one availability source. `AppleIntelligenceAvailability`
   (`Sources/OpenClip/AI/AppleIntelligenceAvailability.swift`) folds the `#available(macOS 26.0, *)`
   floor together with `SystemLanguageModel.default.availability` (`deviceNotEligible`,
