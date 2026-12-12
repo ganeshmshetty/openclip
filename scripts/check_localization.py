@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit Sources/OpenClip/Resources/Localizable.xcstrings and InfoPlist.xcstrings against Sources/."""
+"""Audit Localizable.xcstrings and InfoPlist.xcstrings against Sources/ and the supported-language roster."""
 from __future__ import annotations
 
 import argparse
@@ -11,7 +11,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 LOCALIZABLE_PATH = ROOT / "Sources" / "OpenClip" / "Resources" / "Localizable.xcstrings"
 INFOPLIST_PATH = ROOT / "Sources" / "OpenClip" / "Resources" / "InfoPlist.xcstrings"
-REQUIRED_LOCALES = ["fr", "ja", "zh-Hans", "zh-Hant"]
+ROSTER_PATH = ROOT / "scripts" / "supported-languages.json"
+
+_roster = json.loads(ROSTER_PATH.read_text(encoding="utf-8"))
+SOURCE_LOCALE = _roster["source"]
+SUPPORTED_LOCALES = [code for code in _roster["languages"] if code != SOURCE_LOCALE]
+REQUIRED_LOCALES = [code for code in _roster["complete"] if code != SOURCE_LOCALE]
+if not set(REQUIRED_LOCALES).issubset(SUPPORTED_LOCALES):
+    raise SystemExit(f"{ROSTER_PATH} has 'complete' locales outside 'languages'")
 
 SPEC_RE = re.compile(r"%(?:\d+\$)?(?:lld|ld|llu|[@dDuUxXoOfeEgGcCsSpaAF])")
 POS_STRIP_RE = re.compile(r"^%\d+\$")
@@ -188,10 +195,12 @@ def main() -> int:
         print(f"\nLocalization audit failed with {len(errors)} error(s).")
         return 1
 
+    pending = len(set(SUPPORTED_LOCALES) - set(REQUIRED_LOCALES))
     print(
         f"Localization audit passed: {len(xc_strings)} keys in Localizable.xcstrings "
-        f"(locales: {', '.join(REQUIRED_LOCALES)}), InfoPlist.xcstrings OK, "
-        f"stale candidates: {len(stale)}."
+        f"(complete: {', '.join(REQUIRED_LOCALES)}; "
+        f"roster: {len(SUPPORTED_LOCALES)} targets, {pending} pending), "
+        f"InfoPlist.xcstrings OK, stale candidates: {len(stale)}."
     )
     return 0
 
