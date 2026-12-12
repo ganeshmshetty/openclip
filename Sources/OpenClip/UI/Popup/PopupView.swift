@@ -9,46 +9,6 @@ import CoreGraphics
 import Core
 import SDWebImageSwiftUI
 
-
-struct PopupProcessingGlowBorder: View {
-    let cornerRadius: CGFloat
-    let reduceMotion: Bool
-
-    var body: some View {
-        if reduceMotion {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .stroke(Color.blue, lineWidth: 2)
-                .transition(.identity)
-        } else {
-            AnimatedProcessingGlowBorder(cornerRadius: cornerRadius)
-                .transition(.identity)
-        }
-    }
-}
-
-private struct AnimatedProcessingGlowBorder: View {
-    let cornerRadius: CGFloat
-    @State private var glowOffset: CGFloat = -1
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            .stroke(
-                LinearGradient(
-                    colors: [.clear, .blue.opacity(0.3), .blue, .cyan, .blue, .blue.opacity(0.3), .clear],
-                    startPoint: UnitPoint(x: glowOffset, y: 0.5),
-                    endPoint: UnitPoint(x: glowOffset + 1.2, y: 0.5)
-                ),
-                lineWidth: 2
-            )
-            .shadow(color: .blue.opacity(0.8), radius: 6)
-            .onAppear {
-                withAnimation(.linear(duration: 1.3).repeatForever(autoreverses: false)) {
-                    glowOffset = 1
-                }
-            }
-    }
-}
-
 // MARK: - Popup View
 
 @MainActor
@@ -130,7 +90,6 @@ public struct PopupView: View {
     @Setting(SettingKey.contextualPillPosition) private var contextualPillPosition
     @Setting(SettingKey.popupAlignment) private var popupAlignment
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Color scheme matching the effective theme, so `.primary` and glass agree with the chosen appearance.
     private var effectiveColorScheme: ColorScheme {
@@ -574,28 +533,18 @@ public struct PopupView: View {
                 .environment(\.colorScheme, effectiveColorScheme)
         } else if contextualActions.isEmpty && !showsContextualCompletionButton {
             standardIsland
-                .overlay(processingGlowBorder)
                 .environment(\.colorScheme, effectiveColorScheme)
         } else {
             HStack(spacing: islandGap) {
                 if contextualIslandTrailing {
                     standardIsland
-                        .overlay(processingGlowBorder)
                     contextualIsland
                 } else {
                     contextualIsland
                     standardIsland
-                        .overlay(processingGlowBorder)
                 }
             }
             .environment(\.colorScheme, effectiveColorScheme)
-        }
-    }
-
-    @ViewBuilder
-    private var processingGlowBorder: some View {
-        if isProcessingAI {
-            PopupProcessingGlowBorder(cornerRadius: cornerRadius, reduceMotion: reduceMotion)
         }
     }
 
