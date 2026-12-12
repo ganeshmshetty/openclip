@@ -511,6 +511,32 @@ final class ActionResultDeliveryTests: XCTestCase {
         return controller
     }
 
+    @MainActor
+    func testAnthropicStreamErrorDoesNotDeliverPartialAIReplacement() async {
+        let manager = AIServiceManager.shared
+        let previousProvider = manager.providerOverride
+        manager.providerOverride = AnthropicErrorFixtureProvider()
+        defer { manager.providerOverride = previousProvider }
+
+        let handler = RecordingHandler()
+        let toast = ToastPanelController()
+        let controller = shownController(resultHandler: handler, pasteProbe: FixedProbe(result: true),
+                                         appPolicy: .default, toastController: toast)
+        defer {
+            controller.hide()
+            toast.hide()
+        }
+        controller.frontmostBundleIDProvider = { "com.test" }
+
+        controller.runAIPromptReplacing(prompt: "Rewrite")
+        await controller.activeStreamingTask?.value
+
+        let message = String(localized: "The AI provider interrupted the response. Try again.")
+        await awaitToastMessage(toast, message)
+        XCTAssertTrue(handler.results.isEmpty, "An interrupted result must not be pasted or copied")
+        XCTAssertEqual(toast.currentFeedback?.message, message)
+    }
+
     /// Regression: a `.paste` dismisses the popup and `hide()` clears the session. Policy must be captured before that hide, or the Terminal escape hatch pastes instead of copying.
     @MainActor
     func testDeliverResultAppliesDenyPasteDespiteDismissingHide() async throws {
@@ -1982,6 +2008,30 @@ private final class FailingHandler: ActionResultHandler, Sendable {
         throw TestError()
     }
     func handleWithoutDismissal(_ result: ActionResult, in view: NSView?) async {}
+}
+
+@MainActor
+private struct AnthropicErrorFixtureProvider: AIProvider {
+    let type: AIProviderType = .cloud
+
+    func processStream(prompt: String, text: String) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { output in
+            let task = Task {
+                let lines = AsyncStream<String> { input in
+                    input.yield(#"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Draft fragment"}}"#)
+                    input.yield(#"data: {"type":"error","error":{"type":"overloaded_error"}}"#)
+                    input.finish()
+                }
+                do {
+                    try await CloudAPIProvider.readAnthropicEvents(lines) { output.yield($0) }
+                    output.finish()
+                } catch {
+                    output.finish(throwing: error)
+                }
+            }
+            output.onTermination = { _ in task.cancel() }
+        }
+    }
 }
 
 private struct FixedProbe: PasteAvailabilityProbing {

@@ -527,6 +527,7 @@ areas; stale debt notes are worse than none.
 
 ## AI providers
 
+- Anthropic in-stream error events fail the request, even after text deltas. The error card or toast uses a localized message without the provider error body.
 - Apple Intelligence is gated by one availability source. `AppleIntelligenceAvailability`
   (`Sources/OpenClip/AI/AppleIntelligenceAvailability.swift`) folds the `#available(macOS 26.0, *)`
   floor together with `SystemLanguageModel.default.availability` (`deviceNotEligible`,

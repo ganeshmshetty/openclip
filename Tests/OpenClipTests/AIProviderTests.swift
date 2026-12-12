@@ -20,6 +20,55 @@ final class AIProviderTests: XCTestCase {
 
     // MARK: - Cloud API
 
+    func testAnthropicStreamErrorStopsPartialResponse() async {
+        let lines = AsyncStream<String> { continuation in
+            continuation.yield(#"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Draft fragment"}}"#)
+            continuation.yield(#"data: {"type":"error","error":{"type":"overloaded_error","message":"Private provider detail"}}"#)
+            continuation.yield(#"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Late chunk"}}"#)
+            continuation.finish()
+        }
+        var chunks: [String] = []
+        do {
+            try await CloudAPIProvider.readAnthropicEvents(lines) { chunks.append($0) }
+            XCTFail("A provider error must not complete the partial answer")
+        } catch AIError.providerUnavailable(let message) {
+            XCTAssertFalse(message.contains("Private provider detail"))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+        XCTAssertEqual(chunks, ["Draft fragment"])
+    }
+
+    func testAnthropicStreamErrorWithoutDetailsStillFails() async {
+        let lines = AsyncStream<String> { continuation in
+            continuation.yield(#"data: {"type":"error"}"#)
+            continuation.finish()
+        }
+        do {
+            try await CloudAPIProvider.readAnthropicEvents(lines) { _ in XCTFail("Unexpected text") }
+            XCTFail("An error event must fail even without an error body")
+        } catch AIError.providerUnavailable {
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testAnthropicStreamSkipsNonTextEventsAndYieldsCompleteAnswer() async throws {
+        let lines = AsyncStream<String> { continuation in
+            continuation.yield("event: ping")
+            continuation.yield(#"data: {"type":"ping"}"#)
+            continuation.yield(#"data: {"type":"unknown_future_event"}"#)
+            continuation.yield(#"data: {"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Private reasoning"}}"#)
+            continuation.yield(#"data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Complete "}}"#)
+            continuation.yield(#"data:{"delta":{"text":"answer"}}"#)
+            continuation.yield(#"data: {"type":"message_stop"}"#)
+            continuation.finish()
+        }
+        var answer = ""
+        try await CloudAPIProvider.readAnthropicEvents(lines) { answer += $0 }
+        XCTAssertEqual(answer, "Complete answer")
+    }
+
     func testCloudAPIRejectsMissingKey() async {
         let provider = CloudAPIProvider(apiKey: "", model: "gpt-4o-mini")
         do {

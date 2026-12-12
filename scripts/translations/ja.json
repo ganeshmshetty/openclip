@@ -270,6 +270,7 @@
   "No text selected or on clipboard": "テキストが選択されておらず、クリップボードも空です",
   "API key required. Configure it in Preferences → AI.": "APIキーが必要です。環境設定 → AI で設定してください。",
   "Invalid URL: %@": "無効なURL: %@",
+  "The AI provider interrupted the response. Try again.": "AIプロバイダが応答を中断しました。もう一度お試しください。",
   "The AI provider returned an empty or unreadable response.": "AIプロバイダから空の応答、または読み取れない応答が返されました。",
   "AI request failed (HTTP %lld): %@": "AIリクエストが失敗しました (HTTP %lld): %@",
   "AI request failed (HTTP %lld).": "AIリクエストが失敗しました (HTTP %lld)。",

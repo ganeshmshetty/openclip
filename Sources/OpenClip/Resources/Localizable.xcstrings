@@ -22933,6 +22933,34 @@
         }
       }
     },
+    "The AI provider interrupted the response. Try again.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 提供商中断了响应。请重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI 供應商中斷了回應。請再試一次。"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le fournisseur IA a interrompu la réponse. Réessayez."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AIプロバイダが応答を中断しました。もう一度お試しください。"
+          }
+        }
+      }
+    },
     "The AI provider returned an empty or unreadable response.": {
       "localizations": {
         "zh-Hans": {

@@ -254,26 +254,8 @@ public final class CloudAPIProvider: AIProvider {
                         return
                     }
 
-                    struct AnthropicDeltaEvent: Decodable {
-                        struct Delta: Decodable {
-                            let type: String?
-                            let text: String?
-                        }
-                        let type: String?
-                        let delta: Delta?
-                    }
-
-                    for try await line in bytes.lines {
-                        guard !Task.isCancelled else { break }
-                        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard trimmed.hasPrefix("data:") else { continue }
-                        let dataStr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
-                        if dataStr == "[DONE]" { break }
-                        guard let chunkData = dataStr.data(using: .utf8) else { continue }
-                        if let decoded = try? JSONDecoder().decode(AnthropicDeltaEvent.self, from: chunkData),
-                           let text = decoded.delta?.text, !text.isEmpty {
-                            continuation.yield(text)
-                        }
+                    try await Self.readAnthropicEvents(bytes.lines) { text in
+                        continuation.yield(text)
                     }
                     AIRequestSupport.finishStream(continuation)
                 } catch {
@@ -282,6 +264,36 @@ public final class CloudAPIProvider: AIProvider {
             }
             continuation.onTermination = { _ in
                 task.cancel()
+            }
+        }
+    }
+
+    private struct AnthropicStreamEvent: Decodable {
+        struct Delta: Decodable {
+            let text: String?
+        }
+
+        let type: String?
+        let delta: Delta?
+    }
+
+    static func readAnthropicEvents<Lines: AsyncSequence>(
+        _ lines: Lines,
+        yieldText: (String) -> Void
+    ) async throws where Lines.Element == String {
+        let decoder = JSONDecoder()
+        for try await line in lines {
+            try Task.checkCancellation()
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("data:") else { continue }
+            let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
+            if payload == "[DONE]" { break }
+            guard let event = try? decoder.decode(AnthropicStreamEvent.self, from: Data(payload.utf8)) else { continue }
+            if event.type == "error" {
+                throw AIError.providerUnavailable(String(localized: "The AI provider interrupted the response. Try again."))
+            }
+            if let text = event.delta?.text, !text.isEmpty {
+                yieldText(text)
             }
         }
     }
