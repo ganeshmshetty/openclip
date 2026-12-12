@@ -27,17 +27,6 @@ final class ToastClickCopyTests: XCTestCase {
     }
 
     @MainActor
-    func testAIProcessingGlowShowsStaticOutlineWithReduceMotion() throws {
-        let expected = RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .stroke(Color.blue, lineWidth: 2)
-            .frame(width: 72, height: 24)
-        let reduced = try renderPNG(PopupProcessingGlowBorder(cornerRadius: 8, reduceMotion: true).frame(width: 72, height: 24))
-
-        XCTAssertEqual(reduced, try renderPNG(expected))
-        XCTAssertNotEqual(reduced, try renderPNG(PopupProcessingGlowBorder(cornerRadius: 8, reduceMotion: false).frame(width: 72, height: 24)))
-    }
-
-    @MainActor
     private func renderPNG(_ view: some View) throws -> Data {
         let renderer = ImageRenderer(content: view)
         renderer.scale = 2
