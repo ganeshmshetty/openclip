@@ -17,15 +17,32 @@ public struct InstalledPackageVersion: Sendable, Equatable {
     }
 }
 
+/// One store-sourced package with a newer version available, ready to show in the UI.
+public struct UpdatableExtension: Identifiable, Equatable, Sendable {
+    public let packageID: String
+    public let name: String
+    public let installedVersion: String
+    public let availableVersion: String
+
+    public var id: String { packageID }
+
+    public init(packageID: String, name: String, installedVersion: String, availableVersion: String) {
+        self.packageID = packageID
+        self.name = name
+        self.installedVersion = installedVersion
+        self.availableVersion = availableVersion
+    }
+}
+
 public enum ExtensionUpdatePlanner {
     /// Store-sourced packages whose semver-parseable available version is strictly newer than the
     /// installed manifest version (and compatible with `appVersion` when provided).
     /// Missing/unparseable versions on either side → not updatable.
-    public static func updatablePackageIDs(
+    public static func updatableExtensions(
         storeItems: [ExtensionItem],
         installed: [InstalledPackageVersion],
         appVersion: String? = nil
-    ) -> [String] {
+    ) -> [UpdatableExtension] {
         // Coalesce duplicate listings deterministically: later entries override earlier ones, so a
         // malformed response with repeated IDs can't trap in Dictionary(uniqueKeysWithValues:).
         let storeByID = storeItems.reduce(into: [String: ExtensionItem]()) { result, item in
@@ -43,7 +60,21 @@ public enum ExtensionUpdatePlanner {
                !ExtensionTrustGate.isCompatible(appVersion: appVersion, required: storeItem.minOpenClipVersion) {
                 return nil
             }
-            return pkg.packageID
-        }.sorted()
+            return UpdatableExtension(
+                packageID: pkg.packageID,
+                name: storeItem.name,
+                installedVersion: installed,
+                availableVersion: available
+            )
+        }.sorted { $0.packageID < $1.packageID }
+    }
+
+    public static func updatablePackageIDs(
+        storeItems: [ExtensionItem],
+        installed: [InstalledPackageVersion],
+        appVersion: String? = nil
+    ) -> [String] {
+        updatableExtensions(storeItems: storeItems, installed: installed, appVersion: appVersion)
+            .map(\.packageID)
     }
 }

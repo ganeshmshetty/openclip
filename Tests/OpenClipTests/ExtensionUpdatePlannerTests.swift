@@ -47,6 +47,44 @@ final class ExtensionUpdatePlannerTests: XCTestCase {
         XCTAssertEqual(ExtensionUpdatePlanner.updatablePackageIDs(storeItems: items, installed: installed), ["com.a"])
     }
 
+    func testUpdatableExtensionsIncludeNameAndVersionsSortedByPackageID() {
+        let items = [
+            ExtensionItem(
+                id: "com.b",
+                name: "Beta",
+                description: "",
+                author: "x",
+                icon: "",
+                downloadCount: 0,
+                downloadURL: "https://example.com/com.b.zip",
+                version: "2.0.0"
+            ),
+            ExtensionItem(
+                id: "com.a",
+                name: "Alpha",
+                description: "",
+                author: "x",
+                icon: "",
+                downloadCount: 0,
+                downloadURL: "https://example.com/com.a.zip",
+                version: "1.4.0"
+            ),
+            item("com.c", version: "1.0.0")
+        ]
+        let installed = [
+            InstalledPackageVersion(packageID: "com.c", installedVersion: "1.0.0", source: "store"),
+            InstalledPackageVersion(packageID: "com.b", installedVersion: "1.9.0", source: "store"),
+            InstalledPackageVersion(packageID: "com.a", installedVersion: "1.2.3", source: "store")
+        ]
+        XCTAssertEqual(
+            ExtensionUpdatePlanner.updatableExtensions(storeItems: items, installed: installed),
+            [
+                UpdatableExtension(packageID: "com.a", name: "Alpha", installedVersion: "1.2.3", availableVersion: "1.4.0"),
+                UpdatableExtension(packageID: "com.b", name: "Beta", installedVersion: "1.9.0", availableVersion: "2.0.0")
+            ]
+        )
+    }
+
     func testEqualOrOlderIsNotUpdatable() {
         let items = [item("com.a", version: "1.1.0"), item("com.b", version: "1.0.0")]
         let installed = [
