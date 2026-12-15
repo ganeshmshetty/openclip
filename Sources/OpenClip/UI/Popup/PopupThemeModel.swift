@@ -263,9 +263,7 @@ struct PopupFooterButtonChrome: ViewModifier {
     let isHovered: Bool
     var tint: Color? = nil
 
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: PopupMetrics.footerButtonCornerRadius, style: .continuous)
-    }
+    private let shape = Capsule()
 
     func body(content: Content) -> some View {
         Group {

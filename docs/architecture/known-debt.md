@@ -428,10 +428,10 @@ areas; stale debt notes are worse than none.
   view hit-testing; true cross-application click-through for interactive toast rings still
   requires window-level mouse-event routing (returning nil from hit-testing alone is insufficient).
 - Search and result-card footers share separate theme-aware buttons.
-  `PopupFooterButtonChrome` uses a native `.glassEffect` rounded rectangle for the glass theme on
+  `PopupFooterButtonChrome` uses a native `.glassEffect` capsule for the glass theme on
   macOS 26+, with a material/tint fallback; secondary actions are neutral and the primary action
   uses the accent color. In light mode, primary glass buttons use a full-opacity accent base and
-  glass tint to avoid washing out the color beneath white labels. Buttons have a 12pt radius, compact targets, and a 6pt gap, with an 8pt
+  glass tint to avoid washing out the color beneath white labels. Buttons are capsules with compact targets and a 6pt gap, with an 8pt
   trailing inset so the final button sits closer to the popup edge.
 - The search header can move the popup. Dragging its magnifying glass or the clear strips above
   and below the text field uses the result card's panel-drag path; editing and selecting search text

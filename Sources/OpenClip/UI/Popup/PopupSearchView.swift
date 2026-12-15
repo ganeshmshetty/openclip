@@ -121,7 +121,6 @@ public struct PopupSearchView: View {
     private var topPadding: CGFloat { Self.listTopPadding * windowScale }
     private var cardCornerRadius: CGFloat { PopupMetrics.searchCornerRadius * windowScale }
     private var rowCornerRadius: CGFloat { PopupMetrics.searchRowCornerRadius * windowScale }
-    private var footerButtonCornerRadius: CGFloat { PopupMetrics.footerButtonCornerRadius * windowScale }
 
     /// The AI rows under the results for the current query: Ask + Save when nothing matched, none otherwise.
     private var promptRows: [PaletteAIPromptRow] {
@@ -943,7 +942,7 @@ public struct PopupSearchView: View {
                 isHovered: hoveredFooterButton == id,
                 tint: isAccent ? .accentColor : nil
             )
-            .contentShape(RoundedRectangle(cornerRadius: footerButtonCornerRadius, style: .continuous))
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { isHovering in

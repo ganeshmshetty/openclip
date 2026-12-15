@@ -50,8 +50,8 @@ public enum PopupMetrics {
     /// Corner radius for the action-search palette results card.
     public static let searchCornerRadius: CGFloat = 16.0
     public static let searchRowCornerRadius: CGFloat = 9.0
-    /// Shared radius for footer controls in the search palette and result card.
-    public static let footerButtonCornerRadius: CGFloat = 10.0
+    /// Corner radius for the follow-up text field in the result card.
+    public static let followUpFieldCornerRadius: CGFloat = 10.0
     public static let toastCornerRadius: CGFloat = 14.0
     /// Maximum character length displayed in floating toast bubbles before truncating with an ellipsis.
     public static let toastMaxCharacterLength: Int = 40
