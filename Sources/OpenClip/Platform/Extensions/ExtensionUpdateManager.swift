@@ -12,16 +12,18 @@ import Combine
 public final class ExtensionUpdateManager: ObservableObject {
     public static let shared = ExtensionUpdateManager()
 
-    @Published public private(set) var updatablePackageIDs: [String] = []
+    @Published public private(set) var updatableExtensions: [UpdatableExtension] = []
     @Published public private(set) var isChecking = false
+    @Published public private(set) var updatingPackageIDs: Set<String> = []
+    @Published public private(set) var isUpdatingAll = false
     /// Result of the latest `updateAll` batch; nil until one runs.
     @Published public private(set) var lastBatchResult: ExtensionUpdateBatchResult?
+
+    public var updatablePackageIDs: [String] { updatableExtensions.map(\.packageID) }
 
     private let settings: any SettingsStore
     private let appVersionProvider: @MainActor () -> String
     private var automaticUpdateTask: Task<Void, Never>?
-    private var isUpdating = false
-    private var updatingPackageIDs: Set<String> = []
 
     @Published public var automaticallyUpdatesExtensions: Bool {
         didSet {
@@ -57,11 +59,11 @@ public final class ExtensionUpdateManager: ObservableObject {
     }
 
     func performAutomaticUpdate() async {
-        guard automaticallyUpdatesExtensions, !isChecking, !isUpdating else { return }
+        guard automaticallyUpdatesExtensions, !isChecking, !isUpdatingAll else { return }
         await checkForUpdates()
         guard automaticallyUpdatesExtensions, !Task.isCancelled else { return }
-        isUpdating = true
-        defer { isUpdating = false }
+        isUpdatingAll = true
+        defer { isUpdatingAll = false }
         for id in updatablePackageIDs {
             guard automaticallyUpdatesExtensions, !Task.isCancelled else { break }
             // Never replace developer or sideloaded packages, even if their id is in the store.
@@ -122,7 +124,7 @@ public final class ExtensionUpdateManager: ObservableObject {
         }
         // Keep the previous updatable set rather than computing from partial data.
         guard page > totalPages else { return }
-        updatablePackageIDs = ExtensionUpdatePlanner.updatablePackageIDs(
+        updatableExtensions = ExtensionUpdatePlanner.updatableExtensions(
             storeItems: allItems,
             installed: installed,
             appVersion: appVersionProvider()
@@ -158,6 +160,11 @@ public final class ExtensionUpdateManager: ObservableObject {
     /// Failures are logged and collected, not allowed to abort the batch.
     @discardableResult
     public func updateAll() async -> ExtensionUpdateBatchResult {
+        guard !isUpdatingAll else {
+            return ExtensionUpdateBatchResult(succeeded: [], failed: [:])
+        }
+        isUpdatingAll = true
+        defer { isUpdatingAll = false }
         var succeeded: [String] = []
         var failed: [String: String] = [:]
         for id in updatablePackageIDs {

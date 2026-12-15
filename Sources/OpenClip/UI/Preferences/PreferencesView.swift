@@ -826,6 +826,10 @@ public struct PreferencesView: View {
                 .buttonStyle(.plain)
                 .help(String(localized: "More"))
             }
+
+            if router.currentPage == .store || router.currentPage == .customize {
+                ExtensionUpdatesButton()
+            }
         }
     }
 
