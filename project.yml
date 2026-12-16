@@ -2,7 +2,7 @@ name: OpenClip
 options:
   bundleIdPrefix: com.openclip
   developmentLanguage: en
-  knownRegions: [en, Base, zh-Hans, zh-Hant, fr, ja]
+  knownRegions: [en, Base, cs, da, de, es, fr, it, ja, ko, nl, pl, pt-BR, ro, ru, sk, sv, tr, uk, zh-Hans, zh-Hant]
 targets:
   Core:
     type: framework
@@ -63,10 +63,25 @@ targets:
         SUAutomaticallyUpdate: false
         CFBundleLocalizations:
           - en
+          - cs
+          - da
+          - de
+          - es
+          - fr
+          - it
+          - ja
+          - ko
+          - nl
+          - pl
+          - pt-BR
+          - ro
+          - ru
+          - sk
+          - sv
+          - tr
+          - uk
           - zh-Hans
           - zh-Hant
-          - fr
-          - ja
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
