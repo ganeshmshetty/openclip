@@ -41,6 +41,10 @@ public final class PopupModeStore: ObservableObject {
     @Published public var pageStepRequest: PopupPageStepRequest? = nil
     /// Latest keyboard request to expand or collapse the inline word-completion bar.
     @Published public var completionToggleRequest: PopupCompletionToggleRequest? = nil
+    /// Active horizontal alignment for the main bar inside a pre-expanded panel during pagination.
+    @Published public var paginationHorizontalAnchor: PopupPanel.HorizontalAnchor = .right
+    /// Active horizontal alignment for the sub-bar inside a pre-expanded panel during pagination.
+    @Published public var subBarPaginationHorizontalAnchor: PopupPanel.HorizontalAnchor = .right
     /// Main-bar slot layout kept in sync by `PopupView` (or computed by `PopupWindowController` fallback).
     public var mainBarNavigationLayout = PopupBarNavigationLayout()
     /// Open sub-bar slot layout kept in sync by `SubBarPanelController`.
