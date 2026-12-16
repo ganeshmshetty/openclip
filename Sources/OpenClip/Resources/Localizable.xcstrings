@@ -266,7 +266,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ke stažení"
+            "value": "%@ stažení"
           }
         },
         "da": {
@@ -384,7 +384,7 @@
         "cs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ ke stažení"
+            "value": "%@ stažení"
           }
         },
         "da": {
@@ -28694,13 +28694,13 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Перетащить сюда"
+            "value": "Капля"
           }
         },
         "sk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Presunúť sem"
+            "value": "Kvapka"
           }
         },
         "sv": {
