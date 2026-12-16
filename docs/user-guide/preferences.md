@@ -128,7 +128,7 @@ The **Suggestions** card controls the separate bar that offers matching actions 
 
 ## Actions per page
 
-In Customize, use the minus and plus stepper to choose 2 to 24 actions per page (default 6). This applies to the main bar and to group bars. Wide actions and smaller displays can still cause pagination before the chosen count is reached.
+In Customize, use the minus and plus stepper to choose 2 to 24 actions per page (default 6). This applies to the main bar and to group bars. Wide actions and smaller displays can still cause pagination before the chosen count is reached. Swipe horizontally with two fingers on the bar or a group bar to turn pages; there is no scrollbar. Swiping horizontally elsewhere keeps the popup open, while vertical scrolling still dismisses it.
 
 ## AI provider setup
 

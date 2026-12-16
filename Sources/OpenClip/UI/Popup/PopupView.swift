@@ -362,6 +362,14 @@ public struct PopupView: View {
         return p[clamped]
     }
 
+    private func stepMainBarPage(by delta: Int) {
+        guard !isStatic, delta != 0 else { return }
+        let target = PopupPageLayout.steppedPage(currentPage: currentPage, delta: delta, pageCount: totalPages)
+        guard target != currentPage else { return }
+        onPaginationAnchor?(.center)
+        currentPage = target
+    }
+
     /// True when the contextual island is drawn after (to the right of) the standard island.
     private var contextualIslandTrailing: Bool {
         let position = ContextualPillPosition(rawValue: contextualPillPosition) ?? .auto
@@ -421,6 +429,10 @@ public struct PopupView: View {
                     currentPage = nav.mainBarPage
                 }
                 syncKeyboardHighlight()
+            }
+            .onChange(of: modeStore.pageStepRequest) { _, request in
+                guard let request, request.surface == .mainBar else { return }
+                stepMainBarPage(by: request.delta)
             }
             .onChange(of: inCompletionMode) { _, _ in
                 publishNavigationContext()

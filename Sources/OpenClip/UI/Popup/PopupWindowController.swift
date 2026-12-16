@@ -170,6 +170,11 @@ public class PopupWindowController {
     /// Trackpad scroll accumulator, so resting palms or finger-lift micro-scrolls don't dismiss.
     private var accumulatedScrollDelta: CGFloat = 0
 
+    /// Horizontal trackpad/Magic Mouse gesture recognizer for bar pagination.
+    private var pageSwipeRecognizer = PopupPageSwipeRecognizer()
+    /// Bar claimed by the active horizontal gesture; kept through momentum and panel resizing.
+    private var activePaginationSurface: PopupPageSurface?
+
     /// True while a detached interactive surface is open (`ActionResult.suspendsScrollDismissal`). Cleared when the session ends.
     private var isScrollDismissalSuspended = false
     private var distanceDismissGraceUntil: TimeInterval?
@@ -359,6 +364,8 @@ public class PopupWindowController {
         self.currentActions = activeActions
 
         modeStore.inlineResults.removeAll()
+        modeStore.pageStepRequest = nil
+        resetPaginationGesture()
         let catalog = ActionCoordinator.shared.searchCatalog(for: actionContext)
         var combinedActions = activeActions
         for item in catalog where !combinedActions.contains(where: { $0.id == item.id }) {
@@ -645,6 +652,8 @@ public class PopupWindowController {
         barHoverFrames = [:]
         lastVisibleMainBarPage = 0
         keyboardPointerFreezeOrigin = nil
+        resetPaginationGesture()
+        modeStore.pageStepRequest = nil
         modeStore.canPaste = pasteAvailable
         openedDirectlyInSearch = (initialMode == .search)
     }
@@ -690,6 +699,7 @@ public class PopupWindowController {
             preSearchFrame = panel.frame
         }
         subBarController.hide()
+        resetPaginationGesture()
         modeStore.isSubBarActive = false
         modeStore.activeSubGroupID = nil
         if modeStore.mode != .search || scope != nil {
@@ -1235,6 +1245,7 @@ public class PopupWindowController {
         modeStore.isSurfaceUserSized = false
         modeStore.canPaste = nil
         modeStore.inlineResults.removeAll()
+        modeStore.pageStepRequest = nil
         // Clear click intent so a stale intent or declared delivery can't leak into the next session.
         pendingClickIntent = .primary
         pendingDelivery = nil
@@ -1245,6 +1256,7 @@ public class PopupWindowController {
         pendingActionOutputKind = nil
         pendingActionPresentation = nil
         accumulatedScrollDelta = 0
+        resetPaginationGesture()
         isScrollDismissalSuspended = false
         distanceDismissGraceUntil = nil
         isRightClickInProgress = false
@@ -1388,6 +1400,125 @@ public class PopupWindowController {
         _ = handleEventAndShouldSwallow(event)
     }
 
+    /// Horizontal scrolling pages the bar/sub-bar it starts on and keeps that claim through momentum,
+    /// even if the bar resizes away from the pointer. Horizontal scrolls elsewhere are left alone;
+    /// only vertical scrolling accumulates the dismissal distance.
+    private func handleScrollWheelEvent(_ event: NSEvent) -> Bool {
+        // Search scrolls the results list; the modal card scrolls its own body; detached surfaces own their scroll.
+        if modeStore.mode == .search || modeStore.mode == .content || isScrollDismissalSuspended {
+            resetPaginationGesture()
+            return false
+        }
+
+        let timestamp = event.timestamp
+        pageSwipeRecognizer.resetIfIdle(at: timestamp)
+        if !pageSwipeRecognizer.hasActiveSession {
+            activePaginationSurface = nil
+        }
+
+        let phase = Self.gesturePhase(event.phase)
+        let surfaceAtPointer = (phase == .began || activePaginationSurface == nil)
+            ? pagedBarSurface(at: pointerLocationProvider())
+            : activePaginationSurface
+        if phase == .began {
+            activePaginationSurface = surfaceAtPointer
+        }
+
+        let deltas = PopupPageSwipeRecognizer.normalizedScrollDeltas(
+            scrollingDeltaX: event.scrollingDeltaX,
+            scrollingDeltaY: event.scrollingDeltaY,
+            fallbackDeltaX: event.deltaX,
+            fallbackDeltaY: event.deltaY,
+            isPrecise: event.hasPreciseScrollingDeltas
+        )
+        let sample = PopupPageSwipeRecognizer.Event(
+            deltaX: deltas.x,
+            deltaY: deltas.y,
+            phase: phase,
+            momentumPhase: Self.gesturePhase(event.momentumPhase),
+            timestamp: timestamp
+        )
+
+        switch pageSwipeRecognizer.handle(sample) {
+        case .undecided:
+            if !pageSwipeRecognizer.hasActiveSession {
+                activePaginationSurface = nil
+            }
+            return false
+
+        case .horizontal(let step):
+            if activePaginationSurface == nil {
+                activePaginationSurface = surfaceAtPointer
+            }
+            let target = activePaginationSurface
+            if !pageSwipeRecognizer.hasActiveSession {
+                activePaginationSurface = nil
+            }
+            guard let target else {
+                // Horizontal swipe outside both bars: leave it to the underlying app, never dismiss.
+                return false
+            }
+            accumulatedScrollDelta = 0
+            if let step {
+                modeStore.requestPageStep(step, on: target)
+            }
+            return true
+
+        case .vertical:
+            activePaginationSurface = nil
+        }
+
+        // Ignore the phantom scrollWheel a trackpad right-click emits before rightMouseDown, so it isn't dismissed.
+        let dominated = event.phase == .mayBegin || event.phase == .cancelled
+        let zeroScroll = event.scrollingDeltaX == 0 && event.scrollingDeltaY == 0
+        if dominated && zeroScroll { return false }
+
+        let rawDelta = hypot(event.scrollingDeltaX, event.scrollingDeltaY)
+        let delta = event.hasPreciseScrollingDeltas ? rawDelta : (rawDelta > 0 || event.deltaY != 0 ? 12.0 : 0.0)
+
+        if event.phase == .began {
+            accumulatedScrollDelta = delta
+        } else if event.phase == .ended || event.phase == .cancelled {
+            accumulatedScrollDelta = 0
+        } else {
+            accumulatedScrollDelta += delta
+        }
+
+        if accumulatedScrollDelta >= 12.0 {
+            accumulatedScrollDelta = 0
+            hide()
+        }
+        return false
+    }
+
+    private func resetPaginationGesture() {
+        pageSwipeRecognizer.reset()
+        activePaginationSurface = nil
+    }
+
+    /// Test seam for routing scroll/swipe events to a bar surface without ordering real panels.
+    var pagedBarSurfaceOverride: (@MainActor (CGPoint) -> PopupPageSurface?)?
+
+    private func pagedBarSurface(at screenLocation: CGPoint) -> PopupPageSurface? {
+        if let pagedBarSurfaceOverride { return pagedBarSurfaceOverride(screenLocation) }
+        if subBarController.isShowing && subBarController.isOverContent(screenLocation) {
+            return .subBar
+        }
+        if isOverPanelContent(screenLocation) {
+            return .mainBar
+        }
+        return nil
+    }
+
+    nonisolated static func gesturePhase(_ phase: NSEvent.Phase) -> PopupPageSwipeRecognizer.Phase {
+        if phase.contains(.cancelled) { return .cancelled }
+        if phase.contains(.ended) { return .ended }
+        if phase.contains(.began) { return .began }
+        if phase.contains(.changed) || phase.contains(.stationary) { return .changed }
+        if phase.contains(.mayBegin) { return .mayBegin }
+        return .none
+    }
+
     private func handleLocalEvent(_ event: NSEvent) -> NSEvent? {
         if handleEventAndShouldSwallow(event) {
             return nil
@@ -1506,32 +1637,20 @@ public class PopupWindowController {
             }
             return false
         case .scrollWheel:
-            // Search scrolls the results list; the modal card scrolls its own content and never dismisses.
-            if modeStore.mode == .search || modeStore.mode == .content { return false }
-            // A detached surface (e.g. Look Up) scrolls its own content and must not dismiss its popup.
-            if isScrollDismissalSuspended { return false }
-            // Ignore the phantom scrollWheel a trackpad right-click emits before rightMouseDown, so it isn't dismissed.
-            let dominated = event.phase == .mayBegin || event.phase == .cancelled
-            let zeroScroll = event.scrollingDeltaX == 0 && event.scrollingDeltaY == 0
-            if dominated && zeroScroll { return false }
-
-            let rawDelta = hypot(event.scrollingDeltaX, event.scrollingDeltaY)
-            let delta = event.hasPreciseScrollingDeltas ? rawDelta : (rawDelta > 0 || event.deltaY != 0 ? 12.0 : 0.0)
-
-            if event.phase == .began {
-                accumulatedScrollDelta = delta
-            } else if event.phase == .ended || event.phase == .cancelled {
-                accumulatedScrollDelta = 0
-            } else {
-                accumulatedScrollDelta += delta
-            }
-
-            if accumulatedScrollDelta >= 12.0 {
-                accumulatedScrollDelta = 0
-                hide()
-            }
-            return false
+            return handleScrollWheelEvent(event)
         case .swipe:
+            if let step = PopupPageSwipeRecognizer.swipeStep(deltaX: event.deltaX, deltaY: event.deltaY) {
+                guard modeStore.mode == .actions else {
+                    if !cardIsModal { hide(reason: "swipe") }
+                    return false
+                }
+                guard let surface = pagedBarSurface(at: pointerLocationProvider()) else {
+                    return false
+                }
+                accumulatedScrollDelta = 0
+                modeStore.requestPageStep(step, on: surface)
+                return true
+            }
             if !cardIsModal {
                 hide(reason: "swipe")
             }

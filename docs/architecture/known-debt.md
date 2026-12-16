@@ -395,6 +395,10 @@ areas; stale debt notes are worse than none.
   re-activated on `exitKeyMode`/`hide`.
 - Search and content modes suspend distance and scroll-wheel auto-dismissal while
   `modeStore.mode == .search` or `.content`, so typing or scrolling inside the card does not close it.
+  In action mode, horizontal trackpad/Magic Mouse scrolling or swipe events over the main bar or group
+  sub-bar page that surface instead of dismissing (`PopupPageSwipeRecognizer` + `modeStore.pageStepRequest`);
+  the claimed surface stays latched through momentum and page-width resizes. Horizontal scrolls elsewhere
+  are ignored rather than dismissing; only vertical scrolling accumulates dismissal.
   Dragging a result card sets `hasUserMovedCard` only to keep `keepPanelOnScreen` from snapping it back;
   it no longer pins the card. Only `modeStore.mode == .content && modeStore.isCardPinned` sets
   `cardIsModal` so the card survives outside clicks, window key-resignation, `.swipe` gestures, and
