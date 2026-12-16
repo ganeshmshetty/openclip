@@ -129,3 +129,69 @@ struct ChevronStripLayout: Layout, Sendable {
         }
     }
 }
+
+/// Keeps `standardIsland` at a single structural identity across page turns when the contextual
+/// island appears on page 0 only, and sizes strictly to `standard` on subsequent pages so an
+/// exiting contextual island never holds extra width during the spring morph.
+struct MainBarIslandLayout: Layout, Sendable {
+    enum Role: Sendable {
+        case standard
+        case contextual
+    }
+
+    struct RoleKey: LayoutValueKey {
+        static let defaultValue: Role? = nil
+    }
+
+    let showsContextual: Bool
+    let contextualTrailing: Bool
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let standard = subviews.last(where: { $0[RoleKey.self] == .standard })
+        let standardSize = standard?.sizeThatFits(.unspecified) ?? .zero
+        guard showsContextual,
+              let contextual = subviews.last(where: { $0[RoleKey.self] == .contextual }) else {
+            return standardSize
+        }
+        let contextualSize = contextual.sizeThatFits(.unspecified)
+        guard contextualSize.width > 0 else { return standardSize }
+        return CGSize(
+            width: standardSize.width + spacing + contextualSize.width,
+            height: max(standardSize.height, contextualSize.height)
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let standard = subviews.last(where: { $0[RoleKey.self] == .standard })
+        let standardSize = standard?.sizeThatFits(.unspecified) ?? .zero
+        if contextualTrailing {
+            standard?.place(
+                at: CGPoint(x: bounds.minX, y: bounds.midY),
+                anchor: .leading,
+                proposal: .unspecified
+            )
+            for subview in subviews where subview[RoleKey.self] == .contextual {
+                subview.place(
+                    at: CGPoint(x: bounds.minX + standardSize.width + spacing, y: bounds.midY),
+                    anchor: .leading,
+                    proposal: .unspecified
+                )
+            }
+        } else {
+            standard?.place(
+                at: CGPoint(x: bounds.maxX, y: bounds.midY),
+                anchor: .trailing,
+                proposal: .unspecified
+            )
+            let standardMinX = bounds.maxX - standardSize.width
+            for subview in subviews where subview[RoleKey.self] == .contextual {
+                subview.place(
+                    at: CGPoint(x: standardMinX - spacing, y: bounds.midY),
+                    anchor: .trailing,
+                    proposal: .unspecified
+                )
+            }
+        }
+    }
+}

@@ -1232,14 +1232,16 @@ public class PopupWindowController {
                     panel.invalidateCursorRects(for: contentView)
                 }
                 performWithoutAnimation {
-                    applyPanelFrame(to: CGSize(width: preExpandedWidth, height: currentFrame.height), on: panel, display: true)
+                    applyPanelFrame(to: CGSize(width: preExpandedWidth, height: currentFrame.height), on: panel, display: false)
                     panel.contentView?.layoutSubtreeIfNeeded()
                 }
+                updatePopupHover(at: pointerLocationProvider())
                 didPreExpand = true
             } else if anchorChanged {
                 performWithoutAnimation {
                     panel.contentView?.layoutSubtreeIfNeeded()
                 }
+                updatePopupHover(at: pointerLocationProvider())
                 didPreExpand = true
             }
         }
@@ -1290,7 +1292,7 @@ public class PopupWindowController {
         let morphSize = CGSize(width: expandedWidth, height: targetSize.height)
         if abs(current.width - morphSize.width) >= 1 || abs(current.height - morphSize.height) >= 1 {
             performWithoutAnimation {
-                applyPanelFrame(to: morphSize, on: panel)
+                applyPanelFrame(to: morphSize, on: panel, display: false)
                 panel.contentView?.layoutSubtreeIfNeeded()
             }
         } else {
@@ -1321,7 +1323,7 @@ public class PopupWindowController {
             panel.invalidateCursorRects(for: contentView)
         }
         performWithoutAnimation {
-            applyPanelFrame(to: targetSize, on: panel)
+            applyPanelFrame(to: targetSize, on: panel, display: false)
             panel.contentView?.layoutSubtreeIfNeeded()
         }
         updatePopupHover(at: pointerLocationProvider())
@@ -1481,7 +1483,9 @@ public class PopupWindowController {
         clearPendingGroupAim()
         isMenuTracking = false
         lastToastFocusX = nil
+        PopupHoverState.shared.boundsWidth = nil
         PopupHoverState.shared.location = nil
+        SubBarHoverState.shared.boundsWidth = nil
         SubBarHoverState.shared.location = nil
     }
 
@@ -1926,9 +1930,11 @@ public class PopupWindowController {
 
     func updatePopupHover(at screenLocation: CGPoint, toggleClickThrough: Bool = true) {
         guard let panel, panel.isVisible, let contentView = panel.contentView else {
+            PopupHoverState.shared.boundsWidth = nil
             PopupHoverState.shared.location = nil
             return
         }
+        PopupHoverState.shared.boundsWidth = contentView.bounds.width
 
         // Click-through over the shadow ring lets clicks reach the app below. Only with global monitoring: otherwise
         // nothing notices re-entry and the panel would stay inert. The tracking-area path passes `toggleClickThrough: false`.
@@ -1956,15 +1962,18 @@ public class PopupWindowController {
 
     func updateSubBarHover(at screenLocation: CGPoint, toggleClickThrough: Bool = true) {
         guard subBarController.isShowing else {
+            SubBarHoverState.shared.boundsWidth = nil
             SubBarHoverState.shared.location = nil
             return
         }
 
         let subPanel = subBarController.panel
         guard subPanel.isVisible, let contentView = subPanel.contentView else {
+            SubBarHoverState.shared.boundsWidth = nil
             SubBarHoverState.shared.location = nil
             return
         }
+        SubBarHoverState.shared.boundsWidth = contentView.bounds.width
 
         let overContent = subBarController.isOverContent(screenLocation)
         if toggleClickThrough, SubBarHoverState.shared.usesGlobalMouseMonitoring {

@@ -127,6 +127,7 @@ public struct PopupView: View {
     @ObservedObject private var aiManager = AIServiceManager.shared
     @State private var hoveredTarget: PopupHoverTarget?
     @State private var hoverFrames: [PopupHoverTarget: CGRect] = [:]
+    @State private var hoverSpaceWidth: CGFloat = 0
     @State private var isShowingCompletions: Bool
     @State private var isProcessingAI: Bool = false
     @State private var aiTask: Task<Void, Never>? = nil
@@ -402,23 +403,26 @@ public struct PopupView: View {
         return totalContentWidth + 2 * PopupMetrics.popupShadowInset + 64 * scale
     }
 
-    private func transitionMainBarPage(to targetPage: Int, anchor: PopupPanel.HorizontalAnchor) {
+    private func transitionMainBarPage(
+        to targetPage: Int,
+        anchor: PopupPanel.HorizontalAnchor,
+        direction explicitDirection: Int? = nil
+    ) {
         let clamped = max(0, min(targetPage, totalPages - 1))
         guard clamped != currentPage else { return }
-        pageDirection = clamped > currentPage ? 1 : -1
+        pageDirection = explicitDirection ?? (clamped > currentPage ? 1 : -1)
+        let performFlip = {
+            withAnimation(PopupMetrics.pageSpring) {
+                currentPage = clamped
+            }
+        }
         let didPreExpand = onPaginationAnchor?(anchor, expectedPanelWidth(forPage: clamped)) ?? false
         if didPreExpand {
             // Wait one run-loop tick so CoreAnimation commits the non-animated NSHostingView
             // bounds expansion before SwiftUI opens the spring transaction.
-            DispatchQueue.main.async {
-                withAnimation(PopupMetrics.pageSpring) {
-                    currentPage = clamped
-                }
-            }
+            DispatchQueue.main.async(execute: performFlip)
         } else {
-            withAnimation(PopupMetrics.pageSpring) {
-                currentPage = clamped
-            }
+            performFlip()
         }
     }
 
@@ -426,7 +430,7 @@ public struct PopupView: View {
         guard !isStatic, delta != 0 else { return }
         let target = PopupPageLayout.steppedPage(currentPage: currentPage, delta: delta, pageCount: totalPages)
         guard target != currentPage else { return }
-        transitionMainBarPage(to: target, anchor: .center)
+        transitionMainBarPage(to: target, anchor: .center, direction: delta > 0 ? 1 : -1)
     }
 
     /// True when the contextual island is drawn after (to the right of) the standard island.
@@ -465,15 +469,16 @@ public struct PopupView: View {
                         }
                 }
             )
+            .popupHoverSpace()
             .frame(
                 maxWidth: (!isStatic && modeStore.mode == .actions) ? .infinity : nil,
                 alignment: modeStore.paginationHorizontalAnchor.swiftUIAlignment
             )
             .animation(nil, value: modeStore.paginationHorizontalAnchor)
-            .coordinateSpace(name: "popupHoverSpace")
-            .onPreferenceChange(PopupHoverFramePreferenceKey.self) { frames in
+            .onPreferenceChange(PopupHoverFramePreferenceKey.self) { snapshot in
                 MainActor.assumeIsolated {
-                    hoverFrames = frames
+                    hoverFrames = snapshot.frames
+                    hoverSpaceWidth = snapshot.spaceWidth
                     updateHoveredTarget(for: hoverState.location)
                     publishNavigationContext()
                     if modeStore.keyboardNavigation.isActive {
@@ -487,6 +492,9 @@ public struct PopupView: View {
             }
             .onReceive(hoverState.$location) { location in
                 updateHoveredTarget(for: location)
+            }
+            .onChange(of: modeStore.paginationHorizontalAnchor) { _, _ in
+                updateHoveredTarget(for: hoverState.location)
             }
             .onChange(of: modeStore.keyboardNavigation) { _, nav in
                 guard !isStatic else { return }
@@ -621,18 +629,25 @@ public struct PopupView: View {
                     colorScheme: effectiveColorScheme
                 )
                 .environment(\.colorScheme, effectiveColorScheme)
-        } else if visibleContextualIslandActions.isEmpty {
-            standardIsland
-                .environment(\.colorScheme, effectiveColorScheme)
         } else {
-            HStack(spacing: islandGap) {
-                if contextualIslandTrailing {
-                    standardIsland
+            MainBarIslandLayout(
+                showsContextual: !visibleContextualIslandActions.isEmpty,
+                contextualTrailing: contextualIslandTrailing,
+                spacing: islandGap
+            ) {
+                if !visibleContextualIslandActions.isEmpty {
                     contextualIsland
-                } else {
-                    contextualIsland
-                    standardIsland
+                        .layoutValue(key: MainBarIslandLayout.RoleKey.self, value: .contextual)
+                        .allowsHitTesting(currentPage == 0)
+                        .transformPreference(PopupHoverFramePreferenceKey.self) { snapshot in
+                            if currentPage != 0 {
+                                snapshot.frames.removeAll()
+                            }
+                        }
+                        .transition(DirectionalPageTransition(direction: pageDirection))
                 }
+                standardIsland
+                    .layoutValue(key: MainBarIslandLayout.RoleKey.self, value: .standard)
             }
             .environment(\.colorScheme, effectiveColorScheme)
         }
@@ -909,14 +924,13 @@ public struct PopupView: View {
                 let isHovered = hoveredTarget == .search
                 let affordanceForeground: Color = isHovered ? .white : PopupThemeModel.restForeground(for: effectiveTheme)
                 Button {
-                    let frame = hoverFrames[.search]
-                    onEnterSearch(frame)
+                    onEnterSearch(panelFrame(for: .search))
                 } label: {
                     Image(systemName: "command")
                         .font(.system(size: 15 * scale, weight: .regular))
                         .foregroundColor(affordanceForeground)
                         .frame(width: buttonWidth, height: barButtonHeight)
-                        .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, trailingEdge: true, isHovered: isHovered, namespace: hoverHighlightNamespace, matchedID: barHoverMatchID)
+                        .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, trailingEdge: true, isHovered: isHovered, namespace: hoverHighlightNamespace, matchedID: nil)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Search all actions")
@@ -1091,8 +1105,7 @@ public struct PopupView: View {
                 // Group rows open scoped search palette on click; sub-bar opens on hover dwell
                 Button {
                     onCancelSubBarDwell?()
-                    let frame = hoverFrames[.action(index)]
-                    onEnteredScopedSearch?(action, frame)
+                    onEnteredScopedSearch?(action, panelFrame(for: .action(index)))
                 } label: {
                     labelView
                 }
@@ -1118,8 +1131,7 @@ public struct PopupView: View {
                     Button {
                         guard action.isEnabled(for: context) else { return }
                         onCancelSubBarDwell?()
-                        let frame = hoverFrames[.action(index)]
-                        onEnteredScopedSearch?(action, frame)
+                        onEnteredScopedSearch?(action, panelFrame(for: .action(index)))
                     } label: {
                         labelView
                     }
@@ -1217,8 +1229,11 @@ public struct PopupView: View {
                 .animation(nil, value: systemImage)
                 .foregroundColor(isHovered ? .white : PopupThemeModel.restForeground(for: effectiveTheme))
                 .frame(width: chevronWidth, height: barButtonHeight)
-                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, leadingEdge: systemImage == "chevron.up" || systemImage == "chevron.down", trailingEdge: !showSearchAllActions && (systemImage == "chevron.right" || (systemImage == "chevron.left" && !hasRightChevron)), isHovered: isHovered, namespace: hoverHighlightNamespace, matchedID: barHoverMatchID)
+                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, leadingEdge: systemImage == "chevron.up" || systemImage == "chevron.down", trailingEdge: !showSearchAllActions && (systemImage == "chevron.right" || (systemImage == "chevron.left" && !hasRightChevron)), isHovered: isHovered, namespace: hoverHighlightNamespace, matchedID: nil)
                 .contentShape(Rectangle())
+                // Isolate the parent HStack's animated position from the inner `.animation(nil, value: systemImage)`
+                // so the glyph swaps immediately without stripping the spring from the button's frame.
+                .geometryGroup()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -1226,6 +1241,20 @@ public struct PopupView: View {
         .onHover { isHovering in
             useLocalHoverFallback(for: target, isHovering: isHovering)
         }
+    }
+
+    /// Horizontal offset of the bar-local `popupHoverSpace` inside the hosting `contentView`.
+    private var barOriginX: CGFloat {
+        guard !isStatic, modeStore.mode == .actions else { return 0 }
+        return modeStore.paginationHorizontalAnchor.barOriginX(
+            panelWidth: hoverState.boundsWidth,
+            contentWidth: hoverSpaceWidth
+        )
+    }
+
+    /// Converts a bar-local button frame to `contentView` coordinates for screen-space anchoring.
+    private func panelFrame(for target: PopupHoverTarget) -> CGRect? {
+        hoverFrames[target]?.offsetBy(dx: barOriginX, dy: 0)
     }
 
     private func publishNavigationContext() {
@@ -1239,7 +1268,9 @@ public struct PopupView: View {
             inCompletionMode: inCompletionMode,
             completions: cachedCompletions
         )
-        onBarNavigationContextChanged?(layout, hoverFrames, currentPage)
+        let originX = barOriginX
+        let panelFrames = originX == 0 ? hoverFrames : hoverFrames.mapValues { $0.offsetBy(dx: originX, dy: 0) }
+        onBarNavigationContextChanged?(layout, panelFrames, currentPage)
     }
 
     private func syncKeyboardHighlight() {
@@ -1256,8 +1287,10 @@ public struct PopupView: View {
 
     private func updateHoveredTarget(for location: CGPoint?) {
         guard !isStatic else { return }
-        let target = location.flatMap { point in
-            hoverFrames.first(where: { $0.value.contains(point) })?.key
+        let originX = barOriginX
+        let target = location.flatMap { point -> PopupHoverTarget? in
+            let localPoint = CGPoint(x: point.x - originX, y: point.y)
+            return hoverFrames.first(where: { $0.value.contains(localPoint) })?.key
         }
         if modeStore.keyboardNavigation.isActive {
             guard let target else {
@@ -1283,7 +1316,7 @@ public struct PopupView: View {
             let action = visibleBarActions[index]
             let isGroup = action.gesturePolicy.singleClick == .openSubActions || action.chrome.launchesAI
             if isGroup {
-                let frame = hoverFrames[.action(index)] ?? .zero
+                let frame = panelFrame(for: .action(index)) ?? .zero
                 let slotIndex = barSlotIndex(for: .action(index)) ?? index
                 onRequestSubBarDwell?(action, slotIndex, frame)
             } else if case .action = oldTarget {
@@ -1401,7 +1434,7 @@ public struct PopupView: View {
     private func updateTooltip(for target: PopupHoverTarget?) {
         let resolved: (text: String, frame: CGRect)? = {
             guard !isStatic, modeStore.mode == .actions, let target,
-                  let text = tooltipText(for: target), let targetFrame = hoverFrames[target] else { return nil }
+                  let text = tooltipText(for: target), let targetFrame = panelFrame(for: target) else { return nil }
             return (text, targetFrame)
         }()
         tooltipPresenter.update(
