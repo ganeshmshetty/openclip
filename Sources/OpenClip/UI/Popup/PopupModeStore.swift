@@ -39,6 +39,10 @@ public final class PopupModeStore: ObservableObject {
     @Published public var keyboardNavigation = PopupKeyboardNavigationState()
     /// Latest horizontal swipe/scroll page request for the main bar or sub-bar.
     @Published public var pageStepRequest: PopupPageStepRequest? = nil
+    /// Active horizontal alignment for the main bar inside a pre-expanded panel during pagination.
+    @Published public var paginationHorizontalAnchor: PopupPanel.HorizontalAnchor = .right
+    /// Active horizontal alignment for the sub-bar inside a pre-expanded panel during pagination.
+    @Published public var subBarPaginationHorizontalAnchor: PopupPanel.HorizontalAnchor = .right
     /// Main-bar slot layout kept in sync by `PopupView` (or computed by `PopupWindowController` fallback).
     public var mainBarNavigationLayout = PopupBarNavigationLayout()
     /// Open sub-bar slot layout kept in sync by `SubBarPanelController`.

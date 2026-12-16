@@ -532,7 +532,8 @@ extension View {
         trailingEdge: Bool = false,
         outerInset: CGFloat = 3,
         isHovered: Bool,
-        namespace: Namespace.ID
+        namespace: Namespace.ID,
+        matchedID: String = "barHover"
     ) -> some View {
         let shape = UnevenRoundedRectangle(
             topLeadingRadius: (leadingEdge ? 10 : 7) * scale,
@@ -551,7 +552,7 @@ extension View {
             Group {
                 if isHovered {
                     shape.fill(fill)
-                        .matchedGeometryEffect(id: "barHover", in: namespace)
+                        .matchedGeometryEffect(id: matchedID, in: namespace)
                 } else {
                     shape.fill(fill)
                 }

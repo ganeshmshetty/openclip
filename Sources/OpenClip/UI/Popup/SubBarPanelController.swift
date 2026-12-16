@@ -5,6 +5,7 @@
 // Positions the sub-bar in screen coordinates relative to the parent button frame, handles
 // dwell/grace timers, pinning state, and forwards action execution to the root result handler.
 import AppKit
+import QuartzCore
 import SwiftUI
 import Core
 
@@ -32,6 +33,13 @@ public final class SubBarPanelController {
     private(set) var spacePresentationID = UUID()
     private var spaceRecoveryTask: Task<Void, Never>?
     private var didAttemptSpaceRecovery = false
+    /// Smooth SubBarPanel width-morphing state during sub-bar pagination.
+    private var isPageWidthMorphing = false
+    private var pendingPageTargetSize: CGSize?
+    private var pageWidthSettleTask: Task<Void, Never>?
+    private weak var activeModeStore: PopupModeStore?
+    var pageMorphSettleDelayNanoseconds: UInt64 = PopupMetrics.pageMorphSettleNanoseconds
+    var reduceMotionProvider: @MainActor () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     public init(panel: SubBarPanel = SubBarPanel(),
                 tooltipController: TooltipPanelController = .shared) {
@@ -68,6 +76,9 @@ public final class SubBarPanelController {
         dwellTask?.cancel()
         dwellTask = nil
         cancelGrace()
+        cancelPageWidthMorph()
+        activeModeStore = modeStore
+        modeStore.subBarPaginationHorizontalAnchor = .right
 
         guard !subActions.isEmpty else {
             hide()
@@ -128,8 +139,8 @@ public final class SubBarPanelController {
                     self.startGrace()
                 }
             },
-            onPaginationAnchor: { [weak self] anchor in
-                self?.panel.horizontalAnchor = anchor
+            onPaginationAnchor: { [weak self] anchor, expectedWidth in
+                self?.prepareForPagination(anchor: anchor, expectedWidth: expectedWidth) ?? false
             },
             onContentSizeChange: { [weak self] size in
                 self?.resizePanel(to: size)
@@ -143,13 +154,15 @@ public final class SubBarPanelController {
         )
 
         let hosting = SubBarPanel.ContentView(rootView: AnyView(contentView))
+        // Prevent NSHostingView from auto-resizing the SubBarPanel via window constraints mid-animation.
+        hosting.sizingOptions = []
         hosting.onMouseMoved = { [weak self] in self?.onTrackingMouseMoved?() }
         self.hostingView = hosting
         panel.appearance = NSAppearance(named: effectiveColorScheme == .dark ? .darkAqua : .aqua)
         panel.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
 
-        let fit = hosting.fittingSize
+        let fit = hosting.measuredFittingSize()
         let panelWidth = max(fit.width, PopupMetrics.actionButtonWidth)
         let panelHeight = max(fit.height, 30)
 
@@ -337,18 +350,91 @@ public final class SubBarPanelController {
         dwellTask?.cancel()
         dwellTask = nil
         cancelGrace()
+        cancelPageWidthMorph()
         spaceRecoveryTask?.cancel()
         spaceRecoveryTask = nil
         spacePresentationID = UUID()
         guard isShowing || activeState != nil else { return }
         activeState = nil
         mainBarScreenFrame = nil
+        activeModeStore?.subBarPaginationHorizontalAnchor = .right
+        activeModeStore = nil
         SubBarHoverState.shared.location = nil
         panel.horizontalAnchor = .none
         panel.ignoresMouseEvents = false
         panel.orderOut(nil)
         panel.contentView = nil
         onDismiss?()
+    }
+
+    private func performWithoutAnimation(_ updates: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            updates()
+        }
+        CATransaction.commit()
+    }
+
+    /// Prepares the sub-bar panel for a pagination width transition: settles any prior morph under a
+    /// different anchor, locks the new anchor, and pre-expands the transparent panel non-animated
+    /// BEFORE SwiftUI starts its spring so the anchored edge never snaps mid-flight.
+    /// Returns `true` when the panel bounds or anchor changed so callers can defer the SwiftUI spring
+    /// by one run-loop tick until AppKit commits the non-animated resize.
+    @discardableResult
+    public func prepareForPagination(anchor: PopupPanel.HorizontalAnchor, expectedWidth: CGFloat? = nil) -> Bool {
+        if let pendingSize = pendingPageTargetSize,
+           pageWidthSettleTask != nil,
+           panel.horizontalAnchor != anchor {
+            settlePageWidthMorph(to: pendingSize, mouseLocation: nil)
+        }
+        let anchorChanged = activeModeStore?.subBarPaginationHorizontalAnchor != anchor
+        panel.horizontalAnchor = anchor
+        activeModeStore?.subBarPaginationHorizontalAnchor = anchor
+        guard !reduceMotionProvider() else {
+            cancelPageWidthMorph()
+            return false
+        }
+        isPageWidthMorphing = true
+        var didPreExpand = false
+        if panel.isVisible {
+            let currentFrame = panel.frame
+            let targetWidth = expectedWidth.map { max($0, PopupMetrics.actionButtonWidth) } ?? currentFrame.width
+            let preExpandedWidth = max(currentFrame.width, targetWidth)
+            if preExpandedWidth > currentFrame.width + 0.5 {
+                if let contentView = panel.contentView as? SubBarPanel.ContentView {
+                    contentView.activeContentWidth = pendingPageTargetSize?.width ?? currentFrame.width
+                    contentView.activeHorizontalAnchor = anchor
+                    panel.invalidateCursorRects(for: contentView)
+                }
+                performWithoutAnimation {
+                    let newFrame = NSRect(x: currentFrame.origin.x, y: currentFrame.origin.y, width: preExpandedWidth, height: currentFrame.height)
+                    panel.setFrame(newFrame, display: true)
+                    panel.contentView?.layoutSubtreeIfNeeded()
+                }
+                didPreExpand = true
+            } else if anchorChanged {
+                performWithoutAnimation {
+                    panel.contentView?.layoutSubtreeIfNeeded()
+                }
+                didPreExpand = true
+            }
+        }
+        pageWidthSettleTask?.cancel()
+        let settleDelay = pageMorphSettleDelayNanoseconds
+        pageWidthSettleTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: settleDelay) }
+            catch { return }
+            guard let self else { return }
+            if let pending = self.pendingPageTargetSize {
+                self.settlePageWidthMorph(to: pending, mouseLocation: nil)
+            } else {
+                self.cancelPageWidthMorph()
+            }
+        }
+        return didPreExpand
     }
 
     /// Whether a screen location is over interactive content (excluding the transparent shadow ring).
@@ -358,8 +444,8 @@ public final class SubBarPanelController {
         }
         let windowPoint = panel.convertPoint(fromScreen: screenLocation)
         let contentPoint = contentView.convert(windowPoint, from: nil)
-        if contentView is SubBarPanel.ContentView {
-            return SubBarPanel.ContentView.isInsideClickableRegion(point: contentPoint, bounds: contentView.bounds)
+        if let subBarContentView = contentView as? SubBarPanel.ContentView {
+            return subBarContentView.isInsideClickableRegion(point: contentPoint)
         }
         return contentView.bounds.contains(contentPoint)
     }
@@ -367,11 +453,85 @@ public final class SubBarPanelController {
     /// Resizes to content changes (e.g. pagination), keeping the horizontal anchor fixed.
     public func resizePanel(to proposedSize: CGSize, mouseLocation: CGPoint? = nil) {
         guard panel.isVisible else { return }
-        let newWidth = max(proposedSize.width, PopupMetrics.actionButtonWidth)
-        let newHeight = max(proposedSize.height, 30)
+        let targetSize = CGSize(
+            width: max(proposedSize.width, PopupMetrics.actionButtonWidth),
+            height: max(proposedSize.height, 30)
+        )
+        if isPageWidthMorphing, !reduceMotionProvider() {
+            applyPageWidthMorph(to: targetSize, mouseLocation: mouseLocation)
+            return
+        }
+        cancelPageWidthMorph()
+        applyPanelFrame(to: targetSize, mouseLocation: mouseLocation)
+    }
+
+    private func applyPageWidthMorph(to targetSize: CGSize, mouseLocation: CGPoint?) {
         let currentFrame = panel.frame
-        guard abs(newWidth - currentFrame.width) > 0.5 || abs(newHeight - currentFrame.height) > 0.5 else { return }
-        let newFrame = NSRect(x: currentFrame.origin.x, y: currentFrame.origin.y, width: newWidth, height: newHeight)
+        let expandedWidth = max(currentFrame.width, targetSize.width)
+        pendingPageTargetSize = targetSize
+        pageWidthSettleTask?.cancel()
+        pageWidthSettleTask = nil
+
+        if let contentView = panel.contentView as? SubBarPanel.ContentView {
+            contentView.activeContentWidth = targetSize.width
+            contentView.activeHorizontalAnchor = panel.horizontalAnchor
+            panel.invalidateCursorRects(for: contentView)
+        }
+
+        let morphSize = CGSize(width: expandedWidth, height: targetSize.height)
+        if abs(morphSize.width - currentFrame.width) > 0.5 || abs(morphSize.height - currentFrame.height) > 0.5 {
+            performWithoutAnimation {
+                let newFrame = NSRect(x: currentFrame.origin.x, y: currentFrame.origin.y, width: morphSize.width, height: morphSize.height)
+                panel.setFrame(newFrame, display: true)
+                panel.contentView?.layoutSubtreeIfNeeded()
+            }
+        }
+        updateHoverLocation(at: mouseLocation)
+
+        let settleDelay = pageMorphSettleDelayNanoseconds
+        pageWidthSettleTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: settleDelay) }
+            catch { return }
+            guard let self else { return }
+            self.settlePageWidthMorph(to: targetSize, mouseLocation: mouseLocation)
+        }
+    }
+
+    private func settlePageWidthMorph(to targetSize: CGSize, mouseLocation: CGPoint?) {
+        pageWidthSettleTask?.cancel()
+        pageWidthSettleTask = nil
+        isPageWidthMorphing = false
+        pendingPageTargetSize = nil
+        guard panel.isVisible else { return }
+        if let contentView = panel.contentView as? SubBarPanel.ContentView {
+            contentView.activeContentWidth = nil
+            panel.invalidateCursorRects(for: contentView)
+        }
+        performWithoutAnimation {
+            applyPanelFrame(to: targetSize, mouseLocation: mouseLocation)
+            panel.contentView?.layoutSubtreeIfNeeded()
+        }
+    }
+
+    private func cancelPageWidthMorph() {
+        pageWidthSettleTask?.cancel()
+        pageWidthSettleTask = nil
+        isPageWidthMorphing = false
+        pendingPageTargetSize = nil
+        if let contentView = panel.contentView as? SubBarPanel.ContentView,
+           contentView.activeContentWidth != nil {
+            contentView.activeContentWidth = nil
+            panel.invalidateCursorRects(for: contentView)
+        }
+    }
+
+    private func applyPanelFrame(to targetSize: CGSize, mouseLocation: CGPoint?) {
+        let currentFrame = panel.frame
+        guard abs(targetSize.width - currentFrame.width) > 0.5 || abs(targetSize.height - currentFrame.height) > 0.5 else {
+            updateHoverLocation(at: mouseLocation)
+            return
+        }
+        let newFrame = NSRect(x: currentFrame.origin.x, y: currentFrame.origin.y, width: targetSize.width, height: targetSize.height)
         panel.setFrame(newFrame, display: true)
         updateHoverLocation(at: mouseLocation)
     }
@@ -426,7 +586,7 @@ private struct SubBarContentView: View {
     let onPointerSelectedTarget: (@MainActor @Sendable (PopupHoverTarget, Int) -> Void)?
     let onPageChanged: (@MainActor @Sendable (Int) -> Void)?
     let onHoverChange: @MainActor @Sendable (Bool) -> Void
-    let onPaginationAnchor: (@MainActor (PopupPanel.HorizontalAnchor) -> Void)?
+    let onPaginationAnchor: (@MainActor (PopupPanel.HorizontalAnchor, CGFloat?) -> Bool)?
     let onContentSizeChange: (@MainActor (CGSize) -> Void)?
     /// Shows a sub-bar button's hover tooltip: (text, button frame in popupHoverSpace, theme token, isDark).
     let onShowTooltip: @MainActor (String, CGRect, String, Bool) -> Void
@@ -435,6 +595,7 @@ private struct SubBarContentView: View {
 
     @Setting(SettingKey.popupPageSize) private var pageSize
     @State private var currentPage: Int = 0
+    @State private var pageDirection: Int = 1
     private let hoverState: SubBarHoverState = .shared
     @State private var hoveredTarget: PopupHoverTarget? = nil
     @State private var tooltipPresenter = TooltipPresenter()
@@ -460,7 +621,7 @@ private struct SubBarContentView: View {
         onPointerSelectedTarget: (@MainActor @Sendable (PopupHoverTarget, Int) -> Void)?,
         onPageChanged: (@MainActor @Sendable (Int) -> Void)?,
         onHoverChange: @escaping @MainActor @Sendable (Bool) -> Void,
-        onPaginationAnchor: (@MainActor (PopupPanel.HorizontalAnchor) -> Void)?,
+        onPaginationAnchor: (@MainActor (PopupPanel.HorizontalAnchor, CGFloat?) -> Bool)?,
         onContentSizeChange: (@MainActor (CGSize) -> Void)?,
         onShowTooltip: @escaping @MainActor (String, CGRect, String, Bool) -> Void,
         onHideTooltip: @escaping @MainActor () -> Void
@@ -511,6 +672,7 @@ private struct SubBarContentView: View {
             settingsStore: settingsStore,
             subActions: subActions,
             currentPage: pageBinding,
+            pageDirection: $pageDirection,
             hoverState: hoverState,
             modeStore: modeStore,
             onResult: onResult,
@@ -546,27 +708,26 @@ private struct SubBarContentView: View {
             .environment(\.colorScheme, effectiveColorScheme)
             .environment(\.popupEffectiveTheme, effectiveTheme)
             .padding(PopupMetrics.popupShadowInset)
-            .coordinateSpace(name: "popupHoverSpace")
             .background(
                 GeometryReader { proxy in
                     Color.clear
-                        .preference(key: PopupContentSizePreferenceKey.self, value: proxy.size)
+                        .onAppear { MainActor.assumeIsolated { reportContentSize(proxy.size) } }
+                        .onChange(of: proxy.size) { _, size in
+                            MainActor.assumeIsolated { reportContentSize(size) }
+                        }
                 }
             )
+            .frame(
+                maxWidth: .infinity,
+                alignment: modeStore.subBarPaginationHorizontalAnchor.swiftUIAlignment
+            )
+            .animation(nil, value: modeStore.subBarPaginationHorizontalAnchor)
+            .coordinateSpace(name: "popupHoverSpace")
             .onPreferenceChange(PopupHoverFramePreferenceKey.self) { frames in
                 hoverFrames = frames
                 updateHoveredTarget(for: hoverState.location)
                 if modeStore.keyboardNavigation.isActive {
                     updateTooltip(for: hoveredTarget)
-                }
-            }
-            .onPreferenceChange(PopupContentSizePreferenceKey.self) { size in
-                MainActor.assumeIsolated {
-                    guard size.width > 0, size.height > 0 else { return }
-                    onContentSizeChange?(size)
-                    if modeStore.keyboardNavigation.isActive {
-                        updateTooltip(for: hoveredTarget)
-                    }
                 }
             }
             .onReceive(hoverState.$location) { location in
@@ -623,6 +784,20 @@ private struct SubBarContentView: View {
         return pages[clamped]
     }
 
+    private func expectedPanelWidth(forPage pageIndex: Int) -> CGFloat? {
+        let pages = liveSubPages
+        guard pages.indices.contains(pageIndex) else { return nil }
+        let contentWidth = GroupSubActionBarView.measuredPageWidth(
+            actions: pages[pageIndex],
+            inlineResults: modeStore.inlineResults,
+            hasLeftChevron: pageIndex > 0,
+            hasRightChevron: pageIndex < pages.count - 1,
+            scale: scale,
+            presenter: presenter
+        ) + 2 * PopupMetrics.subBarEndInset * scale
+        return contentWidth + 2 * PopupMetrics.popupShadowInset + 64 * scale
+    }
+
     private func stepSubBarPage(by delta: Int) {
         guard delta != 0 else { return }
         let target = PopupPageLayout.steppedPage(
@@ -631,9 +806,19 @@ private struct SubBarContentView: View {
             pageCount: liveSubPages.count
         )
         guard target != currentPage else { return }
-        onPaginationAnchor?(.center)
-        currentPage = target
-        onPageChanged?(target)
+        pageDirection = target > currentPage ? 1 : -1
+        let didPreExpand = onPaginationAnchor?(.center, expectedPanelWidth(forPage: target)) ?? false
+        let performFlip = {
+            withAnimation(PopupMetrics.pageSpring) {
+                currentPage = target
+            }
+            onPageChanged?(target)
+        }
+        if didPreExpand {
+            DispatchQueue.main.async(execute: performFlip)
+        } else {
+            performFlip()
+        }
     }
 
     private func syncSubBarKeyboardHighlight(_ nav: PopupKeyboardNavigationState) {
@@ -643,8 +828,19 @@ private struct SubBarContentView: View {
         }
         if nav.zone == .subBar {
             if nav.subBarPage != currentPage {
-                onPaginationAnchor?(.right)
-                currentPage = nav.subBarPage
+                let targetPage = nav.subBarPage
+                pageDirection = targetPage > currentPage ? 1 : -1
+                let didPreExpand = onPaginationAnchor?(.center, expectedPanelWidth(forPage: targetPage)) ?? false
+                let performFlip = {
+                    withAnimation(PopupMetrics.pageSpring) {
+                        currentPage = targetPage
+                    }
+                }
+                if didPreExpand {
+                    DispatchQueue.main.async(execute: performFlip)
+                } else {
+                    performFlip()
+                }
             }
             let desiredTarget: PopupHoverTarget? = {
                 if case .chevron = pointerTarget {
@@ -660,6 +856,14 @@ private struct SubBarContentView: View {
             if hoveredTarget != nil {
                 hoveredTarget = nil
             }
+        }
+    }
+
+    private func reportContentSize(_ size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        onContentSizeChange?(size)
+        if modeStore.keyboardNavigation.isActive {
+            updateTooltip(for: hoveredTarget)
         }
     }
 
