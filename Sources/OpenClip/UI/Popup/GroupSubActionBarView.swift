@@ -202,23 +202,26 @@ public struct GroupSubActionBarView: View {
         return contentWidth + 2 * PopupMetrics.popupShadowInset + 64 * scale
     }
 
-    private func transitionSubBarPage(to targetPage: Int, anchor: PopupPanel.HorizontalAnchor) {
+    private func transitionSubBarPage(
+        to targetPage: Int,
+        anchor: PopupPanel.HorizontalAnchor,
+        direction explicitDirection: Int? = nil
+    ) {
         let clamped = max(0, min(targetPage, totalPages - 1))
         guard clamped != currentPage else { return }
-        let direction = clamped > currentPage ? 1 : -1
+        let direction = explicitDirection ?? (clamped > currentPage ? 1 : -1)
         localPageDirection = direction
         externalPageDirection?.wrappedValue = direction
-        let didPreExpand = onPaginationAnchor?(anchor, expectedPanelWidth(forPage: clamped)) ?? false
-        if didPreExpand {
-            DispatchQueue.main.async {
-                withAnimation(PopupMetrics.pageSpring) {
-                    currentPage = clamped
-                }
-            }
-        } else {
+        let performFlip = {
             withAnimation(PopupMetrics.pageSpring) {
                 currentPage = clamped
             }
+        }
+        let didPreExpand = onPaginationAnchor?(anchor, expectedPanelWidth(forPage: clamped)) ?? false
+        if didPreExpand {
+            DispatchQueue.main.async(execute: performFlip)
+        } else {
+            performFlip()
         }
     }
 
@@ -432,8 +435,11 @@ public struct GroupSubActionBarView: View {
                 .animation(nil, value: systemImage)
                 .foregroundColor(isHovered ? .white : restForeground)
                 .frame(width: PopupPageLayout.chevronWidth * scale, height: barButtonHeight)
-                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, trailingEdge: systemImage == "chevron.right" || !hasRightChevron, outerInset: 3 - PopupMetrics.subBarEndInset, isHovered: isHovered, namespace: hoverHighlightNamespace, matchedID: barHoverMatchID)
+                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, trailingEdge: systemImage == "chevron.right" || !hasRightChevron, outerInset: 3 - PopupMetrics.subBarEndInset, isHovered: isHovered, namespace: hoverHighlightNamespace, matchedID: nil)
                 .contentShape(Rectangle())
+                // Isolate the parent HStack's animated position from the inner `.animation(nil, value: systemImage)`
+                // so the glyph swaps immediately without stripping the spring from the button's frame.
+                .geometryGroup()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

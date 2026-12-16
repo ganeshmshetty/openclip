@@ -364,6 +364,7 @@ public final class SubBarPanelController {
         mainBarScreenFrame = nil
         activeModeStore?.subBarPaginationHorizontalAnchor = .right
         activeModeStore = nil
+        SubBarHoverState.shared.boundsWidth = nil
         SubBarHoverState.shared.location = nil
         panel.horizontalAnchor = .none
         panel.ignoresMouseEvents = false
@@ -395,7 +396,8 @@ public final class SubBarPanelController {
            panel.horizontalAnchor != anchor {
             settlePageWidthMorph(to: pendingSize, mouseLocation: nil)
         }
-        let anchorChanged = activeModeStore?.subBarPaginationHorizontalAnchor != anchor
+        let anchorChanged = panel.horizontalAnchor != anchor
+            || (activeModeStore.map { $0.subBarPaginationHorizontalAnchor != anchor } ?? false)
         panel.horizontalAnchor = anchor
         activeModeStore?.subBarPaginationHorizontalAnchor = anchor
         guard !reduceMotionProvider() else {
@@ -416,14 +418,16 @@ public final class SubBarPanelController {
                 }
                 performWithoutAnimation {
                     let newFrame = NSRect(x: currentFrame.origin.x, y: currentFrame.origin.y, width: preExpandedWidth, height: currentFrame.height)
-                    panel.setFrame(newFrame, display: true)
+                    panel.setFrame(newFrame, display: false)
                     panel.contentView?.layoutSubtreeIfNeeded()
                 }
+                updateHoverLocation(at: nil)
                 didPreExpand = true
             } else if anchorChanged {
                 performWithoutAnimation {
                     panel.contentView?.layoutSubtreeIfNeeded()
                 }
+                updateHoverLocation(at: nil)
                 didPreExpand = true
             }
         }
@@ -487,7 +491,7 @@ public final class SubBarPanelController {
         if abs(morphSize.width - currentFrame.width) > 0.5 || abs(morphSize.height - currentFrame.height) > 0.5 {
             performWithoutAnimation {
                 let newFrame = NSRect(x: currentFrame.origin.x, y: currentFrame.origin.y, width: morphSize.width, height: morphSize.height)
-                panel.setFrame(newFrame, display: true)
+                panel.setFrame(newFrame, display: false)
                 panel.contentView?.layoutSubtreeIfNeeded()
             }
         }
@@ -513,9 +517,14 @@ public final class SubBarPanelController {
             panel.invalidateCursorRects(for: contentView)
         }
         performWithoutAnimation {
-            applyPanelFrame(to: targetSize, mouseLocation: mouseLocation)
+            let currentFrame = panel.frame
+            if abs(targetSize.width - currentFrame.width) > 0.5 || abs(targetSize.height - currentFrame.height) > 0.5 {
+                let newFrame = NSRect(x: currentFrame.origin.x, y: currentFrame.origin.y, width: targetSize.width, height: targetSize.height)
+                panel.setFrame(newFrame, display: false)
+            }
             panel.contentView?.layoutSubtreeIfNeeded()
         }
+        updateHoverLocation(at: mouseLocation)
     }
 
     private func cancelPageWidthMorph() {
@@ -544,9 +553,11 @@ public final class SubBarPanelController {
     /// Updates SubBarHoverState to the mouse position within the resized or moved window.
     public func updateHoverLocation(at screenLocation: CGPoint? = nil) {
         guard panel.isVisible, let contentView = panel.contentView else {
+            SubBarHoverState.shared.boundsWidth = nil
             SubBarHoverState.shared.location = nil
             return
         }
+        SubBarHoverState.shared.boundsWidth = contentView.bounds.width
         let mouseLoc = screenLocation ?? NSEvent.mouseLocation
         if shouldFreezePointerHover?(mouseLoc) == true {
             SubBarHoverState.shared.location = nil
@@ -605,6 +616,7 @@ private struct SubBarContentView: View {
     @State private var hoveredTarget: PopupHoverTarget? = nil
     @State private var tooltipPresenter = TooltipPresenter()
     @State private var hoverFrames: [PopupHoverTarget: CGRect] = [:]
+    @State private var hoverSpaceWidth: CGFloat = 0
 
     init(
         groupID: String,
@@ -722,14 +734,15 @@ private struct SubBarContentView: View {
                         }
                 }
             )
+            .popupHoverSpace()
             .frame(
                 maxWidth: .infinity,
                 alignment: modeStore.subBarPaginationHorizontalAnchor.swiftUIAlignment
             )
             .animation(nil, value: modeStore.subBarPaginationHorizontalAnchor)
-            .coordinateSpace(name: "popupHoverSpace")
-            .onPreferenceChange(PopupHoverFramePreferenceKey.self) { frames in
-                hoverFrames = frames
+            .onPreferenceChange(PopupHoverFramePreferenceKey.self) { snapshot in
+                hoverFrames = snapshot.frames
+                hoverSpaceWidth = snapshot.spaceWidth
                 updateHoveredTarget(for: hoverState.location)
                 if modeStore.keyboardNavigation.isActive {
                     updateTooltip(for: hoveredTarget)
@@ -737,6 +750,9 @@ private struct SubBarContentView: View {
             }
             .onReceive(hoverState.$location) { location in
                 updateHoveredTarget(for: location)
+            }
+            .onChange(of: modeStore.subBarPaginationHorizontalAnchor) { _, _ in
+                updateHoveredTarget(for: hoverState.location)
             }
             .onAppear {
                 syncSubBarKeyboardHighlight(modeStore.keyboardNavigation)
@@ -811,7 +827,7 @@ private struct SubBarContentView: View {
             pageCount: liveSubPages.count
         )
         guard target != currentPage else { return }
-        pageDirection = target > currentPage ? 1 : -1
+        pageDirection = delta > 0 ? 1 : -1
         let didPreExpand = onPaginationAnchor?(.center, expectedPanelWidth(forPage: target)) ?? false
         let performFlip = {
             withAnimation(PopupMetrics.pageSpring) {
@@ -826,10 +842,19 @@ private struct SubBarContentView: View {
         }
     }
 
+    private var barOriginX: CGFloat {
+        modeStore.subBarPaginationHorizontalAnchor.barOriginX(
+            panelWidth: hoverState.boundsWidth,
+            contentWidth: hoverSpaceWidth
+        )
+    }
+
     private func syncSubBarKeyboardHighlight(_ nav: PopupKeyboardNavigationState) {
         guard nav.isActive else { return }
-        let pointerTarget = hoverState.location.flatMap { point in
-            hoverFrames.first(where: { $0.value.contains(point) })?.key
+        let originX = barOriginX
+        let pointerTarget = hoverState.location.flatMap { point -> PopupHoverTarget? in
+            let localPoint = CGPoint(x: point.x - originX, y: point.y)
+            return hoverFrames.first(where: { $0.value.contains(localPoint) })?.key
         }
         if nav.zone == .subBar {
             if nav.subBarPage != currentPage {
@@ -873,8 +898,10 @@ private struct SubBarContentView: View {
     }
 
     private func updateHoveredTarget(for location: CGPoint?) {
-        let target = location.flatMap { point in
-            hoverFrames.first(where: { $0.value.contains(point) })?.key
+        let originX = barOriginX
+        let target = location.flatMap { point -> PopupHoverTarget? in
+            let localPoint = CGPoint(x: point.x - originX, y: point.y)
+            return hoverFrames.first(where: { $0.value.contains(localPoint) })?.key
         }
         if modeStore.keyboardNavigation.isActive {
             guard let target else {
@@ -889,7 +916,7 @@ private struct SubBarContentView: View {
 
     private func updateTooltip(for target: PopupHoverTarget?) {
         let resolved: (text: String, frame: CGRect)? = {
-            guard let target, let frame = hoverFrames[target] else { return nil }
+            guard let target, let frame = hoverFrames[target]?.offsetBy(dx: barOriginX, dy: 0) else { return nil }
             let text: String? = {
                 switch target {
                 case .subAction(let index):

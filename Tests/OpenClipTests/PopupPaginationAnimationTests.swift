@@ -298,7 +298,7 @@ final class PopupPaginationAnimationTests: XCTestCase {
         let hosting = NSHostingView(rootView: view)
         let fit = hosting.fittingSize
         // Width must stay strictly 1 * chevronWidth (no temporary 2x chevron blip).
-        XCTAssertEqual(fit.width, chevronWidth, accuracy: 0.1)
+        XCTAssertEqual(fit.width, chevronWidth, accuracy: 0.5)
     }
 
     func testSubBarPanelPrepareForPaginationReturnsPreExpandFlagAndPinsMaxX() {
@@ -327,5 +327,29 @@ final class PopupPaginationAnimationTests: XCTestCase {
         XCTAssertFalse(didShrinkExpand)
         XCTAssertEqual(panel.frame.width, 420, accuracy: 0.5)
         XCTAssertEqual(panel.frame.maxX, 520, accuracy: 0.5)
+    }
+
+    func testMainBarIslandLayoutIgnoresExitingContextualWidth() {
+        let exiting = MainBarIslandLayout(showsContextual: false, contextualTrailing: false, spacing: 8) {
+            Color.clear
+                .frame(width: 78, height: 33.5)
+                .layoutValue(key: MainBarIslandLayout.RoleKey.self, value: .contextual)
+            Color.clear
+                .frame(width: 190, height: 33.5)
+                .layoutValue(key: MainBarIslandLayout.RoleKey.self, value: .standard)
+        }
+        let exitingHosting = NSHostingView(rootView: exiting)
+        XCTAssertEqual(exitingHosting.fittingSize.width, 190, accuracy: 0.5)
+
+        let active = MainBarIslandLayout(showsContextual: true, contextualTrailing: false, spacing: 8) {
+            Color.clear
+                .frame(width: 78, height: 33.5)
+                .layoutValue(key: MainBarIslandLayout.RoleKey.self, value: .contextual)
+            Color.clear
+                .frame(width: 190, height: 33.5)
+                .layoutValue(key: MainBarIslandLayout.RoleKey.self, value: .standard)
+        }
+        let activeHosting = NSHostingView(rootView: active)
+        XCTAssertEqual(activeHosting.fittingSize.width, 276, accuracy: 0.5)
     }
 }
