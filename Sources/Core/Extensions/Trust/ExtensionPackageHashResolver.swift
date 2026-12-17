@@ -162,7 +162,7 @@ public enum ExtensionPackageHashResolver {
         guard let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey]) else {
             return nil
         }
-        for item in items {
+        for item in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let name = item.lastPathComponent
             guard !name.hasPrefix("."), name != "__MACOSX" else { continue }
             var isDir: ObjCBool = false
@@ -175,7 +175,8 @@ public enum ExtensionPackageHashResolver {
                     }
                     continue
                 }
-                if let dirItems = try? FileManager.default.contentsOfDirectory(at: item, includingPropertiesForKeys: [.isDirectoryKey]) {
+                if let dirItems = try? FileManager.default.contentsOfDirectory(at: item, includingPropertiesForKeys: [.isDirectoryKey])
+                    .sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                     for child in dirItems where !child.lastPathComponent.hasPrefix(".") {
                         var childIsDir: ObjCBool = false
                         guard FileManager.default.fileExists(atPath: child.path, isDirectory: &childIsDir),

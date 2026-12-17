@@ -133,6 +133,16 @@ public enum Constants {
         if remainder.isEmpty { return true }
         return remainder.hasPrefix("/")
     }
+
+    private static let blockedOpenURLSchemes: Set<String> = [
+        "about", "blob", "data", "file", "javascript"
+    ]
+
+    /// Rejects local-file and scripting URL schemes while keeping web and app deep-link schemes allowed.
+    public static func isAllowedOpenURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else { return false }
+        return !blockedOpenURLSchemes.contains(scheme)
+    }
     
     // Preferences Keys
     public static let disabledActionIDsKey: String = "disabledActionIDs"

@@ -38,9 +38,94 @@ public enum ScriptOutputSniffers {
         guard openBrace < text.endIndex, text[openBrace] == "{" else { return nil }
         var depth = 0
         var currentIndex = openBrace
+        var quote: Character?
+        var inLineComment = false
+        var inBlockComment = false
+        var inRegex = false
+        var inRegexClass = false
+        var escaped = false
+        var lastSignificant: Character?
+
+        let regexPredecessors: Set<Character> = ["=", "(", ",", ":", "[", "!", "&", "|", "?", ";", "{", "}", "~", "^", "+", "-", "*", "%", "<", ">"]
+
         while currentIndex < text.endIndex {
             let char = text[currentIndex]
-            if char == "{" {
+            let nextIndex = text.index(after: currentIndex)
+
+            if inLineComment {
+                if char == "\n" || char == "\r" {
+                    inLineComment = false
+                }
+                currentIndex = nextIndex
+                continue
+            }
+
+            if inBlockComment {
+                if char == "*", nextIndex < text.endIndex, text[nextIndex] == "/" {
+                    inBlockComment = false
+                    currentIndex = text.index(after: nextIndex)
+                    continue
+                }
+                currentIndex = nextIndex
+                continue
+            }
+
+            if inRegex {
+                if escaped {
+                    escaped = false
+                } else if char == "\\" {
+                    escaped = true
+                } else if char == "[" {
+                    inRegexClass = true
+                } else if char == "]" && inRegexClass {
+                    inRegexClass = false
+                } else if char == "/" && !inRegexClass {
+                    inRegex = false
+                    lastSignificant = "/"
+                } else if char == "\n" || char == "\r" {
+                    inRegex = false
+                    inRegexClass = false
+                }
+                currentIndex = nextIndex
+                continue
+            }
+
+            if let activeQuote = quote {
+                if escaped {
+                    escaped = false
+                } else if char == "\\" {
+                    escaped = true
+                } else if char == activeQuote {
+                    quote = nil
+                    lastSignificant = activeQuote
+                }
+                currentIndex = nextIndex
+                continue
+            }
+
+            if char == "/" && nextIndex < text.endIndex {
+                let nextChar = text[nextIndex]
+                if nextChar == "/" {
+                    inLineComment = true
+                    currentIndex = text.index(after: nextIndex)
+                    continue
+                }
+                if nextChar == "*" {
+                    inBlockComment = true
+                    currentIndex = text.index(after: nextIndex)
+                    continue
+                }
+                if let prev = lastSignificant, regexPredecessors.contains(prev) {
+                    inRegex = true
+                    inRegexClass = false
+                    currentIndex = nextIndex
+                    continue
+                }
+            }
+
+            if char == "\"" || char == "'" || char == "`" {
+                quote = char
+            } else if char == "{" {
                 depth += 1
             } else if char == "}" {
                 depth -= 1
@@ -48,7 +133,11 @@ public enum ScriptOutputSniffers {
                     return String(text[openBrace...currentIndex])
                 }
             }
-            currentIndex = text.index(after: currentIndex)
+
+            if !char.isWhitespace {
+                lastSignificant = char
+            }
+            currentIndex = nextIndex
         }
         return String(text[openBrace...])
     }

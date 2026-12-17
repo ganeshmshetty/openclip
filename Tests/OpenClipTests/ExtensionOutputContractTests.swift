@@ -432,5 +432,27 @@ final class ExtensionOutputContractTests: XCTestCase {
         XCTAssertTrue(ScriptOutputSniffers.shellProducesText(code: swiftWithPrintf))
         XCTAssertFalse(ScriptOutputSniffers.shellProducesText(code: "swift main.swift >/dev/null"))
     }
+
+    func testJSSnifferIgnoresBracesInStringsCommentsAndRegexes() {
+        XCTAssertTrue(ScriptOutputSniffers.jsProducesText(code: #"function action(t) { const s = "}"; return t; }"#))
+        XCTAssertTrue(ScriptOutputSniffers.jsProducesText(code: #"function action(t) { /* } */ return t; }"#))
+        XCTAssertTrue(ScriptOutputSniffers.jsProducesText(code: #"function action(t) { const r = /}/; return t; }"#))
+        XCTAssertTrue(ScriptOutputSniffers.jsProducesText(code: """
+        function action(t) { // } trailing comment
+        return t; }
+        """))
+
+        let nonProducingWithHelper = """
+        function action(t) {
+            const s = "}";
+            /* } */
+            const r = /}/;
+            // } trailing comment
+            return undefined;
+        }
+        function helper() { return "hi"; }
+        """
+        XCTAssertFalse(ScriptOutputSniffers.jsProducesText(code: nonProducingWithHelper))
+    }
 }
 

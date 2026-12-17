@@ -114,5 +114,26 @@ final class TextPlaceholderEngineTests: XCTestCase {
             XCTFail("Expected .openURLInApp result when triggered from browser")
         }
     }
+
+    @MainActor
+    func testURLTemplateActionBlocksUnsafeURLSchemes() async throws {
+        let mockApp = AppIdentity(bundleIdentifier: "com.test", localizedName: "Test")
+        let selection = SelectionContext(text: "alert(1)", sourceApp: mockApp, cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let context = ActionContext(selection: selection, modifiers: [])
+
+        for scheme in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,hi"] {
+            let action = URLTemplateAction(
+                id: "test.blocked",
+                title: "Blocked",
+                icon: .symbol("link"),
+                urlTemplate: scheme
+            )
+            let result = try await action.perform(context)
+            guard case .none = result else {
+                XCTFail("Expected blocked URL scheme \(scheme) to return .none, got \(result)")
+                continue
+            }
+        }
+    }
 }
 

@@ -640,4 +640,54 @@ final class DefaultActionFactoryTests: XCTestCase {
         XCTAssertEqual(javaScript.localeDirectory, directory)
         XCTAssertNil(javaScript.packageDirectory)
     }
+
+    func testFactoryCreatesShellActionForShellInlineWithScriptCode() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let metadata = ExtensionActionMetadata(
+            id: "inline-shell",
+            title: "Inline Shell",
+            type: "shellInline",
+            scriptCode: "echo hi"
+        )
+        let manifest = ExtensionMetadata(identifier: "com.test.shellinline", name: "ShellInline", actions: [metadata])
+        let action = await DefaultActionFactory().createAction(
+            metadata: metadata,
+            manifest: manifest,
+            directoryURL: directory,
+            index: 0
+        )
+        let custom = try XCTUnwrap(action as? CustomAction)
+        guard case .shellScript(let script, _) = custom.type else {
+            return XCTFail("Expected .shellScript custom action, got \(custom.type)")
+        }
+        XCTAssertEqual(script, "echo hi")
+    }
+
+    func testFactoryBlocksUnsafeSecondaryOpenURLSchemes() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let metadata = ExtensionActionMetadata(
+            id: "unsafe-sec",
+            title: "Unsafe",
+            url: "https://example.com?q={query}",
+            type: "url",
+            secondary: ExtensionSecondaryDeclaration(type: "openURL", value: "javascript:alert(1)", message: nil)
+        )
+        let manifest = ExtensionMetadata(identifier: "com.test.unsafesec", name: "Unsafe", actions: [metadata])
+        let created = await DefaultActionFactory().createAction(
+            metadata: metadata,
+            manifest: manifest,
+            directoryURL: directory,
+            index: 0
+        )
+        let action = try XCTUnwrap(created as? DeliveryDecoratedAction)
+        guard case .success? = action.delivery?.secondary else {
+            return XCTFail("Expected blocked secondary openURL to fall back to .success")
+        }
+    }
 }

@@ -1137,13 +1137,8 @@ public final class OpenClipJSHost: @unchecked Sendable {
     /// Local-file and scripting schemes are not link destinations. App deep links such as `ticktick:`
     /// stay allowed because extensions legitimately use them.
     nonisolated static func isAllowedOpenURL(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else { return false }
-        return !blockedOpenURLSchemes.contains(scheme)
+        Constants.isAllowedOpenURL(url)
     }
-
-    private static let blockedOpenURLSchemes: Set<String> = [
-        "about", "blob", "data", "file", "javascript"
-    ]
 
     private static func parseRichPayload(_ value: JSValue?) -> RichPasteboardPayload? {
         guard let value, value.isObject else { return nil }

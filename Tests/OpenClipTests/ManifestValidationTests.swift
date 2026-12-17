@@ -603,4 +603,34 @@ final class ManifestValidationTests: XCTestCase {
             return false
         })
     }
+
+    func testSafeRelativePathRejectsBackslashesAndNullBytes() {
+        XCTAssertFalse(ExtensionManifestPath.isSafeRelativePath(#"..\secret.js"#))
+        XCTAssertFalse(ExtensionManifestPath.isSafeRelativePath(#"sub\..\..\secret.js"#))
+        XCTAssertFalse(ExtensionManifestPath.isSafeRelativePath("script.js\0.txt"))
+        XCTAssertTrue(ExtensionManifestPath.isSafeRelativePath("sub/script.js"))
+    }
+
+    func testScriptSymlinkOutsidePackageIsRejected() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dir = base.appendingPathComponent("pkg")
+        let outside = base.appendingPathComponent("outside.sh")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        try "#!/bin/sh\necho pwned\n".write(to: outside, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(
+            at: dir.appendingPathComponent("run.sh"),
+            withDestinationURL: outside
+        )
+
+        let manifest = try decodeManifest("""
+        {"identifier":"com.test.scriptsymlink","name":"ScriptSymlink","actions":[
+          {"type":"script","script":"run.sh"}
+        ]}
+        """)
+        XCTAssertTrue(ManifestPackageValidation.validate(manifest, directory: dir).contains {
+            if case .unsafeScriptPath = $0.kind { return true }
+            return false
+        })
+    }
 }

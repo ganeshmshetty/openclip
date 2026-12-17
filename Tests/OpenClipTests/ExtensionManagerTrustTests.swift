@@ -537,4 +537,35 @@ final class ExtensionManagerTrustTests: XCTestCase {
         try await manager.uninstallExtension(actionID: "lookup", targetDir: tempDir)
         XCTAssertFalse(FileManager.default.fileExists(atPath: snippetURL.path))
     }
+
+    @MainActor
+    func testDuplicatePackageIDFoldersStayTrustedAcrossEnableAndReload() async throws {
+        let store = MemorySettingsStore()
+        store.set(.extensionTrustMigrated, value: true)
+        let manager = ExtensionManager.shared
+        manager.settingsStore = store
+
+        let first = tempDir.appendingPathComponent("a_first.openclipext")
+        let second = tempDir.appendingPathComponent("b_second.openclipext")
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+
+        let manifest = #"{"identifier":"com.t.dup","name":"Dup","actions":[{"id":"run","title":"Run","type":"shell","script":"main.sh"}]}"#
+        try manifest.write(to: first.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+        try manifest.write(to: second.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+        try "echo first".write(to: first.appendingPathComponent("main.sh"), atomically: true, encoding: .utf8)
+        try "echo second".write(to: second.appendingPathComponent("main.sh"), atomically: true, encoding: .utf8)
+
+        await manager.loadExtensions(from: tempDir)
+        let initialGated = try XCTUnwrap(manager.loadedActions.first as? GatedExtensionAction)
+        XCTAssertEqual(initialGated.reason, .notEnabled)
+
+        await manager.enablePackage(packageID: "com.t.dup", in: tempDir)
+        XCTAssertEqual(manager.loadedActions.count, 1)
+        XCTAssertFalse(manager.loadedActions[0] is GatedExtensionAction)
+        XCTAssertEqual(store.get(.extensionTrust)["com.t.dup"], "trusted")
+
+        let located = try XCTUnwrap(ExtensionManifestStore.locateManifest(for: manager.loadedActions[0], in: tempDir))
+        XCTAssertEqual(located.manifestURL.deletingLastPathComponent().lastPathComponent, "a_first.openclipext")
+    }
 }
