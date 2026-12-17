@@ -22,5 +22,5 @@ scripts/bin/
 skills-lock.json
 plans/
 keys/
-openselection/
+/openselection/
 .agents/skills/

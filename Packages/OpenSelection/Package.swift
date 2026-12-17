@@ -9,6 +9,10 @@ let package = Package(
     ],
     products: [
         .library(
+            name: "OpenSelectionCore",
+            targets: ["OpenSelectionCore"]
+        ),
+        .library(
             name: "OpenSelection",
             targets: ["OpenSelection"]
         ),
@@ -20,8 +24,12 @@ let package = Package(
     dependencies: [],
     targets: [
         .target(
-            name: "OpenSelection",
+            name: "OpenSelectionCore",
             dependencies: []
+        ),
+        .target(
+            name: "OpenSelection",
+            dependencies: ["OpenSelectionCore"]
         ),
         .executableTarget(
             name: "openselection-diagnose",
@@ -29,7 +37,7 @@ let package = Package(
         ),
         .testTarget(
             name: "OpenSelectionTests",
-            dependencies: ["OpenSelection"]
+            dependencies: ["OpenSelection", "OpenSelectionCore"]
         ),
     ],
     swiftLanguageModes: [.v6]

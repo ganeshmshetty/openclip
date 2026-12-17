@@ -4,6 +4,7 @@
 // High-level public facade for selection retrieval across active macOS applications.
 import AppKit
 import Foundation
+@_exported import OpenSelectionCore
 import os
 
 public typealias OpenSelectionCursorClass = CursorClass

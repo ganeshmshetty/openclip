@@ -110,9 +110,31 @@ run_xcodebuild() {
     fi
 }
 
+run_openselection_tests() {
+    if [ "$VERBOSE" = true ]; then
+        swift test --package-path Packages/OpenSelection
+    else
+        local output_file
+        output_file="$(mktemp "${TMPDIR:-/tmp}/openselection-tests.XXXXXX")"
+        printf 'Running OpenSelection package tests...\n'
+        if swift test --package-path Packages/OpenSelection >"$output_file" 2>&1; then
+            awk '/Executed [0-9]+ tests/ { summary = $0 }
+                 END { if (summary != "") print summary; else print "OpenSelection tests finished." }' "$output_file"
+            rm -f "$output_file"
+        else
+            local status=$?
+            printf '\nOpenSelection package tests failed. Relevant output:\n'
+            cat "$output_file"
+            rm -f "$output_file"
+            return "$status"
+        fi
+    fi
+}
+
 if [ "$TEST_ARG" = "core" ]; then
     run_xcodebuild "${#CORE_TEST_FLAGS[@]}" "${CORE_TEST_FLAGS[@]}"
 elif [ "$TEST_ARG" = "all" ] || [ -z "$TEST_ARG" ]; then
+    run_openselection_tests
     TEST_GROUP_TOTAL="$(rg --no-filename -o 'class [A-Za-z0-9_]+Tests: XCTestCase' Tests/OpenClipTests \
         | sed -E 's/^class ([A-Za-z0-9_]+Tests): XCTestCase$/\1/' \
         | sort -u | wc -l | tr -d '[:space:]')"
