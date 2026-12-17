@@ -30,6 +30,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     private var settingsObserver: NSObjectProtocol?
     private var activeGestures: Set<GestureOption> = []
     private var activeGestureContext: (app: TargetApp, policy: AppPolicyContext, siteMode: WebsiteRuleMode?)?
+    private var gestureGeneration: UInt64 = 0
 
     // MARK: - Injectable Seams
 
@@ -156,14 +157,18 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         streamTask = Task { @MainActor [weak self] in
             for await event in stream {
                 guard let self, !Task.isCancelled else { break }
+                self.activeEventTask?.cancel()
+                self.gestureGeneration &+= 1
+                let expectedGeneration = self.gestureGeneration
+                if case .empty = event.outcome, case .programmatic = event.gesture {
+                    self.clearSelection()
+                    self.activeGestureContext = nil
+                    continue
+                }
                 let task = Task { @MainActor [weak self] in
-                    _ = await self?.processEvent(event)
+                    _ = await self?.processEvent(event, expectedGeneration: expectedGeneration)
                 }
                 self.activeEventTask = task
-                await task.value
-                if self.activeEventTask == task {
-                    self.activeEventTask = nil
-                }
             }
         }
     }
@@ -186,6 +191,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     }
 
     internal func cancelPendingSelection() {
+        gestureGeneration &+= 1
         activeEventTask?.cancel()
         activeEventTask = nil
         activeGestureContext = nil
@@ -274,17 +280,27 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     // MARK: - Event Handling
 
     @discardableResult
-    internal func processEvent(_ event: SelectionEvent) async -> Bool {
+    internal func processEvent(_ event: SelectionEvent, expectedGeneration: UInt64? = nil) async -> Bool {
+        let targetGeneration = expectedGeneration ?? gestureGeneration
         let frontApp = frontmostAppProvider()
         let app = frontApp.flatMap { TargetApp($0).isSameApp(as: event.app) ? $0 : nil }
             ?? event.app.pid.flatMap { NSRunningApplication(processIdentifier: $0) }
 
         let resolved = await resolvedPolicy(for: event.app, runningApp: app)
+        guard !Task.isCancelled, gestureGeneration == targetGeneration else {
+            return false
+        }
         let policy = resolved.policy
         let siteMode = resolved.siteMode
 
         if case .hold = event.gesture {
-            return await handleMouseHoldEvent(event, app: app, policy: policy, siteMode: siteMode)
+            return await handleMouseHoldEvent(
+                event,
+                app: app,
+                policy: policy,
+                siteMode: siteMode,
+                expectedGeneration: targetGeneration
+            )
         }
 
         if policy.disabled || siteMode == .disabled {
@@ -323,12 +339,17 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             nil
         }
 
+        guard !Task.isCancelled, gestureGeneration == targetGeneration else {
+            recordRead(.init(status: .cancelled, traceID: selection.traceID))
+            return false
+        }
+
         if !isSelectionSourceActive(event.app) {
             recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: selection.traceID))
             return false
         }
 
-        let rtfString = selection.rich?.rtf.flatMap { String(data: $0, encoding: .utf8) }
+        let rtfString = selection.rich?.rtf.flatMap(RichTextCoding.string(from:))
         let context = SelectionContext(
             text: selection.text,
             sourceApp: event.app,
@@ -351,7 +372,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             prewarmInlineActions(for: context)
             await InlineResultEvaluator.shared.awaitPrewarmed(timeout: 0.025)
         }
-        guard !Task.isCancelled else {
+        guard !Task.isCancelled, gestureGeneration == targetGeneration else {
             recordRead(.init(status: .cancelled, traceID: selection.traceID))
             return false
         }
@@ -380,7 +401,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         _ event: SelectionEvent,
         app: NSRunningApplication?,
         policy: AppPolicyContext,
-        siteMode: WebsiteRuleMode?
+        siteMode: WebsiteRuleMode?,
+        expectedGeneration: UInt64
     ) async -> Bool {
         if policy.disabled || siteMode == .disabled || siteMode == .hotkeyOnly || policy.hotkeyOnly {
             recordRead(.init(status: .policyBlocked, traceID: event.traceID))
@@ -414,7 +436,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             retrievedText = selection.text
             selectionBounds = selection.bounds
             selectionHTML = selection.rich?.html
-            selectionRTF = selection.rich?.rtf.flatMap { String(data: $0, encoding: .utf8) }
+            selectionRTF = selection.rich?.rtf.flatMap(RichTextCoding.string(from:))
             selectionFlavors = selection.rich?.flavors ?? []
             isEditable = selection.isEditable
             usedKeyboardCopy = selection.source == .copy && policy.usesKeyboardCopySurface(for: event.app)
@@ -424,6 +446,11 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             await preparePasteProbe?(app, policy)?.value
         } else {
             nil
+        }
+
+        guard !Task.isCancelled, gestureGeneration == expectedGeneration else {
+            recordRead(.init(status: .cancelled, traceID: event.traceID))
+            return false
         }
 
         if !isSelectionSourceActive(event.app) {
@@ -437,6 +464,10 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 Log.selection.debug("monitor: hold clipboard fallback skipped, pasteboard reads are denied")
             } else if let app, !isOverOwnWindow(event.anchor) {
                 let target = await targetProbe(app, event.anchor)
+                guard !Task.isCancelled, gestureGeneration == expectedGeneration else {
+                    recordRead(.init(status: .cancelled, traceID: event.traceID))
+                    return false
+                }
                 if !isSelectionSourceActive(event.app) {
                     recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: event.traceID))
                     return false
@@ -491,6 +522,10 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         prewarmInlineActions(for: context)
         await InlineResultEvaluator.shared.awaitPrewarmed(timeout: 0.025)
 
+        guard !Task.isCancelled, gestureGeneration == expectedGeneration else {
+            recordRead(.init(status: .cancelled, traceID: event.traceID))
+            return false
+        }
         if !isSelectionSourceActive(event.app) {
             recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: event.traceID))
             return false

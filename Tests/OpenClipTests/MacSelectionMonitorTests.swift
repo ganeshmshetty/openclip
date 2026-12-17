@@ -489,6 +489,42 @@ final class MacSelectionMonitorTests: XCTestCase {
         continuationBox?.finish()
     }
 
+    func testProgrammaticEmptyEventClearsLatestSelection() async throws {
+        let monitor = makeMonitor()
+        let app = MockTestApp(bundleID: "com.example.editor", pid: 4321)
+        monitor.frontmostAppProvider = { app }
+
+        var continuationBox: AsyncStream<SelectionEvent>.Continuation?
+        monitor.eventStreamFactory = { _, _, _, _ in
+            AsyncStream { continuation in
+                continuationBox = continuation
+            }
+        }
+        var delivered: [String] = []
+        monitor.onSelection = { context, _ in delivered.append(context.text) }
+
+        monitor.start()
+        try await waitUntil { continuationBox != nil }
+
+        continuationBox?.yield(makeEvent(text: "initial selection", app: TargetApp(app)))
+        try await waitUntil { monitor.latestSelection?.context.text == "initial selection" }
+
+        continuationBox?.yield(
+            SelectionEvent(
+                outcome: .empty,
+                gesture: .programmatic,
+                anchor: .zero,
+                origin: nil,
+                app: TargetApp(app)
+            )
+        )
+        try await waitUntil { monitor.latestSelection == nil }
+        XCTAssertEqual(delivered, ["initial selection"])
+
+        monitor.stop()
+        continuationBox?.finish()
+    }
+
     func testCurrentBrowserPageRefreshesAsynchronously() async {
         let expected = URL(string: "https://example.com/docs")!
         let page = CurrentBrowserPage { _ in expected }

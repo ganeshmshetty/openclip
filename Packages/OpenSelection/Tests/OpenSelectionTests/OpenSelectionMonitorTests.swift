@@ -412,6 +412,69 @@ final class OpenSelectionMonitorTests: XCTestCase {
         }
     }
 
+    func testPreservingCopyBlockReasonRetainsOverlayDeniedAndSlowPasteboard() {
+        let baseNoSelection = InternalReadResponse(result: nil, isEditable: false, status: .noSelection, traceID: nil)
+        let baseCopyBlocked = InternalReadResponse(result: nil, isEditable: false, status: .copyBlocked, traceID: nil)
+
+        XCTAssertEqual(
+            OpenSelectionMonitor.preservingCopyBlockReason(
+                baseCopyBlocked,
+                overlayPresent: true,
+                copySafety: .deniedByAccessPolicy
+            ).status,
+            .overlayActive
+        )
+        XCTAssertEqual(
+            OpenSelectionMonitor.preservingCopyBlockReason(
+                baseNoSelection,
+                overlayPresent: false,
+                copySafety: .deniedByAccessPolicy
+            ).status,
+            .pasteboardDenied
+        )
+        XCTAssertEqual(
+            OpenSelectionMonitor.preservingCopyBlockReason(
+                baseNoSelection,
+                overlayPresent: false,
+                copySafety: .blockedBySlowTypes([.pdf])
+            ).status,
+            .slowPasteboard
+        )
+    }
+
+    func testInvalidateDeliveredSelectionEmitsProgrammaticEmptyOnce() {
+        let monitor = OpenSelectionMonitor(
+            configuration: .default,
+            rules: .builtIn,
+            gestures: [.drag, .keyboard]
+        )
+        let app = TargetApp(bundleID: "com.example.TestEditor", name: "TestEditor", pid: 4242)
+        var events: [SelectionEvent] = []
+        monitor.onEvent = { events.append($0) }
+
+        let delivered = monitor.deliverResponse(
+            InternalReadResponse(
+                result: CapturedSelection(text: "selected text"),
+                isEditable: false,
+                status: .selection,
+                traceID: nil
+            ),
+            app: app,
+            gesture: .drag(from: .zero, to: CGPoint(x: 20, y: 0)),
+            anchor: CGPoint(x: 20, y: 0)
+        )
+        XCTAssertTrue(delivered)
+        XCTAssertEqual(events.count, 1)
+
+        monitor.invalidateDeliveredSelection()
+        XCTAssertEqual(events.count, 2)
+        XCTAssertEqual(events.last?.outcome, .empty)
+        XCTAssertEqual(events.last?.gesture, .programmatic)
+
+        monitor.invalidateDeliveredSelection()
+        XCTAssertEqual(events.count, 2)
+    }
+
     private actor CopyCallTracker {
         var calls = 0
         func record() { calls += 1 }

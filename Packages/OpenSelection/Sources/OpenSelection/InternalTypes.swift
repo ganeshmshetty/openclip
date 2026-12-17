@@ -215,6 +215,7 @@ package struct CapturedSelection: Sendable, Equatable {
     func toSelection(
         app: TargetApp,
         formats: ContentFormats,
+        isEditable: Bool? = nil,
         traceID: UInt64?
     ) -> Selection {
         let finalText = normalizedText()
@@ -242,7 +243,7 @@ package struct CapturedSelection: Sendable, Equatable {
             app: app,
             rich: rich,
             source: strategy.captureSource,
-            isEditable: isEditable,
+            isEditable: isEditable ?? self.isEditable,
             traceID: traceID
         )
     }

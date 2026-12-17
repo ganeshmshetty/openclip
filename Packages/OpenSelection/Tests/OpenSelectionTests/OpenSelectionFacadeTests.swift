@@ -222,4 +222,25 @@ final class OpenSelectionFacadeTests: XCTestCase {
     func testConvenienceOpenSelectionEntryPointExecutesCleanly() async {
         _ = await OpenSelection.selection(in: .current, mode: .accessibilityOnly)
     }
+
+    func testTriggerSourceDecodesLegacyV1ObjectAndV2String() throws {
+        let v1 = try JSONDecoder().decode(TriggerSource.self, from: Data(#"{"raw":"keyboardShortcut"}"#.utf8))
+        let v2 = try JSONDecoder().decode(TriggerSource.self, from: Data(#""keyboardShortcut""#.utf8))
+        XCTAssertEqual(v1, v2)
+        XCTAssertEqual(v1.rawValue, "keyboardShortcut")
+
+        let encoded = try JSONEncoder().encode(v1)
+        XCTAssertEqual(String(data: encoded, encoding: .utf8), #""keyboardShortcut""#)
+    }
+
+    func testCapturedSelectionToSelectionPrefersExplicitEditabilityFlag() {
+        let captured = CapturedSelection(text: "hello", isEditable: true)
+        let app = TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 100)
+
+        let overridden = captured.toSelection(app: app, formats: .text, isEditable: false, traceID: nil)
+        XCTAssertFalse(overridden.isEditable)
+
+        let fallback = captured.toSelection(app: app, formats: .text, isEditable: nil, traceID: nil)
+        XCTAssertTrue(fallback.isEditable)
+    }
 }

@@ -118,5 +118,10 @@ final class CascadeReportTests: XCTestCase {
         let data = try JSONEncoder().encode(report)
         let decoded = try JSONDecoder().decode(CascadeReport.self, from: data)
         XCTAssertEqual(decoded, report)
+        XCTAssertEqual(decoded.schemaVersion, 2)
+    }
+
+    func testCurrentSchemaVersionIsTwo() {
+        XCTAssertEqual(CascadeReport.currentSchemaVersion, 2)
     }
 }

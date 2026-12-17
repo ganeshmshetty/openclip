@@ -381,7 +381,7 @@ final class RuleEngineTests: XCTestCase {
 
         let context = RuleEngine.shared.resolvePolicies(for: "com.legacy.explicit")
         XCTAssertTrue(context.useMenuCopy)
-        XCTAssertEqual(context.capture, .accessibilityOnly, "explicit ax-text-control must opt out of the legacy menu-copy alias")
+        XCTAssertEqual(context.capture, .automatic, "explicit ax-text-control must opt out of the legacy menu-copy alias")
     }
 
     @MainActor
@@ -554,5 +554,32 @@ final class RuleEngineTests: XCTestCase {
         XCTAssertFalse(AppFilter.isExcluded(bundleID: "com.utmapp.UTM"))
         XCTAssertFalse(AppFilter.isExcluded(bundleID: "com.parallels.desktop.console"))
         XCTAssertFalse(AppFilter.isExcluded(bundleID: "com.adobe.Photoshop"))
+    }
+
+    func testAXTextControlModePreservesCopyFallback() {
+        XCTAssertEqual(AppRetrievalMode.axTextControl.capturePolicy, .automatic)
+    }
+
+    func testMenuCopyAppsTokenExcludesMixedModeEditors() async throws {
+        let json = """
+        {
+            "app-rules": [
+                {
+                    "bundle-identifiers": [":menu-copy-apps:"],
+                    "deny-paste": true
+                }
+            ]
+        }
+        """.data(using: .utf8)!
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("menu_copy_token_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        try json.write(to: tempURL)
+
+        await RuleEngine.shared.loadRules(from: tempURL)
+
+        let pagesPolicy = await RuleEngine.shared.resolvePolicies(for: "com.apple.iWork.Pages")
+        let zedPolicy = await RuleEngine.shared.resolvePolicies(for: "dev.zed.Zed")
+        XCTAssertFalse(pagesPolicy.denyPaste)
+        XCTAssertFalse(zedPolicy.denyPaste)
     }
 }

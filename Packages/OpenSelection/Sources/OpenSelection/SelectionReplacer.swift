@@ -16,11 +16,13 @@ internal struct SelectionReplacer {
     typealias AppActivator = @MainActor @Sendable (NSRunningApplication) -> Void
     typealias TargetActiveChecker = @MainActor @Sendable (NSRunningApplication) async -> Bool
 
+    private static let axReplaceRunner = AXDeadlineRunner(label: "com.openselection.ax-replace")
+
     let configuration: InternalConfiguration
     let coordinator: PasteboardCoordinator
     let pasteboard: NSPasteboard
-    let focusedElementProvider: FocusedElementProvider
-    let directAXReplacer: DirectAXReplacer
+    let focusedElementProvider: FocusedElementProvider?
+    let directAXReplacer: DirectAXReplacer?
     let keyPoster: KeyPoster
     let appActivator: AppActivator
     let targetActiveChecker: TargetActiveChecker
@@ -30,8 +32,8 @@ internal struct SelectionReplacer {
         configuration: InternalConfiguration = .default,
         coordinator: PasteboardCoordinator = PasteboardCoordinator(),
         pasteboard: NSPasteboard? = nil,
-        focusedElementProvider: @escaping FocusedElementProvider = SelectionReplacer.defaultFocusedElement,
-        directAXReplacer: @escaping DirectAXReplacer = SelectionReplacer.defaultDirectAXReplacer,
+        focusedElementProvider: FocusedElementProvider? = nil,
+        directAXReplacer: DirectAXReplacer? = nil,
         keyPoster: @escaping KeyPoster = { KeyboardEventPoster.postKey(keyCode: $0, flags: $1) },
         appActivator: @escaping AppActivator = { $0.activate() },
         targetActiveChecker: @escaping TargetActiveChecker = SelectionReplacer.defaultTargetActiveChecker,
@@ -105,11 +107,24 @@ internal struct SelectionReplacer {
             || (rtfData.map { !$0.isEmpty } ?? false)
             || !flavors.isEmpty
 
-        if !isRichDocApp && !hasRichContent {
-            if let targetApp, let focused = focusedElementProvider(targetApp) {
-                if directAXReplacer(focused, plainText, diagnostics) {
+        if !isRichDocApp && !hasRichContent && options.restorePasteboard, let targetApp {
+            if let focusedElementProvider, let directAXReplacer {
+                if let focused = focusedElementProvider(targetApp),
+                   directAXReplacer(focused, plainText, diagnostics) {
                     return
                 }
+            } else if focusedElementProvider != nil || directAXReplacer != nil {
+                let resolveFocused = focusedElementProvider ?? Self.defaultFocusedElement
+                let replaceAX = directAXReplacer ?? Self.defaultDirectAXReplacer
+                if let focused = resolveFocused(targetApp),
+                   replaceAX(focused, plainText, diagnostics) {
+                    return
+                }
+            } else if await tryBoundedDirectAXReplace(
+                pid: targetApp.processIdentifier,
+                text: plainText
+            ) {
+                return
             }
         }
 
@@ -182,6 +197,37 @@ internal struct SelectionReplacer {
         } else {
             session.commitPermanent()
         }
+    }
+
+    private func tryBoundedDirectAXReplace(pid: pid_t, text: String) async -> Bool {
+        guard pid > 0, AXIsProcessTrusted() else { return false }
+        let timeout = configuration.axReadTimeout
+        let maxConcurrent = configuration.axMaxConcurrentInspects
+        let diagnostics = self.diagnostics
+        let replaced = await Self.axReplaceRunner.run(
+            timeout: timeout,
+            maxConcurrent: maxConcurrent,
+            fallback: false
+        ) { deadline in
+            let appElement = AXUIElementCreateApplication(pid)
+            guard let focused = AXDeadlineRunner.elementAttribute(
+                kAXFocusedUIElementAttribute,
+                of: appElement,
+                deadline: deadline
+            ) else { return false }
+            guard AXDeadlineRunner.applyTimeout(to: focused, deadline: deadline) else { return false }
+            var isSettable: DarwinBoolean = false
+            let status = AXUIElementIsAttributeSettable(focused, kAXSelectedTextAttribute as CFString, &isSettable)
+            guard status == .success, isSettable.boolValue, ContinuousClock.now < deadline else {
+                return false
+            }
+            guard AXDeadlineRunner.applyTimeout(to: focused, deadline: deadline) else { return false }
+            return AXUIElementSetAttributeValue(focused, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success
+        }
+        if replaced {
+            SelectionTrace.emit(to: diagnostics, .debug, .ax, "selection replacer set kAXSelectedTextAttribute directly")
+        }
+        return replaced
     }
 
     nonisolated static let defaultFocusedElement: FocusedElementProvider = { app in

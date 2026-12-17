@@ -72,6 +72,7 @@ internal struct PasteAvailabilityProbe: Sendable {
         let timeoutSeconds = self.timeout
         let lookup = self.lookup
         let diagnostics = self.diagnostics
+        let probeTraceID = SelectionTrace.current?.id ?? SelectionTrace.nextID()
         SelectionTrace.emit(
             to: diagnostics,
             .debug,
@@ -79,6 +80,7 @@ internal struct PasteAvailabilityProbe: Sendable {
             "paste probe began",
             phase: .begin,
             stage: .pasteProbe,
+            traceID: probeTraceID,
             fields: ["pid": .int(Int64(pid))]
         )
         defer {
@@ -89,6 +91,7 @@ internal struct PasteAvailabilityProbe: Sendable {
                 "paste probe ended",
                 phase: .end,
                 stage: .pasteProbe,
+                traceID: probeTraceID,
                 fields: ["pid": .int(Int64(pid))]
             )
         }
@@ -102,6 +105,7 @@ internal struct PasteAvailabilityProbe: Sendable {
                     .warning,
                     .pasteboard,
                     "paste probe lookup deadline exceeded",
+                    traceID: probeTraceID,
                     fields: [
                         "pid": .int(Int64(pid)),
                         "timeoutMicros": .micros(UInt32(timeoutSeconds * 1_000_000))

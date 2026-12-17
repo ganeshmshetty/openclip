@@ -122,17 +122,21 @@ package final class SelectionTrace: Sendable {
         self.startInstant = ContinuousClock.now
     }
 
+    package static func nextID() -> TraceID {
+        let next = idCounter.withLock { count in
+            let id = count
+            count += 1
+            return id
+        }
+        return TraceID(rawValue: next)
+    }
+
     package static func create(
         trigger: TriggerSource = .programmatic,
         parent: TraceID? = nil,
         sink: (any DiagnosticSink)? = nil
     ) -> SelectionTrace {
-        let nextID = idCounter.withLock { count in
-            let id = count
-            count += 1
-            return id
-        }
-        return SelectionTrace(id: TraceID(rawValue: nextID), parent: parent, trigger: trigger, sink: sink)
+        SelectionTrace(id: nextID(), parent: parent, trigger: trigger, sink: sink)
     }
 
     package var elapsedMicros: UInt64 {
@@ -187,15 +191,16 @@ package final class SelectionTrace: Sendable {
         _ message: LogMessage,
         phase: DiagnosticPhase = .point,
         stage: CascadeStage? = nil,
+        traceID: TraceID? = nil,
         fields: [String: FieldValue] = [:]
     ) {
-        if let active = Self.current {
+        if let active = Self.current, traceID == nil {
             active.log(level, category, message, phase: phase, stage: stage, fields: fields)
             return
         }
         guard let sink else { return }
         sink.record(DiagnosticEvent(
-            traceID: TraceID(rawValue: 0),
+            traceID: traceID ?? TraceID(rawValue: 0),
             level: level,
             category: category,
             phase: phase,

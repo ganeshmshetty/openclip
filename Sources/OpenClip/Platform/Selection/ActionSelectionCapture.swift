@@ -29,7 +29,7 @@ struct ActionSelectionCapture {
         }
         switch outcome {
         case .selected(let captured):
-            let rtfString = captured.rich?.rtf.flatMap { String(data: $0, encoding: .utf8) }
+            let rtfString = captured.rich?.rtf.flatMap(RichTextCoding.string(from:))
             return selection.withRichContent(
                 html: captured.rich?.html,
                 rtf: rtfString,

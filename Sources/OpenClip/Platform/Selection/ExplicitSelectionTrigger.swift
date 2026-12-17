@@ -127,7 +127,7 @@ internal enum ExplicitSelectionTrigger {
             retrievedText = selection.text
             selectionBounds = selection.bounds
             selectionHTML = selection.rich?.html
-            selectionRTF = selection.rich?.rtf.flatMap { String(data: $0, encoding: .utf8) }
+            selectionRTF = selection.rich?.rtf.flatMap(RichTextCoding.string(from:))
             selectionFlavors = selection.rich?.flavors ?? []
             isEditable = selection.isEditable
             usedKeyboardCopy = selection.source == .copy && policy.usesKeyboardCopySurface(for: targetApp)

@@ -156,7 +156,7 @@ public struct StrategyAttempt: Sendable, Codable, Equatable {
 
 /// Comprehensive diagnostics report for a single selection retrieval run.
 public struct CascadeReport: Sendable, Codable, Equatable {
-    public static let currentSchemaVersion = 1
+    public static let currentSchemaVersion = 2
 
     public let schemaVersion: Int
     public let traceID: TraceID

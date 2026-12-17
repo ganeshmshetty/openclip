@@ -51,6 +51,7 @@ internal final class OpenSelectionMonitor {
     var shouldProcess: @MainActor (TargetApp, CGPoint) -> Bool
     var resolveAsyncRule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)?
     var onEvent: (@MainActor (SelectionEvent) -> Void)?
+    var onInvalidated: (@MainActor () -> Void)?
 
     // Injectable seams for internal and unit tests
     var coordinator: SelectionRetrievalCoordinator
@@ -63,6 +64,7 @@ internal final class OpenSelectionMonitor {
     var windowFrame: @MainActor (CGWindowID) -> CGRect? = { SelectionGestureWindow.currentFrame(for: $0) }
     var isWindowChrome: @MainActor (_ cocoaPoint: CGPoint, _ pid: pid_t) async -> Bool
     var admitsLocality: @MainActor (_ axBounds: CGRect?, _ gesture: InternalGesture) -> Bool
+    var captureSafetyDecision: @MainActor () -> PasteboardCopySafety.CaptureDecision
     var canSnapshotPasteboard: @MainActor () -> Bool
     var isOverlayPresent: @MainActor (_ cocoaPoint: CGPoint) -> Bool
     var enableAccessibility: @MainActor (_ app: NSRunningApplication?) -> Void
@@ -81,6 +83,7 @@ internal final class OpenSelectionMonitor {
     private var mouseDownWindow: SelectionGestureWindow?
     var mouseDownWasSystemChrome: Bool = false
     var triggeredByHold: Bool = false
+    private var mayHaveSelection: Bool = false
     private(set) var pressGeneration: UInt64 = 0
     private(set) var selectionSourceApp: NSRunningApplication?
 
@@ -180,12 +183,16 @@ internal final class OpenSelectionMonitor {
                 return true
             }
         }
-        self.canSnapshotPasteboard = {
+        let safetyCheck: @MainActor () -> PasteboardCopySafety.CaptureDecision = {
             PasteboardCopySafety.evaluateCaptureSafety(
                 mode: .automatic,
                 access: pasteboardAccess,
                 pasteboard: config.pasteboard
-            ).allowsCapture
+            )
+        }
+        self.captureSafetyDecision = safetyCheck
+        self.canSnapshotPasteboard = {
+            safetyCheck().allowsCapture
         }
         self.isOverlayPresent = { point in
             CopyTriggerGate.isForeignOverlayPresent(at: point, diagnostics: diagnostics)
@@ -364,11 +371,26 @@ internal final class OpenSelectionMonitor {
         selectionSourceApp = nil
         mouseDownCursor = nil
         mouseDragSawBeam = false
+        onInvalidated?()
+    }
+
+    func invalidateDeliveredSelection(anchor: CGPoint? = nil, app: TargetApp? = nil) {
+        onInvalidated?()
+        guard mayHaveSelection else { return }
+        mayHaveSelection = false
+        onEvent?(SelectionEvent(
+            outcome: .empty,
+            gesture: .programmatic,
+            anchor: anchor ?? currentMouseLocation(),
+            origin: nil,
+            app: app ?? TargetApp(frontmostAppProvider())
+        ))
     }
 
     func handleApplicationActivation(_ app: NSRunningApplication?) {
         guard let frontmost = frontmostAppProvider() else {
             cancelPendingSelection()
+            invalidateDeliveredSelection()
             return
         }
         let activated = app ?? frontmost
@@ -377,10 +399,12 @@ internal final class OpenSelectionMonitor {
         guard activated.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
         guard activated.processIdentifier != selectionSourceApp?.processIdentifier else { return }
         cancelPendingSelection()
+        invalidateDeliveredSelection(app: TargetApp(activated))
     }
 
     func handleMouseDown(at point: CGPoint) {
         cancelPendingSelection()
+        invalidateDeliveredSelection(anchor: point)
         mouseDownLocation = nil
         mouseDownWindow = nil
         mouseDownWasSystemChrome = false
@@ -447,6 +471,12 @@ internal final class OpenSelectionMonitor {
             guard !baseRule.isDisabled else { return }
 
             self.triggeredByHold = true
+            var deliveredSelection = false
+            defer {
+                if !deliveredSelection {
+                    self.triggeredByHold = false
+                }
+            }
             let gesture = InternalGesture.mouseHold(at: currentPoint, downPoint: self.mouseDownLocation)
 
             let resolvedRule = await self.resolveRule(for: app, targetApp: holdTarget, fallback: baseRule)
@@ -488,7 +518,7 @@ internal final class OpenSelectionMonitor {
                 return
             }
 
-            self.deliverResponse(response, app: holdTarget, gesture: gesture, anchor: currentPoint)
+            deliveredSelection = self.deliverResponse(response, app: holdTarget, gesture: gesture, anchor: currentPoint)
         }
     }
 
@@ -546,7 +576,10 @@ internal final class OpenSelectionMonitor {
         debounceTask?.cancel()
         debounceTask = nil
 
-        guard !wasSystemChrome else { return }
+        guard !wasSystemChrome else {
+            invalidateDeliveredSelection(anchor: cursor, app: TargetApp(app))
+            return
+        }
         let targetApp = TargetApp(app)
         guard shouldProcess(targetApp, cursor) else { return }
 
@@ -558,7 +591,12 @@ internal final class OpenSelectionMonitor {
 
         let isEnabledDrag = isDrag && allowsDrag
         let isEnabledMultiClick = clickCount >= 2 && allowsMultiClick
-        guard isEnabledDrag || isEnabledMultiClick else { return }
+        guard isEnabledDrag || isEnabledMultiClick else {
+            if !isDrag && clickCount < 2 {
+                invalidateDeliveredSelection(anchor: cursor, app: targetApp)
+            }
+            return
+        }
 
         guard !isBundleExcluded(app.bundleIdentifier) else { return }
         let baseRule = baseRules.rule(for: targetApp)
@@ -646,7 +684,9 @@ internal final class OpenSelectionMonitor {
             let copyFallbackEligible = copyFallbackAllowed
                 && !overlayPresent
                 && (hasTextCue || isCopyOnly || isBrowser)
-            let copyFallback: CopyFallbackMode = (copyFallbackEligible && self.canSnapshotPasteboard())
+            let copySafety = copyFallbackEligible ? self.captureSafetyDecision() : nil
+            let copyAllowedBySafety = (copySafety?.allowsCapture ?? false) && self.canSnapshotPasteboard()
+            let copyFallback: CopyFallbackMode = (copyFallbackEligible && copyAllowedBySafety)
                 ? .automatic
                 : .disabled
 
@@ -679,18 +719,26 @@ internal final class OpenSelectionMonitor {
                 return
             }
 
-            self.deliverResponse(response, app: targetApp, gesture: gesture, anchor: cursor)
+            let adjusted = Self.preservingCopyBlockReason(
+                response,
+                overlayPresent: copyFallbackAllowed && overlayPresent,
+                copySafety: copySafety
+            )
+            _ = self.deliverResponse(adjusted, app: targetApp, gesture: gesture, anchor: cursor)
         }
     }
 
     func handleKeyDown(keyCode: UInt16, flags: NSEvent.ModifierFlags) {
-        guard allowsKeyboard else { return }
         if Self.isSelectionTrigger(keyCode: keyCode, flags: flags) {
+            guard allowsKeyboard else { return }
             let isSelectAll = Self.isSelectAllKey(keyCode: keyCode, flags: flags)
             handleSelectionTrigger(isSelectAll: isSelectAll)
         } else if Self.isSelectionClearingKey(keyCode: keyCode, flags: flags) {
             debounceTask?.cancel()
             debounceTask = nil
+            invalidateDeliveredSelection()
+        } else if !flags.intersection([.command, .control]).isEmpty {
+            onInvalidated?()
         }
     }
 
@@ -745,8 +793,11 @@ internal final class OpenSelectionMonitor {
             }
 
             let copyFallbackAllowed = !rule.capture.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
-            let copyFallbackEligible = copyFallbackAllowed && !self.isOverlayPresent(mousePoint)
-            let copyFallback: CopyFallbackMode = (copyFallbackEligible && self.canSnapshotPasteboard())
+            let overlayPresent = self.isOverlayPresent(mousePoint)
+            let copyFallbackEligible = copyFallbackAllowed && !overlayPresent
+            let copySafety = copyFallbackEligible ? self.captureSafetyDecision() : nil
+            let copyAllowedBySafety = (copySafety?.allowsCapture ?? false) && self.canSnapshotPasteboard()
+            let copyFallback: CopyFallbackMode = (copyFallbackEligible && copyAllowedBySafety)
                 ? .automatic
                 : .disabled
 
@@ -778,11 +829,44 @@ internal final class OpenSelectionMonitor {
                 isSelectAll: isSelectAll,
                 mouseLocation: self.currentMouseLocation()
             )
-            self.deliverResponse(response, app: targetApp, gesture: gesture, anchor: anchor)
+            let adjusted = Self.preservingCopyBlockReason(
+                response,
+                overlayPresent: copyFallbackAllowed && overlayPresent,
+                copySafety: copySafety
+            )
+            _ = self.deliverResponse(adjusted, app: targetApp, gesture: gesture, anchor: anchor)
         }
     }
 
     // MARK: - Event Emission & Rule Resolution
+
+    static func preservingCopyBlockReason(
+        _ response: InternalReadResponse,
+        overlayPresent: Bool,
+        copySafety: PasteboardCopySafety.CaptureDecision?
+    ) -> InternalReadResponse {
+        guard response.result == nil,
+              response.status == .copyBlocked || response.status == .noSelection else {
+            return response
+        }
+        let preservedStatus: InternalReadStatus?
+        if overlayPresent {
+            preservedStatus = .overlayActive
+        } else if case .deniedByAccessPolicy = copySafety {
+            preservedStatus = .pasteboardDenied
+        } else if case .blockedBySlowTypes = copySafety {
+            preservedStatus = .slowPasteboard
+        } else {
+            preservedStatus = nil
+        }
+        guard let preservedStatus else { return response }
+        return InternalReadResponse(
+            result: nil,
+            isEditable: response.isEditable,
+            status: preservedStatus,
+            traceID: response.traceID
+        )
+    }
 
     private func resolveRule(
         for app: NSRunningApplication,
@@ -795,26 +879,33 @@ internal final class OpenSelectionMonitor {
         return fallback
     }
 
-    private func deliverResponse(
+    @discardableResult
+    func deliverResponse(
         _ response: InternalReadResponse,
         app: TargetApp,
         gesture: InternalGesture,
         anchor: CGPoint
-    ) {
+    ) -> Bool {
         guard let result = response.result else {
             emitNonSelection(response.status.toNonSelectionOutcome(), app: app, gesture: gesture, anchor: anchor)
-            return
+            return false
         }
         let formats: ContentFormats = configuration.enrichRichContent ? .rich : .text
-        let selection = result.toSelection(app: app, formats: formats, traceID: response.traceID)
+        let selection = result.toSelection(
+            app: app,
+            formats: formats,
+            isEditable: response.isEditable,
+            traceID: response.traceID
+        )
         guard TextSanitizer.isSubstantial(selection.text) else {
             emitNonSelection(.empty, app: app, gesture: gesture, anchor: anchor)
-            return
+            return false
         }
         guard selection.text.utf8.count <= configuration.maxTextLength else {
             emitNonSelection(.failed(.tooLarge), app: app, gesture: gesture, anchor: anchor)
-            return
+            return false
         }
+        mayHaveSelection = true
         onEvent?(SelectionEvent(
             outcome: .selected(selection),
             gesture: gesture.publicGesture,
@@ -822,6 +913,7 @@ internal final class OpenSelectionMonitor {
             origin: gesture.origin,
             app: app
         ))
+        return true
     }
 
     private func emitNonSelection(
@@ -830,6 +922,7 @@ internal final class OpenSelectionMonitor {
         gesture: InternalGesture,
         anchor: CGPoint
     ) {
+        mayHaveSelection = false
         onEvent?(SelectionEvent(
             outcome: outcome,
             gesture: gesture.publicGesture,

@@ -614,7 +614,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         let useMenuCopy = selection.appPolicy.useMenuCopy || selection.appPolicy.capture.allowed == [.menuCopy]
         let timeout: TimeInterval = AppRules.isBrowser(bundleID: selection.sourceApp.bundleID) ? 0.4 : 0.25
 
-        try await selectionCenter.withPasteboard(priority: .userAction) { board in
+        try await selectionCenter.withPasteboard(priority: .userAction, restoreOnError: false) { board in
             try Task.checkCancellation()
             guard sourceIsCurrent() else { throw CopyFailure.targetChanged }
             let initialCount = board.changeCount
@@ -631,7 +631,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                 throw CopyFailure.copyBlocked
             }
             if useMenuCopy {
-                let pressed = await Self.pressMenuCopy(pid: pid, timeout: 0.5)
+                let pressed = await Self.pressMenuCopy(pid: pid, timeout: 0.5, isAuthorized: canPost)
                 guard pressed else { throw CopyFailure.commandUnavailable }
             } else {
                 self.postKey(keyCode: KeyboardEventPoster.copyVirtualKey, flags: .maskCommand)
@@ -647,20 +647,80 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         }
     }
 
-    private static func pressMenuCopy(pid: pid_t, timeout: TimeInterval) async -> Bool {
-        guard AXIsProcessTrusted() else { return false }
+    private struct MenuElementBox: @unchecked Sendable {
+        let element: AXUIElement
+    }
+
+    private actor MenuCopyWorkerGate {
+        private var inFlight = 0
+        func tryAcquire(limit: Int = 4) -> Bool {
+            guard inFlight < limit else { return false }
+            inFlight += 1
+            return true
+        }
+        func release() { inFlight -= 1 }
+    }
+
+    private nonisolated static let menuCopyQueue = DispatchQueue(
+        label: "com.openclip.ax-menu-copy",
+        qos: .userInitiated,
+        attributes: .concurrent
+    )
+    private static let menuCopyGate = MenuCopyWorkerGate()
+
+    private static func runBoundedMenuAX<T: Sendable>(
+        timeout: TimeInterval,
+        fallback: T,
+        work: @escaping @Sendable (ContinuousClock.Instant) -> T
+    ) async -> T {
+        guard timeout > 0, await menuCopyGate.tryAcquire() else { return fallback }
         let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
-        return await Task.detached(priority: .userInitiated) {
+        return await withTaskGroup(of: T?.self) { group in
+            group.addTask {
+                await withCheckedContinuation { continuation in
+                    menuCopyQueue.async {
+                        let result = work(deadline)
+                        Task { await menuCopyGate.release() }
+                        continuation.resume(returning: result)
+                    }
+                }
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(timeout))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first ?? fallback
+        }
+    }
+
+    private static func pressMenuCopy(
+        pid: pid_t,
+        timeout: TimeInterval,
+        isAuthorized: @MainActor () -> Bool
+    ) async -> Bool {
+        guard AXIsProcessTrusted(), timeout > 0 else { return false }
+        let start = ContinuousClock.now
+        let itemBox: MenuElementBox? = await runBoundedMenuAX(timeout: timeout, fallback: nil) { deadline in
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, Float(timeout))
             var menuBarRef: CFTypeRef?
             guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
-                  let menuBarRef, CFGetTypeID(menuBarRef) == AXUIElementGetTypeID() else { return false }
+                  let menuBarRef, CFGetTypeID(menuBarRef) == AXUIElementGetTypeID() else { return nil }
             let menuBar = menuBarRef as! AXUIElement
-            guard let item = findEnabledCopyItem(in: menuBar, depth: 0, deadline: deadline) else { return false }
-            AXUIElementSetMessagingTimeout(item, Float(max(0.05, timeout)))
-            return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
-        }.value
+            return findEnabledCopyItem(in: menuBar, depth: 0, deadline: deadline).map(MenuElementBox.init)
+        }
+        guard !Task.isCancelled, isAuthorized(), let itemBox else { return false }
+        let elapsed = ContinuousClock.now - start
+        let elapsedSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+        let remaining = timeout - elapsedSeconds
+        guard remaining > 0.001 else { return false }
+        return await runBoundedMenuAX(timeout: remaining, fallback: false) { deadline in
+            guard ContinuousClock.now < deadline else { return false }
+            AXUIElementSetMessagingTimeout(itemBox.element, Float(max(0.05, remaining)))
+            return AXUIElementPerformAction(itemBox.element, kAXPressAction as CFString) == .success
+        }
     }
 
     private nonisolated static func findEnabledCopyItem(
@@ -708,7 +768,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                 plainText: text,
                 content: RichText(
                     html: html,
-                    rtf: rtf.flatMap { Data($0.utf8) },
+                    rtf: rtf.flatMap(RichTextCoding.data(from:)),
                     flavors: flavors
                 )
             )

@@ -441,4 +441,21 @@ final class ActionResultHandlerTests: XCTestCase {
         XCTAssertEqual(openedInApp.map(\.1), ["com.google.Chrome", "com.google.Chrome"])
         XCTAssertEqual(openedDefault, [customURL])
     }
+
+    func testRichTextCodingPreservesNonUTF8RTFBytes() {
+        let rawRTF = Data([0x7B, 0x5C, 0x72, 0x74, 0x66, 0x31, 0x80, 0x9F, 0xFF, 0x7D])
+        let encoded = RichTextCoding.string(from: rawRTF)
+        XCTAssertNotNil(encoded)
+        XCTAssertEqual(encoded.flatMap(RichTextCoding.data(from:)), rawRTF)
+
+        let utf8RTF = Data(#"{\rtf1 café}"#.utf8)
+        let encodedUTF8 = RichTextCoding.string(from: utf8RTF)
+        XCTAssertNotNil(encodedUTF8)
+        XCTAssertEqual(encodedUTF8.flatMap(RichTextCoding.data(from:)), utf8RTF)
+
+        let asciiRTF = Data(#"{\rtf1 hello}"#.utf8)
+        let encodedASCII = RichTextCoding.string(from: asciiRTF)
+        XCTAssertEqual(encodedASCII, #"{\rtf1 hello}"#)
+        XCTAssertEqual(encodedASCII.flatMap(RichTextCoding.data(from:)), asciiRTF)
+    }
 }

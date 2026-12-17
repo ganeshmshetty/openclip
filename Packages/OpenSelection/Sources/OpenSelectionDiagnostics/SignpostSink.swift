@@ -19,7 +19,7 @@ public final class SignpostSink: DiagnosticSink, Sendable {
 
     public let minimumLevel: LogLevel
     private let signposter: OSSignposter
-    private let activeIntervals = OSAllocatedUnfairLock<[IntervalKey: IntervalEntry]>(initialState: [:])
+    private let activeIntervals = OSAllocatedUnfairLock<[IntervalKey: [IntervalEntry]]>(initialState: [:])
 
     public init(
         subsystem: String = "com.openselection",
@@ -46,7 +46,7 @@ public final class SignpostSink: DiagnosticSink, Sendable {
                 id: signpostID,
                 "[\(event.traceID.rawValue, privacy: .public)] \(stage.rawValue, privacy: .public)"
             )
-            activeIntervals.withLock { $0[key] = IntervalEntry(state: state) }
+            activeIntervals.withLock { $0[key, default: []].append(IntervalEntry(state: state)) }
 
         case .end:
             guard let stage = event.stage else {
@@ -54,7 +54,17 @@ public final class SignpostSink: DiagnosticSink, Sendable {
                 return
             }
             let key = IntervalKey(traceID: event.traceID.rawValue, stage: stage)
-            if let entry = activeIntervals.withLock({ $0.removeValue(forKey: key) }) {
+            let entry: IntervalEntry? = activeIntervals.withLock { map in
+                guard var stack = map[key], !stack.isEmpty else { return nil }
+                let popped = stack.removeFirst()
+                if stack.isEmpty {
+                    map.removeValue(forKey: key)
+                } else {
+                    map[key] = stack
+                }
+                return popped
+            }
+            if let entry {
                 signposter.endInterval(
                     stage.signpostName,
                     entry.state,
@@ -76,6 +86,6 @@ public final class SignpostSink: DiagnosticSink, Sendable {
     }
 
     internal var activeIntervalCount: Int {
-        activeIntervals.withLock { $0.count }
+        activeIntervals.withLock { $0.values.reduce(0) { $0 + $1.count } }
     }
 }

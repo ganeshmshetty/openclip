@@ -328,7 +328,7 @@ public final class RuleEngine: ObservableObject, Sendable {
     ) -> Bool {
         rule.bundleIdentifiers.contains { pattern in
             if pattern == menuCopyMacro {
-                return builtIn.capture.preferCopy
+                return builtIn.capture.allowed == [.menuCopy]
             }
             return AppRules.matches(pattern: pattern, app: app)
         }

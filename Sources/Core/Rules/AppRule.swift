@@ -18,7 +18,7 @@ public enum AppRetrievalMode: String, Codable, Sendable, Equatable, CaseIterable
     public var capturePolicy: CapturePolicy {
         switch self {
         case .axTextControl:
-            return .accessibilityOnly
+            return .automatic
         case .axWebArea:
             return CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
         case .browserScript:

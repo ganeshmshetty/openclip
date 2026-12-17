@@ -195,6 +195,34 @@ public enum TriggerSource: String, Sendable, Codable, Equatable, CaseIterable {
     case programmatic
     case mouseHold
     case explicit
+
+    private enum LegacyCodingKeys: String, CodingKey {
+        case raw
+    }
+
+    public init(from decoder: Decoder) throws {
+        if let container = try? decoder.singleValueContainer(),
+           let raw = try? container.decode(String.self) {
+            guard let value = Self(rawValue: raw) else {
+                throw DecodingError.dataCorruptedError(
+                    in: container,
+                    debugDescription: "Unknown TriggerSource: \(raw)"
+                )
+            }
+            self = value
+            return
+        }
+        let keyed = try decoder.container(keyedBy: LegacyCodingKeys.self)
+        let raw = try keyed.decode(String.self, forKey: .raw)
+        guard let value = Self(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(
+                forKey: .raw,
+                in: keyed,
+                debugDescription: "Unknown legacy TriggerSource: \(raw)"
+            )
+        }
+        self = value
+    }
 }
 
 /// Closed menu probe state representation for diagnostic fields.

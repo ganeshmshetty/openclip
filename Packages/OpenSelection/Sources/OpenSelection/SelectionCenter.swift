@@ -274,6 +274,7 @@ public final class SelectionCenter {
         case .explicit:
             electronEnabler.enableIfNeeded(for: targetNSApp)
             let allowsCopy = !appRule.capture.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
+                || (wantsRich && AppCatalog.isRichDocumentApp(targetApp.bundleID))
             let useMenuCopy = !appRule.capture.allowed.contains(.keyboardCopy) && appRule.capture.allowed.contains(.menuCopy)
 
             if wantsRich && allowsCopy, let targetNSApp {
@@ -368,6 +369,7 @@ public final class SelectionCenter {
             let selection = result.toSelection(
                 app: targetApp,
                 formats: effectiveFormats,
+                isEditable: response.isEditable,
                 traceID: response.traceID
             )
             if !TextSanitizer.isSubstantial(selection.text) {
@@ -404,6 +406,10 @@ public final class SelectionCenter {
             rule: rule,
             diagnostics: diagnostics
         )
+        let urlCache = browserURL
+        monitor.onInvalidated = {
+            urlCache.clearCache()
+        }
         return AsyncStream { continuation in
             monitor.onEvent = { event in
                 continuation.yield(event)
@@ -448,7 +454,7 @@ public final class SelectionCenter {
         }()
 
         async let pasteTask: Bool? = pasteProbe.canPaste(in: app, allowsPaste: appRule.allowsPaste)
-        async let urlTask: URL? = browserURL.focusedDocumentURL(for: app)
+        async let urlTask: URL? = browserURL.focusedDocumentURL(for: app, ignoreCache: true)
 
         return await Target(
             isEditable: editableTask,
@@ -461,6 +467,7 @@ public final class SelectionCenter {
     public func withPasteboard<T>(
         priority: PasteboardPriority = .userAction,
         concealed: Bool = false,
+        restoreOnError: Bool = true,
         _ body: @MainActor (NSPasteboard) async throws -> T
     ) async throws -> T {
         let pasteboard = configuration.pasteboard
@@ -482,7 +489,7 @@ public final class SelectionCenter {
             session.commitPermanent()
             return result
         } catch {
-            if pasteboard.changeCount != initialChangeCount {
+            if restoreOnError && pasteboard.changeCount != initialChangeCount {
                 pasteboardCoordinator.markDirty(for: session)
                 session.restoreImmediately()
             } else {
