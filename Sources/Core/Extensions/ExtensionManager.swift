@@ -451,27 +451,27 @@ public final class ExtensionManager: Sendable {
         // Prefer an exact package identifier or exact action ID match over the prefix fallback, so
         // uninstalling a copy or a cross-namespaced action can't remove an unrelated package.
         let exactPackageURL = items.first { itemURL in
-            guard !itemURL.lastPathComponent.hasPrefix(".") else { return false }
+            let name = itemURL.lastPathComponent
+            guard !name.hasPrefix("."), name != "__MACOSX" else { return false }
             var isDirectory: ObjCBool = false
             guard fm.fileExists(atPath: itemURL.path, isDirectory: &isDirectory), isDirectory.boolValue else {
                 return false
             }
-            return ExtensionManifestStore.candidateFileNames.contains { fileName in
-                ExtensionManifestStore.readManifest(at: itemURL.appendingPathComponent(fileName))?.identifier == actionID
-            }
+            guard let manifestURL = ExtensionManifestStore.manifestFileURL(in: itemURL) else { return false }
+            return ExtensionManifestStore.readManifest(at: manifestURL)?.identifier == actionID
         }
         let exactActionURL = exactPackageURL == nil ? items.first { itemURL in
-            guard !itemURL.lastPathComponent.hasPrefix(".") else { return false }
+            let name = itemURL.lastPathComponent
+            guard !name.hasPrefix("."), name != "__MACOSX" else { return false }
             var isDirectory: ObjCBool = false
             guard fm.fileExists(atPath: itemURL.path, isDirectory: &isDirectory), isDirectory.boolValue else {
                 return false
             }
-            return ExtensionManifestStore.candidateFileNames.contains { fileName in
-                guard let manifest = ExtensionManifestStore.readManifest(at: itemURL.appendingPathComponent(fileName)) else {
-                    return false
-                }
-                return Self.allActionIDs(in: manifest).contains(actionID)
+            guard let manifestURL = ExtensionManifestStore.manifestFileURL(in: itemURL),
+                  let manifest = ExtensionManifestStore.readManifest(at: manifestURL) else {
+                return false
             }
+            return Self.allActionIDs(in: manifest).contains(actionID)
         } : nil
         let preferredURL = exactPackageURL ?? exactActionURL
         let searchItems = preferredURL.map { exactURL in
@@ -492,26 +492,21 @@ public final class ExtensionManager: Sendable {
 
             if isDir.boolValue {
                 // Read manifest identifier directly — generated action IDs are "<identifier>.action.<n>"
-                for fname in ExtensionManifestStore.candidateFileNames {
-                    let manifestURL = itemURL.appendingPathComponent(fname)
-                    if let meta = ExtensionManifestStore.readManifest(at: manifestURL) {
-                        // Match on a component boundary: com.foo must not match com.foobar.
-                        let actionIDPrefix = meta.identifier + "."
-                        let matchesIdentifier = actionID == meta.identifier || actionID.hasPrefix(actionIDPrefix)
-                        // Also match a declared action id, so legacy un-namespaced packages stay removable.
-                        let matchesAction = !matchesIdentifier && meta.actions.indices.contains { index in
-                            ExtensionManager.uniformActionID(metadata: meta.actions[index], manifest: meta, index: index) == actionID
+                if let manifestURL = ExtensionManifestStore.manifestFileURL(in: itemURL),
+                   let meta = ExtensionManifestStore.readManifest(at: manifestURL) {
+                    // Match on a component boundary: com.foo must not match com.foobar.
+                    let actionIDPrefix = meta.identifier + "."
+                    let matchesIdentifier = actionID == meta.identifier || actionID.hasPrefix(actionIDPrefix)
+                    // Also match any declared action id (including group children), so cross-namespaced or legacy actions stay removable.
+                    let matchesAction = !matchesIdentifier && Self.allActionIDs(in: meta).contains(actionID)
+                    if matchesIdentifier || matchesAction {
+                        matched = true
+                        removedPackageID = meta.identifier
+                        removedActionIDs.formUnion(Self.allActionIDs(in: meta))
+                        for (index, actionMeta) in meta.actions.enumerated() {
+                            let id = ExtensionManager.uniformActionID(metadata: actionMeta, manifest: meta, index: index)
+                            clearOptions(for: actionMeta, manifest: meta, actionID: id)
                         }
-                        if matchesIdentifier || matchesAction {
-                            matched = true
-                            removedPackageID = meta.identifier
-                            removedActionIDs.formUnion(Self.allActionIDs(in: meta))
-                            for (index, actionMeta) in meta.actions.enumerated() {
-                                let id = ExtensionManager.uniformActionID(metadata: actionMeta, manifest: meta, index: index)
-                                clearOptions(for: actionMeta, manifest: meta, actionID: id)
-                            }
-                        }
-                        break
                     }
                 }
             } else {
@@ -1100,18 +1095,20 @@ public final class ExtensionManager: Sendable {
         var expectingName = false
         for line in verboseOutput.split(separator: "\n", omittingEmptySubsequences: true) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("Central directory entry") {
+            // Consume expected filename before record-header matching so entry names starting with
+            // "Central directory entry" cannot reset the parser and hide symlinks.
+            if expectingName {
+                currentName = trimmed
+                expectingName = false
+            } else if trimmed.hasPrefix("Central directory entry") {
                 currentName = nil
                 expectingName = false
             } else if currentName == nil && trimmed.hasPrefix("---") {
                 expectingName = true
-            } else if expectingName {
-                currentName = trimmed
-                expectingName = false
             } else if currentName != nil, trimmed.hasPrefix("Unix file attributes") {
                 guard let octal = unixModeOctal(from: trimmed) else { continue }
                 if octal & 0o170000 == 0o120000 {
-                    return currentName ?? "unknown"
+                    return (currentName?.isEmpty == false ? currentName : nil) ?? "unknown"
                 }
             }
         }

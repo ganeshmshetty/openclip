@@ -72,6 +72,23 @@ public enum ExtensionManifestStore {
         try data.write(to: url, options: .atomic)
     }
 
+    private static func packageDirectories(in directory: URL) -> [URL]? {
+        guard let items = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.isDirectoryKey]
+        ) else {
+            return nil
+        }
+        return items
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            .filter { item in
+                let name = item.lastPathComponent
+                guard !name.hasPrefix("."), name != "__MACOSX" else { return false }
+                var isDir: ObjCBool = false
+                return FileManager.default.fileExists(atPath: item.path, isDirectory: &isDir) && isDir.boolValue
+            }
+    }
+
     /// Finds the directory-backed package and entry for `action`. Standalone script files are ignored.
     public static func locateManifest(
         for action: any Action,
@@ -83,39 +100,32 @@ public enum ExtensionManifestStore {
         } else {
             packageID = action.id
         }
-        guard let items = try? FileManager.default.contentsOfDirectory(
-            at: directory,
-            includingPropertiesForKeys: [.isDirectoryKey]
-        ) else {
+        guard let directories = packageDirectories(in: directory) else {
             Log.factory.error("Failed to read extensions directory at \(directory.path, privacy: .public)")
             return nil
         }
-        for item in items {
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: item.path, isDirectory: &isDir), isDir.boolValue else { continue }
-            for name in candidateFileNames {
-                let manifestURL = item.appendingPathComponent(name)
-                guard let manifest = readManifest(at: manifestURL),
-                      manifest.identifier == packageID else { continue }
-                func matchesSubActions(_ subActions: [ExtensionActionMetadata], parentID: String) -> Bool {
-                    for (subIndex, sub) in subActions.enumerated() {
-                        let subID = "\(parentID).\(sub.id ?? String(subIndex))"
-                        if action.id == subID { return true }
-                        if let nested = sub.subActions, matchesSubActions(nested, parentID: subID) {
-                            return true
-                        }
+        for item in directories {
+            guard let manifestURL = manifestFileURL(in: item),
+                  let manifest = readManifest(at: manifestURL),
+                  manifest.identifier == packageID else { continue }
+            func matchesSubActions(_ subActions: [ExtensionActionMetadata], parentID: String) -> Bool {
+                for (subIndex, sub) in subActions.enumerated() {
+                    let subID = "\(parentID).\(sub.id ?? String(subIndex))"
+                    if action.id == subID { return true }
+                    if let nested = sub.subActions, matchesSubActions(nested, parentID: subID) {
+                        return true
                     }
-                    return false
                 }
+                return false
+            }
 
-                for (index, meta) in manifest.actions.enumerated() {
-                    let actionID = ExtensionManager.uniformActionID(metadata: meta, manifest: manifest, index: index)
-                    if actionID == action.id {
-                        return LocatedManifest(manifestURL: manifestURL, manifest: manifest, targetIndex: index)
-                    }
-                    if let subActions = meta.subActions, matchesSubActions(subActions, parentID: actionID) {
-                        return LocatedManifest(manifestURL: manifestURL, manifest: manifest, targetIndex: index)
-                    }
+            for (index, meta) in manifest.actions.enumerated() {
+                let actionID = ExtensionManager.uniformActionID(metadata: meta, manifest: manifest, index: index)
+                if actionID == action.id {
+                    return LocatedManifest(manifestURL: manifestURL, manifest: manifest, targetIndex: index)
+                }
+                if let subActions = meta.subActions, matchesSubActions(subActions, parentID: actionID) {
+                    return LocatedManifest(manifestURL: manifestURL, manifest: manifest, targetIndex: index)
                 }
             }
         }
@@ -124,12 +134,10 @@ public enum ExtensionManifestStore {
 
     /// Returns the first manifest whose identifier equals `packageID` under `directory`, or nil.
     public static func manifest(forPackageID: String, in directory: URL) -> ExtensionMetadata? {
-        guard let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey]) else {
+        guard let directories = packageDirectories(in: directory) else {
             return nil
         }
-        for item in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: item.path, isDirectory: &isDir), isDir.boolValue else { continue }
+        for item in directories {
             guard let manifestFile = manifestFileURL(in: item),
                   let manifest = readManifest(at: manifestFile),
                   manifest.identifier == forPackageID else { continue }

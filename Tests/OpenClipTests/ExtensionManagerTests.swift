@@ -513,6 +513,19 @@ final class ExtensionManagerTests: XCTestCase {
         } catch let error as NSError {
             XCTAssertTrue(error.localizedDescription.contains("-sym"), "Expected actual symlink name in error, got: \(error.localizedDescription)")
         }
+
+        let headerPrefixedSymlinkZip = tempDir.appendingPathComponent("header_symlink.zip")
+        _ = try await ShellProcessRunner.run(ShellProcessRunner.Invocation(
+            executableURL: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: ["-c", "import zipfile,stat,sys; z=zipfile.ZipFile(sys.argv[1],'w'); zi=zipfile.ZipInfo('Central directory entry evil'); zi.create_system=3; zi.external_attr=(stat.S_IFLNK|0o777)<<16; z.writestr(zi,'/etc/passwd'); z.close()", headerPrefixedSymlinkZip.path],
+            environment: [:]
+        ))
+        do {
+            try await ExtensionManager.validateZipEntries(at: headerPrefixedSymlinkZip, stagingDir: stagingDir)
+            XCTFail("Expected Central directory entry-prefixed symlink entry to be rejected")
+        } catch let error as NSError {
+            XCTAssertTrue(error.localizedDescription.contains("Central directory entry evil"), "Expected actual symlink name in error, got: \(error.localizedDescription)")
+        }
     }
 
     @MainActor
@@ -600,6 +613,22 @@ final class ExtensionManagerTests: XCTestCase {
 
         let scanned = await ExtensionManager.scanActionsForTest(in: tempDir)
         XCTAssertEqual(scanned.map(\.id), ["com.dup.id.first"])
+    }
+
+    @MainActor
+    func testUninstallExtensionMatchesGroupChildBeforePrefixFallback() async throws {
+        let pkgB = tempDir.appendingPathComponent("a_prefix.openclipext")
+        let pkgA = tempDir.appendingPathComponent("z_owner.openclipext")
+        try FileManager.default.createDirectory(at: pkgB, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: pkgA, withIntermediateDirectories: true)
+        try #"{"identifier":"com.b","name":"B","actions":[{"id":"com.b.other","type":"url","url":"https://b.com"}]}"#
+            .write(to: pkgB.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+        try #"{"identifier":"com.a","name":"A","actions":[{"id":"com.b.tools","title":"Tools","type":"group","subActions":[{"id":"run","title":"Run","type":"url","url":"https://a.com"}]}]}"#
+            .write(to: pkgA.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+
+        try await ExtensionManager.shared.uninstallExtension(actionID: "com.b.tools.run", targetDir: tempDir)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pkgB.path), "Unrelated prefix-matching package must not be removed")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pkgA.path), "Package owning exact group-child ID must be removed")
     }
 }
 
