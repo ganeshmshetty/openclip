@@ -201,7 +201,9 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
             guard let value = secondary.value else { return .success }
             return .paste(value)
         case Constants.actionTypeOpenURL:
-            guard let value = secondary.value, let url = URL(string: value) else { return .success }
+            guard let value = secondary.value,
+                  let url = URL(string: value),
+                  Constants.isAllowedOpenURL(url) else { return .success }
             return .openURL(url)
         case "toast":
             return .toast(StatusFeedback(message: secondary.message ?? "", style: .info))
@@ -393,9 +395,9 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
         }
         
         if let scriptCode = metadata.scriptCode, !scriptCode.isEmpty {
-            let typeStr = (metadata.type ?? "").lowercased()
-            switch typeStr {
-            case "js", "javascript":
+            let typeStr = (metadata.type ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            switch metadata.kind {
+            case .js:
                 return JavaScriptAction(
                     id: actionId,
                     title: title,
@@ -408,7 +410,7 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
                     isAsync: metadata.isAsync ?? false,
                     localeDirectory: directoryURL
                 )
-            case "applescript", "scpt":
+            case .applescript:
                 return AppleScriptAction(
                     id: actionId,
                     title: title,
@@ -418,7 +420,7 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
                     chrome: extensionChrome,
                     rules: rules
                 )
-            case "sh", "shell", "shell script":
+            case .shellInline, .scriptFile:
                 return CustomAction(
                     id: actionId,
                     title: title,
@@ -428,7 +430,27 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
                     rules: rules
                 )
             default:
-                break
+                if typeStr == "scpt" {
+                    return AppleScriptAction(
+                        id: actionId,
+                        title: title,
+                        icon: icon,
+                        appleScriptCode: scriptCode,
+                        options: options,
+                        chrome: extensionChrome,
+                        rules: rules
+                    )
+                }
+                if typeStr == "sh" || typeStr == "shell script" {
+                    return CustomAction(
+                        id: actionId,
+                        title: title,
+                        iconName: iconSymbolName(icon),
+                        type: .shellScript(script: scriptCode, replaceSelection: true),
+                        chrome: extensionChrome,
+                        rules: rules
+                    )
+                }
             }
         }
         

@@ -127,7 +127,7 @@ public enum ExtensionManifestStore {
         guard let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey]) else {
             return nil
         }
-        for item in items {
+        for item in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: item.path, isDirectory: &isDir), isDir.boolValue else { continue }
             guard let manifestFile = manifestFileURL(in: item),

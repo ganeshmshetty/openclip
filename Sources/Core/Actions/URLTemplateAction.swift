@@ -71,7 +71,7 @@ public struct URLTemplateAction: ConfigurableAction, ActionWithRules, Sendable {
         }
         let urlString = TextPlaceholderEngine.replacePlaceholders(in: urlTemplate, context: performContext, urlEncode: true)
         
-        if let url = URL(string: urlString) {
+        if let url = URL(string: urlString), Constants.isAllowedOpenURL(url) {
             let sourceBundleID = context.selection.sourceApp.bundleIdentifier
             if let browserID = BrowserDetector.browserToOpen(url, sourceBundleIdentifier: sourceBundleID) {
                 return .openURLInApp(url: url, appBundleIdentifier: browserID)

@@ -162,7 +162,7 @@ public enum ExtensionPackageHashResolver {
         guard let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey]) else {
             return nil
         }
-        for item in items {
+        for item in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             let name = item.lastPathComponent
             guard !name.hasPrefix("."), name != "__MACOSX" else { continue }
             var isDir: ObjCBool = false

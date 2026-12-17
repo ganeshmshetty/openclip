@@ -490,5 +490,116 @@ final class ExtensionManagerTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("symbolic-link"), "Expected a symbolic-link rejection, got: \(error.localizedDescription)")
         }
     }
+
+    func testValidateZipEntriesHandlesAttributeSpoofingFilenameAndDashSymlink() async throws {
+        let benignZip = tempDir.appendingPathComponent("benign_name.zip")
+        _ = try await ShellProcessRunner.run(ShellProcessRunner.Invocation(
+            executableURL: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: ["-c", "import zipfile,stat,sys; z=zipfile.ZipFile(sys.argv[1],'w'); zi=zipfile.ZipInfo('Unix file attributes (120777 octal):'); zi.create_system=3; zi.external_attr=(stat.S_IFREG|0o644)<<16; z.writestr(zi,'ok'); z.close()", benignZip.path],
+            environment: [:]
+        ))
+        let stagingDir = tempDir.appendingPathComponent("staging-benign")
+        try await ExtensionManager.validateZipEntries(at: benignZip, stagingDir: stagingDir)
+
+        let dashSymlinkZip = tempDir.appendingPathComponent("dash_symlink.zip")
+        _ = try await ShellProcessRunner.run(ShellProcessRunner.Invocation(
+            executableURL: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: ["-c", "import zipfile,stat,sys; z=zipfile.ZipFile(sys.argv[1],'w'); zi=zipfile.ZipInfo('-sym'); zi.create_system=3; zi.external_attr=(stat.S_IFLNK|0o777)<<16; z.writestr(zi,'/etc/passwd'); z.close()", dashSymlinkZip.path],
+            environment: [:]
+        ))
+        do {
+            try await ExtensionManager.validateZipEntries(at: dashSymlinkZip, stagingDir: stagingDir)
+            XCTFail("Expected dash-prefixed symlink entry to be rejected")
+        } catch let error as NSError {
+            XCTAssertTrue(error.localizedDescription.contains("-sym"), "Expected actual symlink name in error, got: \(error.localizedDescription)")
+        }
+    }
+
+    @MainActor
+    func testInstallRootManifestZipInstallsNonHiddenPackage() async throws {
+        let zipPath = tempDir.appendingPathComponent("root_manifest.zip")
+        let manifestJSON = #"{"identifier":"com.test.rootzip","name":"Root Zip","actions":[{"type":"url","url":"https://example.com/{query}"}]}"#
+        let localeJSON = #"{"greeting":"Hello"}"#
+        _ = try await ShellProcessRunner.run(ShellProcessRunner.Invocation(
+            executableURL: URL(fileURLWithPath: "/usr/bin/python3"),
+            arguments: ["-c", "import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],'w'); z.writestr('openclip.json', sys.argv[2]); z.writestr('locales/en.json', sys.argv[3]); z.close()", zipPath.path, manifestJSON, localeJSON],
+            environment: [:]
+        ))
+
+        let targetDir = tempDir.appendingPathComponent("installed")
+        let actions = try await ExtensionManager.shared.installExtension(from: zipPath, targetDir: targetDir, source: "package")
+        XCTAssertEqual(actions.count, 1)
+        XCTAssertEqual(actions.first?.id, "com.test.rootzip.action.0")
+        let installedDir = targetDir.appendingPathComponent("com.test.rootzip.openclipext")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: installedDir.path))
+    }
+
+    @MainActor
+    func testDuplicateExtensionPreservesActionBehaviorFlags() async throws {
+        let pkgDir = tempDir.appendingPathComponent("orig.openclipext")
+        try FileManager.default.createDirectory(at: pkgDir, withIntermediateDirectories: true)
+        let manifestJSON = """
+        {
+          "identifier": "com.test.dupflags",
+          "name": "Dup Flags",
+          "minOpenClipVersion": "1.10.0",
+          "actions": [{
+            "id": "act",
+            "title": "Act",
+            "type": "js",
+            "scriptCode": "return 'hi';",
+            "inline": true,
+            "displayOnly": true,
+            "captureRtf": true,
+            "captureHtml": true,
+            "contextual": true
+          }]
+        }
+        """
+        try manifestJSON.write(to: pkgDir.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+
+        _ = try await ExtensionManager.shared.duplicateExtension(actionID: "com.test.dupflags", targetDir: tempDir)
+        let copyDir = try XCTUnwrap(
+            FileManager.default.contentsOfDirectory(at: tempDir, includingPropertiesForKeys: nil)
+                .first { $0.lastPathComponent.contains("-copy-") }
+        )
+        let copied = try XCTUnwrap(ExtensionManifestStore.readManifest(at: copyDir.appendingPathComponent("openclip.json")))
+        let action = try XCTUnwrap(copied.actions.first)
+        XCTAssertEqual(action.displayOnly, true)
+        XCTAssertEqual(action.captureRtf, true)
+        XCTAssertEqual(action.captureHtml, true)
+        XCTAssertEqual(action.contextual, true)
+    }
+
+    @MainActor
+    func testUninstallExtensionMatchesExactActionBeforePrefixFallback() async throws {
+        let pkgB = tempDir.appendingPathComponent("a_prefix.openclipext")
+        let pkgA = tempDir.appendingPathComponent("z_owner.openclipext")
+        try FileManager.default.createDirectory(at: pkgB, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: pkgA, withIntermediateDirectories: true)
+        try #"{"identifier":"com.b","name":"B","actions":[{"id":"com.b.other","type":"url","url":"https://b.com"}]}"#
+            .write(to: pkgB.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+        try #"{"identifier":"com.a","name":"A","actions":[{"id":"com.b.target","type":"url","url":"https://a.com"}]}"#
+            .write(to: pkgA.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+
+        try await ExtensionManager.shared.uninstallExtension(actionID: "com.b.target", targetDir: tempDir)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pkgB.path), "Unrelated prefix-matching package must not be removed")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pkgA.path), "Package owning exact action ID must be removed")
+    }
+
+    @MainActor
+    func testScanDirectoryDeduplicatesDuplicatePackageIdentifiers() async throws {
+        let first = tempDir.appendingPathComponent("a_first.openclipext")
+        let second = tempDir.appendingPathComponent("b_second.openclipext")
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        try #"{"identifier":"com.dup.id","name":"First","actions":[{"id":"first","type":"url","url":"https://a.com"}]}"#
+            .write(to: first.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+        try #"{"identifier":"com.dup.id","name":"Second","actions":[{"id":"second","type":"url","url":"https://b.com"}]}"#
+            .write(to: second.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
+
+        let scanned = await ExtensionManager.scanActionsForTest(in: tempDir)
+        XCTAssertEqual(scanned.map(\.id), ["com.dup.id.first"])
+    }
 }
 
