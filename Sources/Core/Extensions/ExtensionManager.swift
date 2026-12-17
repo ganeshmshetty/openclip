@@ -180,8 +180,15 @@ public final class ExtensionManager: Sendable {
             }
             let packageURL = candidateDirs.first(where: { ExtensionManifestStore.manifestFileURL(in: $0) != nil })
                 ?? candidateDirs.first(where: { $0.pathExtension.lowercased() == "openclipext" })
-                ?? candidateDirs.first
+                ?? (ExtensionManifestStore.manifestFileURL(in: stagingDir) != nil ? stagingDir : candidateDirs.first)
                 ?? stagingDir
+
+            if packageURL == stagingDir {
+                let macosxURL = stagingDir.appendingPathComponent("__MACOSX")
+                if fm.fileExists(atPath: macosxURL.path) {
+                    try? fm.removeItem(at: macosxURL)
+                }
+            }
 
             guard Constants.isPathSafe(destinationURL: packageURL, baseDirectory: stagingDir) else {
                 throw NSError(domain: "ExtensionManager", code: 400, userInfo: [NSLocalizedDescriptionKey: "Archive contains an unsafe path."])
@@ -192,7 +199,12 @@ public final class ExtensionManager: Sendable {
                 requireCompatibleAppVersion: requireCompatibleAppVersion
             )
 
-            let folderName = packageURL.lastPathComponent
+            let folderName: String
+            if packageURL == stagingDir {
+                folderName = Self.resolvedRootZipFolderName(stagingDir: stagingDir, sourceURL: sourceURL)
+            } else {
+                folderName = packageURL.lastPathComponent
+            }
             destinationURL = targetDir.appendingPathComponent(folderName)
             guard Constants.isPathSafe(destinationURL: destinationURL, baseDirectory: targetDir) else {
                 throw NSError(domain: "ExtensionManager", code: 400, userInfo: [NSLocalizedDescriptionKey: "Archive destination is unsafe."])
@@ -435,18 +447,34 @@ public final class ExtensionManager: Sendable {
     public func uninstallExtension(actionID: String, targetDir: URL = Constants.extensionsDirectory) async throws {
         let fm = FileManager.default
         let items = try fm.contentsOfDirectory(at: targetDir, includingPropertiesForKeys: [.isDirectoryKey])
-        // Prefer an exact manifest match over the prefix fallback, so uninstalling a copy can't remove the original.
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        // Prefer an exact package identifier or exact action ID match over the prefix fallback, so
+        // uninstalling a copy or a cross-namespaced action can't remove an unrelated package.
         let exactPackageURL = items.first { itemURL in
-            guard !itemURL.lastPathComponent.hasPrefix(".") else { return false }
+            let name = itemURL.lastPathComponent
+            guard !name.hasPrefix("."), name != "__MACOSX" else { return false }
             var isDirectory: ObjCBool = false
             guard fm.fileExists(atPath: itemURL.path, isDirectory: &isDirectory), isDirectory.boolValue else {
                 return false
             }
-            return ExtensionManifestStore.candidateFileNames.contains { fileName in
-                ExtensionManifestStore.readManifest(at: itemURL.appendingPathComponent(fileName))?.identifier == actionID
-            }
+            guard let manifestURL = ExtensionManifestStore.manifestFileURL(in: itemURL) else { return false }
+            return ExtensionManifestStore.readManifest(at: manifestURL)?.identifier == actionID
         }
-        let searchItems = exactPackageURL.map { exactURL in
+        let exactActionURL = exactPackageURL == nil ? items.first { itemURL in
+            let name = itemURL.lastPathComponent
+            guard !name.hasPrefix("."), name != "__MACOSX" else { return false }
+            var isDirectory: ObjCBool = false
+            guard fm.fileExists(atPath: itemURL.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+                return false
+            }
+            guard let manifestURL = ExtensionManifestStore.manifestFileURL(in: itemURL),
+                  let manifest = ExtensionManifestStore.readManifest(at: manifestURL) else {
+                return false
+            }
+            return Self.allActionIDs(in: manifest).contains(actionID)
+        } : nil
+        let preferredURL = exactPackageURL ?? exactActionURL
+        let searchItems = preferredURL.map { exactURL in
             [exactURL] + items.filter { $0 != exactURL }
         } ?? items
         var removed = false
@@ -464,26 +492,21 @@ public final class ExtensionManager: Sendable {
 
             if isDir.boolValue {
                 // Read manifest identifier directly — generated action IDs are "<identifier>.action.<n>"
-                for fname in ExtensionManifestStore.candidateFileNames {
-                    let manifestURL = itemURL.appendingPathComponent(fname)
-                    if let meta = ExtensionManifestStore.readManifest(at: manifestURL) {
-                        // Match on a component boundary: com.foo must not match com.foobar.
-                        let actionIDPrefix = meta.identifier + "."
-                        let matchesIdentifier = actionID == meta.identifier || actionID.hasPrefix(actionIDPrefix)
-                        // Also match a declared action id, so legacy un-namespaced packages stay removable.
-                        let matchesAction = !matchesIdentifier && meta.actions.indices.contains { index in
-                            ExtensionManager.uniformActionID(metadata: meta.actions[index], manifest: meta, index: index) == actionID
+                if let manifestURL = ExtensionManifestStore.manifestFileURL(in: itemURL),
+                   let meta = ExtensionManifestStore.readManifest(at: manifestURL) {
+                    // Match on a component boundary: com.foo must not match com.foobar.
+                    let actionIDPrefix = meta.identifier + "."
+                    let matchesIdentifier = actionID == meta.identifier || actionID.hasPrefix(actionIDPrefix)
+                    // Also match any declared action id (including group children), so cross-namespaced or legacy actions stay removable.
+                    let matchesAction = !matchesIdentifier && Self.allActionIDs(in: meta).contains(actionID)
+                    if matchesIdentifier || matchesAction {
+                        matched = true
+                        removedPackageID = meta.identifier
+                        removedActionIDs.formUnion(Self.allActionIDs(in: meta))
+                        for (index, actionMeta) in meta.actions.enumerated() {
+                            let id = ExtensionManager.uniformActionID(metadata: actionMeta, manifest: meta, index: index)
+                            clearOptions(for: actionMeta, manifest: meta, actionID: id)
                         }
-                        if matchesIdentifier || matchesAction {
-                            matched = true
-                            removedPackageID = meta.identifier
-                            removedActionIDs.formUnion(Self.allActionIDs(in: meta))
-                            for (index, actionMeta) in meta.actions.enumerated() {
-                                let id = ExtensionManager.uniformActionID(metadata: actionMeta, manifest: meta, index: index)
-                                clearOptions(for: actionMeta, manifest: meta, actionID: id)
-                            }
-                        }
-                        break
                     }
                 }
             } else {
@@ -678,11 +701,15 @@ public final class ExtensionManager: Sendable {
                                 secondaryToast: oldMeta.secondaryToast,
                                 keywords: oldMeta.keywords,
                                 inline: oldMeta.inline,
+                                displayOnly: oldMeta.displayOnly,
                                 localizedTitle: nil,
                                 localizedLoadingMessage: oldMeta.localizedLoadingMessage,
                                 output: oldMeta.output,
                                 result: oldMeta.result,
                                 presentation: oldMeta.presentation,
+                                captureRtf: oldMeta.captureRtf,
+                                captureHtml: oldMeta.captureHtml,
+                                contextual: oldMeta.contextual,
                                 display: oldMeta.display
                             )
                         }
@@ -810,9 +837,11 @@ public final class ExtensionManager: Sendable {
 
     nonisolated private static func scanDirectory(_ extensionsURL: URL, factory: (any ActionFactory)? = nil) async -> [any Action] {
         var newActions: [any Action] = []
+        var seenPackageIDs = Set<String>()
         let fileManager = FileManager.default
         
-        guard let items = try? fileManager.contentsOfDirectory(at: extensionsURL, includingPropertiesForKeys: [.isDirectoryKey]) else {
+        guard let items = try? fileManager.contentsOfDirectory(at: extensionsURL, includingPropertiesForKeys: [.isDirectoryKey])
+            .sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) else {
             return []
         }
         
@@ -828,14 +857,25 @@ public final class ExtensionManager: Sendable {
                     let manifestFile = ExtensionManifestStore.manifestFileURL(in: itemURL)
 
                     if let manifestFile {
-                        let actions = await loadManifestExtension(manifestURL: manifestFile, directoryURL: itemURL, factory: factory)
-                        newActions.append(contentsOf: actions)
+                        if let loaded = await loadManifestExtension(manifestURL: manifestFile, directoryURL: itemURL, factory: factory) {
+                            guard seenPackageIDs.insert(loaded.packageID).inserted else {
+                                Log.extensions.error("Skipping duplicate extension package identifier '\(loaded.packageID, privacy: .public)' at \(itemURL.path, privacy: .public)")
+                                continue
+                            }
+                            newActions.append(contentsOf: loaded.actions)
+                        }
                     } else {
-                        if let dirItems = try? fileManager.contentsOfDirectory(at: itemURL, includingPropertiesForKeys: [.isDirectoryKey]) {
+                        if let dirItems = try? fileManager.contentsOfDirectory(at: itemURL, includingPropertiesForKeys: [.isDirectoryKey])
+                            .sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
                             for childURL in dirItems where !childURL.lastPathComponent.hasPrefix(".") {
                                 let childResource = try? childURL.resourceValues(forKeys: [.isDirectoryKey])
                                 if childResource?.isDirectory != true {
                                     if let action = await loadStandaloneScriptExtension(scriptURL: childURL) {
+                                        let pkgID = ActionIdentity.extensionPackageID(of: action) ?? action.id
+                                        guard seenPackageIDs.insert(pkgID).inserted else {
+                                            Log.extensions.error("Skipping duplicate standalone extension identifier '\(pkgID, privacy: .public)' at \(childURL.path, privacy: .public)")
+                                            continue
+                                        }
                                         newActions.append(action)
                                     }
                                 }
@@ -844,6 +884,11 @@ public final class ExtensionManager: Sendable {
                     }
                 } else {
                     if let action = await loadStandaloneScriptExtension(scriptURL: itemURL) {
+                        let pkgID = ActionIdentity.extensionPackageID(of: action) ?? action.id
+                        guard seenPackageIDs.insert(pkgID).inserted else {
+                            Log.extensions.error("Skipping duplicate standalone extension identifier '\(pkgID, privacy: .public)' at \(itemURL.path, privacy: .public)")
+                            continue
+                        }
                         newActions.append(action)
                     }
                 }
@@ -856,20 +901,20 @@ public final class ExtensionManager: Sendable {
         return newActions
     }
     
-    nonisolated private static func loadManifestExtension(manifestURL: URL, directoryURL: URL, factory: (any ActionFactory)? = nil) async -> [any Action] {
+    nonisolated private static func loadManifestExtension(manifestURL: URL, directoryURL: URL, factory: (any ActionFactory)? = nil) async -> (packageID: String, actions: [any Action])? {
         let data: Data
         do {
             data = try Data(contentsOf: manifestURL)
         } catch {
             Log.extensions.error("Failed to read extension manifest at \(manifestURL.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            return []
+            return nil
         }
         let manifest: ExtensionMetadata
         do {
             manifest = try ExtensionManifestStore.decodeManifest(from: data, in: directoryURL)
         } catch {
             Log.extensions.error("Failed to decode extension manifest at \(manifestURL.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
-            return []
+            return nil
         }
 
         // Unknown kinds, missing required fields, unknown capabilities, or unsafe predicate files reject the whole package.
@@ -879,7 +924,7 @@ public final class ExtensionManager: Sendable {
         guard issues.isEmpty else {
             let details = issues.map(\.description).joined(separator: "; ")
             Log.extensions.error("Extension manifest rejected at \(manifestURL.path, privacy: .public): \(details, privacy: .public)")
-            return []
+            return nil
         }
         let warnings = validator.validateWarnings(manifest)
         for warning in warnings {
@@ -926,7 +971,7 @@ public final class ExtensionManager: Sendable {
             }
         }
         
-        return actions
+        return (manifest.identifier, actions)
     }
 
     nonisolated private static func loadStandaloneScriptExtension(scriptURL: URL) async -> (any Action)? {
@@ -1023,27 +1068,57 @@ public final class ExtensionManager: Sendable {
         }
     }
 
+    /// Non-hidden folder name for a zip archive whose manifest sits at the archive root.
+    private static func resolvedRootZipFolderName(stagingDir: URL, sourceURL: URL) -> String {
+        if let manifestURL = ExtensionManifestStore.manifestFileURL(in: stagingDir),
+           let manifest = ExtensionManifestStore.readManifest(at: manifestURL) {
+            let trimmed = manifest.identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty,
+               !trimmed.hasPrefix("."),
+               !trimmed.contains("/"),
+               !trimmed.contains("\\"),
+               !trimmed.contains("..") {
+                return trimmed.hasSuffix(".openclipext") ? trimmed : "\(trimmed).openclipext"
+            }
+        }
+        let stem = sourceURL.deletingPathExtension().lastPathComponent
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let base = stem.isEmpty || stem.contains("/") || stem.contains("\\") || stem.contains("..")
+            ? "extension-\(UUID().uuidString.prefix(8))"
+            : stem
+        return base.hasSuffix(".openclipext") ? base : "\(base).openclipext"
+    }
+
     /// First symlink entry (S_IFLNK in the Unix mode bits) in `unzip -Z -v` output.
-    private static func firstSymlinkEntry(in verboseOutput: String) -> String? {
+    nonisolated static func firstSymlinkEntry(in verboseOutput: String) -> String? {
+        var inEntry = false
         var currentName: String?
+        var expectingName = false
         for line in verboseOutput.split(separator: "\n", omittingEmptySubsequences: true) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("Central directory entry") {
+            // Consume expected filename before record-header matching so entry names starting with
+            // "Central directory entry" cannot reset the parser and hide symlinks.
+            if expectingName {
+                currentName = trimmed
+                expectingName = false
+            } else if trimmed.hasPrefix("Central directory entry") {
+                inEntry = true
                 currentName = nil
-            } else if trimmed.hasPrefix("Unix file attributes") {
+                expectingName = false
+            } else if currentName == nil && trimmed.hasPrefix("---") {
+                expectingName = true
+            } else if inEntry, trimmed.hasPrefix("Unix file attributes") {
                 guard let octal = unixModeOctal(from: trimmed) else { continue }
                 if octal & 0o170000 == 0o120000 {
-                    return currentName ?? "unknown"
+                    return (currentName?.isEmpty == false ? currentName : nil) ?? "unknown"
                 }
-            } else if currentName == nil, !trimmed.isEmpty, !trimmed.hasPrefix("-") {
-                currentName = trimmed
             }
         }
         return nil
     }
 
     /// Extracts the octal mode (e.g. `120777`) from a `Unix file attributes (120777 octal):` line.
-    private static func unixModeOctal(from attributeLine: String) -> Int? {
+    nonisolated private static func unixModeOctal(from attributeLine: String) -> Int? {
         guard let open = attributeLine.firstIndex(of: "("),
               let close = attributeLine[open...].firstIndex(of: ")") else { return nil }
         let content = attributeLine[attributeLine.index(after: open)..<close]

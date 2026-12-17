@@ -10,7 +10,11 @@ public enum ExtensionManifestPath {
     public static func isSafeRelativePath(_ value: String) -> Bool {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
-        guard !trimmed.hasPrefix("/"), !trimmed.hasPrefix("~"), !trimmed.contains(":") else {
+        guard !trimmed.hasPrefix("/"),
+              !trimmed.hasPrefix("~"),
+              !trimmed.contains(":"),
+              !trimmed.contains("\\"),
+              !trimmed.contains("\0") else {
             return false
         }
         let dummyBase = URL(fileURLWithPath: "/extension_root")
@@ -23,8 +27,8 @@ public enum ExtensionManifestPath {
 }
 
 public enum ManifestPackageValidation {
-    /// Validates predicate paths against the package directory, including symlink containment,
-    /// regular-file status, and the 64 KiB size limit.
+    /// Validates script and predicate paths against the package directory, including symlink
+    /// containment, plus predicate regular-file status and the 64 KiB size limit.
     public static func validate(_ manifest: ExtensionMetadata, directory: URL) -> [ManifestValidationIssue] {
         var issues: [ManifestValidationIssue] = []
         let canonicalDirectory = directory.resolvingSymlinksInPath().standardizedFileURL
@@ -34,6 +38,17 @@ public enum ManifestPackageValidation {
         func visit(_ actions: [ExtensionActionMetadata], path: String) {
             for (index, action) in actions.enumerated() {
                 let actionPath = "\(path)[\(index)]"
+                if let script = action.script {
+                    let trimmedScript = script.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if ExtensionManifestPath.isSafeRelativePath(trimmedScript) {
+                        let scriptURL = canonicalDirectory.appendingPathComponent(trimmedScript)
+                        let canonicalScript = scriptURL.resolvingSymlinksInPath().standardizedFileURL
+                        if !canonicalScript.path.hasPrefix(canonicalPath)
+                            || !Constants.isPathSafe(destinationURL: canonicalScript, baseDirectory: canonicalDirectory) {
+                            issues.append(ManifestValidationIssue(kind: .unsafeScriptPath(script), path: actionPath))
+                        }
+                    }
+                }
                 if let predicate = action.requirements?.predicate {
                     let trimmed = predicate.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmed.isEmpty,
