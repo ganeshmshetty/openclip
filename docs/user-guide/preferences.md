@@ -143,6 +143,9 @@ OpenClip can send selected text to a local or cloud AI model. Select **AI** in t
 
 Each cloud provider keeps its own optional Base Endpoint URL. Leave it empty to use the provider default. A URL set for Custom Endpoint no longer applies to the other providers.
 
+Refreshing the model list for a local server keeps your saved model selected. If the server
+returns a list that omits it, the picker shows a warning and lets you choose another model.
+
 With the Ollama preset, OpenClip asks reasoning models (Qwen 3.5 and DeepSeek-R1, for example) to skip their thinking pass, so results arrive in seconds instead of minutes. The CLI presets do the same where the tool has a switch for it: Claude Code runs with `MAX_THINKING_TOKENS=0` and Codex CLI with `-c model_reasoning_effort=none`. GitHub Copilot and custom commands have no "off" level, so they keep their defaults.
 
 AI settings are managed by `AIServiceManager` and kept isolated for security and privacy.
