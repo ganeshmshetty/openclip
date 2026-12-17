@@ -32,6 +32,30 @@ final class CLIOutputParsingTests: XCTestCase {
         XCTAssertEqual(parse(#"{"delta":"wor"}"#, as: .codexJSONL), "wor")
     }
 
+    func testJSONLDecodesMultibyteTextAcrossEveryByteBoundary() {
+        let stdout = Data((#"{"delta":"Résumé 中文 😀"}"# + "\r\n" + #"{"delta":"fin"}"#).utf8)
+
+        for split in 1..<stdout.count {
+            var buffer = CLIOutputLineBuffer()
+            var lines = buffer.append(stdout.prefix(split))
+            lines += buffer.append(stdout.suffix(from: split))
+            if let tail = buffer.finish() {
+                lines.append(tail)
+            }
+
+            XCTAssertEqual(lines.compactMap { parse($0, as: .codexJSONL) }, ["Résumé 中文 😀", "fin"], "Split at byte \(split)")
+        }
+    }
+
+    func testLineBufferEmitsCompleteLinesAndFlushesTailOnce() {
+        var buffer = CLIOutputLineBuffer()
+
+        XCTAssertEqual(buffer.append(Data("first\r".utf8)), [])
+        XCTAssertEqual(buffer.append(Data("\n\n  second\nthird".utf8)), ["first", "", "  second"])
+        XCTAssertEqual(buffer.finish(), "third")
+        XCTAssertNil(buffer.finish())
+    }
+
     func testCodexJSONLReportsTurnFailure() {
         XCTAssertEqual(
             parse(#"{"type":"turn.failed","error":{"message":"quota exceeded"}}"#, as: .codexJSONL),

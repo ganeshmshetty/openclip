@@ -644,11 +644,43 @@ private final class DataBuffer: @unchecked Sendable {
     }
 }
 
+struct CLIOutputLineBuffer {
+    private var pending = Data()
+
+    mutating func append(_ bytes: Data) -> [String] {
+        var searchStart = pending.endIndex
+        pending.append(bytes)
+        var lineStart = pending.startIndex
+        var lines: [String] = []
+
+        while let newline = pending[searchStart...].firstIndex(of: 0x0A) {
+            var lineEnd = newline
+            if lineEnd > lineStart, pending[lineEnd - 1] == 0x0D {
+                lineEnd -= 1
+            }
+            lines.append(String(decoding: pending[lineStart..<lineEnd], as: UTF8.self))
+            lineStart = newline + 1
+            searchStart = lineStart
+        }
+
+        pending.removeSubrange(pending.startIndex..<lineStart)
+        return lines
+    }
+
+    mutating func finish() -> String? {
+        guard !pending.isEmpty else { return nil }
+        let line = String(decoding: pending, as: UTF8.self)
+        pending.removeAll()
+        return line
+    }
+}
+
 private final class LineStreamAccumulator: @unchecked Sendable {
     private let handle: FileHandle
     private let lock = NSLock()
-    private var lineBuffer = ""
-    private var captured = ""
+    private var lineBuffer = CLIOutputLineBuffer()
+    private var captured = Data()
+    private var isFinished = false
     private let onLine: @Sendable (String) -> Void
 
     init(handle: FileHandle, onLine: @escaping @Sendable (String) -> Void) {
@@ -659,48 +691,44 @@ private final class LineStreamAccumulator: @unchecked Sendable {
     func start() {
         handle.readabilityHandler = { [weak self] fh in
             guard let self else { return }
-            let available = fh.availableData
-            guard !available.isEmpty, let chunk = String(data: available, encoding: .utf8) else { return }
-
-            var linesToEmit: [String] = []
-            self.lock.lock()
-            self.lineBuffer += chunk
-            self.captured += chunk
-            while let newlineIndex = self.lineBuffer.firstIndex(of: "\n") {
-                let line = String(self.lineBuffer[..<newlineIndex])
-                self.lineBuffer = String(self.lineBuffer[self.lineBuffer.index(after: newlineIndex)...])
-                linesToEmit.append(line)
-            }
-            self.lock.unlock()
-
-            for line in linesToEmit {
-                self.onLine(line)
+            self.lock.withLock {
+                guard !self.isFinished else { return }
+                let bytes = fh.availableData
+                if bytes.isEmpty {
+                    fh.readabilityHandler = nil
+                    self.finishLocked()
+                } else {
+                    self.consumeLocked(bytes)
+                }
             }
         }
     }
 
     func finish() {
         handle.readabilityHandler = nil
-        let tail = handle.availableData
-        if let chunk = String(data: tail, encoding: .utf8), !chunk.isEmpty {
-            lock.lock()
-            lineBuffer += chunk
-            captured += chunk
-            lock.unlock()
+        lock.withLock {
+            guard !isFinished else { return }
+            consumeLocked(handle.availableData)
+            finishLocked()
         }
-        lock.lock()
-        let remaining = lineBuffer
-        lineBuffer = ""
-        lock.unlock()
-        if !remaining.isEmpty {
-            onLine(remaining)
+    }
+
+    private func consumeLocked(_ bytes: Data) {
+        captured.append(bytes)
+        for line in lineBuffer.append(bytes) {
+            onLine(line)
+        }
+    }
+
+    private func finishLocked() {
+        isFinished = true
+        if let line = lineBuffer.finish() {
+            onLine(line)
         }
     }
 
     func capturedText() -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        return captured
+        lock.withLock { String(decoding: captured, as: UTF8.self) }
     }
 }
 
