@@ -852,13 +852,15 @@ lines by height interleaved multi-column text.
   programmatic triggers, to image/item surfaces, or when AX exposes a web area that reports no
   selection (a Figma canvas object drag). A Chromium Copy command that reads stale or disabled
   still blocks; the menu-gate refusal now logs at debug with `menuState` and `evidence`.
-- Electron apps get their AX tree on demand. Electron builds no web-content AX tree until a
-  client sets `AXManualAccessibility`. `ElectronAccessibilityEnabler` sets it once per process
-  (keyed by pid and launch date) for apps bundling `Electron Framework.framework`, off the main
-  actor, on monitor start, app activation, and mouse-down; a failed set is retried on the next
-  request. Chrome ignores the attribute and is not touched; enabling `AXEnhancedUserInterface`
-  there is known to disturb window animations and window managers. The first gesture after
-  activation can still race the tree build and fall back to Copy.
+- On monitor start, app activation and mouse-down, `ElectronAccessibilityEnabler` requests
+  accessibility off the main actor once per process (PID and launch date). A failed request
+  retries on the next trigger. Electron needs `AXManualAccessibility` to build its web-content
+  tree. Chrome ignores that attribute, so OpenClip reads the application’s `AXRole` to request
+  basic accessibility in Chrome stable, Beta, Dev and Canary. It avoids `AXEnhancedUserInterface`,
+  which can disturb window animations and window managers. Some Chrome configurations defer
+  web accessibility until a web content container’s role is queried. A successful application
+  role read does not guarantee a readable selection. The first gesture can still race tree
+  creation and fall back to Copy.
 - Selection logging is summarized and correlated. Each retrieval emits one completion
   event with configured/winning strategies, reason, timings, retry counts and observed
   clipboard restoration. Poll-level details are trace-only. Task-local correlation follows
