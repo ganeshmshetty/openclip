@@ -82,15 +82,18 @@ final class PasteboardCoordinatorTests: XCTestCase {
         let changeCount2 = board.changeCount
         coordinator.scheduleRestore(for: session2!, delay: 0.05, expectedChangeCount: changeCount2)
 
-        // Wait for Action 2's restore delay to expire
-        try? await Task.sleep(nanoseconds: 70_000_000)
+        // Wait for Action 2's restore delay to expire (bounded poll for loaded CI runners).
+        let deadline = Date().addingTimeInterval(0.5)
+        while board.string(forType: .string) != "Original User Clipboard", Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
 
         // Verify: Board is restored to "Original User Clipboard", NOT "Temporary Paste 1"
         XCTAssertEqual(board.string(forType: .string), "Original User Clipboard",
                        "Action 2 must restore the true original clipboard, never Action 1's temporary text")
 
         // Wait for Action 1's original delay to also expire to ensure it doesn't fire stale restore
-        try? await Task.sleep(nanoseconds: 60_000_000)
+        try? await Task.sleep(nanoseconds: 120_000_000)
         XCTAssertEqual(board.string(forType: .string), "Original User Clipboard")
     }
 

@@ -595,8 +595,9 @@ public final class OpenSelectionMonitor {
             }
 
             let gesture: SelectionGesture = .mouseHold(at: currentPoint)
-            guard let policy = await self.hooks.resolveAsyncPolicy(app, basePolicy, gesture),
-                  !policy.disabled, !policy.hotkeyOnly else {
+            let resolvedHoldPolicy = await self.hooks.resolveAsyncPolicy(app, basePolicy, gesture)
+            guard !Task.isCancelled, self.pressGeneration == holdGeneration else { return }
+            guard let policy = resolvedHoldPolicy, !policy.disabled, !policy.hotkeyOnly else {
                 await self.emitStatus(
                     .policyBlocked,
                     app: app,
@@ -828,7 +829,9 @@ public final class OpenSelectionMonitor {
                 }
             }
 
-            guard let policy = await self.hooks.resolveAsyncPolicy(app, basePolicy, gesture), !policy.disabled else {
+            let resolvedMouseUpPolicy = await self.hooks.resolveAsyncPolicy(app, basePolicy, gesture)
+            guard !Task.isCancelled, self.pressGeneration == generation else { return }
+            guard let policy = resolvedMouseUpPolicy, !policy.disabled else {
                 self.hooks.onSelectionCleared()
                 await self.emitStatus(
                     .policyBlocked,
@@ -979,7 +982,9 @@ public final class OpenSelectionMonitor {
 
             let appIdentity = AppIdentity(app)
             guard let basePolicy = self.hooks.resolvePolicy(appIdentity), !basePolicy.disabled else { return }
-            guard let policy = await self.hooks.resolveAsyncPolicy(app, basePolicy, gesture), !policy.disabled else {
+            let resolvedTriggerPolicy = await self.hooks.resolveAsyncPolicy(app, basePolicy, gesture)
+            guard !Task.isCancelled, self.pressGeneration == generation else { return }
+            guard let policy = resolvedTriggerPolicy, !policy.disabled else {
                 self.hooks.onSelectionCleared()
                 await self.emitStatus(
                     .policyBlocked,
@@ -1081,7 +1086,9 @@ public final class OpenSelectionMonitor {
             let appIdentity = AppIdentity(targetApp)
             let gesture: SelectionGesture = .customTrigger(isSelectAll: signal.isSelectAll)
             guard let basePolicy = self.hooks.resolvePolicy(appIdentity), !basePolicy.disabled else { return }
-            guard let policy = await self.hooks.resolveAsyncPolicy(targetApp, basePolicy, gesture), !policy.disabled else {
+            let resolvedCustomPolicy = await self.hooks.resolveAsyncPolicy(targetApp, basePolicy, gesture)
+            guard !Task.isCancelled, self.pressGeneration == generation else { return }
+            guard let policy = resolvedCustomPolicy, !policy.disabled else {
                 return
             }
 

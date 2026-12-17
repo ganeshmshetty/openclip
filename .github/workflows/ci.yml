@@ -27,9 +27,6 @@ jobs:
       - name: Generate Xcode Project
         run: xcodegen generate
 
-      - name: Run OpenSelection Package Tests
-        run: swift test --package-path Packages/OpenSelection
-
       - name: Run Full Test Suite (0 skips)
         run: ./scripts/test.sh
 

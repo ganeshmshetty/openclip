@@ -838,6 +838,38 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertTrue(controller.isVisible)
         XCTAssertEqual(controller.modeStore.mode, .search)
     }
+
+    func testExplicitCopyCaptureReachesRealPasteboardEngineDespiteSlowTypes() async {
+        let manager = HotkeyManager.shared
+        let board = manager.clipboardPasteboard
+        let boardName = board.name
+        defer { board.releaseGlobally() }
+
+        let rtfdItem = NSPasteboardItem()
+        rtfdItem.setData(Data([0x01]), forType: NSPasteboard.PasteboardType("public.rtfd"))
+        board.clearContents()
+        board.writeObjects([rtfdItem])
+
+        let copyCapture = ExplicitSelectionTrigger.makeCopyCapture(
+            allowCopyFallback: true,
+            pasteboardAccess: PasteboardAccessPolicy(read: { .allowed }),
+            pasteboard: board,
+            isTriggerAuthorized: { true },
+            copyTriggerOverride: {
+                let targetBoard = NSPasteboard(name: boardName)
+                targetBoard.clearContents()
+                targetBoard.setString("copied despite rtfd", forType: .string)
+            }
+        )
+        manager.retriever = SelectionRetrievalCoordinator(
+            inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: nil) },
+            detailedCopyCapture: copyCapture
+        )
+
+        let response = await manager.collectTriggerResponse(frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"))
+        XCTAssertEqual(response.status, .selection)
+        XCTAssertEqual(response.context?.text, "copied despite rtfd")
+    }
 }
 
 

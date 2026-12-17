@@ -33,6 +33,33 @@ internal enum ExplicitSelectionTrigger {
         let onClipboardFallback: (@MainActor (_ changeCount: Int, _ text: String) -> Void)?
     }
 
+    static func makeCopyCapture(
+        allowCopyFallback: Bool,
+        pasteboardAccess: PasteboardAccessPolicy,
+        pasteboard: NSPasteboard,
+        isTriggerAuthorized: @escaping PasteboardCopyEngine.CopyAuthorization,
+        copyTriggerOverride: (@MainActor @Sendable () -> Void)? = nil
+    ) -> SelectionRetrievalCoordinator.DetailedCopyCapture {
+        let pasteboardName = pasteboard.name
+        return { captureRequest in
+            guard allowCopyFallback else {
+                return SelectionReadResponse(status: .copyBlocked)
+            }
+            return await PasteboardCopyEngine(
+                authorizationFailure: {
+                    if Task.isCancelled { return .cancelled }
+                    return isTriggerAuthorized() ? nil : .targetChanged
+                },
+                isCopyAuthorized: isTriggerAuthorized,
+                pasteboardAccess: pasteboardAccess,
+                safetyPolicy: .explicit
+            ).captureResponse(
+                pasteboard: NSPasteboard(name: pasteboardName),
+                trigger: copyTriggerOverride ?? captureRequest.trigger
+            )
+        }
+    }
+
     static func collect(_ request: Request) async -> SelectionTriggerResponse {
         let generation = request.selectionMonitor?.selectionGeneration
         guard !Task.isCancelled, let frontApp = request.frontmostApp else {
@@ -128,15 +155,12 @@ internal enum ExplicitSelectionTrigger {
         let allowCopyFallback = safety.allowsCapture
         request.updatePasteboardLogFlags(didLogDenied, didLogSlow)
 
-        let copyCapture: SelectionRetrievalCoordinator.DetailedCopyCapture = { captureRequest in
-            guard allowCopyFallback else {
-                return SelectionReadResponse(status: .copyBlocked)
-            }
-            return await PasteboardCopyEngine(authorizationFailure: {
-                if Task.isCancelled { return .cancelled }
-                return isTriggerAuthorized() ? nil : .targetChanged
-            }, isCopyAuthorized: isTriggerAuthorized).captureResponse(trigger: captureRequest.trigger)
-        }
+        let copyCapture = makeCopyCapture(
+            allowCopyFallback: allowCopyFallback,
+            pasteboardAccess: request.pasteboardAccess,
+            pasteboard: request.clipboardPasteboard,
+            isTriggerAuthorized: isTriggerAuthorized
+        )
 
         let coordinator = request.retriever ?? SelectionRetrievalCoordinator(detailedCopyCapture: copyCapture)
         let options = SelectionReadOptions(

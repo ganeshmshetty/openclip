@@ -233,10 +233,12 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             },
             resolveAsyncPolicy: { [weak self] app, _, gesture in
                 guard let self else { return nil }
+                let gestureGeneration = self.monitor.pressGeneration
                 let appPolicy = self.policyResolver(AppIdentity(app))
                 guard !appPolicy.disabled else { return nil }
                 let siteMode = await self.websiteMode(for: appPolicy, app: app)
-                self.activeGestureContext = (self.monitor.pressGeneration, appPolicy, siteMode)
+                guard !Task.isCancelled, self.monitor.pressGeneration == gestureGeneration else { return nil }
+                self.activeGestureContext = (gestureGeneration, appPolicy, siteMode)
                 if siteMode == .disabled {
                     Log.selection.debug("monitor: website rule (disabled) blocked passive selection bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
                     return nil
@@ -519,6 +521,12 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     }
 
     private func handleSelectionEvent(_ event: SelectionEvent) async -> Bool {
+        if Task.isCancelled || event.pressGeneration != monitor.pressGeneration {
+            if event.response.status == .cancelled, event.response.result == nil, latestSelection == nil {
+                recordRead(.init(status: .cancelled, traceID: event.response.traceID))
+            }
+            return false
+        }
         let app = event.sourceApp
         let appIdentity = AppIdentity(app)
         let (policy, siteMode) = resolvedAppPolicy(for: app, generation: event.pressGeneration)
@@ -544,7 +552,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         }
 
         let siteHotkeyOnly = siteMode == .hotkeyOnly
-        let presents = !siteHotkeyOnly
+        let presents = event.shouldPresent && !siteHotkeyOnly
         let capturedContext = SelectionContext(
             text: text,
             sourceApp: appIdentity,
