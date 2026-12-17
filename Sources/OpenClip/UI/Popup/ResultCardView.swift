@@ -377,10 +377,10 @@ public struct ResultCardView: View {
     // MARK: - Chrome
 
     private static let cardCornerRadius: CGFloat = PopupMetrics.cardCornerRadius
-    private static let buttonCornerRadius: CGFloat = PopupMetrics.footerButtonCornerRadius
+    private static let followUpFieldCornerRadius: CGFloat = PopupMetrics.followUpFieldCornerRadius
 
     private var cardCornerRadius: CGFloat { Self.cardCornerRadius * scale }
-    private var buttonCornerRadius: CGFloat { Self.buttonCornerRadius * scale }
+    private var followUpFieldCornerRadius: CGFloat { Self.followUpFieldCornerRadius * scale }
 
     private func cardChrome<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
@@ -1023,7 +1023,7 @@ public struct ResultCardView: View {
     }
 
     private var followUpField: some View {
-        let shape = RoundedRectangle(cornerRadius: buttonCornerRadius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: followUpFieldCornerRadius, style: .continuous)
         let strokeColor = colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
         return HStack(spacing: 6 * scale) {
             if payload.isStreaming {
@@ -1435,7 +1435,7 @@ public struct ResultCardView: View {
                     colorScheme: colorScheme,
                     isHovered: isQuickLookHovered
                 )
-                .contentShape(RoundedRectangle(cornerRadius: buttonCornerRadius, style: .continuous))
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .help(String(localized: "Preview file with Quick Look"))
