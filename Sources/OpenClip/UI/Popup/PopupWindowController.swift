@@ -1330,7 +1330,7 @@ public class PopupWindowController {
         let canMonitorGlobally = PermissionManager.shared.isAccessibilityGranted
         PopupHoverState.shared.usesGlobalMouseMonitoring = canMonitorGlobally
         SubBarHoverState.shared.usesGlobalMouseMonitoring = canMonitorGlobally
-        var globalMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .rightMouseUp, .mouseMoved, .scrollWheel, .swipe, .keyDown, .flagsChanged]
+        var globalMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .rightMouseUp, .mouseMoved, .scrollWheel, .keyDown, .flagsChanged]
         var localMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp, .mouseMoved, .scrollWheel, .swipe, .keyDown, .flagsChanged]
         if #available(macOS 26.0, *) {
             globalMask.insert(.mouseCancelled)
@@ -1402,13 +1402,14 @@ public class PopupWindowController {
     }
 
     func handleEvent(_ event: NSEvent) {
-        _ = handleEventAndShouldSwallow(event)
+        _ = handleEventAndShouldSwallow(event, isLocal: false)
     }
 
-    /// Horizontal scrolling pages the bar/sub-bar it starts on and keeps that claim through momentum,
-    /// even if the bar resizes away from the pointer. Horizontal scrolls elsewhere are left alone;
-    /// only vertical scrolling accumulates the dismissal distance.
-    private func handleScrollWheelEvent(_ event: NSEvent) -> Bool {
+    /// Horizontal scrolling pages the bar/sub-bar it starts on (from local events delivered to that
+    /// panel) and keeps that claim through momentum, even if the bar resizes away from the pointer.
+    /// Global scroll events and horizontal scrolls elsewhere never page; only vertical scrolling
+    /// accumulates the dismissal distance.
+    private func handleScrollWheelEvent(_ event: NSEvent, isLocal: Bool) -> Bool {
         // Search scrolls the results list; the modal card scrolls its own body; detached surfaces own their scroll.
         if modeStore.mode == .search || modeStore.mode == .content || isScrollDismissalSuspended {
             resetPaginationGesture()
@@ -1426,7 +1427,7 @@ public class PopupWindowController {
         }
 
         let claimAtStart: ActivePaginationClaim = activePaginationClaim
-            ?? (pagedBarSurface(at: pointerLocationProvider()).map(ActivePaginationClaim.surface) ?? .outside)
+            ?? (pagedBarSurface(for: event, at: pointerLocationProvider(), isLocal: isLocal).map(ActivePaginationClaim.surface) ?? .outside)
         if phase == .began {
             activePaginationClaim = claimAtStart
         }
@@ -1509,12 +1510,18 @@ public class PopupWindowController {
     /// Test seam for routing scroll/swipe events to a bar surface without ordering real panels.
     var pagedBarSurfaceOverride: (@MainActor (CGPoint) -> PopupPageSurface?)?
 
-    private func pagedBarSurface(at screenLocation: CGPoint) -> PopupPageSurface? {
+    private func pagedBarSurface(for event: NSEvent, at screenLocation: CGPoint, isLocal: Bool) -> PopupPageSurface? {
+        guard isLocal else { return nil }
         if let pagedBarSurfaceOverride { return pagedBarSurfaceOverride(screenLocation) }
-        if subBarController.isShowing && subBarController.isOverContent(screenLocation) {
+        let targetWindow = event.window
+        if subBarController.isShowing,
+           targetWindow === subBarController.panel,
+           subBarController.isOverContent(screenLocation) {
             return .subBar
         }
-        if isOverPanelContent(screenLocation) {
+        if let panel,
+           targetWindow === panel,
+           isOverPanelContent(screenLocation) {
             return .mainBar
         }
         return nil
@@ -1530,14 +1537,14 @@ public class PopupWindowController {
     }
 
     private func handleLocalEvent(_ event: NSEvent) -> NSEvent? {
-        if handleEventAndShouldSwallow(event) {
+        if handleEventAndShouldSwallow(event, isLocal: true) {
             return nil
         }
         return event
     }
 
     @discardableResult
-    func handleEventAndShouldSwallow(_ event: NSEvent) -> Bool {
+    func handleEventAndShouldSwallow(_ event: NSEvent, isLocal: Bool = true) -> Bool {
         if isMenuTracking { return false }
         if #available(macOS 26.0, *), event.type == .mouseCancelled {
             isRightClickInProgress = false
@@ -1647,14 +1654,15 @@ public class PopupWindowController {
             }
             return false
         case .scrollWheel:
-            return handleScrollWheelEvent(event)
+            return handleScrollWheelEvent(event, isLocal: isLocal)
         case .swipe:
+            guard isLocal else { return false }
             if let step = PopupPageSwipeRecognizer.swipeStep(deltaX: event.deltaX, deltaY: event.deltaY) {
                 guard modeStore.mode == .actions else {
                     if !cardIsModal { hide(reason: "swipe") }
                     return false
                 }
-                guard let surface = pagedBarSurface(at: pointerLocationProvider()) else {
+                guard let surface = pagedBarSurface(for: event, at: pointerLocationProvider(), isLocal: isLocal) else {
                     return false
                 }
                 accumulatedScrollDelta = 0

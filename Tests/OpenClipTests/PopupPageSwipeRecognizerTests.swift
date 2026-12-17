@@ -361,6 +361,34 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
         XCTAssertNil(controller.modeStore.pageStepRequest, "gesture that started outside must stay outside")
     }
 
+    @MainActor
+    func testGlobalScrollWheelNeverPagesPopupBar() {
+        let coordinator = ActionCoordinator.shared
+        let originalActions = coordinator.actions
+        defer { coordinator.replaceActions(matching: { _ in true }, with: originalActions) }
+        coordinator.replaceActions(
+            matching: { _ in true },
+            with: (0..<5).map { SwipeMockAction(id: "global.scroll\($0)", title: "Item \($0)") }
+        )
+
+        let settings = MemorySettingsStore()
+        settings.set(.popupPageSize, value: 3)
+        let controller = PopupWindowController(
+            resultHandler: SwipeMockResultHandler(),
+            pasteProbe: SwipeImmediatePasteProbe(),
+            settingsStore: settings
+        )
+        defer { controller.hide() }
+        controller.show(for: SwipeTestSupport.selection(text: "global scroll"), pasteAvailable: true)
+        controller.pagedBarSurfaceOverride = { _ in .mainBar }
+        controller.pointerLocationProvider = { .zero }
+
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, phase: 1), isLocal: false))
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -50, phase: 2), isLocal: false))
+        XCTAssertTrue(controller.isVisible, "horizontal global scroll must not dismiss")
+        XCTAssertNil(controller.modeStore.pageStepRequest, "global scroll events must never page popup bars")
+    }
+
     // MARK: - Helpers
 
     @MainActor
