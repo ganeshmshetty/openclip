@@ -84,7 +84,7 @@ struct SandboxTextView: NSViewRepresentable {
                 }
             }
 
-            let appIdentity = AppIdentity(bundleIdentifier: Bundle.main.bundleIdentifier, localizedName: "OpenClip")
+            let appIdentity = TargetApp(bundleID: Bundle.main.bundleIdentifier, name: "OpenClip")
             let context = SelectionContext(
                 text: selectedText,
                 sourceApp: appIdentity,

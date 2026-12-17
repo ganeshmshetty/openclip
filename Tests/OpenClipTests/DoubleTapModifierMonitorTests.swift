@@ -15,7 +15,6 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         try await super.setUp()
         await MainActor.run {
             TestIsolation.reset()
-            BrowserDocumentURL.clearCache()
         }
     }
 
@@ -25,7 +24,6 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         activeController?.hide()
         activeController = nil
         pasteboardName = nil
-        BrowserDocumentURL.clearCache()
         try await super.tearDown()
     }
 
@@ -50,10 +48,9 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         let store = MemorySettingsStore()
         let controller = makeController()
         let monitor = makeMonitor(settingsStore: store, popupController: controller)
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXTextField", selectedText: "double tap text") },
-            copyCapture: { _ in nil }
-        )
+        monitor.captureSelection = { app in
+            .selected(Selection(text: "double tap text", app: TargetApp(app)))
+        }
 
         // Default is .none: double-tapping Option does nothing.
         performDoubleTap(.option, on: monitor)
@@ -78,10 +75,9 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         store.set(.doubleTapModifier, value: DoubleTapModifier.option.rawValue)
         let controller = makeController()
         let monitor = makeMonitor(settingsStore: store, popupController: controller)
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXTextField", selectedText: "selected") },
-            copyCapture: { _ in nil }
-        )
+        monitor.captureSelection = { app in
+            .selected(Selection(text: "selected", app: TargetApp(app)))
+        }
 
         func performFirstTap(at time: TimeInterval) {
             monitor.handleFlagsChanged(.option, timestamp: time)
@@ -135,10 +131,9 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         store.set(.isAppEnabled, value: false)
         let controller = makeController()
         let monitor = makeMonitor(settingsStore: store, popupController: controller)
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXTextField", selectedText: "manual popup") },
-            copyCapture: { _ in nil }
-        )
+        monitor.captureSelection = { app in
+            .selected(Selection(text: "manual popup", app: TargetApp(app)))
+        }
 
         let copyAction = CopyAction()
         ActionCoordinator.shared.register(action: copyAction)
@@ -160,13 +155,10 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         let controller = makeController()
         let monitor = makeMonitor(settingsStore: store, popupController: controller)
         let retrievals = OSAllocatedUnfairLock(initialState: 0)
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: {
-                retrievals.withLock { $0 += 1 }
-                return AXElementInspector.Target(role: "AXTextField", selectedText: "hello")
-            },
-            copyCapture: { _ in nil }
-        )
+        monitor.captureSelection = { app in
+            retrievals.withLock { $0 += 1 }
+            return .selected(Selection(text: "hello", app: TargetApp(app)))
+        }
 
         // 1. Paused
         let baseNow = Date(timeIntervalSince1970: 1_000)
@@ -215,7 +207,7 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         // 6. cardIsModal for the active app is ignored
         let modalSelection = SelectionContext(
             text: "card",
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 3003)
+            sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 3003)
         )
         controller.startTestSession(for: modalSelection, initialMode: .content)
         controller.pinCard()
@@ -278,15 +270,9 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
 
         // 1. App hotkeyOnly uses copy fallback when AX returns nil.
         monitor.policyResolver = { _ in AppPolicyContext(hotkeyOnly: true, retrievalMode: .keyboardCopy) }
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: nil) },
-            detailedCopyCapture: { _ in
-                SelectionReadResponse(
-                    result: SelectionResult(text: "app hotkeyOnly copy", strategy: .keyboardCopy),
-                    status: .selection
-                )
-            }
-        )
+        monitor.captureSelection = { app in
+            .selected(Selection(text: "app hotkeyOnly copy", app: TargetApp(app), source: .copy))
+        }
         performDoubleTap(.option, on: monitor, startAt: 1.0)
         await monitor.triggerTask?.value
         XCTAssertTrue(controller.isVisible)
@@ -297,7 +283,7 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         // 2. Site .disabled blocks even when cached selection exists.
         let cachedMonitor = MockSelectionMonitor()
         cachedMonitor.latestSelection = (
-            SelectionContext(text: "stale site selection", sourceApp: AppIdentity(safari)),
+            SelectionContext(text: "stale site selection", sourceApp: TargetApp(safari)),
             true
         )
         monitor.selectionMonitor = cachedMonitor
@@ -305,10 +291,10 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
             AppPolicyContext(websiteRules: [WebsiteRule(pattern: "claude.ai", mode: .disabled)])
         }
         monitor.documentURLProvider = { _ in URL(string: "https://claude.ai/chat/1") }
-        monitor.retriever = SelectionRetrievalCoordinator(inspect: {
+        monitor.captureSelection = { _ in
             XCTFail("Disabled site must block before retrieval")
-            return AXElementInspector.Target()
-        })
+            return .empty
+        }
         performDoubleTap(.option, on: monitor, startAt: 2.0)
         await monitor.triggerTask?.value
         XCTAssertFalse(controller.isVisible)
@@ -325,15 +311,9 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
             )
         }
         monitor.documentURLProvider = { _ in URL(string: "https://claude.ai/artifacts/1") }
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: nil) },
-            detailedCopyCapture: { _ in
-                SelectionReadResponse(
-                    result: SelectionResult(text: "site hotkeyOnly copy", strategy: .keyboardCopy),
-                    status: .selection
-                )
-            }
-        )
+        monitor.captureSelection = { app in
+            .selected(Selection(text: "site hotkeyOnly copy", app: TargetApp(app), source: .copy))
+        }
         performDoubleTap(.option, on: monitor, startAt: 3.0)
         await monitor.triggerTask?.value
         XCTAssertTrue(controller.isVisible)
@@ -351,10 +331,9 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         board.setString("clipboard should not pop up", forType: .string)
 
         // Empty selection -> no popup, no toast.
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXTextField", selectedText: "   ") },
-            copyCapture: { _ in nil }
-        )
+        monitor.captureSelection = { app in
+            .selected(Selection(text: "   ", app: TargetApp(app)))
+        }
         performDoubleTap(.option, on: monitor, startAt: 1.0)
         await monitor.triggerTask?.value
         XCTAssertFalse(controller.isVisible)
@@ -362,10 +341,9 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
 
         // Over-length selection -> no popup, no toast.
         let oversized = String(repeating: "a", count: Constants.maxTextLength + 1)
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXTextField", selectedText: oversized) },
-            copyCapture: { _ in nil }
-        )
+        monitor.captureSelection = { app in
+            .selected(Selection(text: oversized, app: TargetApp(app)))
+        }
         performDoubleTap(.option, on: monitor, startAt: 2.0)
         await monitor.triggerTask?.value
         XCTAssertFalse(controller.isVisible)
@@ -383,14 +361,14 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
 
         let cachedMonitor = MockSelectionMonitor()
         cachedMonitor.latestSelection = (
-            SelectionContext(text: "cached live selection", sourceApp: AppIdentity(app)),
+            SelectionContext(text: "cached live selection", sourceApp: TargetApp(app)),
             nil
         )
         monitor.selectionMonitor = cachedMonitor
-        monitor.retriever = SelectionRetrievalCoordinator(inspect: {
+        monitor.captureSelection = { _ in
             XCTFail("Cached selection must avoid fresh retrieval")
-            return AXElementInspector.Target()
-        })
+            return .empty
+        }
 
         performDoubleTap(.option, on: monitor, startAt: 1.0)
         await monitor.triggerTask?.value
@@ -401,20 +379,19 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
 
         // Cached clipboard fallback is ignored so explicit retrieval runs.
         cachedMonitor.latestSelection = (
-            SelectionContext(text: "stale clipboard", sourceApp: AppIdentity(app), isClipboardFallback: true),
+            SelectionContext(text: "stale clipboard", sourceApp: TargetApp(app), isClipboardFallback: true),
             true
         )
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXTextField", selectedText: "fresh ax") },
-            copyCapture: { _ in nil }
-        )
+        monitor.captureSelection = { app in
+            .selected(Selection(text: "fresh ax", app: TargetApp(app)))
+        }
         performDoubleTap(.option, on: monitor, startAt: 2.0)
         await monitor.triggerTask?.value
         XCTAssertTrue(controller.isVisible)
         XCTAssertEqual(controller.currentActionContext?.selection.text, "fresh ax")
     }
 
-    func testDoubleTapRespectsPasteboardDenialSlowTypeAndTargetSwitch() async {
+    func testDoubleTapRespectsPasteboardDenialAndTargetSwitch() async {
         let store = MemorySettingsStore()
         store.set(.doubleTapModifier, value: DoubleTapModifier.option.rawValue)
         let controller = makeController()
@@ -422,44 +399,21 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         let textEdit = MockApp(bundleID: "com.apple.TextEdit", pid: 6001)
         monitor.frontmostAppProvider = { textEdit }
 
-        // Denied pasteboard disables copy fallback while still permitting AX reads.
-        let copyAttempts = OSAllocatedUnfairLock(initialState: 0)
-        monitor.pasteboardAccess = PasteboardAccessPolicy(read: { .denied })
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXWebArea", selectedText: nil) },
-            detailedCopyCapture: { _ in
-                copyAttempts.withLock { $0 += 1 }
-                return SelectionReadResponse(status: .copyBlocked)
-            }
-        )
+        // Denied pasteboard outcome withholds popup.
+        monitor.pasteboardAccessProvider = { .denied }
+        monitor.captureSelection = { _ in .blocked(.pasteboardDenied) }
         performDoubleTap(.option, on: monitor, startAt: 1.0)
         await monitor.triggerTask?.value
         XCTAssertFalse(controller.isVisible)
-        XCTAssertEqual(copyAttempts.withLock { $0 }, 0, "Denied pasteboard must withhold copy fallback")
-
-        // Explicit triggers bypass slow pasteboard types, so the copy is attempted (and here
-        // blocked downstream) instead of being withheld like a denied read.
-        monitor.pasteboardAccess = PasteboardAccessPolicy(read: { .allowed })
-        let item = NSPasteboardItem()
-        item.setData(Data([0x01]), forType: NSPasteboard.PasteboardType("public.rtfd"))
-        monitor.clipboardPasteboard.clearContents()
-        monitor.clipboardPasteboard.writeObjects([item])
-        performDoubleTap(.option, on: monitor, startAt: 2.0)
-        await monitor.triggerTask?.value
-        XCTAssertEqual(copyAttempts.withLock { $0 }, 1, "Explicit double-tap must attempt copy despite slow types")
-        XCTAssertFalse(controller.isVisible)
 
         // App switch mid-retrieval aborts delivery.
-        monitor.clipboardPasteboard.clearContents()
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: nil) },
-            copyCapture: { _ in
-                await MainActor.run {
-                    monitor.frontmostAppProvider = { MockApp(bundleID: "com.apple.Safari", pid: 6002) }
-                }
-                return SelectionResult(text: "stale selection", strategy: .keyboardCopy)
+        monitor.pasteboardAccessProvider = { .allowed }
+        monitor.captureSelection = { app in
+            await MainActor.run {
+                monitor.frontmostAppProvider = { MockApp(bundleID: "com.apple.Safari", pid: 6002) }
             }
-        )
+            return .selected(Selection(text: "stale selection", app: TargetApp(app), source: .copy))
+        }
         performDoubleTap(.option, on: monitor, startAt: 3.0)
         await monitor.triggerTask?.value
         XCTAssertFalse(controller.isVisible)
@@ -468,15 +422,12 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         let cachedMonitor = MockSelectionMonitor()
         monitor.selectionMonitor = cachedMonitor
         monitor.frontmostAppProvider = { textEdit }
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: nil) },
-            copyCapture: { _ in
-                await MainActor.run {
-                    cachedMonitor.clearSelection()
-                }
-                return SelectionResult(text: "invalidated selection", strategy: .keyboardCopy)
+        monitor.captureSelection = { app in
+            await MainActor.run {
+                cachedMonitor.clearSelection()
             }
-        )
+            return .selected(Selection(text: "invalidated selection", app: TargetApp(app), source: .copy))
+        }
         performDoubleTap(.option, on: monitor, startAt: 4.0)
         await monitor.triggerTask?.value
         XCTAssertFalse(controller.isVisible)
@@ -495,10 +446,9 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         monitor.policyResolver = { _ in
             AppPolicyContext(websiteRules: [WebsiteRule(pattern: "blocked.example.com", mode: .disabled)])
         }
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXTextField", selectedText: "scroll check") },
-            copyCapture: { _ in nil }
-        )
+        monitor.captureSelection = { app in
+            .selected(Selection(text: "scroll check", app: TargetApp(app)))
+        }
 
         // 1. Real scroll cancels in-flight triggerTask before delivery.
         monitor.documentURLProvider = { _ in
@@ -529,13 +479,10 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         let whatsapp = MockApp(bundleID: "net.whatsapp.WhatsApp", pid: 7002)
         monitor.frontmostAppProvider = { whatsapp }
         monitor.policyResolver = { _ in AppPolicyContext(retrievalMode: .keyboardCopy) }
-        monitor.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: nil) },
-            copyCapture: { _ in
-                try? await Task.sleep(nanoseconds: 40_000_000)
-                return SelectionResult(text: "copied from whatsapp", strategy: .keyboardCopy)
-            }
-        )
+        monitor.captureSelection = { app in
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            return .selected(Selection(text: "copied from whatsapp", app: TargetApp(app), source: .copy))
+        }
 
         performDoubleTap(.command, on: monitor, startAt: 1.0)
         XCTAssertNotNil(monitor.triggerTask)
@@ -575,7 +522,6 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         monitor.frontmostAppProvider = { MockApp(bundleID: "com.apple.TextEdit", pid: 1001) }
         monitor.isExcludedBundle = { _ in false }
         monitor.policyResolver = { _ in .default }
-        monitor.currentCursorProvider = { .beam }
         monitor.clipboardPasteboard = NSPasteboard(name: name)
         activeMonitor = monitor
         return monitor

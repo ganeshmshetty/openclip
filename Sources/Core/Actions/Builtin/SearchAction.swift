@@ -44,7 +44,7 @@ public struct SearchAction: ConfigurableAction {
                 "https://www.google.com/search?q=\(encodedQuery)"
 
             if let url = URL(string: urlString) {
-                let sourceBundleID = context.selection.sourceApp.bundleIdentifier
+                let sourceBundleID = context.selection.sourceApp.bundleID
                 if let browserID = BrowserDetector.browserToOpen(url, sourceBundleIdentifier: sourceBundleID) {
                     return .openURLInApp(url: url, appBundleIdentifier: browserID)
                 }

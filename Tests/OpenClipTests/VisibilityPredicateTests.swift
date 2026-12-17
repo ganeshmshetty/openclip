@@ -14,7 +14,7 @@ private extension ActionContext {
     init(predicateText: String, bundleID: String = "com.test.app", source: SelectionSource = .selection) {
         let selection = SelectionContext(
             text: predicateText,
-            sourceApp: AppIdentity(bundleIdentifier: bundleID, localizedName: "TestApp"),
+            sourceApp: TargetApp(bundleID: bundleID, name: "TestApp"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default,

@@ -13,51 +13,23 @@ internal enum ExplicitSelectionTrigger {
         let requestedPID: pid_t?
         let selectionMonitor: (any SelectionMonitoring)?
         let popupController: PopupWindowController?
-        let retriever: SelectionRetrievalCoordinator?
-        let pasteboardAccess: PasteboardAccessPolicy
+        let selectionCenter: SelectionCenter
+        let captureSelection: (@MainActor (NSRunningApplication) async -> CaptureOutcome)?
+        let pasteboardAccessProvider: @MainActor () -> PasteboardAccess
         let clipboardPasteboard: NSPasteboard
         let didLogPasteboardDenied: Bool
-        let didLogSlowPasteboard: Bool
-        let updatePasteboardLogFlags: @MainActor (_ didLogDenied: Bool, _ didLogSlow: Bool) -> Void
-        let policyResolver: @MainActor (AppIdentity) -> AppPolicyContext
+        let updatePasteboardDeniedFlag: @MainActor (_ didLogDenied: Bool) -> Void
+        let policyResolver: @MainActor (TargetApp) -> AppPolicyContext
         let documentURLProvider: @MainActor (NSRunningApplication) async -> URL?
-        let currentCursorProvider: @MainActor () -> CursorClass
         let currentMouseLocation: @MainActor () -> CGPoint
         let now: @MainActor () -> Date
         let isAuthorized: @MainActor (_ frontApp: NSRunningApplication, _ requiredPID: pid_t, _ generation: UInt64?) -> Bool
-        let deniedStatus: @MainActor (_ frontApp: NSRunningApplication) -> SelectionReadStatus
+        let deniedStatus: @MainActor (_ frontApp: NSRunningApplication) -> SelectionTriggerStatus
         let allowsCachedClipboardFallback: Bool
         let probePasteWhenCachedCanPasteMissing: Bool
         let allowsClipboardFallback: Bool
         let allowsEmptyText: Bool
         let onClipboardFallback: (@MainActor (_ changeCount: Int, _ text: String) -> Void)?
-    }
-
-    static func makeCopyCapture(
-        allowCopyFallback: Bool,
-        pasteboardAccess: PasteboardAccessPolicy,
-        pasteboard: NSPasteboard,
-        isTriggerAuthorized: @escaping PasteboardCopyEngine.CopyAuthorization,
-        copyTriggerOverride: (@MainActor @Sendable () -> Void)? = nil
-    ) -> SelectionRetrievalCoordinator.DetailedCopyCapture {
-        let pasteboardName = pasteboard.name
-        return { captureRequest in
-            guard allowCopyFallback else {
-                return SelectionReadResponse(status: .copyBlocked)
-            }
-            return await PasteboardCopyEngine(
-                authorizationFailure: {
-                    if Task.isCancelled { return .cancelled }
-                    return isTriggerAuthorized() ? nil : .targetChanged
-                },
-                isCopyAuthorized: isTriggerAuthorized,
-                pasteboardAccess: pasteboardAccess,
-                safetyPolicy: .explicit
-            ).captureResponse(
-                pasteboard: NSPasteboard(name: pasteboardName),
-                trigger: copyTriggerOverride ?? captureRequest.trigger
-            )
-        }
     }
 
     static func collect(_ request: Request) async -> SelectionTriggerResponse {
@@ -67,13 +39,13 @@ internal enum ExplicitSelectionTrigger {
         }
 
         let requiredPID = request.requestedPID ?? frontApp.processIdentifier
-        let isTriggerAuthorized: PasteboardCopyEngine.CopyAuthorization = {
+        let isTriggerAuthorized: @MainActor () -> Bool = {
             !Task.isCancelled && request.isAuthorized(frontApp, requiredPID, generation)
         }
 
         var retrievalTraceID: UInt64?
         func denied() -> SelectionTriggerResponse {
-            let status: SelectionReadStatus = Task.isCancelled
+            let status: SelectionTriggerStatus = Task.isCancelled
                 ? .cancelled
                 : request.deniedStatus(frontApp)
             return SelectionTriggerResponse(status: status, traceID: retrievalTraceID)
@@ -81,23 +53,23 @@ internal enum ExplicitSelectionTrigger {
 
         guard isTriggerAuthorized() else { return denied() }
 
-        let appIdentity = AppIdentity(frontApp)
-        var policy = request.policyResolver(appIdentity)
-        if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: appIdentity.bundleIdentifier, policy: policy) {
+        let targetApp = TargetApp(frontApp)
+        var policy = request.policyResolver(targetApp)
+        if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: targetApp.bundleID, policy: policy) {
             let url = await request.documentURLProvider(frontApp)
             guard isTriggerAuthorized() else { return denied() }
-            policy = request.policyResolver(appIdentity)
+            policy = request.policyResolver(targetApp)
             if policy.disabled || WebsitePolicyGate.isDisabled(url: url, policy: policy) {
                 return SelectionTriggerResponse(status: .policyBlocked)
             }
         }
 
-        if let monitored = await request.selectionMonitor?.currentSelection(for: appIdentity) {
+        if let monitored = await request.selectionMonitor?.currentSelection(for: targetApp) {
             guard isTriggerAuthorized() else { return denied() }
             let text = monitored.context.text
             let cacheAllowed = request.allowsCachedClipboardFallback || !monitored.context.isClipboardFallback
             if cacheAllowed,
-               TextSanitizer.isSubstantial(text),
+               Constants.isSubstantialText(text),
                text.utf8.count <= Constants.maxTextLength {
                 let canPaste: Bool?
                 if let cachedCanPaste = monitored.canPaste {
@@ -120,83 +92,64 @@ internal enum ExplicitSelectionTrigger {
         }
 
         guard isTriggerAuthorized() else { return denied() }
-        policy = request.policyResolver(appIdentity)
+        policy = request.policyResolver(targetApp)
         guard !policy.disabled else { return denied() }
         let probeTask = request.popupController?.preparePasteProbe(for: frontApp, policy: policy)
+
+        var didLogDenied = request.didLogPasteboardDenied
+        let accessStatus = request.pasteboardAccessProvider()
+        if accessStatus == .denied && !didLogDenied {
+            didLogDenied = true
+            Log.selection.notice("automatic copy withheld: clipboard reads are denied by the system pasteboard access policy")
+        }
+        request.updatePasteboardDeniedFlag(didLogDenied)
+
+        let outcome: CaptureOutcome = if let captureSelection = request.captureSelection {
+            await captureSelection(frontApp)
+        } else {
+            await request.selectionCenter.capture(in: frontApp, mode: .explicit, formats: .text)
+        }
+
+        guard isTriggerAuthorized() else { return denied() }
 
         var retrievedText = ""
         var selectionBounds: CGRect?
         var selectionHTML: String?
         var selectionRTF: String?
         var selectionFlavors: [PasteboardFlavor] = []
+        var isEditable = false
+        var usedKeyboardCopy = false
 
-        var didLogDenied = request.didLogPasteboardDenied
-        var didLogSlow = request.didLogSlowPasteboard
-        let safety = PasteboardCopySafety.evaluateCaptureSafety(
-            mode: .explicit,
-            access: request.pasteboardAccess,
-            pasteboard: request.clipboardPasteboard
-        )
-        switch safety {
-        case .deniedByAccessPolicy:
+        let readStatus = SelectionTriggerStatus(outcome: outcome)
+        switch outcome {
+        case .selected(let selection):
+            retrievalTraceID = selection.traceID
+            retrievedText = selection.text
+            selectionBounds = selection.bounds
+            selectionHTML = selection.rich?.html
+            selectionRTF = selection.rich?.rtf.flatMap { String(data: $0, encoding: .utf8) }
+            selectionFlavors = selection.rich?.flavors ?? []
+            isEditable = selection.isEditable
+            usedKeyboardCopy = selection.source == .copy && policy.usesKeyboardCopySurface(for: targetApp)
+        case .blocked(.pasteboardDenied):
             if !didLogDenied {
                 didLogDenied = true
                 Log.selection.notice("automatic copy withheld: clipboard reads are denied by the system pasteboard access policy")
+                request.updatePasteboardDeniedFlag(didLogDenied)
             }
-        case .allowedWithSlowTypes(let matched):
-            if !didLogSlow {
-                didLogSlow = true
-                let names = matched.map(\.rawValue).joined(separator: ", ")
-                Log.selection.debug("explicit copy proceeding despite slow pasteboard types: \(names, privacy: .public)")
-            }
-        case .allowed, .blockedBySlowTypes:
+        case .failed(.cancelled), .failed(.targetChanged), .blocked(.ruleDisabled), .blocked(.excludedApp), .failed(.busy):
+            return SelectionTriggerResponse(status: readStatus)
+        case .empty, .blocked, .failed:
             break
-        }
-        let allowCopyFallback = safety.allowsCapture
-        request.updatePasteboardLogFlags(didLogDenied, didLogSlow)
-
-        let copyCapture = makeCopyCapture(
-            allowCopyFallback: allowCopyFallback,
-            pasteboardAccess: request.pasteboardAccess,
-            pasteboard: request.clipboardPasteboard,
-            isTriggerAuthorized: isTriggerAuthorized
-        )
-
-        let coordinator = request.retriever ?? SelectionRetrievalCoordinator(detailedCopyCapture: copyCapture)
-        let options = SelectionReadOptions(
-            trigger: .keyboardShortcut,
-            isSelectAll: false,
-            copyFallback: allowCopyFallback ? .explicit : .disabled,
-            requireCopyEvidence: false
-        )
-        let read = await coordinator.retrieveResponse(
-            for: appIdentity,
-            policy: policy.selectionPolicy,
-            cursor: request.currentCursorProvider(),
-            options: options
-        )
-        retrievalTraceID = read.traceID
-        if let result = read.result {
-            retrievedText = result.formattedText
-            selectionBounds = result.bounds
-            selectionHTML = result.html
-            selectionRTF = result.rtf
-            selectionFlavors = result.flavors
-        }
-
-        guard isTriggerAuthorized() else { return denied() }
-
-        if read.status == .cancelled || read.status == .targetChanged || read.status == .policyBlocked || read.status == .busy {
-            return SelectionTriggerResponse(status: read.status)
         }
 
         var isClipboardFallback = false
         if request.allowsClipboardFallback,
            retrievedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           allowCopyFallback {
+           accessStatus != .denied {
             let pasteboard = request.clipboardPasteboard
             let currentChangeCount = pasteboard.changeCount
-            if let clipboard = readClipboardString(from: pasteboard, access: request.pasteboardAccess, didLogDenied: &didLogDenied),
+            if let clipboard = readClipboardString(from: pasteboard, access: accessStatus, didLogDenied: &didLogDenied),
                !clipboard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 retrievedText = clipboard
                 isClipboardFallback = true
@@ -205,16 +158,16 @@ internal enum ExplicitSelectionTrigger {
                 selectionRTF = pasteboard.string(forType: .rtf)
                 selectionFlavors = []
             }
-            request.updatePasteboardLogFlags(didLogDenied, didLogSlow)
+            request.updatePasteboardDeniedFlag(didLogDenied)
         }
 
         if Task.isCancelled { return denied() }
         guard retrievedText.utf8.count <= Constants.maxTextLength else {
-            return SelectionTriggerResponse(status: .tooLarge, retrievalStatus: read.status, traceID: read.traceID)
+            return SelectionTriggerResponse(status: .tooLarge, retrievalStatus: readStatus, traceID: retrievalTraceID)
         }
-        if !TextSanitizer.isSubstantial(retrievedText) {
+        if !Constants.isSubstantialText(retrievedText) {
             guard request.allowsEmptyText else {
-                return SelectionTriggerResponse(status: read.status, retrievalStatus: read.status, traceID: read.traceID)
+                return SelectionTriggerResponse(status: readStatus, retrievalStatus: readStatus, traceID: retrievalTraceID)
             }
             retrievedText = ""
             isClipboardFallback = false
@@ -225,7 +178,7 @@ internal enum ExplicitSelectionTrigger {
 
         var context = SelectionContext(
             text: retrievedText,
-            sourceApp: appIdentity,
+            sourceApp: targetApp,
             cursorPosition: request.currentMouseLocation(),
             selectionBounds: selectionBounds,
             timestamp: request.now(),
@@ -235,9 +188,9 @@ internal enum ExplicitSelectionTrigger {
             rtf: selectionRTF,
             flavors: selectionFlavors,
             selectionGeneration: generation,
-            isEditable: read.isEditable,
-            usedKeyboardCopy: read.result?.strategy == .keyboardCopy,
-            traceID: read.traceID
+            isEditable: isEditable,
+            usedKeyboardCopy: usedKeyboardCopy,
+            traceID: retrievalTraceID
         )
         let canPaste = await probeTask?.value
         context = context.with(pasteTargetAvailable: canPaste)
@@ -246,17 +199,17 @@ internal enum ExplicitSelectionTrigger {
             context: context,
             canPaste: canPaste,
             status: isClipboardFallback ? .clipboardFallback : (retrievedText.isEmpty ? .noSelection : .selection),
-            retrievalStatus: read.status,
-            traceID: read.traceID
+            retrievalStatus: readStatus,
+            traceID: retrievalTraceID
         )
     }
 
     private static func readClipboardString(
         from pasteboard: NSPasteboard,
-        access: PasteboardAccessPolicy,
+        access: PasteboardAccess,
         didLogDenied: inout Bool
     ) -> String? {
-        guard !access.deniesReads else {
+        guard access != .denied else {
             if !didLogDenied {
                 didLogDenied = true
                 Log.selection.notice("clipboard reads are denied by the system pasteboard access policy")

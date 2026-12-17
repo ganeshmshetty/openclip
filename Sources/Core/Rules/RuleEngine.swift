@@ -1,17 +1,19 @@
 // RuleEngine.swift
 // OpenClip
 //
-// Evaluates active selection contexts against application rules to determine if OpenClip actions should be enabled or suppressed.
-import Foundation
+// Evaluates active selection contexts against user overrides, hotkey-only rules, and website rules
+// layered onto OpenSelectionCore.AppRules.builtIn.
 import Combine
+import Foundation
 import OpenSelectionCore
+import os
 
 public struct RuleEngineConfig: Codable, Sendable, Equatable {
-    public let rules: [AppRule]
+    public let rules: [UserAppRule]
     public let websiteRules: [WebsiteRule]?
     public var websites: [String]? { websiteRules?.map(\.pattern) }
 
-    public init(rules: [AppRule], websiteRules: [WebsiteRule]? = nil, websites: [String]? = nil) {
+    public init(rules: [UserAppRule], websiteRules: [WebsiteRule]? = nil, websites: [String]? = nil) {
         self.rules = rules
         if let websiteRules {
             self.websiteRules = websiteRules
@@ -30,7 +32,7 @@ public struct RuleEngineConfig: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.rules = try container.decode([AppRule].self, forKey: .rules)
+        self.rules = try container.decode([UserAppRule].self, forKey: .rules)
         if let decodedRules = try container.decodeIfPresent([WebsiteRule].self, forKey: .websiteRules) {
             self.websiteRules = decodedRules
         } else if let legacyPatterns = try container.decodeIfPresent([String].self, forKey: .websites) {
@@ -50,22 +52,35 @@ public struct RuleEngineConfig: Codable, Sendable, Equatable {
 @MainActor
 public final class RuleEngine: ObservableObject, Sendable {
     public static let shared = RuleEngine()
-    
-    @Published public private(set) var userRules: [AppRule] = []
+
+    nonisolated private static let menuCopyMacro = ":menu-copy-apps:"
+
+    private let userRulesLock = OSAllocatedUnfairLock<[UserAppRule]>(initialState: [])
+
+    @Published public private(set) var userRules: [UserAppRule] = [] {
+        didSet {
+            let snapshot = userRules
+            userRulesLock.withLock { $0 = snapshot }
+        }
+    }
     @Published public private(set) var websiteRules: [WebsiteRule] = []
 
     public var websitePatterns: [String] {
         websiteRules.map(\.pattern)
     }
-    
-    // The fully expanded rules list used for evaluation
-    private var effectiveRules: [AppRule] {
-        RuleEngine.expandRules(Self.defaultRules + userRules)
+
+    /// Selection rules layered onto `AppRules.builtIn` using the current user overrides.
+    nonisolated public var selectionRules: AppRules {
+        let lock = userRulesLock
+        return AppRules.builtIn.overriding { app in
+            let snapshot = lock.withLock { $0 }
+            return Self.resolveOverride(for: app, userRules: snapshot)?.selectionRule
+        }
     }
-    
+
     private init() {
     }
-    
+
     public func loadRules(from url: URL) async {
         let logger = Log.settings
         let loadedConfig = await Task.detached { () -> RuleEngineConfig? in
@@ -80,7 +95,7 @@ public final class RuleEngine: ObservableObject, Sendable {
                 return nil
             }
         }.value
-        
+
         if let loadedConfig {
             self.userRules = loadedConfig.rules
             self.websiteRules = RuleEngine.uniqueWebsiteRules(loadedConfig.websiteRules ?? [])
@@ -97,7 +112,7 @@ public final class RuleEngine: ObservableObject, Sendable {
             return seen.insert(key).inserted
         }
     }
-    
+
     public func saveRules(to url: URL) {
         let config = RuleEngineConfig(rules: userRules, websiteRules: websiteRules)
         do {
@@ -108,10 +123,8 @@ public final class RuleEngine: ObservableObject, Sendable {
             Log.settings.error("Failed to save rules to \(url.lastPathComponent, privacy: .public): \(error.localizedDescription)")
         }
     }
-    
-    public func addOrUpdateRule(_ rule: AppRule, saveURL: URL = Constants.rulesFileURL) {
-        // If there's already a rule for this exact bundle identifier set, replace it.
-        // Otherwise append. We simplify by matching the first bundle identifier.
+
+    public func addOrUpdateRule(_ rule: UserAppRule, saveURL: URL = Constants.rulesFileURL) {
         if let firstID = rule.bundleIdentifiers.first,
            let index = userRules.firstIndex(where: { $0.bundleIdentifiers.first == firstID }) {
             userRules[index] = rule
@@ -120,7 +133,7 @@ public final class RuleEngine: ObservableObject, Sendable {
         }
         saveRules(to: saveURL)
     }
-    
+
     public func removeRule(id: String, saveURL: URL = Constants.rulesFileURL) {
         userRules.removeAll(where: { $0.id == id })
         saveRules(to: saveURL)
@@ -223,76 +236,105 @@ public final class RuleEngine: ObservableObject, Sendable {
         guard websiteRules.count != previousCount else { return }
         saveRules(to: saveURL)
     }
-    
-    private static func expandRules(_ rules: [AppRule]) -> [AppRule] {
-        return rules.map { rule in
-            var expandedIdentifiers: [String] = []
-            for id in rule.bundleIdentifiers {
-                if id == ":menu-copy-apps:" {
-                    expandedIdentifiers.append(contentsOf: DefaultAppRules.menuCopyApps)
-                } else {
-                    expandedIdentifiers.append(id)
-                }
-            }
-            return AppRule(
-                bundleIdentifiers: expandedIdentifiers,
-                disabled: rule.disabled,
-                hotkeyOnly: rule.hotkeyOnly,
-                useMenuCopy: rule.useMenuCopy,
-                denyPaste: rule.denyPaste,
-                retrievalMode: rule.retrievalMode,
-                gate: rule.gate
+
+    // MARK: - Resolution
+
+    public func resolvePolicies(for bundleIdentifier: String) -> AppPolicyContext {
+        resolvePolicies(for: TargetApp(bundleID: bundleIdentifier))
+    }
+
+    public func resolvePolicies(for app: TargetApp) -> AppPolicyContext {
+        if let resolved = Self.resolveOverride(for: app, userRules: userRules) {
+            return AppPolicyContext(
+                selectionRule: resolved.selectionRule,
+                hotkeyOnly: resolved.hotkeyOnly,
+                useMenuCopy: resolved.useMenuCopy,
+                websiteRules: websiteRules,
+                explicitWebArea: resolved.explicitWebArea
             )
         }
-    }
-    
-    public func resolvePolicies(for bundleIdentifier: String) -> AppPolicyContext {
-        resolvePolicies(for: AppIdentity(bundleIdentifier: bundleIdentifier))
+        return AppPolicyContext(
+            selectionRule: AppRules.builtIn.rule(for: app),
+            hotkeyOnly: false,
+            useMenuCopy: false,
+            websiteRules: websiteRules,
+            explicitWebArea: AppRules.isBrowser(bundleID: app.bundleID)
+        )
     }
 
-    public func resolvePolicies(for identity: AppIdentity) -> AppPolicyContext {
-        var context = AppPolicyContext(websiteRules: websiteRules)
-        var explicitRetrievalMode = false
+    private struct ResolvedUserOverride {
+        let selectionRule: OpenSelectionCore.AppRule
+        let hotkeyOnly: Bool
+        let useMenuCopy: Bool
+        let explicitWebArea: Bool
+    }
 
-        for rule in effectiveRules {
-            if rule.bundleIdentifiers.contains(where: { DefaultAppRules.matches(pattern: $0, identity: identity) }) {
-                if rule.retrievalMode != nil {
-                    explicitRetrievalMode = true
-                }
-                context = AppPolicyContext(
-                    disabled: rule.disabled ?? context.disabled,
-                    hotkeyOnly: rule.hotkeyOnly ?? context.hotkeyOnly,
-                    denyPaste: rule.denyPaste ?? context.denyPaste,
-                    useMenuCopy: rule.useMenuCopy ?? context.useMenuCopy,
-                    retrievalMode: rule.retrievalMode ?? context.retrievalMode,
-                    gate: rule.gate ?? context.gate,
-                    websiteRules: context.websiteRules
-                )
+    nonisolated private static func resolveOverride(
+        for app: TargetApp,
+        userRules: [UserAppRule]
+    ) -> ResolvedUserOverride? {
+        guard !userRules.isEmpty else { return nil }
+        let builtIn = AppRules.builtIn.rule(for: app)
+        var currentRule = builtIn
+        var hotkeyOnly = false
+        var useMenuCopy = false
+        var explicitMode: AppRetrievalMode?
+        var matchedAny = false
+
+        for rule in userRules where matches(rule, app: app, builtIn: builtIn) {
+            matchedAny = true
+            if let disabled = rule.disabled {
+                currentRule.isDisabled = disabled
+            }
+            if let hotkey = rule.hotkeyOnly {
+                hotkeyOnly = hotkey
+            }
+            if let menuCopy = rule.useMenuCopy {
+                useMenuCopy = menuCopy
+            }
+            if let deny = rule.denyPaste {
+                currentRule.allowsPaste = deny ? false : nil
+            }
+            if let mode = rule.retrievalMode {
+                explicitMode = mode
+                currentRule.capture = mode.capturePolicy
+            }
+            if let gate = rule.gate {
+                currentRule.gate = gate
             }
         }
+
+        guard matchedAny else { return nil }
 
         // Legacy alias: a `use-menu-copy: true` rule that never set an explicit retrieval mode
-        // resolves to `.menuCopy`, preserving old rule files' behavior. A matching rule that
-        // explicitly supplied `retrieval-mode` (even `.axTextControl`) opts out of the conversion.
-        if context.useMenuCopy && context.retrievalMode == .axTextControl && !explicitRetrievalMode {
-            context = AppPolicyContext(
-                disabled: context.disabled,
-                hotkeyOnly: context.hotkeyOnly,
-                denyPaste: context.denyPaste,
-                useMenuCopy: context.useMenuCopy,
-                retrievalMode: .menuCopy,
-                gate: context.gate,
-                websiteRules: context.websiteRules
-            )
+        // resolves to menu copy, preserving old rule files' behavior.
+        if useMenuCopy && explicitMode == nil {
+            currentRule.capture = AppRetrievalMode.menuCopy.capturePolicy
         }
 
-        return context
+        let explicitWebArea = explicitMode == .axWebArea || explicitMode == .browserScript
+        return ResolvedUserOverride(
+            selectionRule: currentRule,
+            hotkeyOnly: hotkeyOnly,
+            useMenuCopy: useMenuCopy,
+            explicitWebArea: explicitWebArea
+        )
     }
-    
-    public static let defaultRules: [AppRule] = DefaultAppRules.catalog
+
+    nonisolated private static func matches(
+        _ rule: UserAppRule,
+        app: TargetApp,
+        builtIn: OpenSelectionCore.AppRule
+    ) -> Bool {
+        rule.bundleIdentifiers.contains { pattern in
+            if pattern == menuCopyMacro {
+                return builtIn.capture.preferCopy
+            }
+            return AppRules.matches(pattern: pattern, app: app)
+        }
+    }
 
     /// Clears user-defined rules and websites, returning the engine to its default state.
-    /// Test-isolation hook so the shared singleton does not leak rules across test cases.
     public func reset() {
         userRules = []
         websiteRules = []

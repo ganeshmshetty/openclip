@@ -1,33 +1,40 @@
-import XCTest
 import AppKit
 import ApplicationServices
+import OpenSelectionCore
+import XCTest
 @testable import OpenSelection
 
 final class SelectionReadResponseTests: XCTestCase {
     func testEmptyNativeReadIsDistinctFromCopyBlocked() async {
-        let reader = SelectionRetrievalCoordinator(inspect: { _ in
+        let reader = SelectionRetrievalCoordinator(inspect: {
             AXElementInspector.Target(role: "AXTextField", selectedText: "")
         })
-        let native = await reader.retrieveResponse(allowCopyFallback: false)
+        let native = await reader.retrieveResponse(
+            options: InternalReadOptions(copyFallback: .disabled)
+        )
         XCTAssertNil(native.result)
         XCTAssertEqual(native.status, .copyBlocked)
         let response = await reader.retrieveResponse(
-            for: AppIdentity(bundleIdentifier: "com.apple.TextEdit"), allowCopyFallback: false)
+            for: TargetApp(bundleID: "com.apple.TextEdit"),
+            rule: AppRules.builtIn.rule(for: TargetApp(bundleID: "com.apple.TextEdit")),
+            options: InternalReadOptions(copyFallback: .disabled)
+        )
         XCTAssertEqual(response.status, .noSelection)
     }
 
     func testDisabledPolicyIsExplainedWithoutInspecting() async {
-        let reader = SelectionRetrievalCoordinator(inspect: { _ in
+        let reader = SelectionRetrievalCoordinator(inspect: {
             XCTFail("Disabled read must not inspect"); return AXElementInspector.Target()
         })
-        let response = await reader.retrieveResponse(policy: SelectionPolicy(disabled: true))
+        let response = await reader.retrieveResponse(rule: AppRule(isDisabled: true))
         XCTAssertEqual(response.status, .policyBlocked)
     }
 
     func testInspectionTimeoutHasStableReason() async {
         let reader = SelectionRetrievalCoordinator(
-            configuration: SelectionConfiguration(axReadTimeout: 0.01),
-            inspect: { _ in Thread.sleep(forTimeInterval: 0.08); return AXElementInspector.Target() })
+            configuration: InternalConfiguration(axReadTimeout: 0.01),
+            inspect: { Thread.sleep(forTimeInterval: 0.08); return AXElementInspector.Target() }
+        )
         let response = await reader.retrieveResponse()
         XCTAssertNil(response.result)
         XCTAssertEqual(response.status, .timedOut)
@@ -44,38 +51,22 @@ final class SelectionReadResponseTests: XCTestCase {
 
     func testCopyFailureSurvivesCompatibilityBoundary() async {
         let reader = SelectionRetrievalCoordinator(
-            inspect: { _ in AXElementInspector.Target() },
-            detailedCopyCapture: { _ in .init(status: .copyBlocked) })
-        let response = await reader.retrieveResponse()
+            inspect: { AXElementInspector.Target() },
+            detailedCopyCapture: { _ in .init(status: .copyBlocked) }
+        )
+        let response = await reader.retrieveResponse(
+            options: InternalReadOptions(requireCopyEvidence: false)
+        )
         XCTAssertEqual(response.status, .copyBlocked)
         XCTAssertNil(response.result)
     }
 
     func testChangedInspectedProcessIsExplained() async {
-        let reader = SelectionRetrievalCoordinator(inspect: { _ in
+        let reader = SelectionRetrievalCoordinator(inspect: {
             AXElementInspector.Target(focusedApp: AXUIElementCreateApplication(getpid()))
         })
-        let response = await reader.retrieveResponse(for: AppIdentity(processIdentifier: getpid() + 1))
+        let response = await reader.retrieveResponse(for: TargetApp(pid: getpid() + 1))
         XCTAssertEqual(response.status, .targetChanged)
-    }
-
-    func testReportContainsReasonWithoutSelectedText() async throws {
-        let trace = SelectionTrace.create(trigger: .programmatic)
-        let reader = SelectionRetrievalCoordinator(inspect: { _ in
-            AXElementInspector.Target(role: "AXTextField", selectedText: "PRIVATE_CANARY")
-        })
-        let response = await reader.retrieveResponse(allowCopyFallback: false, trace: trace)
-        XCTAssertEqual(response.status, .selection)
-        let report = trace.buildReport(outcome: .none)
-        XCTAssertEqual(report.readStatus, .selection)
-        let data = try JSONEncoder().encode(report)
-        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("PRIVATE_CANARY"))
-        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        old.removeValue(forKey: "readStatus")
-        old.removeValue(forKey: "metrics")
-        old.removeValue(forKey: "clipboardRestored")
-        let decoded = try JSONDecoder().decode(CascadeReport.self, from: JSONSerialization.data(withJSONObject: old))
-        XCTAssertNil(decoded.readStatus)
     }
 
     @MainActor
@@ -92,14 +83,13 @@ final class SelectionReadResponseTests: XCTestCase {
         }
         XCTAssertEqual(response.status, .selection)
         XCTAssertEqual(board.string(forType: .string), "original")
-        let report = trace.buildReport(outcome: .selection(strategy: .keyboardCopy, presence: .nonEmpty))
-        XCTAssertEqual(report.clipboardRestored, true)
-        XCTAssertNotNil(report.metrics?["copyCaptureMicros"])
+        XCTAssertEqual(trace.clipboardRestored, true)
+        XCTAssertNotNil(trace.metricsSnapshot["copyCaptureMicros"])
         let blockedTrace = SelectionTrace.create(trigger: .dragEnd)
         _ = await SelectionTrace.$current.withValue(blockedTrace) {
             await PasteboardCopyEngine(isCopyAuthorized: { false }).captureResponse(pasteboard: board) {}
         }
-        XCTAssertNil(blockedTrace.buildReport(outcome: .none).clipboardRestored)
+        XCTAssertNil(blockedTrace.clipboardRestored)
     }
 
     @MainActor
@@ -108,7 +98,7 @@ final class SelectionReadResponseTests: XCTestCase {
         defer { board.releaseGlobally() }
         let blocked = await PasteboardCopyEngine(isCopyAuthorized: { false })
             .captureResponse(pasteboard: board, timeout: 0.01) { XCTFail("Must not post") }
-        XCTAssertEqual(blocked.status, .copyBlocked)
+        XCTAssertEqual(blocked.status, .overlayActive)
         let timeout = await PasteboardCopyEngine(isCopyAuthorized: { true })
             .captureResponse(pasteboard: board, timeout: 0.01) {}
         XCTAssertEqual(timeout.status, .timedOut)
@@ -142,10 +132,11 @@ final class SelectionReadResponseTests: XCTestCase {
         defer { board.releaseGlobally() }
         let response = await AutomaticCopyCapture.captureResponse(
             request: CopyRequest(trigger: { XCTFail("Stale target must not receive copy") },
-                                 evidence: CopyEvidence("test", .weak)),
+                                 evidence: CopyEvidence(.test, .weak)),
             pasteboard: board, frontmostPID: { pid },
             menuState: { _ in pid = 456; return .enabled },
-            overlayPresent: { false })
+            overlayPresent: { false }
+        )
         XCTAssertEqual(response.status, .targetChanged)
     }
 }

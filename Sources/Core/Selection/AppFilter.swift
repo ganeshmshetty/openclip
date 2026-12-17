@@ -14,9 +14,9 @@ public struct AppFilter: Sendable {
     ]
 
     public static func isExcluded(bundleID: String) -> Bool {
-        if AppMatching.universalExcludedBundleIDs.contains(bundleID) {
+        if AppRules.defaultExcludedBundleIDs.contains(bundleID) {
             return true
         }
-        return AppMatching.matchesAny(excludedBundleIDPatterns, bundleID: bundleID)
+        return excludedBundleIDPatterns.contains { AppRules.matches(pattern: $0, bundleID: bundleID) }
     }
 }

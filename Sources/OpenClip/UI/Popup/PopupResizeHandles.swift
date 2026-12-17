@@ -76,7 +76,7 @@ struct PopupResizeHandles: View {
     }
 
     /// `.began` fires once, on the first update, so a plain click is not a resize.
-    private func gesture(_ edge: PopupResizeEdge) -> some Gesture {
+    private func gesture(_ edge: PopupResizeEdge) -> some SwiftUI.Gesture {
         DragGesture(minimumDistance: 1)
             .onChanged { _ in
                 if activeEdge == nil {

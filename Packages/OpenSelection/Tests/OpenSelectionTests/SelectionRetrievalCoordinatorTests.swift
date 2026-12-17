@@ -1,9 +1,100 @@
 import XCTest
 import ApplicationServices
 import CoreGraphics
+import OpenSelectionCore
 @testable import OpenSelection
 
-private typealias AppPolicyContext = SelectionPolicy
+private typealias AppIdentity = TargetApp
+private typealias SelectionConfiguration = InternalConfiguration
+private typealias SelectionResult = CapturedSelection
+private typealias SelectionGatePolicy = AppRule.Gate
+private typealias CursorClass = AppRule.Cursor
+private typealias SelectionReadOptions = InternalReadOptions
+
+private struct AppPolicyContext: Sendable {
+    var rule: AppRule
+
+    init(
+        retrievalMode: InternalStrategy = .axTextControl,
+        gate: AppRule.Gate = .default,
+        isDisabled: Bool = false
+    ) {
+        let capture: CapturePolicy
+        switch retrievalMode {
+        case .axTextControl, .axWebArea, .browserScript:
+            capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+        case .keyboardCopy:
+            capture = CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)
+        case .menuCopy:
+            capture = CapturePolicy(allowed: [.menuCopy], preferCopy: true)
+        case .officeScript:
+            capture = CapturePolicy(allowed: [.script, .accessibility, .keyboardCopy], preferCopy: false)
+        }
+        self.rule = AppRule(capture: capture, gate: gate, isDisabled: isDisabled)
+    }
+
+    init(_ rule: AppRule) {
+        self.rule = rule
+    }
+
+    static let `default` = AppPolicyContext()
+}
+
+private extension TargetApp {
+    init(bundleIdentifier: String? = nil, localizedName: String? = nil, processIdentifier: pid_t? = nil) {
+        self.init(bundleID: bundleIdentifier, name: localizedName, pid: processIdentifier)
+    }
+}
+
+private extension SelectionRetrievalCoordinator {
+    func retrieveResponse(
+        for app: TargetApp = TargetApp(),
+        policy: AppPolicyContext = .default,
+        cursor: AppRule.Cursor = .unknown,
+        options: InternalReadOptions = .default
+    ) async -> InternalReadResponse {
+        await retrieveResponse(for: app, rule: policy.rule, cursor: cursor, options: options)
+    }
+
+    func retrieveDetails(
+        for app: TargetApp = TargetApp(),
+        policy: AppPolicyContext = .default,
+        cursor: AppRule.Cursor = .unknown,
+        isSelectAll: Bool = false,
+        allowCopyFallback: Bool = true,
+        requireCopyEvidence: Bool = true,
+        trigger: TriggerSource = .programmatic
+    ) async -> (result: CapturedSelection?, isEditable: Bool) {
+        let options = InternalReadOptions(
+            trigger: trigger,
+            isSelectAll: isSelectAll,
+            copyFallback: allowCopyFallback ? .automatic : .disabled,
+            requireCopyEvidence: requireCopyEvidence
+        )
+        let response = await retrieveResponse(for: app, rule: policy.rule, cursor: cursor, options: options)
+        return (response.result, response.isEditable)
+    }
+
+    func retrieve(
+        for app: TargetApp = TargetApp(),
+        policy: AppPolicyContext = .default,
+        cursor: AppRule.Cursor = .unknown,
+        isSelectAll: Bool = false,
+        allowCopyFallback: Bool = true,
+        requireCopyEvidence: Bool = true,
+        trigger: TriggerSource = .programmatic
+    ) async -> CapturedSelection? {
+        await retrieveDetails(
+            for: app,
+            policy: policy,
+            cursor: cursor,
+            isSelectAll: isSelectAll,
+            allowCopyFallback: allowCopyFallback,
+            requireCopyEvidence: requireCopyEvidence,
+            trigger: trigger
+        ).result
+    }
+}
 
 final class SelectionRetrievalCoordinatorTests: XCTestCase {
 
@@ -407,7 +498,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let configuration = SelectionConfiguration(evidenceSettleInterval: 0.001, evidenceSettleMaxRetries: 4)
         let coordinator = SelectionRetrievalCoordinator(
             configuration: configuration,
-            inspect: { _ in
+            inspect: { _, _ in
                 counter.calls += 1
                 // Cold on the first inspect (role resolved, selection not yet), warm afterwards.
                 return counter.calls == 1
@@ -426,7 +517,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .unknown
         )
         XCTAssertEqual(result?.text, "captured settled text")
-        XCTAssertEqual(box.evidence?.reason, "ax-selected-text")
+        XCTAssertEqual(box.evidence?.kind.rawValue, "ax-selected-text")
         XCTAssertEqual(box.evidence?.strength, .strong)
         XCTAssertEqual(counter.calls, 2, "the settle retry must stop at the first stronger verdict")
     }
@@ -441,7 +532,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let configuration = SelectionConfiguration(evidenceSettleInterval: 0.001, evidenceSettleMaxRetries: 2)
         let coordinator = SelectionRetrievalCoordinator(
             configuration: configuration,
-            inspect: { _ in
+            inspect: { _, _ in
                 counter.calls += 1
                 return Self.textFieldTarget(role: "AXTextArea")
             },
@@ -457,7 +548,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .unknown
         )
         XCTAssertEqual(result?.text, "captured anyway")
-        XCTAssertEqual(box.evidence?.reason, "ax-text-control")
+        XCTAssertEqual(box.evidence?.kind.rawValue, "ax-text-control")
         XCTAssertEqual(box.evidence?.strength, .weak)
         XCTAssertEqual(counter.calls, 3, "one initial inspect plus exactly evidenceSettleMaxRetries retries")
     }
@@ -470,7 +561,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let configuration = SelectionConfiguration(evidenceSettleInterval: 0.001, evidenceSettleMaxRetries: 1)
         let coordinator = SelectionRetrievalCoordinator(
             configuration: configuration,
-            inspect: { _ in
+            inspect: { _, _ in
                 counter.calls += 1
                 return AXElementInspector.Target(
                     role: "AXTextField",
@@ -492,7 +583,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
 
         XCTAssertEqual(result?.text, "captured cell text")
         XCTAssertEqual(counter.calls, 2, "nested editable control should be re-inspected for lagging selection")
-        XCTAssertEqual(box.evidence?.reason, "ax-selected-text")
+        XCTAssertEqual(box.evidence?.kind.rawValue, "ax-selected-text")
         XCTAssertEqual(box.evidence?.strength, .strong)
     }
 
@@ -618,7 +709,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
                 return SelectionResult(text: "captured keyboard copy")
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = AppPolicyContext(AppRules.builtIn.rule(for: TargetApp(bundleID: "com.microsoft.VSCode")))
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.microsoft.VSCode"),
             policy: policy,
@@ -639,7 +730,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
                 return nil
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = AppPolicyContext(AppRules.builtIn.rule(for: TargetApp(bundleID: "com.microsoft.VSCode")))
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.microsoft.VSCode"),
             policy: policy,
@@ -674,7 +765,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in nil }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = AppPolicyContext(AppRules.builtIn.rule(for: TargetApp(bundleID: "com.microsoft.VSCode")))
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.microsoft.VSCode"),
             policy: policy,
@@ -798,7 +889,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .beam
         )
         XCTAssertEqual(result?.text, "captured via keyboard copy")
-        XCTAssertEqual(box.evidence?.reason, "beam-cursor")
+        XCTAssertEqual(box.evidence?.kind.rawValue, "beam-cursor")
         XCTAssertEqual(box.evidence?.strength, .weak)
     }
 
@@ -965,7 +1056,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             for cursor: CursorClass in [.arrow, .unknown, .pointingHand] {
                 let (result, box) = await gestureRetrieve(target: Self.opaqueTarget(), cursor: cursor, trigger: trigger)
                 XCTAssertEqual(result?.text, "copied via gesture", "\(trigger) \(cursor)")
-                XCTAssertEqual(box.requests.first?.evidence.reason, "selection-gesture:\(trigger.raw)")
+                XCTAssertEqual(box.requests.first?.evidence.kind.rawValue, "selection-gesture:\(trigger.rawValue)")
                 XCTAssertEqual(box.requests.first?.evidence.strength, .weak)
                 XCTAssertEqual(box.requests.first?.requiresEnabledCopyMenu, true,
                                "gesture evidence must never bypass the Copy-menu gate")
@@ -974,7 +1065,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     }
 
     func testNonGestureTriggersAreNotSelectionEvidence() async {
-        for trigger: TriggerSource in [.programmatic, .keyboardShortcut, TriggerSource(raw: "mouseHold")] {
+        for trigger: TriggerSource in [.programmatic, .keyboardShortcut, TriggerSource.mouseHold] {
             let (result, box) = await gestureRetrieve(target: Self.opaqueTarget(), cursor: .arrow, trigger: trigger)
             XCTAssertNil(result, "\(trigger)")
             XCTAssertTrue(box.requests.isEmpty, "\(trigger) is not a completed selection gesture")
@@ -1016,7 +1107,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             bundleID: "com.google.Chrome",
             trigger: .doubleClick
         )
-        XCTAssertEqual(evidence?.reason, "beam-cursor")
+        XCTAssertEqual(evidence?.kind, .beamCursor)
         XCTAssertEqual(evidence?.strength, .weak)
 
         // The same hit without a text cue, without a web area, or outside a browser stays an
@@ -1048,7 +1139,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.hnc.Discord"),
-            policy: AppPolicyContext(retrievalMode: .keyboardCopy),
+            policy: AppPolicyContext(AppRules.builtIn.rule(for: TargetApp(bundleID: "com.hnc.Discord"))),
             cursor: .arrow
         )
         // A marker range that resolves to text is sufficient to return the selection directly;
@@ -1193,8 +1284,8 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
                 return SelectionResult(text: "unexpected copy")
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
-        let nativeBundleID = try XCTUnwrap(AppMatching.nativeApps.first)
+        let nativeBundleID = try XCTUnwrap(AppCatalog.nativeApps.first)
+        let policy = AppPolicyContext(AppRules.builtIn.rule(for: TargetApp(bundleID: nativeBundleID)))
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: nativeBundleID),
             policy: policy,
@@ -1293,7 +1384,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             copyCapture: { _ in
                 SelectionResult(
                     text: "Paragraph 1\n\nParagraph 2",
-                    rtf: "{\\rtf1\\ansi Paragraph 1\\par Paragraph 2}",
+                    rtfData: Data("{\\rtf1\\ansi Paragraph 1\\par Paragraph 2}".utf8),
                     flavors: [PasteboardFlavor(type: "com.apple.notes.richtext", data: Data([0x00, 0x01]))]
                 )
             }
@@ -1305,7 +1396,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .unknown
         )
         XCTAssertEqual(result?.text, "Paragraph 1\n\nParagraph 2")
-        XCTAssertNotNil(result?.rtf, "Rich document apps should retain RTF captured from the pasteboard")
+        XCTAssertNotNil(result?.rtfData, "Rich document apps should retain RTF captured from the pasteboard")
         XCTAssertEqual(result?.flavors.first?.type, "com.apple.notes.richtext", "Captured flavors must survive enrichment")
     }
 
@@ -1321,7 +1412,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
         let policy = AppPolicyContext(retrievalMode: .axTextControl)
         // A strictly-native app that is *not* a rich document app (those now enrich from the pasteboard).
-        let nativeBundleID = try XCTUnwrap(AppMatching.nativeApps.first { !AppMatching.isRichDocumentApp($0) })
+        let nativeBundleID = try XCTUnwrap(AppCatalog.nativeApps.first { !AppCatalog.isRichDocumentApp($0) })
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: nativeBundleID),
             policy: policy,
@@ -1694,7 +1785,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
 
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.microsoft.Word"),
-            policy: AppPolicyContext(retrievalMode: .axTextControl),
+            policy: AppPolicyContext(AppRules.builtIn.rule(for: TargetApp(bundleID: "com.microsoft.Word"))),
             cursor: .unknown
         )
 
@@ -1716,7 +1807,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
 
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.microsoft.Word"),
-            policy: AppPolicyContext(retrievalMode: .axTextControl),
+            policy: AppPolicyContext(AppRules.builtIn.rule(for: TargetApp(bundleID: "com.microsoft.Word"))),
             cursor: .unknown
         )
 
@@ -1725,10 +1816,10 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     }
 
     func testMicrosoftOfficeScriptTemplates() {
-        XCTAssertTrue(SelectionRetrievalCoordinator.isMicrosoftOffice("com.microsoft.Word"))
-        XCTAssertTrue(SelectionRetrievalCoordinator.isMicrosoftOffice("com.microsoft.Excel"))
-        XCTAssertTrue(SelectionRetrievalCoordinator.isMicrosoftOffice("com.microsoft.Powerpoint"))
-        XCTAssertFalse(SelectionRetrievalCoordinator.isMicrosoftOffice("com.apple.TextEdit"))
+        XCTAssertTrue(AppCatalog.isMicrosoftOffice("com.microsoft.Word"))
+        XCTAssertTrue(AppCatalog.isMicrosoftOffice("com.microsoft.Excel"))
+        XCTAssertTrue(AppCatalog.isMicrosoftOffice("com.microsoft.Powerpoint"))
+        XCTAssertFalse(AppCatalog.isMicrosoftOffice("com.apple.TextEdit"))
 
         let wordScript = SelectionRetrievalCoordinator.officeScript(for: "com.microsoft.Word")
         XCTAssertTrue(wordScript?.contains("com.microsoft.Word") == true)
@@ -1782,7 +1873,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
 
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.microsoft.Word"),
-            policy: SelectionPolicy(strategy: .axTextControl),
+            policy: AppPolicyContext(AppRules.builtIn.rule(for: TargetApp(bundleID: "com.microsoft.Word"))),
             cursor: .unknown
         )
 
@@ -1895,7 +1986,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
         let disabledResponse = await coordinator.retrieveResponse(
             for: AppIdentity(bundleIdentifier: "com.figma.Desktop"),
-            policy: SelectionPolicy(retrievalMode: .keyboardCopy),
+            policy: AppPolicyContext(retrievalMode: .keyboardCopy),
             cursor: .arrow,
             options: disabledOptions
         )
@@ -1911,7 +2002,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
         let explicitResponse = await coordinator.retrieveResponse(
             for: AppIdentity(bundleIdentifier: "com.figma.Desktop"),
-            policy: SelectionPolicy(retrievalMode: .keyboardCopy),
+            policy: AppPolicyContext(retrievalMode: .keyboardCopy),
             cursor: .arrow,
             options: explicitOptions
         )

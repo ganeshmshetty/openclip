@@ -218,7 +218,7 @@ final class TextLanguageDetectorTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "hej",
-                sourceApp: AppIdentity(bundleIdentifier: "com.test.app", localizedName: "TestApp")
+                sourceApp: TargetApp(bundleID: "com.test.app", name: "TestApp")
             )
         )
 

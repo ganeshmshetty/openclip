@@ -38,26 +38,29 @@ final class NativeCopyOperationTests: XCTestCase {
     func testTimeoutLeavesExistingClipboardUntouchedAndReleasesOwnership() async throws {
         let board = board()
         defer { board.releaseGlobally() }
+        let coordinator = PasteboardCoordinator()
+        let op = NativeCopyOperation(coordinator: coordinator)
         let count = board.changeCount
         do {
-            try await NativeCopyOperation().perform(pasteboard: board, timeout: 0.01, isAuthorized: { true }) {}
+            try await op.perform(pasteboard: board, timeout: 0.01, isAuthorized: { true }) {}
             XCTFail("An unchanged clipboard must not report Copy success")
-        } catch NativeCopyOperation.Failure.timedOut {}
+        } catch OpenSelectionError.timedOut {}
         XCTAssertEqual(board.changeCount, count)
         XCTAssertEqual(board.string(forType: .string), "Original")
-        let next = try await PasteboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: board)
+        let next = try await coordinator.acquireSession(priority: .userAction, pasteboard: board)
         next.commitPermanent()
     }
 
     func testRechecksSelectionAfterWaitingForClipboardOwnership() async throws {
         let board = board()
         defer { board.releaseGlobally() }
-        let occupied = try await PasteboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: board)
+        let coordinator = PasteboardCoordinator()
+        let occupied = try await coordinator.acquireSession(priority: .userAction, pasteboard: board)
         var checked = false
         var current = true
         var posted = false
         let copy = Task {
-            try await NativeCopyOperation().perform(pasteboard: board, timeout: 0.1, isAuthorized: {
+            try await NativeCopyOperation(coordinator: coordinator).perform(pasteboard: board, timeout: 0.1, isAuthorized: {
                 checked = true
                 return current
             }) { posted = true }
@@ -68,7 +71,7 @@ final class NativeCopyOperationTests: XCTestCase {
         do {
             try await copy.value
             XCTFail("A superseded selection must not be copied")
-        } catch NativeCopyOperation.Failure.targetChanged {}
+        } catch OpenSelectionError.targetUnavailable {}
         XCTAssertFalse(posted)
         XCTAssertEqual(board.string(forType: .string), "Original")
     }
@@ -76,9 +79,10 @@ final class NativeCopyOperationTests: XCTestCase {
     func testCancellationAfterPostingDrainsResponseBeforeNextWrite() async throws {
         let board = board()
         defer { board.releaseGlobally() }
+        let coordinator = PasteboardCoordinator()
         var posted = false
         let copy = Task {
-            try await NativeCopyOperation().perform(pasteboard: board, timeout: 0.1, isAuthorized: { true }) {
+            try await NativeCopyOperation(coordinator: coordinator).perform(pasteboard: board, timeout: 0.1, isAuthorized: { true }) {
                 posted = true
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(20))
@@ -89,7 +93,7 @@ final class NativeCopyOperationTests: XCTestCase {
         }
         while !posted { await Task.yield() }
         copy.cancel()
-        let next = try await PasteboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: board)
+        let next = try await coordinator.acquireSession(priority: .userAction, pasteboard: board)
         XCTAssertEqual(board.string(forType: .string), "Native copy", "The posted command must drain before the next operation")
         next.commitPermanent()
         do {
@@ -108,10 +112,10 @@ final class NativeCopyOperationTests: XCTestCase {
                     board.clearContents()
                     board.setString("Late native response", forType: .string)
                 }
-                throw NativeCopyOperation.Failure.commandUnavailable
+                throw OpenSelectionError.commandUnavailable
             }
             XCTFail("A failed command must not report success")
-        } catch NativeCopyOperation.Failure.commandUnavailable {}
+        } catch OpenSelectionError.commandUnavailable {}
         XCTAssertEqual(board.string(forType: .string), "Late native response")
     }
 

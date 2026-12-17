@@ -4,42 +4,38 @@
 // Robust, localization-agnostic navigation of the frontmost application's menu bar through the raw
 // Accessibility API. Menu items are matched by action identifier (`copy:`/`paste:`), by their
 // Command-key equivalent (⌘C/⌘V), or by localized titles.
-import ApplicationServices
-import Foundation
+package import ApplicationServices
+package import Foundation
 
-public enum MenuProbeOutcome: @unchecked Sendable {
+package enum MenuProbeOutcome: @unchecked Sendable {
     case found(AXUIElement, isEnabled: Bool?)
     case notFound, noMenuBar, timedOut
 }
 
-public enum EnabledRead: Sendable, Equatable {
+package enum EnabledRead: Sendable, Equatable {
     case value(Bool), invalidElement, failed
 }
 
-public struct AXMenuNavigator {
-    /// The system menu commands to locate and press.
-    public enum MenuCommand: CaseIterable, Sendable {
+package struct AXMenuNavigator {
+    package enum MenuCommand: CaseIterable, Sendable {
         case copy
         case paste
 
-        /// The AX action-selector identifier for this command (e.g. `copy:`).
-        public var identifier: String {
+        package var identifier: String {
             switch self {
             case .copy: return "copy:"
             case .paste: return "paste:"
             }
         }
 
-        /// The expected Command-key equivalent character for this command.
-        public var cmdChar: String {
+        package var cmdChar: String {
             switch self {
             case .copy: return "C"
             case .paste: return "V"
             }
         }
 
-        /// Localized menu titles for this command, lowercased for case-insensitive matching.
-        public var titles: Set<String> {
+        package var titles: Set<String> {
             switch self {
             case .copy: return AXMenuNavigator.copyTitles
             case .paste: return AXMenuNavigator.pasteTitles
@@ -47,18 +43,51 @@ public struct AXMenuNavigator {
         }
     }
 
-    /// Traverses the application menu bar to locate the requested menu command.
-    /// Traversal is deadline-bounded and prioritizes inspecting the Edit menu first.
-    /// `matchingShortcutOnly` ignores titles/selectors when authorizing a synthetic shortcut.
-    public static func findMenuItem(
+    package static func findMenuItem(
         _ command: MenuCommand,
         in app: AXUIElement?,
         requireEnabled: Bool = false,
         matchingShortcutOnly: Bool = false,
         timeout: TimeInterval = 0.5,
-        deadline: Date? = nil
+        deadline: ContinuousClock.Instant? = nil
     ) -> AXUIElement? {
-        let budget = deadline.map(MenuDeadline.init(wall:))
+        let budget = deadline.map(MenuDeadline.init(instant:))
+        return findMenuItem(
+            command,
+            in: app,
+            requireEnabled: requireEnabled,
+            matchingShortcutOnly: matchingShortcutOnly,
+            timeout: timeout,
+            budget: budget
+        )
+    }
+
+    package static func findMenuItem(
+        _ command: MenuCommand,
+        in app: AXUIElement?,
+        requireEnabled: Bool = false,
+        matchingShortcutOnly: Bool = false,
+        timeout: TimeInterval = 0.5,
+        deadline: Date
+    ) -> AXUIElement? {
+        findMenuItem(
+            command,
+            in: app,
+            requireEnabled: requireEnabled,
+            matchingShortcutOnly: matchingShortcutOnly,
+            timeout: timeout,
+            budget: MenuDeadline(wall: deadline)
+        )
+    }
+
+    private static func findMenuItem(
+        _ command: MenuCommand,
+        in app: AXUIElement?,
+        requireEnabled: Bool,
+        matchingShortcutOnly: Bool,
+        timeout: TimeInterval,
+        budget: MenuDeadline?
+    ) -> AXUIElement? {
         guard budget?.isExpired != true, let app else {
             return nil
         }
@@ -101,13 +130,12 @@ public struct AXMenuNavigator {
         return nil
     }
 
-    /// Locates and triggers the requested menu command if found and enabled.
     @discardableResult
-    public static func press(
+    package static func press(
         _ command: MenuCommand,
         in app: AXUIElement?,
         timeout: TimeInterval = 0.5,
-        deadline: Date? = nil
+        deadline: ContinuousClock.Instant? = nil
     ) -> Bool {
         guard let item = findMenuItem(command, in: app, requireEnabled: true, timeout: timeout, deadline: deadline) else {
             return false
@@ -117,8 +145,7 @@ public struct AXMenuNavigator {
         return true
     }
 
-    /// Whether the supplied title/cmd-char/modifiers describe the requested menu command.
-    public static func matches(
+    package static func matches(
         _ command: MenuCommand,
         title: String?,
         identifier: String?,
@@ -127,7 +154,6 @@ public struct AXMenuNavigator {
         matchingShortcutOnly: Bool = false
     ) -> Bool {
         if matchingShortcutOnly {
-            // AX menu modifiers imply Command: 0 means Command alone.
             return cmdChar?.caseInsensitiveCompare(command.cmdChar) == .orderedSame && cmdModifiers == 0
         }
         if let identifier, identifier == command.identifier { return true }
@@ -145,15 +171,12 @@ public struct AXMenuNavigator {
 
     private static let maxTraversalDepth = 8
 
-    /// Monotonic traversal deadline, built once at each public entry point.
-    ///
-    /// Wall-clock `Date` deadlines drift under NTP steps and sleep/wake cycles: a backward
-    /// adjustment mid-walk would extend a stalled worker past its watchdog (and hold its
-    /// gate permit with it). Anchoring the remaining budget to a monotonic clock at entry —
-    /// like the inspect budget — closes that. The public API keeps accepting wall-clock
-    /// `Date`s; only the traversal internals run on the token.
     private struct MenuDeadline: Sendable {
         private let end: ContinuousClock.Instant
+
+        init(instant: ContinuousClock.Instant) {
+            self.end = instant
+        }
 
         init(wall: Date) {
             let interval = wall.timeIntervalSinceNow
@@ -166,8 +189,6 @@ public struct AXMenuNavigator {
 
         var isExpired: Bool { ContinuousClock.now >= end }
 
-        /// Per-call messaging timeout capped to the remaining budget, or `nil` when no
-        /// further IPC may be issued (expired deadline).
         func timeout(capped timeout: TimeInterval) -> TimeInterval? {
             let remaining = end - ContinuousClock.now
             let seconds = Double(remaining.components.seconds) + Double(remaining.components.attoseconds) / 1_000_000_000_000_000_000
@@ -176,7 +197,6 @@ public struct AXMenuNavigator {
         }
     }
 
-    /// Recursively traverses a menu hierarchy down to `maxTraversalDepth`, checking elements against `command`.
     private static func searchMenuSubtree(
         command: MenuCommand,
         root: AXUIElement,
@@ -213,7 +233,6 @@ public struct AXMenuNavigator {
         return nil
     }
 
-    /// Evaluates if an accessibility element matches the requested menu command and enablement criteria.
     private static func elementMatches(
         command: MenuCommand,
         element: AXUIElement,
@@ -250,7 +269,6 @@ public struct AXMenuNavigator {
 
     // MARK: - AX attribute helpers
 
-    /// Queries a typed accessibility attribute with per-call messaging timeout and aggregate deadline checking.
     private static func queryAttribute<T>(
         _ attribute: CFString,
         of element: AXUIElement,
@@ -260,7 +278,6 @@ public struct AXMenuNavigator {
         queryRawAttribute(attribute, of: element, timeout: timeout, budget: budget) as? T
     }
 
-    /// Queries an accessibility attribute returning an `AXUIElement` if present and valid.
     private static func queryElementAttribute(
         _ attribute: CFString,
         of element: AXUIElement,
@@ -274,14 +291,6 @@ public struct AXMenuNavigator {
         return (raw as! AXUIElement)
     }
 
-    /// Fetches an untyped CoreFoundation attribute value after verifying the aggregate deadline and setting the messaging timeout.
-    ///
-    /// When a budget is present the per-call messaging timeout is capped to the remaining
-    /// budget: a menu-tree walk over a stalled app must abort near the deadline instead of
-    /// blocking a full `timeout` on every one of its (potentially hundreds of) sequential
-    /// IPC calls and parking its worker — and its concurrency-gate permit — far past the
-    /// watchdog. On a responsive app the remaining budget always exceeds `timeout`, so this
-    /// is a no-op there. `nil` budget means uncapped legacy behavior.
     private static func queryRawAttribute(
         _ attribute: CFString,
         of element: AXUIElement,
@@ -348,14 +357,45 @@ public struct AXMenuNavigator {
         )
     }
 
-    public static func probeMenuItem(
+    package static func probeMenuItem(
+        _ command: MenuCommand,
+        in app: AXUIElement,
+        matchingShortcutOnly: Bool,
+        timeout: TimeInterval,
+        deadline: ContinuousClock.Instant
+    ) -> MenuProbeOutcome {
+        probeMenuItem(
+            command,
+            in: app,
+            matchingShortcutOnly: matchingShortcutOnly,
+            timeout: timeout,
+            budget: MenuDeadline(instant: deadline)
+        )
+    }
+
+    package static func probeMenuItem(
         _ command: MenuCommand,
         in app: AXUIElement,
         matchingShortcutOnly: Bool,
         timeout: TimeInterval,
         deadline: Date
     ) -> MenuProbeOutcome {
-        let budget = MenuDeadline(wall: deadline)
+        probeMenuItem(
+            command,
+            in: app,
+            matchingShortcutOnly: matchingShortcutOnly,
+            timeout: timeout,
+            budget: MenuDeadline(wall: deadline)
+        )
+    }
+
+    private static func probeMenuItem(
+        _ command: MenuCommand,
+        in app: AXUIElement,
+        matchingShortcutOnly: Bool,
+        timeout: TimeInterval,
+        budget: MenuDeadline
+    ) -> MenuProbeOutcome {
         AXUIElementSetMessagingTimeout(app, Float(timeout))
         guard let menuBar = queryElementAttribute(kAXMenuBarAttribute as CFString, of: app, timeout: timeout, budget: budget),
               let top: [AXUIElement] = queryAttribute(kAXChildrenAttribute as CFString, of: menuBar, timeout: timeout, budget: budget)
@@ -393,8 +433,7 @@ public struct AXMenuNavigator {
         return nil
     }
 
-    /// Warm path: one IPC.
-    public static func readEnabled(of element: AXUIElement, timeout: TimeInterval) -> EnabledRead {
+    package static func readEnabled(of element: AXUIElement, timeout: TimeInterval) -> EnabledRead {
         AXUIElementSetMessagingTimeout(element, Float(timeout))
         var ref: CFTypeRef?
         switch AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &ref) {
@@ -415,7 +454,7 @@ public struct AXMenuNavigator {
 
     // MARK: - Localized titles
 
-    public static let copyTitles: Set<String> = [
+    package static let copyTitles: Set<String> = [
         "copy",  // English
         "拷贝", "复制",  // Simplified Chinese
         "拷貝", "複製",  // Traditional Chinese
@@ -451,7 +490,7 @@ public struct AXMenuNavigator {
         "کپی",  // Persian
     ]
 
-    public static let pasteTitles: Set<String> = [
+    package static let pasteTitles: Set<String> = [
         "paste", "paste and match style",  // English
         "粘贴", "贴上",  // Simplified Chinese
         "貼上", "粘貼",  // Traditional Chinese

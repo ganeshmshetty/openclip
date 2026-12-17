@@ -111,7 +111,7 @@ final class CaptureTextController {
                 showFailure(String(localized: "No text found"))
                 return
             }
-            let identity = sourceApp.map(AppIdentity.init) ?? AppIdentity(bundleIdentifier: nil, localizedName: nil)
+            let identity = TargetApp.from(sourceApp)
             let anchor = CaptureTextPopupAnchor.resolve(
                 releasePoint: selection.releasePoint,
                 mouseDownPoint: nil,

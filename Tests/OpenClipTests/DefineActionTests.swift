@@ -26,7 +26,7 @@ final class DefineActionTests: XCTestCase {
     @MainActor
     func testDefineActionSmartTrigger() async throws {
         let action = DefineAction(lookup: makeMockLookup(), settingsStore: makeStore())
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         
         // Single word with definition -> Enabled
         let wordContext = ActionContext(
@@ -83,7 +83,7 @@ final class DefineActionTests: XCTestCase {
     @MainActor
     func testDefineActionExecution() async throws {
         let action = DefineAction(lookup: makeMockLookup(), settingsStore: makeStore())
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let context = ActionContext(
             selection: SelectionContext(text: "epiphany", sourceApp: app, cursorPosition: .zero, selectionBounds: nil, timestamp: Date(), appPolicy: .default),
             modifiers: []
@@ -100,7 +100,7 @@ final class DefineActionTests: XCTestCase {
     @MainActor
     func testDefineActionSecondaryClickReturnsText() async throws {
         let action = DefineAction(lookup: makeMockLookup(), settingsStore: makeStore())
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let context = ActionContext(
             selection: SelectionContext(text: "epiphany", sourceApp: app, cursorPosition: .zero, selectionBounds: nil, timestamp: Date(), appPolicy: .default),
             modifiers: [],
@@ -116,7 +116,7 @@ final class DefineActionTests: XCTestCase {
     }
 
     private func context(for text: String) -> ActionContext {
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         return ActionContext(
             selection: SelectionContext(text: text, sourceApp: app, cursorPosition: .zero, selectionBounds: nil, timestamp: Date(), appPolicy: .default),
             modifiers: []

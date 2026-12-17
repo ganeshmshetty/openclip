@@ -425,7 +425,7 @@ final class ActionResultDeliveryTests: XCTestCase {
     @MainActor
     func testRuleEngineResolvesDenyPaste() {
         RuleEngine.shared.reset()
-        RuleEngine.shared.addOrUpdateRule(AppRule(bundleIdentifiers: ["com.example.terminal"], denyPaste: true))
+        RuleEngine.shared.addOrUpdateRule(UserAppRule(bundleIdentifiers: ["com.example.terminal"], denyPaste: true))
         let policy = RuleEngine.shared.resolvePolicies(for: "com.example.terminal")
         XCTAssertTrue(policy.denyPaste)
         RuleEngine.shared.reset()
@@ -499,7 +499,7 @@ final class ActionResultDeliveryTests: XCTestCase {
         let controller = PopupWindowController(resultHandler: resultHandler, pasteProbe: pasteProbe, toastController: toastController, settingsStore: settingsStore)
         let context = SelectionContext(
             text: "hello",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: CGPoint(x: 300, y: 300),
             timestamp: Date(),
             appPolicy: appPolicy,
@@ -1214,7 +1214,7 @@ final class ActionResultDeliveryTests: XCTestCase {
     private func controllerCurrentContext(_ controller: PopupWindowController, source: SelectionSource = .selection) -> ActionContext {
         let context = SelectionContext(
             text: "hello",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: CGPoint(x: 300, y: 300),
             timestamp: Date(),
             appPolicy: .default,
@@ -1829,7 +1829,7 @@ final class ActionResultDeliveryTests: XCTestCase {
         )
         let selection = SelectionContext(
             text: "word",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default,
@@ -1866,7 +1866,7 @@ final class ActionResultDeliveryTests: XCTestCase {
         controller.frontmostApplicationProvider = { probe.switched ? other : target }
         controller.startTestSession(for: SelectionContext(
             text: "hello",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             appPolicy: .default,
             isEditable: true
         ), pasteAvailable: true)

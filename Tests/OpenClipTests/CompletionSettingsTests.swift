@@ -40,7 +40,7 @@ final class CompletionSettingsTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "hej",
-                sourceApp: AppIdentity(bundleIdentifier: "com.test.app", localizedName: "TestApp")
+                sourceApp: TargetApp(bundleID: "com.test.app", name: "TestApp")
             )
         )
 
@@ -72,7 +72,7 @@ final class CompletionSettingsTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "comple",
-                sourceApp: AppIdentity(bundleIdentifier: "com.test.app", localizedName: "TestApp")
+                sourceApp: TargetApp(bundleID: "com.test.app", name: "TestApp")
             )
         )
         XCTAssertTrue(action.isEnabled(for: context))
@@ -93,7 +93,7 @@ final class CompletionSettingsTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "sva",
-                sourceApp: AppIdentity(bundleIdentifier: "com.test.app", localizedName: "TestApp")
+                sourceApp: TargetApp(bundleID: "com.test.app", name: "TestApp")
             )
         )
         XCTAssertTrue(action.isEnabled(for: context))

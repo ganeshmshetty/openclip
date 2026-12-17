@@ -17,13 +17,13 @@ final class BrowserDocumentURLTests: XCTestCase {
     }
 
     func testBrowserDocumentURLRunsOffMainThreadCachesAndTimesOut() async {
-        BrowserDocumentURL.clearCache()
-        defer { BrowserDocumentURL.clearCache() }
+        let browserURL = BrowserDocumentURL()
+        defer { browserURL.clearCache() }
 
         let browser = MockApp(bundleID: "com.apple.Safari", pid: 42424)
         let expected = URL(string: "https://example.com/article")!
         let offMain = OSAllocatedUnfairLock(initialState: false)
-        let resolved = await BrowserDocumentURL.focusedDocumentURL(
+        let resolved = await browserURL.focusedDocumentURL(
             for: browser,
             now: Date(),
             timeout: 0.5
@@ -33,13 +33,13 @@ final class BrowserDocumentURLTests: XCTestCase {
         }
         XCTAssertEqual(resolved, expected)
         XCTAssertTrue(offMain.withLock { $0 })
-        XCTAssertEqual(BrowserDocumentURL.cachedDocumentURL(for: browser), .some(expected))
+        XCTAssertEqual(browserURL.cachedDocumentURL(for: browser), .some(expected))
 
         let nonBrowser = MockApp(bundleID: "com.apple.TextEdit", pid: 42425)
-        XCTAssertEqual(BrowserDocumentURL.cachedDocumentURL(for: nonBrowser), .some(nil))
+        XCTAssertEqual(browserURL.cachedDocumentURL(for: nonBrowser), .some(nil))
 
-        BrowserDocumentURL.clearCache()
-        let hung = await BrowserDocumentURL.focusedDocumentURL(
+        browserURL.clearCache()
+        let hung = await browserURL.focusedDocumentURL(
             for: browser,
             now: Date(),
             timeout: 0.05

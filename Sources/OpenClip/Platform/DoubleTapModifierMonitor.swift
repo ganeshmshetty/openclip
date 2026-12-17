@@ -31,25 +31,22 @@ internal final class DoubleTapModifierMonitor {
     internal private(set) var triggerTask: Task<Void, Never>?
     private var activeTriggerID: UUID?
 
-    internal var pasteboardAccess = PasteboardAccessPolicy()
+    private let selectionCenter: SelectionCenter
+    internal var pasteboardAccessProvider: @MainActor () -> PasteboardAccess = { Permissions.current.pasteboard }
     internal var clipboardPasteboard: NSPasteboard = .general
     internal var didLogPasteboardDenied = false
-    internal var didLogSlowPasteboard = false
 
     internal var frontmostAppProvider: @MainActor () -> NSRunningApplication? = {
         NSWorkspace.shared.frontmostApplication
     }
     internal var currentMouseLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
-    internal var currentCursorProvider: @MainActor () -> CursorClass = { CursorClassifier.current }
     internal var now: @MainActor () -> Date = { Date() }
     internal var isExcludedBundle: @MainActor (String) -> Bool = { AppFilter.isExcluded(bundleID: $0) }
-    internal var policyResolver: @MainActor (AppIdentity) -> AppPolicyContext = { identity in
-        RuleEngine.shared.resolvePolicies(for: identity)
+    internal var policyResolver: @MainActor (TargetApp) -> AppPolicyContext = { app in
+        RuleEngine.shared.resolvePolicies(for: app)
     }
-    internal var documentURLProvider: @MainActor (NSRunningApplication) async -> URL? = { app in
-        await BrowserDocumentURL.focusedDocumentURL(for: app, ignoreCache: true)
-    }
-    internal var retriever: SelectionRetrievalCoordinator?
+    internal var documentURLProvider: @MainActor (NSRunningApplication) async -> URL?
+    internal var captureSelection: (@MainActor (NSRunningApplication) async -> CaptureOutcome)?
     internal lazy var isCaptureTextActive: @MainActor () -> Bool = { [weak captureTextController] in
         captureTextController?.isCapturing == true
     }
@@ -59,12 +56,18 @@ internal final class DoubleTapModifierMonitor {
         popupController: PopupWindowController? = nil,
         selectionMonitor: (any SelectionMonitoring)? = nil,
         captureTextController: CaptureTextController? = nil,
-        settingsStore: SettingsStore = DefaultSettingsStore.shared
+        settingsStore: SettingsStore = DefaultSettingsStore.shared,
+        selectionCenter: SelectionCenter? = nil
     ) {
+        let center = selectionCenter ?? AppSelectionCenter.shared
         self.popupController = popupController
         self.selectionMonitor = selectionMonitor
         self.captureTextController = captureTextController
         self.settingsStore = settingsStore
+        self.selectionCenter = center
+        self.documentURLProvider = { app in
+            await center.target(for: app).url
+        }
     }
 
     internal static func coreModifiers(from flags: NSEvent.ModifierFlags) -> Core.ModifierFlags {
@@ -242,9 +245,9 @@ internal final class DoubleTapModifierMonitor {
         if let bundleID = frontApp.bundleIdentifier, isExcludedBundle(bundleID) {
             return
         }
-        let appIdentity = AppIdentity(frontApp)
-        guard appIdentity.ruleIdentifier != nil else { return }
-        let initialPolicy = policyResolver(appIdentity)
+        let targetApp = TargetApp(frontApp)
+        guard targetApp.ruleIdentifier != nil else { return }
+        let initialPolicy = policyResolver(targetApp)
         guard !initialPolicy.disabled else { return }
 
         triggerTask?.cancel()
@@ -252,13 +255,13 @@ internal final class DoubleTapModifierMonitor {
         activeTriggerID = taskID
         triggerTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            await self.performTrigger(for: frontApp, appIdentity: appIdentity, taskID: taskID)
+            await self.performTrigger(for: frontApp, targetApp: targetApp, taskID: taskID)
         }
     }
 
     private func performTrigger(
         for frontApp: NSRunningApplication,
-        appIdentity: AppIdentity,
+        targetApp: TargetApp,
         taskID: UUID
     ) async {
         let response = await ExplicitSelectionTrigger.collect(.init(
@@ -266,18 +269,16 @@ internal final class DoubleTapModifierMonitor {
             requestedPID: frontApp.processIdentifier,
             selectionMonitor: selectionMonitor,
             popupController: popupController,
-            retriever: retriever,
-            pasteboardAccess: pasteboardAccess,
+            selectionCenter: selectionCenter,
+            captureSelection: captureSelection,
+            pasteboardAccessProvider: pasteboardAccessProvider,
             clipboardPasteboard: clipboardPasteboard,
             didLogPasteboardDenied: didLogPasteboardDenied,
-            didLogSlowPasteboard: didLogSlowPasteboard,
-            updatePasteboardLogFlags: { [weak self] denied, slow in
+            updatePasteboardDeniedFlag: { [weak self] denied in
                 self?.didLogPasteboardDenied = denied
-                self?.didLogSlowPasteboard = slow
             },
             policyResolver: policyResolver,
             documentURLProvider: documentURLProvider,
-            currentCursorProvider: currentCursorProvider,
             currentMouseLocation: currentMouseLocation,
             now: now,
             isAuthorized: { [weak self] _, requiredPID, generation in
@@ -303,9 +304,9 @@ internal final class DoubleTapModifierMonitor {
                 if let bundleID = currentApp.bundleIdentifier, self.isExcludedBundle(bundleID) {
                     return false
                 }
-                let currentIdentity = AppIdentity(currentApp)
-                guard currentIdentity.ruleIdentifier != nil else { return false }
-                guard !self.policyResolver(currentIdentity).disabled else { return false }
+                let currentTarget = TargetApp(currentApp)
+                guard currentTarget.ruleIdentifier != nil else { return false }
+                guard !self.policyResolver(currentTarget).disabled else { return false }
                 guard self.selectionMonitor?.selectionGeneration == generation else { return false }
                 return true
             },

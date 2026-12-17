@@ -1,22 +1,27 @@
 // PasteAvailabilityProbe.swift
 // OpenSelection
 //
-// Determines whether an application can paste by inspecting the Edit ▸ Paste
-// menu item through Accessibility or consulting policy overrides.
-import AppKit
-import ApplicationServices
-import Foundation
-import os
+// Determines whether an application can paste by inspecting the Edit -> Paste
+// menu item through Accessibility or consulting rule overrides.
+internal import AppKit
+internal import ApplicationServices
+internal import Foundation
+internal import os
 
-public struct PasteAvailabilityProbe: Sendable {
-    public typealias Lookup = @Sendable (_ pid: pid_t, _ deadline: Date?) -> Bool?
+internal struct PasteAvailabilityProbe: Sendable {
+    typealias Lookup = @Sendable (_ pid: pid_t, _ deadline: ContinuousClock.Instant?) -> Bool?
+
+    private static let sharedRunner = AXDeadlineRunner(label: "com.openselection.ax-paste-probe")
 
     private let lookup: Lookup
-    public let timeout: TimeInterval
-    public let maxConcurrent: Int
+    private let runner: AXDeadlineRunner
+    private let diagnostics: (any DiagnosticSink)?
+    let timeout: TimeInterval
+    let maxConcurrent: Int
 
-    public init(
-        configuration: SelectionConfiguration = .default
+    init(
+        configuration: InternalConfiguration = .default,
+        diagnostics: (any DiagnosticSink)? = nil
     ) {
         let timeoutVal = configuration.axReadTimeout
         self.lookup = { pid, deadline in
@@ -24,94 +29,110 @@ public struct PasteAvailabilityProbe: Sendable {
         }
         self.timeout = configuration.pasteProbeTimeout
         self.maxConcurrent = configuration.pasteProbeMaxConcurrent
+        self.runner = Self.sharedRunner
+        self.diagnostics = diagnostics
     }
 
-    public init(
+    init(
         lookup: @escaping @Sendable (pid_t) -> Bool?,
         timeout: TimeInterval = 0.2,
-        maxConcurrent: Int = 4
+        maxConcurrent: Int = 4,
+        diagnostics: (any DiagnosticSink)? = nil
     ) {
         self.lookup = { pid, _ in lookup(pid) }
         self.timeout = timeout
         self.maxConcurrent = maxConcurrent
+        self.runner = Self.sharedRunner
+        self.diagnostics = diagnostics
     }
 
-    public init(
+    init(
         lookupWithDeadline lookup: @escaping Lookup,
         timeout: TimeInterval = 0.2,
-        maxConcurrent: Int = 4
+        maxConcurrent: Int = 4,
+        diagnostics: (any DiagnosticSink)? = nil
     ) {
         self.lookup = lookup
         self.timeout = timeout
         self.maxConcurrent = maxConcurrent
+        self.runner = Self.sharedRunner
+        self.diagnostics = diagnostics
     }
 
-    public static let `default` = PasteAvailabilityProbe()
-
-    /// Determines whether the target application can paste, consulting policy overrides first.
     @MainActor
-    public func canPaste(in app: NSRunningApplication?, policy: SelectionPolicy = .default) async -> Bool? {
-        if policy.denyPaste {
-            return false
+    func canPaste(in app: NSRunningApplication?, allowsPaste: Bool? = nil) async -> Bool? {
+        if let allowsPaste {
+            return allowsPaste
         }
         guard let app, !app.isTerminated else { return nil }
         return await probePaste(pid: app.processIdentifier)
     }
 
-    private static let axProbeQueue = DispatchQueue(label: "com.openselection.ax-probe", qos: .userInitiated, attributes: .concurrent)
-
-    private actor ProbeConcurrencyGate {
-        private var inFlight = 0
-        func tryAcquire(limit: Int) -> Bool {
-            guard inFlight < limit else { return false }
-            inFlight += 1
-            return true
-        }
-        func release() { inFlight -= 1 }
-    }
-    private static let probeGate = ProbeConcurrencyGate()
-
-    public nonisolated func probePaste(pid: pid_t) async -> Bool? {
-        guard await Self.probeGate.tryAcquire(limit: maxConcurrent) else {
-            DiagnosticsHub.shared.log(.warning, .pasteboard, "paste probe concurrency cap reached", fields: ["pid": .int(Int64(pid))])
-            return nil
-        }
-        let lookup = self.lookup
+    nonisolated func probePaste(pid: pid_t) async -> Bool? {
         let timeoutSeconds = self.timeout
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool?, Never>) in
-            let resume = OnceResume<Bool?>()
-            let watchdog = TaskBox()
-
-            watchdog.set(Task {
-                try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                if resume.resume(continuation, with: nil) {
-                    DiagnosticsHub.shared.log(.warning, .pasteboard, "paste probe lookup deadline exceeded", fields: [
+        let lookup = self.lookup
+        let diagnostics = self.diagnostics
+        SelectionTrace.emit(
+            to: diagnostics,
+            .debug,
+            .pasteboard,
+            "paste probe began",
+            phase: .begin,
+            stage: .pasteProbe,
+            fields: ["pid": .int(Int64(pid))]
+        )
+        defer {
+            SelectionTrace.emit(
+                to: diagnostics,
+                .debug,
+                .pasteboard,
+                "paste probe ended",
+                phase: .end,
+                stage: .pasteProbe,
+                fields: ["pid": .int(Int64(pid))]
+            )
+        }
+        return await runner.run(
+            timeout: timeoutSeconds,
+            maxConcurrent: maxConcurrent,
+            fallback: nil,
+            onTimeout: {
+                SelectionTrace.emit(
+                    to: diagnostics,
+                    .warning,
+                    .pasteboard,
+                    "paste probe lookup deadline exceeded",
+                    fields: [
                         "pid": .int(Int64(pid)),
                         "timeoutMicros": .micros(UInt32(timeoutSeconds * 1_000_000))
-                    ])
-                }
-            })
-
-            Self.axProbeQueue.async {
-                let enabled = lookup(pid, deadline)
-                Task {
-                    await Self.probeGate.release()
-                    if resume.resume(continuation, with: enabled) { watchdog.cancel() }
-                }
+                    ]
+                )
+            },
+            work: { deadline in
+                lookup(pid, deadline)
             }
-        }
+        )
     }
 
-    private nonisolated static func editPasteEnabled(pid: pid_t, deadline: Date? = nil, timeout: TimeInterval = 0.5) -> Bool? {
+    private nonisolated static func editPasteEnabled(
+        pid: pid_t,
+        deadline: ContinuousClock.Instant? = nil,
+        timeout: TimeInterval = 0.5
+    ) -> Bool? {
         let appElement = AXUIElementCreateApplication(pid)
-        guard let pasteItem = AXMenuNavigator.findMenuItem(.paste, in: appElement, requireEnabled: false, deadline: deadline) else {
+        guard let pasteItem = AXMenuNavigator.findMenuItem(
+            .paste,
+            in: appElement,
+            requireEnabled: false,
+            timeout: timeout,
+            deadline: deadline
+        ) else {
             return nil
         }
         return enabledState(of: pasteItem, timeout: timeout)
     }
 
-    public nonisolated static func isPaste(title: String?, cmdChar: String?, cmdCharModifiers: UInt?) -> Bool {
+    nonisolated static func isPaste(title: String?, cmdChar: String?, cmdCharModifiers: UInt?) -> Bool {
         AXMenuNavigator.matches(.paste, title: title, identifier: nil, cmdChar: cmdChar, cmdModifiers: cmdCharModifiers)
     }
 

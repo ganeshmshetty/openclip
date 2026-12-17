@@ -1,10 +1,10 @@
 // InspectorTests.swift
 // OpenSelectionTests
 //
-import XCTest
 import ApplicationServices
 import Foundation
-@testable import OpenSelection
+import OpenSelectionDiagnostics
+import XCTest
 
 final class InspectorTests: XCTestCase {
 
@@ -16,7 +16,7 @@ final class InspectorTests: XCTestCase {
             allowIntrusiveProbes: false
         )
 
-        let diagnostics = await OpenSelectionInspector.diagnose(target: .frontmost, options: options)
+        let diagnostics = await SelectionInspector.diagnose(target: .frontmost, options: options)
 
         XCTAssertEqual(diagnostics.schemaVersion, TargetDiagnostics.currentSchemaVersion)
         XCTAssertFalse(diagnostics.system.osVersion.isEmpty)
@@ -28,6 +28,23 @@ final class InspectorTests: XCTestCase {
         XCTAssertTrue(strategies.contains(.officeScript))
         XCTAssertTrue(strategies.contains(.menuCopy))
         XCTAssertTrue(strategies.contains(.keyboardCopy))
+    }
+
+    func testDiagnoseWithZeroDeadlineCompletesPromptly() async {
+        let start = ContinuousClock.now
+        let options = InspectionOptions(
+            depth: 5,
+            nodeBudget: 50,
+            deadlineSeconds: 0,
+            allowIntrusiveProbes: false
+        )
+
+        let diagnostics = await SelectionInspector.diagnose(target: .frontmost, options: options)
+        let elapsed = ContinuousClock.now - start
+
+        XCTAssertLessThan(elapsed, .seconds(1))
+        XCTAssertTrue(diagnostics.focusChain.isEmpty)
+        XCTAssertTrue(diagnostics.subtree.isEmpty)
     }
 
     func testRenderJSONAndDecodeRoundtrip() throws {
@@ -70,7 +87,12 @@ final class InspectorTests: XCTestCase {
         let diagnostics = TargetDiagnostics(
             system: systemInfo,
             target: targetSnapshot,
-            accessibility: AXCapabilities(isManualAccessibilitySettable: false, isManualAccessibilityEnabled: false, isEnhancedUserInterfaceSettable: true, isEnhancedUserInterfaceEnabled: false),
+            accessibility: AXCapabilities(
+                isManualAccessibilitySettable: false,
+                isManualAccessibilityEnabled: false,
+                isEnhancedUserInterfaceSettable: true,
+                isEnhancedUserInterfaceEnabled: false
+            ),
             focusChain: [element],
             strategyPreflight: preflights,
             menuCopy: menuProbe,

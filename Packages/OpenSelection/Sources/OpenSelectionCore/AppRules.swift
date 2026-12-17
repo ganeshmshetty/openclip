@@ -1,17 +1,37 @@
-// AppMatching.swift
-// OpenSelection
+// AppRules.swift
+// OpenSelectionCore
 //
-// Catalog of bundle identifier patterns and categorization rules for browsers,
-// office applications, and native apps.
-import Foundation
+// Built-in macOS compatibility catalog, wildcard matching, and composable rule layering.
+internal import Foundation
 
-public enum AppMatching: Sendable {
-    /// `process:<name>` and `path:<executable>` target apps by process name or executable path;
-    /// plain entries match bundle IDs.
-    public static let processNamePrefix = "process:"
-    public static let executablePathPrefix = "path:"
+public struct AppRules: Sendable {
+    private let resolver: @Sendable (TargetApp) -> AppRule
 
-    /// Wildcard-aware bundle-id match: exact equality, or a trailing-`.*` / `*` prefix rule
+    private init(_ resolver: @escaping @Sendable (TargetApp) -> AppRule) {
+        self.resolver = resolver
+    }
+
+    public static let builtIn = AppRules { app in
+        AppCatalog.builtInRule(for: app)
+    }
+
+    public static let none = AppRules { _ in .default }
+
+    /// Universal macOS non-target exclusions (Dock, SystemUIServer, CharacterPaletteIM, password managers).
+    public static let defaultExcludedBundleIDs: Set<String> = AppCatalog.universalExcludedBundleIDs.union([
+        "com.1password.1password",
+        "com.1password.1password7",
+        "com.bitwarden.desktop",
+        "com.apple.keychainaccess"
+    ])
+
+    /// Canonical browser bundle ID matcher (reused by host apps for link routing).
+    public static func isBrowser(bundleID: String?) -> Bool {
+        guard let bundleID, !bundleID.isEmpty else { return false }
+        return AppCatalog.matchesAny(AppCatalog.browserPatterns, bundleID: bundleID)
+    }
+
+    /// Wildcard-aware bundle-id match: exact equality, or a trailing `.*` / `*` prefix rule.
     public static func matches(pattern: String, bundleID: String) -> Bool {
         if pattern == "*" { return true }
         if pattern == bundleID { return true }
@@ -26,34 +46,56 @@ public enum AppMatching: Sendable {
         return false
     }
 
-    public static func matchesAny(_ patterns: [String], bundleID: String) -> Bool {
-        patterns.contains { matches(pattern: $0, bundleID: bundleID) }
-    }
-
     /// `process:`/`path:` patterns match case-insensitively; a lone `*` also matches apps without a bundle ID.
-    public static func matches(pattern: String, identity: AppIdentity) -> Bool {
+    public static func matches(pattern: String, app: TargetApp) -> Bool {
         func scoped(_ prefix: String) -> String? {
             pattern.hasPrefix(prefix) ? String(pattern.dropFirst(prefix.count)).lowercased() : nil
         }
-        if let name = scoped(processNamePrefix), let target = identity.processName?.lowercased() {
+        if let name = scoped(AppCatalog.processNamePrefix), let target = app.processName?.lowercased() {
             return matches(pattern: name, bundleID: target)
         }
-        if let path = scoped(executablePathPrefix), let target = identity.executablePath?.lowercased() {
+        if let path = scoped(AppCatalog.executablePathPrefix), let target = app.executablePath?.lowercased() {
             return matches(pattern: path, bundleID: target)
         }
-        if let bundleID = identity.bundleIdentifier, !bundleID.isEmpty {
+        if let bundleID = app.bundleID, !bundleID.isEmpty {
             return matches(pattern: pattern, bundleID: bundleID)
         }
         return pattern == "*"
     }
 
-    public static let safariGroup: [String] = [
+    /// Layer host-app or user overrides on top of built-in profiles.
+    /// Returning nil falls through to the underlying rule.
+    public func overriding(_ resolver: @escaping @Sendable (TargetApp) -> AppRule?) -> AppRules {
+        let base = self
+        return AppRules { app in
+            resolver(app) ?? base.rule(for: app)
+        }
+    }
+
+    public func rule(for app: TargetApp) -> AppRule {
+        resolver(app)
+    }
+}
+
+package enum AppCatalog: Sendable {
+    package static let processNamePrefix = "process:"
+    package static let executablePathPrefix = "path:"
+
+    package static func matchesAny(_ patterns: [String], bundleID: String) -> Bool {
+        patterns.contains { AppRules.matches(pattern: $0, bundleID: bundleID) }
+    }
+
+    package static func matchesAny(_ patterns: [String], app: TargetApp) -> Bool {
+        patterns.contains { AppRules.matches(pattern: $0, app: app) }
+    }
+
+    package static let safariGroup: [String] = [
         "com.apple.Safari",
         "com.apple.SafariTechnologyPreview",
         "com.kagi.kagimacOS"
     ]
 
-    public static let chromiumGroup: [String] = [
+    package static let chromiumGroup: [String] = [
         "com.google.Chrome.*",
         "org.chromium.*",
         "com.brave.Browser.*",
@@ -72,7 +114,7 @@ public enum AppMatching: Sendable {
         "org.ecosia.browser"
     ]
 
-    public static let firefoxGroup: [String] = [
+    package static let firefoxGroup: [String] = [
         "org.mozilla.firefox",
         "org.mozilla.firefoxdeveloperedition",
         "org.mozilla.nightly",
@@ -87,16 +129,18 @@ public enum AppMatching: Sendable {
         "com.ghostery.dawn"
     ]
 
-    public static let arcGroup: [String] = [
+    package static let arcGroup: [String] = [
         "company.thebrowser.*"
     ]
 
-    public static let otherBrowserPatterns: [String] = [
+    package static let otherBrowserPatterns: [String] = [
         "com.duckduckgo.macos.browser",
         "net.imput.SigmaOS"
     ]
 
-    public static let electronGroup: [String] = [
+    package static let browserPatterns: [String] = safariGroup + chromiumGroup + firefoxGroup + arcGroup + otherBrowserPatterns
+
+    package static let electronGroup: [String] = [
         "com.microsoft.VSCode",
         "com.microsoft.VSCodeInsiders",
         "com.vscodium",
@@ -125,30 +169,13 @@ public enum AppMatching: Sendable {
         "com.tencent.WeChat*"
     ]
 
-    public static let browserPatterns: [String] = safariGroup + chromiumGroup + firefoxGroup + arcGroup + otherBrowserPatterns
-
-    public static func isBrowser(_ bundleID: String?) -> Bool {
-        guard let bundleID else { return false }
-        return matchesAny(browserPatterns, bundleID: bundleID)
-    }
-
-    public static func isMultiProcess(_ bundleID: String?) -> Bool {
-        guard let bundleID else { return false }
-        return isBrowser(bundleID) || matchesAny(electronGroup, bundleID: bundleID)
-    }
-
-    public static let microsoftOfficeGroup: [String] = [
+    package static let microsoftOfficeGroup: [String] = [
         "com.microsoft.Word",
         "com.microsoft.Excel",
         "com.microsoft.Powerpoint"
     ]
 
-    public static func isMicrosoftOffice(_ bundleID: String?) -> Bool {
-        guard let bundleID else { return false }
-        return microsoftOfficeGroup.contains(bundleID)
-    }
-
-    public static let terminalGroup: [String] = [
+    package static let terminalGroup: [String] = [
         "com.apple.Terminal",
         "com.googlecode.iterm2",
         "dev.warp.Warp-Gnome",
@@ -159,32 +186,12 @@ public enum AppMatching: Sendable {
         "com.mitchellh.ghostty"
     ]
 
-    public static func isTerminal(_ bundleID: String?) -> Bool {
-        guard let bundleID else { return false }
-        return matchesAny(terminalGroup, bundleID: bundleID)
-    }
-
-    /// Apps whose AX tree never exposes a text selection, so the only way to read them is to post a
-    /// synthetic copy. The copy-evidence gate is waived for these: with no cursor class, no
-    /// `AXSelectedText`/range, and no text-control role in the snapshot, the gate would skip the
-    /// copy strategy and retrieval would always return nil. Verified against Microsoft OneNote
-    /// (`com.microsoft.onenote.mac`), whose canvas exposes no `AXSelectedText` for a mouse selection
-    /// while ⌘C copies it correctly.
-    ///
-    /// The coordinator also waives the gate structurally for any target with no AX text surface
-    /// (no text roles/range and no containing AXWebArea), so new OneNote-class native canvases are
-    /// covered without an entry here. Only add an app when its target *is* text-bearing yet still
-    /// needs the copy. Keep this list tight — every entry fires a real ⌘C on drag.
-    public static let copyFallbackApps: Set<String> = [
+    /// Apps whose AX tree never exposes a text selection, so only synthetic copy works.
+    package static let copyFallbackApps: Set<String> = [
         "com.microsoft.onenote.mac"
     ]
 
-    public static func isCopyFallbackApp(_ bundleID: String?) -> Bool {
-        guard let bundleID else { return false }
-        return copyFallbackApps.contains(bundleID)
-    }
-
-    public static let nativeApps: [String] = [
+    package static let nativeApps: [String] = [
         "com.apple.TextEdit",
         "com.apple.mail",
         "com.apple.finder",
@@ -199,14 +206,9 @@ public enum AppMatching: Sendable {
         "com.apple.SystemSettings"
     ]
 
-    public static let strictlyNativeApps: Set<String> = Set(nativeApps)
+    package static let strictlyNativeApps: Set<String> = Set(nativeApps)
 
-    public static func isStrictlyNative(_ bundleID: String?) -> Bool {
-        guard let bundleID else { return false }
-        return strictlyNativeApps.contains(bundleID)
-    }
-
-    public static let richDocumentApps: Set<String> = [
+    package static let richDocumentApps: Set<String> = [
         "com.apple.Notes",
         "com.apple.TextEdit",
         "com.apple.iWork.Pages",
@@ -215,12 +217,7 @@ public enum AppMatching: Sendable {
         "com.apple.mail"
     ]
 
-    public static func isRichDocumentApp(_ bundleID: String?) -> Bool {
-        guard let bundleID else { return false }
-        return richDocumentApps.contains(bundleID)
-    }
-
-    public static let keyboardCopyApps: [String] = [
+    package static let keyboardCopyApps: [String] = [
         // Code Editors & IDEs
         "com.apple.Terminal",
         "com.googlecode.iterm2",
@@ -250,7 +247,6 @@ public enum AppMatching: Sendable {
 
         // Notes, Knowledge & Markdown
         "com.apple.Notes",
-        // Pages' text engine does not expose a usable AX selection.
         "com.apple.iWork.Pages",
         "notion.id",
         "md.obsidian",
@@ -299,7 +295,7 @@ public enum AppMatching: Sendable {
         "com.google.GeminiMacOS"
     ]
 
-    public static let menuCopyApps: [String] = [
+    package static let menuCopyApps: [String] = [
         "com.mitchellh.ghostty",
         "org.alacritty",
         "net.kovidgoyal.kitty",
@@ -329,9 +325,7 @@ public enum AppMatching: Sendable {
         "extraterm"
     ]
 
-    /// VMs, remote desktops, emulators, and canvas-first apps that expose no selectable text by default.
-    public static let disabledApps: [String] = [
-        // Virtual machines and remote desktops
+    package static let disabledApps: [String] = [
         "com.parallels.*",
         "com.vmware.*",
         "com.utmapp.UTM",
@@ -352,7 +346,6 @@ public enum AppMatching: Sendable {
         "com.nomachine.*",
         "com.splashtop.*",
         "com.logmein.*",
-        // Emulators, game engines, and canvas-first apps
         "com.apple.iphonesimulator",
         "com.google.android.emulator",
         "com.android.emulator",
@@ -370,7 +363,7 @@ public enum AppMatching: Sendable {
         "org.keepassx.keepassx"
     ]
 
-    public static let denyPasteApps: [String] = [
+    package static let denyPasteApps: [String] = [
         "com.apple.Terminal",
         "com.googlecode.iterm2",
         "com.mitchellh.ghostty",
@@ -402,12 +395,84 @@ public enum AppMatching: Sendable {
         "extraterm"
     ]
 
-    /// Universal macOS non-targets that never own user-selectable text (system chrome, input methods,
-    /// and headless helper tools).
-    public static let universalExcludedBundleIDs: Set<String> = [
+    package static let universalExcludedBundleIDs: Set<String> = [
         "com.apple.CharacterPaletteIM",
         "com.apple.dock",
         "com.apple.systemuiserver",
         "net.java.openjdk.cmd"
     ]
+
+    package static func isWebKitBrowser(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return matchesAny(safariGroup, bundleID: bundleID)
+    }
+
+    package static func isMultiProcess(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return AppRules.isBrowser(bundleID: bundleID) || matchesAny(electronGroup, bundleID: bundleID)
+    }
+
+    package static func isMicrosoftOffice(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return microsoftOfficeGroup.contains(bundleID)
+    }
+
+    package static func isTerminal(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return matchesAny(terminalGroup, bundleID: bundleID)
+    }
+
+    package static func isCopyFallbackApp(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return copyFallbackApps.contains(bundleID)
+    }
+
+    package static func isStrictlyNative(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return strictlyNativeApps.contains(bundleID)
+    }
+
+    package static func isRichDocumentApp(_ bundleID: String?) -> Bool {
+        guard let bundleID else { return false }
+        return richDocumentApps.contains(bundleID)
+    }
+
+    package static func builtInRule(for app: TargetApp) -> AppRule {
+        if matchesAny(disabledApps, app: app) {
+            return AppRule(isDisabled: true)
+        }
+
+        let allowsPaste: Bool? = matchesAny(denyPasteApps, app: app) ? false : nil
+        let capture: CapturePolicy
+
+        if matchesAny(menuCopyApps, app: app) {
+            capture = CapturePolicy(allowed: [.menuCopy], preferCopy: true)
+        } else if matchesAny(keyboardCopyApps, app: app) {
+            if isMultiProcess(app.bundleID) {
+                // Electron/Chromium apps expose selections via AX once accessibility is active.
+                capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+            } else {
+                capture = CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)
+            }
+        } else if matchesAny(browserPatterns, app: app) {
+            capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+        } else if matchesAny(microsoftOfficeGroup, app: app) {
+            capture = CapturePolicy(allowed: [.script, .accessibility, .keyboardCopy], preferCopy: false)
+        } else if matchesAny(nativeApps, app: app) {
+            if app.bundleID == "com.apple.Preview" || app.bundleID == "com.apple.mail" {
+                capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+            } else {
+                capture = .accessibilityOnly
+            }
+        } else {
+            capture = .automatic
+        }
+
+        return AppRule(
+            capture: capture,
+            gate: .default,
+            allowsPaste: allowsPaste,
+            isDisabled: false
+        )
+    }
 }

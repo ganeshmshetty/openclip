@@ -131,7 +131,7 @@ public final class InlineResultEvaluator {
             outputKind: action.chrome.outputKind.rawValue,
             displayOnly: action.chrome.displayOnly,
             isPureBuiltin: action is CalculateAction,
-            sourceAppID: context.selection.sourceApp.bundleIdentifier ?? "",
+            sourceAppID: context.selection.sourceApp.bundleID ?? "",
             fingerprint: fingerprint(for: action)
         )
     }

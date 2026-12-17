@@ -72,7 +72,7 @@ final class RevealInFinderActionTests: XCTestCase {
         let action = RevealInFinderAction()
         let currentDir = FileManager.default.currentDirectoryPath
         
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let validContext = ActionContext(
             selection: SelectionContext(
                 text: currentDir,

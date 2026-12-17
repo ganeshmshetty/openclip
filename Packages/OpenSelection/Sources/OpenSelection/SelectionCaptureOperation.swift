@@ -1,69 +1,76 @@
 // SelectionCaptureOperation.swift
 // OpenSelection
 //
-// Low-level explicit action-time rich-content capture: validates source frontmost state,
+// Explicit action-time rich-content capture: validates source frontmost state,
 // activates the source app, checks foreign overlays, and performs menu or keyboard Copy.
-import AppKit
-import Foundation
-
-public enum SelectionCaptureError: Error, Sendable, Equatable {
-    case sourceUnavailable
-    case copyOverlayPresent
-    case copyCommandUnavailable
-    case copyTimedOut
-}
+internal import AppKit
+internal import Foundation
 
 @MainActor
-public struct SelectionCaptureOperation {
-    public var configuration: SelectionConfiguration
-    public var frontmostPID: @MainActor () -> pid_t?
-    public var activateSource: @MainActor (pid_t) async -> Bool
-    public var pasteboard: NSPasteboard
-    public var postCopy: @MainActor () -> Void
-    public var isOverlayPresent: @MainActor () -> Bool
-    public var pasteboardAccess: PasteboardAccessPolicy
+internal struct SelectionCaptureOperation {
+    var configuration: InternalConfiguration
+    var coordinator: PasteboardCoordinator
+    var menuProbe: CopyMenuProbe
+    var frontmostPID: @MainActor () -> pid_t?
+    var activateSource: @MainActor (pid_t) async -> Bool
+    var pasteboard: NSPasteboard
+    var postCopy: @MainActor () -> Void
+    var isOverlayPresent: @MainActor () -> Bool
+    var pasteboardAccess: PasteboardAccessPolicy
+    var diagnostics: (any DiagnosticSink)?
 
-    public static let defaultActivateSource: @MainActor (pid_t) async -> Bool = { pid in
+    static let defaultActivateSource: @MainActor (pid_t) async -> Bool = { pid in
         guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
         app.activate()
         return await SelectionReplacer.defaultTargetActiveChecker(app)
     }
 
-    public init(
-        configuration: SelectionConfiguration = .default,
+    init(
+        configuration: InternalConfiguration = .default,
+        coordinator: PasteboardCoordinator = PasteboardCoordinator(),
+        menuProbe: CopyMenuProbe = CopyMenuProbe(),
         frontmostPID: @escaping @MainActor () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
         activateSource: @escaping @MainActor (pid_t) async -> Bool = SelectionCaptureOperation.defaultActivateSource,
-        pasteboard: NSPasteboard = .general,
-        postCopy: @escaping @MainActor () -> Void = {
-            KeyboardEventPoster.postKey(keyCode: SelectionConfiguration.default.copyVirtualKey, flags: .maskCommand)
-        },
-        isOverlayPresent: @escaping @MainActor () -> Bool = {
-            CopyTriggerGate.isForeignOverlayPresent(at: NSEvent.mouseLocation, intent: .explicitUserCopy)
-        },
-        pasteboardAccess: PasteboardAccessPolicy = PasteboardAccessPolicy()
+        pasteboard: NSPasteboard? = nil,
+        postCopy: (@MainActor () -> Void)? = nil,
+        isOverlayPresent: (@MainActor () -> Bool)? = nil,
+        pasteboardAccess: PasteboardAccessPolicy = PasteboardAccessPolicy(),
+        diagnostics: (any DiagnosticSink)? = nil
     ) {
         self.configuration = configuration
+        self.coordinator = coordinator
+        self.menuProbe = menuProbe
         self.frontmostPID = frontmostPID
         self.activateSource = activateSource
-        self.pasteboard = pasteboard
-        self.postCopy = postCopy
-        self.isOverlayPresent = isOverlayPresent
+        self.pasteboard = pasteboard ?? configuration.pasteboard
+        let copyKey = configuration.copyVirtualKey
+        self.postCopy = postCopy ?? {
+            KeyboardEventPoster.postKey(keyCode: copyKey, flags: .maskCommand)
+        }
+        self.isOverlayPresent = isOverlayPresent ?? {
+            CopyTriggerGate.isForeignOverlayPresent(
+                at: NSEvent.mouseLocation,
+                intent: .explicitUserCopy,
+                diagnostics: diagnostics
+            )
+        }
         self.pasteboardAccess = pasteboardAccess
+        self.diagnostics = diagnostics
     }
 
-    public func capture(
+    func capture(
         sourcePID: pid_t,
         bundleIdentifier: String?,
         useMenuCopy: Bool,
         isSelectionCurrent: @escaping @MainActor () -> Bool = { true }
-    ) async throws -> SelectionResult {
+    ) async -> InternalReadResponse {
         guard sourcePID > 0,
               isSelectionCurrent(),
               frontmostPID() == sourcePID || frontmostPID() == ProcessInfo.processInfo.processIdentifier else {
-            throw SelectionCaptureError.sourceUnavailable
+            return InternalReadResponse(status: .targetChanged)
         }
         guard await activateSource(sourcePID) else {
-            throw SelectionCaptureError.sourceUnavailable
+            return InternalReadResponse(status: .targetChanged)
         }
         let current: @MainActor () -> Bool = {
             isSelectionCurrent() && frontmostPID() == sourcePID && !Task.isCancelled
@@ -71,17 +78,21 @@ public struct SelectionCaptureOperation {
         let authorized: @MainActor () -> Bool = {
             current() && !isOverlayPresent()
         }
-        guard current() else { throw SelectionCaptureError.sourceUnavailable }
-        guard authorized() else { throw SelectionCaptureError.copyOverlayPresent }
+        guard current() else { return InternalReadResponse(status: .targetChanged) }
+        guard authorized() else { return InternalReadResponse(status: .overlayActive) }
 
         let engine = PasteboardCopyEngine(
             configuration: configuration,
+            coordinator: coordinator,
             authorizationFailure: {
-                current() ? .copyBlocked : .targetChanged
+                if Task.isCancelled { return .cancelled }
+                if !current() { return .targetChanged }
+                return isOverlayPresent() ? .overlayActive : .copyBlocked
             },
             isCopyAuthorized: authorized,
             pasteboardAccess: pasteboardAccess,
-            safetyPolicy: .explicit
+            safetyPolicy: .explicit,
+            diagnostics: diagnostics
         )
         var commandFailure: (any Error)?
         let response = await engine.captureResponse(
@@ -95,6 +106,7 @@ public struct SelectionCaptureOperation {
                         try await NativeCopyOperation.pressMenuCopy(
                             processIdentifier: sourcePID,
                             timeout: configuration.axReadTimeout,
+                            menuProbe: menuProbe,
                             isAuthorized: authorized
                         )
                     } catch {
@@ -105,18 +117,22 @@ public struct SelectionCaptureOperation {
                 }
             }
         )
-        try Task.checkCancellation()
-        guard current() else { throw SelectionCaptureError.sourceUnavailable }
-        if commandFailure != nil { throw SelectionCaptureError.copyCommandUnavailable }
+        if Task.isCancelled { return InternalReadResponse(status: .cancelled) }
+        guard current() else { return InternalReadResponse(status: .targetChanged) }
+        if commandFailure != nil { return InternalReadResponse(status: .copyBlocked) }
         guard let content = response.result else {
-            if response.status == .copyBlocked, !authorized() {
-                throw SelectionCaptureError.copyOverlayPresent
-            }
-            if response.status == .copyBlocked {
-                throw SelectionCaptureError.copyCommandUnavailable
-            }
-            throw SelectionCaptureError.copyTimedOut
+            return InternalReadResponse(status: response.status)
         }
-        return content
+        let finalStrategy: InternalStrategy = useMenuCopy ? .menuCopy : .keyboardCopy
+        let adjusted = CapturedSelection(
+            text: content.text,
+            bounds: content.bounds,
+            html: content.html,
+            rtfData: content.rtfData,
+            flavors: content.flavors,
+            strategy: finalStrategy,
+            isEditable: content.isEditable
+        )
+        return InternalReadResponse(result: adjusted, status: .selection)
     }
 }

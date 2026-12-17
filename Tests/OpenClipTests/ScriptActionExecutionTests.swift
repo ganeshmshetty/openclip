@@ -6,7 +6,7 @@ private extension ActionContext {
     init(selectedText: String) {
         let selection = SelectionContext(
             text: selectedText,
-            sourceApp: AppIdentity(bundleIdentifier: "com.test.app", localizedName: "TestApp"),
+            sourceApp: TargetApp(bundleID: "com.test.app", name: "TestApp"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default

@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import OpenSelectionCore
 import XCTest
 @testable import OpenSelection
 
@@ -42,7 +43,7 @@ final class ChatGPTCopySafetyTests: XCTestCase {
                 cursor: .beam, bundleID: bundleID, isFallbackFromAX: true, trigger: .dragEnd
             )
             XCTAssertEqual(evidence?.strength, .strong)
-            XCTAssertEqual(evidence?.reason, "ax-selected-text")
+            XCTAssertEqual(evidence?.kind, .axSelectedText)
         }
     }
 
@@ -59,14 +60,14 @@ final class ChatGPTCopySafetyTests: XCTestCase {
                     inspect: { target },
                     copyCapture: { request in await fixture.capture(request) }
                 )
-                let result = await coordinator.retrieve(
-                    for: AppIdentity(bundleIdentifier: "com.openai.chat"),
-                    policy: SelectionPolicy(retrievalMode: .keyboardCopy),
+                let response = await coordinator.retrieveResponse(
+                    for: TargetApp(bundleID: "com.openai.chat"),
+                    rule: AppRule(capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)),
                     cursor: .beam,
-                    trigger: trigger
+                    options: InternalReadOptions(trigger: trigger)
                 )
                 XCTAssertEqual(fixture.requests, 1)
-                XCTAssertEqual(result?.text, menu == .enabled ? "Selected fixture" : nil)
+                XCTAssertEqual(response.result?.text, menu == .enabled ? "Selected fixture" : nil)
                 XCTAssertEqual(fixture.copies, menu == .enabled ? 1 : 0)
                 XCTAssertEqual(fixture.board.string(forType: .string), "Clipboard sentinel")
             }
@@ -86,13 +87,14 @@ final class ChatGPTCopySafetyTests: XCTestCase {
                     },
                     copyCapture: { request in await fixture.capture(request) }
                 )
-                let result = await coordinator.retrieve(
-                    for: AppIdentity(bundleIdentifier: "com.test.document"),
-                    policy: SelectionPolicy(retrievalMode: .axWebArea),
-                    cursor: .beam, trigger: trigger
+                let response = await coordinator.retrieveResponse(
+                    for: TargetApp(bundleID: "com.test.document"),
+                    rule: AppRule(capture: CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)),
+                    cursor: .beam,
+                    options: InternalReadOptions(trigger: trigger)
                 )
                 XCTAssertEqual(count.value, 1, "No web surface exists to settle; do not repeat inspection")
-                XCTAssertEqual(result?.text, menu == .enabled ? "Selected fixture" : nil)
+                XCTAssertEqual(response.result?.text, menu == .enabled ? "Selected fixture" : nil)
                 XCTAssertEqual(fixture.copies, menu == .enabled ? 1 : 0)
                 XCTAssertEqual(fixture.board.string(forType: .string), "Clipboard sentinel")
             }
@@ -104,22 +106,27 @@ final class ChatGPTCopySafetyTests: XCTestCase {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: {
                 count.value += 1
-                return AXElementInspector.Target(role: "AXStaticText", containedInRoles: ["AXList"],
-                    selectedText: count.value >= 3 ? "Delayed AX selection" : nil)
+                return AXElementInspector.Target(
+                    role: "AXStaticText",
+                    containedInRoles: ["AXList"],
+                    webArea: AXUIElementCreateSystemWide(),
+                    selectedText: count.value >= 3 ? "Delayed AX selection" : nil
+                )
             },
             copyCapture: { _ in XCTFail("Copy fallback is forbidden"); return nil }
         )
-        let result = await coordinator.retrieve(
-            for: AppIdentity(bundleIdentifier: "com.test.document"),
-            policy: SelectionPolicy(retrievalMode: .axWebArea), cursor: .beam,
-            allowCopyFallback: false, trigger: .dragEnd
+        let response = await coordinator.retrieveResponse(
+            for: TargetApp(bundleID: "com.test.document"),
+            rule: AppRule(capture: CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)),
+            cursor: .beam,
+            options: InternalReadOptions(trigger: .dragEnd, copyFallback: .disabled)
         )
-        XCTAssertEqual(result?.text, "Delayed AX selection")
+        XCTAssertEqual(response.result?.text, "Delayed AX selection")
         XCTAssertEqual(count.value, 3)
     }
 
     func testStaticTextListExceptionDoesNotAuthorizeOtherSurfacesOrGestures() {
-        for cursor: CursorClass in [.arrow, .pointingHand, .unknown] {
+        for cursor: AppRule.Cursor in [.arrow, .pointingHand, .unknown] {
             XCTAssertNil(SelectionRetrievalCoordinator.copyEvidence(
                 .keyboardCopy, target: AXElementInspector.Target(role: "AXStaticText", containedInRoles: ["AXList"]),
                 cursor: cursor, trigger: .dragEnd
@@ -137,7 +144,7 @@ final class ChatGPTCopySafetyTests: XCTestCase {
                 cursor: .beam, trigger: .dragEnd
             ))
         }
-        for trigger: TriggerSource in [.programmatic, .keyboardShortcut, TriggerSource(raw: "mouseHold")] {
+        for trigger: TriggerSource in [.programmatic, .keyboardShortcut, .mouseHold] {
             XCTAssertNil(SelectionRetrievalCoordinator.copyEvidence(
                 .keyboardCopy, target: AXElementInspector.Target(role: "AXStaticText", containedInRoles: ["AXList"]),
                 cursor: .beam, trigger: trigger
@@ -158,7 +165,7 @@ private final class StaticTextCopyFixture {
         board.setString("Clipboard sentinel", forType: .string)
     }
 
-    func capture(_ request: CopyRequest) async -> SelectionResult? {
+    func capture(_ request: CopyRequest) async -> CapturedSelection? {
         requests += 1
         XCTAssertEqual(request.evidence.strength, .weak)
         XCTAssertTrue(request.requiresEnabledCopyMenu)

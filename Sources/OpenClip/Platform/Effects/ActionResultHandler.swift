@@ -52,7 +52,61 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     public typealias AppActivator = @MainActor @Sendable (NSRunningApplication) -> Void
     public typealias TargetActiveChecker = @MainActor @Sendable (NSRunningApplication) async -> Bool
 
+    public typealias ReplaceExecutor = @MainActor @Sendable (
+        _ replacement: Replacement,
+        _ targetApp: NSRunningApplication?,
+        _ options: ReplaceOptions
+    ) async throws -> Void
+
+    public static let defaultTargetActiveChecker: TargetActiveChecker = { targetApp in
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(300))
+        while ContinuousClock.now < deadline, !Task.isCancelled, !targetApp.isTerminated {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApp.processIdentifier {
+                return true
+            }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApp.processIdentifier
+    }
+
+    private static let screenshotOverlayBundleIDs: Set<String> = [
+        "com.apple.screencaptureui",
+        "pl.maketheweb.cleanshotx",
+        "cc.ffitch.shottr",
+        "com.macshot.app",
+        "com.ch3.snipaste"
+    ]
+
+    public static func isScreenshotOverlayPresent(at cocoaPoint: CGPoint) -> Bool {
+        guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? NSScreen.screens.first?.frame.height ?? 0
+        let axPoint = CGPoint(x: cocoaPoint.x, y: primaryHeight - cocoaPoint.y)
+        for info in raw {
+            guard let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue, layer > 0,
+                  let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  let owner = NSRunningApplication(processIdentifier: pid),
+                  let bundleID = owner.bundleIdentifier,
+                  screenshotOverlayBundleIDs.contains(bundleID),
+                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let cgBounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
+                  cgBounds.contains(axPoint) else { continue }
+            return true
+        }
+        return false
+    }
+
+    private enum CopyFailure: Error {
+        case targetChanged
+        case commandUnavailable
+        case timedOut
+        case copyBlocked
+    }
+
     private let settingsStore: SettingsStore
+    private let selectionCenter: SelectionCenter
     private let keyboardPoster: KeyboardEventPosting
     private let pasteboard: NSPasteboard
     private let pasteboardRestoreDelay: TimeInterval
@@ -64,14 +118,19 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     private let targetActiveChecker: TargetActiveChecker
     private let frontmostPID: @MainActor () -> pid_t?
     private let copyOverlayPresent: @MainActor () -> Bool
+    private let replaceExecutor: ReplaceExecutor?
 
     public init(settingsStore: SettingsStore = DefaultSettingsStore.shared,
+                selectionCenter: SelectionCenter? = nil,
                 keyboardPoster: KeyboardEventPosting = KeyboardEventPoster.shared,
                 pasteboard: NSPasteboard = .general,
                 dictionaryLookup: @escaping DictionaryLookup = DictionaryLookupFactory.systemLookup,
                 appActivator: @escaping AppActivator = { $0.activate() },
-                targetActiveChecker: @escaping TargetActiveChecker = SelectionReplacer.defaultTargetActiveChecker) {
+                targetActiveChecker: @escaping TargetActiveChecker = DefaultActionResultHandler.defaultTargetActiveChecker) {
         self.settingsStore = settingsStore
+        self.selectionCenter = selectionCenter ?? (pasteboard == .general
+            ? AppSelectionCenter.shared
+            : SelectionCenter(configuration: SelectionCenter.Configuration(pasteboard: pasteboard)))
         self.keyboardPoster = keyboardPoster
         self.pasteboard = pasteboard
         self.dictionaryLookup = dictionaryLookup
@@ -85,11 +144,13 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         self.targetActiveChecker = targetActiveChecker
         self.frontmostPID = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
         self.copyOverlayPresent = {
-            CopyTriggerGate.isForeignOverlayPresent(at: NSEvent.mouseLocation, intent: .explicitUserCopy)
+            Self.isScreenshotOverlayPresent(at: NSEvent.mouseLocation)
         }
+        self.replaceExecutor = nil
     }
 
     public init(settingsStore: SettingsStore = DefaultSettingsStore.shared,
+                selectionCenter: SelectionCenter? = nil,
                 keyboardPoster: KeyboardEventPosting = KeyboardEventPoster.shared,
                 pasteboard: NSPasteboard = .general,
                 dictionaryLookup: @escaping DictionaryLookup = DictionaryLookupFactory.systemLookup,
@@ -100,12 +161,25 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                     await BrowserTabOpener().open(url, inApp: bundleID)
                 },
                 appActivator: @escaping AppActivator = { $0.activate() },
-                targetActiveChecker: @escaping TargetActiveChecker = SelectionReplacer.defaultTargetActiveChecker,
+                targetActiveChecker: @escaping TargetActiveChecker = DefaultActionResultHandler.defaultTargetActiveChecker,
                 frontmostPID: @escaping @MainActor () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
                 copyOverlayPresent: @escaping @MainActor () -> Bool = {
-                    CopyTriggerGate.isForeignOverlayPresent(at: NSEvent.mouseLocation, intent: .explicitUserCopy)
-                }) {
+                    DefaultActionResultHandler.isScreenshotOverlayPresent(at: NSEvent.mouseLocation)
+                },
+                replaceExecutor: ReplaceExecutor? = nil) {
         self.settingsStore = settingsStore
+        if let selectionCenter {
+            self.selectionCenter = selectionCenter
+        } else if pasteboard == .general && pasteboardRestoreDelay == Constants.pasteboardRestoreDelay {
+            self.selectionCenter = AppSelectionCenter.shared
+        } else {
+            self.selectionCenter = SelectionCenter(
+                configuration: SelectionCenter.Configuration(
+                    pasteboard: pasteboard,
+                    restoreDelay: pasteboardRestoreDelay
+                )
+            )
+        }
         self.keyboardPoster = keyboardPoster
         self.pasteboard = pasteboard
         self.dictionaryLookup = dictionaryLookup
@@ -117,6 +191,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         self.targetActiveChecker = targetActiveChecker
         self.frontmostPID = frontmostPID
         self.copyOverlayPresent = copyOverlayPresent
+        self.replaceExecutor = replaceExecutor
     }
 
 
@@ -152,13 +227,13 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     /// Capture can be superseded while waiting for the clipboard lease. Recheck before writing.
     @discardableResult
     func copyText(_ text: String, isCurrent: @MainActor () -> Bool = { true }) async throws -> Bool {
-        let session = try await PasteboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: pasteboard)
-        defer { session.commitPermanent() }
-        try Task.checkCancellation()
-        guard isCurrent() else { return false }
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
-        return true
+        try await selectionCenter.withPasteboard(priority: .userAction) { pasteboard in
+            try Task.checkCancellation()
+            guard isCurrent() else { return false }
+            pasteboard.clearContents()
+            pasteboard.setString(text, forType: .string)
+            return true
+        }
     }
 
     /// Shared by `handle` and `handleWithoutDismissal`. Never dismisses; the presenter decides.
@@ -168,7 +243,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         case .copySelection(let selection):
             do {
                 try await copySelection(selection, targetApp: targetApp, isSelectionCurrent: isSelectionCurrent)
-            } catch let failure as NativeCopyOperation.Failure {
+            } catch let failure as CopyFailure {
                 let message: String
                 switch failure {
                 case .targetChanged: message = String(localized: "The source selection is no longer available.")
@@ -183,12 +258,11 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             try await copyText(text)
 
         case .copyContent(let payload):
-            let clipboardSession = try await PasteboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: self.pasteboard)
-            defer { clipboardSession.commitPermanent() }
-            let pasteboard = self.pasteboard
-            pasteboard.clearContents()
-            writePayload(payload, to: pasteboard)
-    
+            try await selectionCenter.withPasteboard(priority: .userAction) { pasteboard in
+                pasteboard.clearContents()
+                writePayload(payload, to: pasteboard)
+            }
+
         case .copyDefinition(let word):
             guard let definition = dictionaryLookup(word), !definition.isEmpty else {
                 throw NSError(
@@ -197,30 +271,28 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                     userInfo: [NSLocalizedDescriptionKey: "No dictionary definition found for “\(word)”."]
                 )
             }
-            let clipboardSession = try await PasteboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: self.pasteboard)
-            defer { clipboardSession.commitPermanent() }
-            let pasteboard = self.pasteboard
-            pasteboard.clearContents()
-            pasteboard.setString(definition, forType: .string)
-    
-        case .cut(let text):
-            let clipboardSession = try await PasteboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: self.pasteboard)
-            defer { clipboardSession.commitPermanent() }
-            if let targetApp {
-                appActivator(targetApp)
-                let isActive = await targetActiveChecker(targetApp)
-                guard isActive else {
-                    throw NSError(
-                        domain: Constants.actionErrorDomain,
-                        code: Int(Constants.actionErrorCode),
-                        userInfo: [NSLocalizedDescriptionKey: "Target application unavailable for cut."]
-                    )
-                }
+            try await selectionCenter.withPasteboard(priority: .userAction) { pasteboard in
+                pasteboard.clearContents()
+                pasteboard.setString(definition, forType: .string)
             }
-            let pasteboard = self.pasteboard
-            writeSmartClipboard(text, marker: true)
-            if targetApp != nil { Self.widenFocusedSelectionForSmartCut() }
-            postKey(keyCode: Constants.deleteVirtualKey, flags: [])
+
+        case .cut(let text):
+            try await selectionCenter.withPasteboard(priority: .userAction) { _ in
+                if let targetApp {
+                    appActivator(targetApp)
+                    let isActive = await targetActiveChecker(targetApp)
+                    guard isActive else {
+                        throw NSError(
+                            domain: Constants.actionErrorDomain,
+                            code: Int(Constants.actionErrorCode),
+                            userInfo: [NSLocalizedDescriptionKey: "Target application unavailable for cut."]
+                        )
+                    }
+                }
+                writeSmartClipboard(text, marker: true)
+                if targetApp != nil { Self.widenFocusedSelectionForSmartCut() }
+                postKey(keyCode: Constants.deleteVirtualKey, flags: [])
+            }
 
         case .paste(let text):
             try await replaceSelection(text: text, targetApp: targetApp)
@@ -277,14 +349,15 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                               code: Constants.actionErrorCode,
                               userInfo: [NSLocalizedDescriptionKey: "File does not exist: \(url.lastPathComponent)"])
             }
-            let clipboardSession = try await PasteboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: self.pasteboard)
-            defer { clipboardSession.commitPermanent() }
-            let pasteboard = self.pasteboard
-            pasteboard.clearContents()
-            var objects: [NSPasteboardWriting] = [url as NSURL]
-            if FileOutputPayload(url: url).isImage {
-                let data = try? await Task.detached { try Data(contentsOf: url) }.value
-                if let data, !data.isEmpty {
+            let imageData: Data? = if FileOutputPayload(url: url).isImage {
+                try? await Task.detached { try Data(contentsOf: url) }.value
+            } else {
+                nil
+            }
+            try await selectionCenter.withPasteboard(priority: .userAction) { pasteboard in
+                pasteboard.clearContents()
+                var objects: [NSPasteboardWriting] = [url as NSURL]
+                if let data = imageData, !data.isEmpty {
                     let image = NSImage(data: data) ?? SDImageSVGCoder.shared.decodedImage(with: data, options: nil)
                     if let image, image.isValid, image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil {
                         let item = NSPasteboardItem()
@@ -298,8 +371,8 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                         objects.append(item)
                     }
                 }
+                pasteboard.writeObjects(objects)
             }
-            pasteboard.writeObjects(objects)
 
         case .saveFile(let url):
             defer { InlineColorExport.removeStagedFile(url) }
@@ -320,17 +393,17 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             Log.resultHandler.info("Saved file \(url.lastPathComponent, privacy: .public) to \(finalURL.path, privacy: .public)")
 
         case .simulatePaste:
-            let clipboardSession = try await PasteboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: self.pasteboard)
-            defer { clipboardSession.commitPermanent() }
-            try await activateTarget(targetApp)
-            // HTML inputs ignore the smart-paste marker, so pad a smart-cut word with spaces ourselves,
-            // then put the original word (and marker) back.
-            let padding = targetApp != nil ? smartPastePadding() : nil
-            if let padding { writeSmartClipboard(padding.padded, marker: false) }
-            postKey(keyCode: SelectionConfiguration.default.pasteVirtualKey, flags: .maskCommand)
-            let deliveryWindow = Task { try? await Task.sleep(nanoseconds: UInt64(self.pasteboardRestoreDelay * 1_000_000_000)) }
-            _ = await deliveryWindow.value
-            if let padding { writeSmartClipboard(padding.original, marker: true) }
+            try await selectionCenter.withPasteboard(priority: .userAction) { _ in
+                try await activateTarget(targetApp)
+                // HTML inputs ignore the smart-paste marker, so pad a smart-cut word with spaces ourselves,
+                // then put the original word (and marker) back.
+                let padding = targetApp != nil ? smartPastePadding() : nil
+                if let padding { writeSmartClipboard(padding.padded, marker: false) }
+                postKey(keyCode: KeyboardEventPoster.pasteVirtualKey, flags: .maskCommand)
+                let deliveryWindow = Task { try? await Task.sleep(nanoseconds: UInt64(self.pasteboardRestoreDelay * 1_000_000_000)) }
+                _ = await deliveryWindow.value
+                if let padding { writeSmartClipboard(padding.original, marker: true) }
+            }
 
         // Presenter-owned results: no-ops here, which keeps the switch exhaustive.
         case .toast, .openConfiguration, .sequence, .text, .presentedText, .file, .color, .inlineValue:
@@ -452,10 +525,10 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     private func copySelection(_ selection: SelectionContext, targetApp: NSRunningApplication?,
                                isSelectionCurrent: @escaping @MainActor (SelectionContext) -> Bool) async throws {
         guard selection.source == .selection,
-              let pid = selection.sourceApp.processIdentifier, pid > 0,
+              let pid = selection.sourceApp.pid, pid > 0,
               let sourceApp = targetApp ?? NSRunningApplication(processIdentifier: pid),
               sourceApp.processIdentifier == pid else {
-            throw NativeCopyOperation.Failure.targetChanged
+            throw CopyFailure.targetChanged
         }
         let sourceIsCurrent: @MainActor () -> Bool = {
             let generationMatches = isSelectionCurrent(selection)
@@ -466,28 +539,87 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             }
             return matches
         }
-        guard sourceIsCurrent() else { throw NativeCopyOperation.Failure.targetChanged }
-        let timeout = PasteboardCopyEngine.pollingTimeout(for: selection.sourceApp.bundleIdentifier)
-        try await NativeCopyOperation().perform(pasteboard: pasteboard, timeout: timeout,
-                                               isAuthorized: sourceIsCurrent) {
-            guard sourceIsCurrent() else { throw NativeCopyOperation.Failure.targetChanged }
+        guard sourceIsCurrent() else { throw CopyFailure.targetChanged }
+        let useMenuCopy = selection.appPolicy.useMenuCopy || selection.appPolicy.capture.allowed == [.menuCopy]
+        let timeout: TimeInterval = AppRules.isBrowser(bundleID: selection.sourceApp.bundleID) ? 0.4 : 0.25
+
+        try await selectionCenter.withPasteboard(priority: .userAction) { board in
+            try Task.checkCancellation()
+            guard sourceIsCurrent() else { throw CopyFailure.targetChanged }
+            let initialCount = board.changeCount
+
             self.appActivator(sourceApp)
             let active = await self.targetActiveChecker(sourceApp)
             guard active, isSelectionCurrent(selection),
-                  self.frontmostPID() == pid else { throw NativeCopyOperation.Failure.targetChanged }
+                  self.frontmostPID() == pid else { throw CopyFailure.targetChanged }
             let canPost: @MainActor () -> Bool = {
                 isSelectionCurrent(selection) && self.frontmostPID() == pid && !Task.isCancelled
             }
-            guard canPost() else { throw NativeCopyOperation.Failure.targetChanged }
+            guard canPost() else { throw CopyFailure.targetChanged }
             guard !self.copyOverlayPresent() else {
-                throw NativeCopyOperation.Failure.copyBlocked
+                throw CopyFailure.copyBlocked
             }
-            if selection.appPolicy.useMenuCopy || selection.appPolicy.retrievalMode == .menuCopy {
-                try await NativeCopyOperation.pressMenuCopy(processIdentifier: pid, timeout: 0.5, isAuthorized: canPost)
+            if useMenuCopy {
+                let pressed = await Self.pressMenuCopy(pid: pid, timeout: 0.5)
+                guard pressed else { throw CopyFailure.commandUnavailable }
             } else {
-                self.postKey(keyCode: SelectionConfiguration.default.copyVirtualKey, flags: .maskCommand)
+                self.postKey(keyCode: KeyboardEventPoster.copyVirtualKey, flags: .maskCommand)
+            }
+
+            let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
+            while board.changeCount == initialCount, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+            try Task.checkCancellation()
+            guard sourceIsCurrent() else { throw CopyFailure.targetChanged }
+            guard board.changeCount != initialCount else { throw CopyFailure.timedOut }
+        }
+    }
+
+    private static func pressMenuCopy(pid: pid_t, timeout: TimeInterval) async -> Bool {
+        guard AXIsProcessTrusted() else { return false }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
+        return await Task.detached(priority: .userInitiated) {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, Float(timeout))
+            var menuBarRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
+                  let menuBarRef, CFGetTypeID(menuBarRef) == AXUIElementGetTypeID() else { return false }
+            let menuBar = menuBarRef as! AXUIElement
+            guard let item = findEnabledCopyItem(in: menuBar, depth: 0, deadline: deadline) else { return false }
+            AXUIElementSetMessagingTimeout(item, Float(max(0.05, timeout)))
+            return AXUIElementPerformAction(item, kAXPressAction as CFString) == .success
+        }.value
+    }
+
+    private nonisolated static func findEnabledCopyItem(
+        in element: AXUIElement,
+        depth: Int,
+        deadline: ContinuousClock.Instant
+    ) -> AXUIElement? {
+        guard depth < 4, ContinuousClock.now < deadline else { return nil }
+        var childrenRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
+              let children = childrenRef as? [AXUIElement] else { return nil }
+        for child in children {
+            var cmdCharRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(child, kAXMenuItemCmdCharAttribute as CFString, &cmdCharRef) == .success,
+               let cmdChar = cmdCharRef as? String, cmdChar.lowercased() == "c" {
+                var modRef: CFTypeRef?
+                let mods = (AXUIElementCopyAttributeValue(child, kAXMenuItemCmdModifiersAttribute as CFString, &modRef) == .success)
+                    ? (modRef as? NSNumber)?.uintValue ?? 0 : 0
+                if mods == 0 {
+                    var enabledRef: CFTypeRef?
+                    let enabled = (AXUIElementCopyAttributeValue(child, kAXEnabledAttribute as CFString, &enabledRef) == .success)
+                        ? (enabledRef as? Bool ?? false) : false
+                    if enabled { return child }
+                }
+            }
+            if let found = findEnabledCopyItem(in: child, depth: depth + 1, deadline: deadline) {
+                return found
             }
         }
+        return nil
     }
 
     private func replaceSelection(
@@ -499,32 +631,35 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     ) async throws {
         let copyToClipboard = settingsStore.get(.completionCopyToClipboard)
         let destinationApp = targetApp ?? NSWorkspace.shared.frontmostApplication
-        let replacer = SelectionReplacer(
-            configuration: SelectionConfiguration(pasteboardDeliveryRestoreDelay: self.pasteboardRestoreDelay),
-            pasteboard: self.pasteboard,
-            focusedElementProvider: { _ in nil },
-            directAXReplacer: { _, _ in false },
-            keyPoster: { [weak self] keyCode, flags in
-                self?.postKey(keyCode: keyCode, flags: flags)
-            },
-            appActivator: self.appActivator,
-            targetActiveChecker: self.targetActiveChecker
+        let hasRich = html != nil || rtf != nil || !flavors.isEmpty
+        let replacement: Replacement = if hasRich {
+            .rich(
+                plainText: text,
+                content: RichText(
+                    html: html,
+                    rtf: rtf.flatMap { Data($0.utf8) },
+                    flavors: flavors
+                )
+            )
+        } else {
+            .plain(text)
+        }
+        let options = ReplaceOptions(
+            restorePasteboard: !copyToClipboard,
+            restoreDelay: pasteboardRestoreDelay
         )
-        try await replacer.replace(
-            with: text,
-            html: html,
-            rtf: rtf,
-            flavors: flavors,
-            in: destinationApp,
-            restorePasteboard: !copyToClipboard
-        )
+        if let replaceExecutor {
+            try await replaceExecutor(replacement, destinationApp, options)
+        } else {
+            try await selectionCenter.replace(with: replacement, in: destinationApp, options: options)
+        }
     }
 
     private func activateTarget(_ targetApp: NSRunningApplication?) async throws {
         guard let targetApp else { try Task.checkCancellation(); return }
         appActivator(targetApp)
         guard await targetActiveChecker(targetApp), !Task.isCancelled else {
-            throw OpenSelectionError.targetApplicationUnavailable
+            throw OpenSelectionError.targetUnavailable
         }
     }
 

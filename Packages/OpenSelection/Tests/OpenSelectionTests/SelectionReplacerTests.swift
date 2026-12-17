@@ -1,7 +1,8 @@
 // SelectionReplacerTests.swift
 // OpenSelectionTests
-import XCTest
 import AppKit
+import OpenSelectionCore
+import XCTest
 @testable import OpenSelection
 
 final class SelectionReplacerTests: XCTestCase {
@@ -38,13 +39,13 @@ final class SelectionReplacerTests: XCTestCase {
             configuration: .default,
             pasteboard: testPasteboard,
             focusedElementProvider: { _ in AXUIElementCreateSystemWide() },
-            directAXReplacer: { _, _ in true },
+            directAXReplacer: { _, _, _ in true },
             keyPoster: { _, _ in box.keyPosted = true },
             appActivator: { _ in },
             targetActiveChecker: { _ in true }
         )
 
-        try await replacer.replace(with: "replacement", in: dummyApp)
+        try await replacer.replace(with: .plain("replacement"), in: dummyApp)
 
         XCTAssertFalse(box.keyPosted, "Direct AX replacement should not synthesize keystrokes")
         XCTAssertEqual(testPasteboard.string(forType: .string), "original", "Pasteboard should remain untouched")
@@ -56,15 +57,15 @@ final class SelectionReplacerTests: XCTestCase {
         let box = ReplacerTestBox()
 
         let dummyApp = NSRunningApplication.current
-        let config = SelectionConfiguration(
-            pasteboardDeliveryRestoreDelay: 0.05,
+        let config = InternalConfiguration(
+            restoreDelay: 0.05,
             pasteVirtualKey: 0x09
         )
 
         let replacer = SelectionReplacer(
             configuration: config,
             pasteboard: testPasteboard,
-            directAXReplacer: { _, _ in false },
+            directAXReplacer: { _, _, _ in false },
             keyPoster: { keyCode, flags in
                 box.postedKeyCode = keyCode
                 box.postedFlags = flags
@@ -73,7 +74,7 @@ final class SelectionReplacerTests: XCTestCase {
             targetActiveChecker: { _ in true }
         )
 
-        try await replacer.replace(with: "transient text", in: dummyApp, restorePasteboard: true)
+        try await replacer.replace(with: .plain("transient text"), in: dummyApp, options: ReplaceOptions(restorePasteboard: true))
 
         XCTAssertTrue(box.activated)
         XCTAssertEqual(box.postedKeyCode, 0x09)
@@ -86,21 +87,21 @@ final class SelectionReplacerTests: XCTestCase {
         testPasteboard.setString("original", forType: .string)
 
         let dummyApp = NSRunningApplication.current
-        let config = SelectionConfiguration(
-            pasteboardDeliveryRestoreDelay: 0.05,
+        let config = InternalConfiguration(
+            restoreDelay: 0.05,
             pasteVirtualKey: 0x09
         )
 
         let replacer = SelectionReplacer(
             configuration: config,
             pasteboard: testPasteboard,
-            directAXReplacer: { _, _ in false },
+            directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in },
             appActivator: { _ in },
             targetActiveChecker: { _ in true }
         )
 
-        try await replacer.replace(with: "permanent text", in: dummyApp, restorePasteboard: false)
+        try await replacer.replace(with: .plain("permanent text"), in: dummyApp, options: ReplaceOptions(restorePasteboard: false))
 
         XCTAssertEqual(testPasteboard.string(forType: .string), "permanent text")
     }
@@ -110,8 +111,8 @@ final class SelectionReplacerTests: XCTestCase {
         testPasteboard.setString("original", forType: .string)
 
         let dummyApp = NSRunningApplication.current
-        let config = SelectionConfiguration(
-            pasteboardDeliveryRestoreDelay: 0.05,
+        let config = InternalConfiguration(
+            restoreDelay: 0.05,
             pasteVirtualKey: 0x09
         )
 
@@ -121,9 +122,8 @@ final class SelectionReplacerTests: XCTestCase {
         let replacer = SelectionReplacer(
             configuration: config,
             pasteboard: testPasteboard,
-            directAXReplacer: { _, _ in false },
+            directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in
-                // Simulate another app writing to pasteboard immediately after key post
                 box.pasteboard?.clearContents()
                 box.pasteboard?.setString("user copied this mid-flight", forType: .string)
             },
@@ -131,7 +131,7 @@ final class SelectionReplacerTests: XCTestCase {
             targetActiveChecker: { _ in true }
         )
 
-        try await replacer.replace(with: "transient text", in: dummyApp, restorePasteboard: true)
+        try await replacer.replace(with: .plain("transient text"), in: dummyApp, options: ReplaceOptions(restorePasteboard: true))
 
         XCTAssertEqual(testPasteboard.string(forType: .string), "user copied this mid-flight")
     }
@@ -139,15 +139,15 @@ final class SelectionReplacerTests: XCTestCase {
     @MainActor
     func testPasteboardDeliveryWorksWithoutTargetApplication() async throws {
         let replacer = SelectionReplacer(
-            configuration: SelectionConfiguration(pasteboardDeliveryRestoreDelay: 0.01),
+            configuration: InternalConfiguration(restoreDelay: 0.01),
             pasteboard: testPasteboard,
-            directAXReplacer: { _, _ in false },
+            directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in },
             appActivator: { _ in },
             targetActiveChecker: { _ in true }
         )
 
-        try await replacer.replace(with: "no app text", in: nil, restorePasteboard: false)
+        try await replacer.replace(with: .plain("no app text"), in: nil, options: ReplaceOptions(restorePasteboard: false))
         XCTAssertEqual(testPasteboard.string(forType: .string), "no app text")
     }
 
@@ -155,9 +155,9 @@ final class SelectionReplacerTests: XCTestCase {
     func testRichReplacementWritesMultipleTypesAndMatchStyleFlags() async throws {
         let box = ReplacerTestBox()
         let replacer = SelectionReplacer(
-            configuration: SelectionConfiguration(pasteboardDeliveryRestoreDelay: 0.01),
+            configuration: InternalConfiguration(restoreDelay: 0.01),
             pasteboard: testPasteboard,
-            directAXReplacer: { _, _ in false },
+            directAXReplacer: { _, _, _ in false },
             keyPoster: { code, flags in
                 box.postedKeyCode = code
                 box.postedFlags = flags
@@ -166,13 +166,14 @@ final class SelectionReplacerTests: XCTestCase {
             targetActiveChecker: { _ in true }
         )
 
-        try await replacer.replace(
-            with: "Plain Text",
+        let content = RichText(
             html: "<p>Plain Text</p>",
-            rtf: "{\\rtf1 Plain Text}",
+            rtf: Data("{\\rtf1 Plain Text}".utf8)
+        )
+        try await replacer.replace(
+            with: .rich(plainText: "Plain Text", content: content),
             in: nil,
-            matchStyle: true,
-            restorePasteboard: false
+            options: ReplaceOptions(matchStyle: true, restorePasteboard: false)
         )
 
         XCTAssertEqual(testPasteboard.string(forType: .string), "Plain Text")
@@ -186,29 +187,31 @@ final class SelectionReplacerTests: XCTestCase {
     @MainActor
     func testRichReplacementPreservesHighBitRTFBytes() async throws {
         let replacer = SelectionReplacer(
-            configuration: SelectionConfiguration(pasteboardDeliveryRestoreDelay: 0.01),
+            configuration: InternalConfiguration(restoreDelay: 0.01),
             pasteboard: testPasteboard,
-            directAXReplacer: { _, _ in false },
+            directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in },
             appActivator: { _ in },
             targetActiveChecker: { _ in true }
         )
 
-        // ISO Latin-1 bytes that are not valid UTF-8: they must survive the String bridge intact.
-        let rtf = "{\\rtf1 caf\u{00E9}}"
-
-        try await replacer.replace(with: "Plain", rtf: rtf, in: nil, restorePasteboard: false)
+        let rawBytes = Data([0x7B, 0x5C, 0x72, 0x74, 0x66, 0x31, 0x20, 0x63, 0x61, 0x66, 0xE9, 0x7D])
+        try await replacer.replace(
+            with: .rich(plainText: "Plain", content: RichText(rtf: rawBytes)),
+            in: nil,
+            options: ReplaceOptions(restorePasteboard: false)
+        )
 
         let written = try XCTUnwrap(testPasteboard.data(forType: .rtf))
-        XCTAssertEqual(String(data: written, encoding: .isoLatin1), rtf)
+        XCTAssertEqual(written, rawBytes)
     }
 
     @MainActor
     func testReplacementWritesFlavorsVerbatim() async throws {
         let replacer = SelectionReplacer(
-            configuration: SelectionConfiguration(pasteboardDeliveryRestoreDelay: 0.01),
+            configuration: InternalConfiguration(restoreDelay: 0.01),
             pasteboard: testPasteboard,
-            directAXReplacer: { _, _ in false },
+            directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in },
             appActivator: { _ in },
             targetActiveChecker: { _ in true }
@@ -220,38 +223,35 @@ final class SelectionReplacerTests: XCTestCase {
             PasteboardFlavor(type: proprietaryType.rawValue, data: proprietaryData)
         ]
 
-        // Plain text is ignored when flavors are supplied: the captured representations are the source of truth.
-        try await replacer.replace(with: "ignored", flavors: flavors, in: nil, restorePasteboard: false)
+        try await replacer.replace(
+            with: .rich(plainText: "ignored", content: RichText(flavors: flavors)),
+            in: nil,
+            options: ReplaceOptions(restorePasteboard: false)
+        )
 
         XCTAssertEqual(testPasteboard.data(forType: proprietaryType), proprietaryData)
         XCTAssertEqual(testPasteboard.data(forType: .rtf), Data("{\\rtf1 x}".utf8))
     }
 
     @MainActor
-    func testFormattedTextAndMetricsReconstructParagraphsFromHTML() {
+    func testCapturedSelectionReconstructsParagraphsFromHTML() {
         let singleLineText = "Paragraph 1 Paragraph 2"
         let html = "<p>Paragraph 1</p><p>Paragraph 2</p>"
-        let result = SelectionResult(text: singleLineText, html: html)
-
-        let formatted = result.formattedText
-        XCTAssertTrue(formatted.contains("\n"), "Formatted text should restore newlines from HTML")
-
-        let metrics = result.metrics
-        XCTAssertGreaterThanOrEqual(metrics.paragraphs, 2, "Should recognize multiple paragraphs from HTML")
-        XCTAssertEqual(metrics.words, 4)
+        let captured = CapturedSelection(text: singleLineText, html: html)
+        let normalized = captured.normalizedText()
+        XCTAssertTrue(normalized.contains("\n"), "Normalized text should restore newlines from HTML")
     }
 
     @MainActor
-    func testFormattedTextReconstructsParagraphsFromRTFWhenHTMLMissing() {
+    func testCapturedSelectionReconstructsParagraphsFromRTFWhenHTMLMissing() {
         let singleLineText = "Paragraph 1 Paragraph 2"
-        let rtf = "{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Helvetica;}}\\f0\\fs24 Paragraph 1\\par Paragraph 2}"
-        let result = SelectionResult(text: singleLineText, rtf: rtf)
-
-        let formatted = result.formattedText
-        XCTAssertNotEqual(formatted, singleLineText, "Formatted text should be reconstructed from RTF")
-        XCTAssertTrue(formatted.contains("\n"), "Formatted text should restore paragraph breaks from RTF")
-        XCTAssertGreaterThanOrEqual(result.metrics.paragraphs, 2)
+        let rtf = Data("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Helvetica;}}\\f0\\fs24 Paragraph 1\\par Paragraph 2}".utf8)
+        let captured = CapturedSelection(text: singleLineText, rtfData: rtf)
+        let normalized = captured.normalizedText()
+        XCTAssertNotEqual(normalized, singleLineText, "Normalized text should be reconstructed from RTF")
+        XCTAssertTrue(normalized.contains("\n"), "Normalized text should restore paragraph breaks from RTF")
     }
+
     @MainActor
     func testRapidPastesConsumeTheirOwnPayloadsDuringDeliveryWindows() async throws {
         let board = testPasteboard!
@@ -262,9 +262,11 @@ final class SelectionReplacerTests: XCTestCase {
         var payloads: [String] = []
         var posts = 0
         let replacer = SelectionReplacer(
-            configuration: SelectionConfiguration(pasteboardDeliveryRestoreDelay: 0.06),
-            pasteboard: board, focusedElementProvider: { _ in nil },
-            directAXReplacer: { _, _ in false },
+            configuration: InternalConfiguration(restoreDelay: 0.06),
+            coordinator: PasteboardCoordinator(),
+            pasteboard: board,
+            focusedElementProvider: { _ in nil },
+            directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in
                 posts += 1
                 if posts == 1 { firstPosted.fulfill() }
@@ -273,11 +275,13 @@ final class SelectionReplacerTests: XCTestCase {
                     payloads.append(board.string(forType: .string) ?? "missing")
                     consumed.fulfill()
                 }
-            }, appActivator: { _ in }, targetActiveChecker: { _ in true }
+            },
+            appActivator: { _ in },
+            targetActiveChecker: { _ in true }
         )
-        let first = Task { try await replacer.replace(with: "one", in: .current) }
+        let first = Task { try await replacer.replace(with: .plain("one"), in: .current) }
         await fulfillment(of: [firstPosted], timeout: 1)
-        let second = Task { try await replacer.replace(with: "two", in: .current) }
+        let second = Task { try await replacer.replace(with: .plain("two"), in: .current) }
         try await first.value
         try await second.value
         await fulfillment(of: [consumed], timeout: 1)
@@ -290,14 +294,20 @@ final class SelectionReplacerTests: XCTestCase {
         testPasteboard.setString("original", forType: .string)
         let baselineCount = testPasteboard.changeCount
         var posted = false
-        let replacer = SelectionReplacer(pasteboard: testPasteboard,
-            focusedElementProvider: { _ in nil }, directAXReplacer: { _, _ in false },
-            keyPoster: { _, _ in posted = true }, appActivator: { _ in },
-            targetActiveChecker: { _ in false })
+        let replacer = SelectionReplacer(
+            pasteboard: testPasteboard,
+            focusedElementProvider: { _ in nil },
+            directAXReplacer: { _, _, _ in false },
+            keyPoster: { _, _ in posted = true },
+            appActivator: { _ in },
+            targetActiveChecker: { _ in false }
+        )
         do {
-            try await replacer.replace(with: "payload", in: .current)
+            try await replacer.replace(with: .plain("payload"), in: .current)
             XCTFail("Expected target failure")
-        } catch { }
+        } catch OpenSelectionError.targetUnavailable { } catch {
+            XCTFail("Unexpected error \(error)")
+        }
         XCTAssertFalse(posted)
         XCTAssertEqual(testPasteboard.changeCount, baselineCount)
         XCTAssertEqual(testPasteboard.string(forType: .string), "original")
@@ -307,10 +317,11 @@ final class SelectionReplacerTests: XCTestCase {
     func testCancelledCaptureDrainsPostedCopyBeforePaste() async throws {
         let board = testPasteboard!
         board.setString("original", forType: .string)
+        let pbCoordinator = PasteboardCoordinator()
         let copyPosted = expectation(description: "copy posted")
         var pasted: String?
         let capture = Task { @MainActor in
-            await PasteboardCopyEngine(isCopyAuthorized: { true }).capture(pasteboard: board, timeout: 0.15) {
+            await PasteboardCopyEngine(coordinator: pbCoordinator, isCopyAuthorized: { true }).capture(pasteboard: board, timeout: 0.15) {
                 copyPosted.fulfill()
                 Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 20_000_000)
@@ -321,16 +332,19 @@ final class SelectionReplacerTests: XCTestCase {
         await fulfillment(of: [copyPosted], timeout: 1)
         capture.cancel()
         let replacer = SelectionReplacer(
-            configuration: SelectionConfiguration(pasteboardDeliveryRestoreDelay: 0.03),
-            pasteboard: board, focusedElementProvider: { _ in nil },
-            directAXReplacer: { _, _ in false },
+            configuration: InternalConfiguration(restoreDelay: 0.03),
+            coordinator: pbCoordinator,
+            pasteboard: board,
+            focusedElementProvider: { _ in nil },
+            directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in pasted = board.string(forType: .string) },
-            appActivator: { _ in }, targetActiveChecker: { _ in true })
-        try await replacer.replace(with: "paste payload", in: .current)
+            appActivator: { _ in },
+            targetActiveChecker: { _ in true }
+        )
+        try await replacer.replace(with: .plain("paste payload"), in: .current)
         let captured = await capture.value
         XCTAssertNil(captured)
         XCTAssertEqual(pasted, "paste payload")
         XCTAssertEqual(board.string(forType: .string), "original")
     }
-
 }

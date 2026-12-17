@@ -16,7 +16,7 @@ public struct SelectionContext: Sendable {
     /// Generation of observed selection/focus gestures; nil for untracked contexts.
     public let selectionGeneration: UInt64?
     public let text: String
-    public let sourceApp: AppIdentity
+    public let sourceApp: TargetApp
     public let cursorPosition: CGPoint
     public let mouseDownLocation: CGPoint?
     public let selectionBounds: CGRect?
@@ -30,9 +30,8 @@ public struct SelectionContext: Sendable {
     /// independent of where `text` came from, so clipboard fallback can still land in an editable
     /// control.
     public let isEditable: Bool?
-    /// True when the selection read actually fell back to the keyboard-copy path because
-    /// Accessibility could not expose the text surface. A configured `keyboard-copy` policy alone
-    /// does not count: apps such as Slack still read their messages through Accessibility first.
+    /// True when the selection read actually fell back to copy because Accessibility could not expose
+    /// the text surface.
     public let usedKeyboardCopy: Bool
     /// Whether the current destination was confirmed to accept paste. This is destination
     /// evidence, independent of where `text` came from.
@@ -49,7 +48,7 @@ public struct SelectionContext: Sendable {
 
     public init(
         text: String,
-        sourceApp: AppIdentity = AppIdentity(bundleIdentifier: "com.openclip.unknown", localizedName: "Unknown"),
+        sourceApp: TargetApp = TargetApp(bundleID: "com.openclip.unknown", name: "Unknown"),
         cursorPosition: CGPoint = .zero,
         mouseDownLocation: CGPoint? = nil,
         selectionBounds: CGRect? = nil,
