@@ -216,6 +216,7 @@ Sources/
         │   ├── PopupMetrics.swift            # UI-only popup/search/AI-card sizing + placement/dismissal constants (App target, not Core)
         │   ├── PopupModeStore.swift          # Shared observable actions↔search↔content mode + resultCard payload
         │   ├── PopupPageLayout.swift         # Pagination metrics & chunking
+        │   ├── PopupPageSwipeRecognizer.swift # Trackpad/Magic Mouse horizontal paging gesture state machine (pure)
         │   ├── PopupPanel.swift              # NSPanel subclass (scoped allowsKey + bottom-edge pin on content-driven resize)
         │   ├── PopupPositioner.swift         # Frame math & screen clamping (pure static, no singletons)
         │   ├── PopupPreview.swift            # Static popup bar preview (fixed canonical actions; Preferences Customize tab)

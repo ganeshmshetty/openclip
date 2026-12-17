@@ -37,12 +37,36 @@ public final class PopupModeStore: ObservableObject {
     @Published public var inlineResults: [String: InlineResultValue] = [:]
     /// Keyboard navigation state while the Action Bar has keyboard focus.
     @Published public var keyboardNavigation = PopupKeyboardNavigationState()
+    /// Latest horizontal swipe/scroll page request for the main bar or sub-bar.
+    @Published public var pageStepRequest: PopupPageStepRequest? = nil
     /// Main-bar slot layout kept in sync by `PopupView` (or computed by `PopupWindowController` fallback).
     public var mainBarNavigationLayout = PopupBarNavigationLayout()
     /// Open sub-bar slot layout kept in sync by `SubBarPanelController`.
     public var subBarNavigationLayout = PopupSubBarNavigationLayout()
 
     public init() {}
+
+    public func requestPageStep(_ direction: PopupPageStepDirection, on surface: PopupPageSurface) {
+        pageStepRequest = PopupPageStepRequest(surface: surface, delta: direction.rawValue)
+    }
+}
+
+public enum PopupPageSurface: Equatable, Sendable {
+    case mainBar
+    case subBar
+}
+
+public struct PopupPageStepRequest: Equatable, Sendable {
+    public let id: UUID
+    public let surface: PopupPageSurface
+    /// +1 for the next page, -1 for the previous page.
+    public let delta: Int
+
+    public init(surface: PopupPageSurface, delta: Int, id: UUID = UUID()) {
+        self.id = id
+        self.surface = surface
+        self.delta = delta == 0 ? 0 : (delta > 0 ? 1 : -1)
+    }
 }
 
 /// Payload for the native result card. `original` is the input text, kept for the character diff;
