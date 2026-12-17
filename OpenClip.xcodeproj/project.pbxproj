@@ -208,6 +208,7 @@
 		65F6C2ADDFE9F36178DED76E /* SettingsRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1045FDA1167A3490F2FC191 /* SettingsRouter.swift */; };
 		6605CFE89CBC366E546D1A9F /* ActionDeliveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C9DBB27AF32CE1A7DB575E /* ActionDeliveryTests.swift */; };
 		6715AE5F11FE111A1668090C /* CompletionActionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0CF97DDF5B196383416AB162 /* CompletionActionTests.swift */; };
+		6820003D7DCA107ACE19D816 /* PopupPageSwipeRecognizer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6940D522731AF67C87329508 /* PopupPageSwipeRecognizer.swift */; };
 		6A1BEC2C1A0B411675965A9D /* SubBarAimTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 833581227332EE2D3A5E9E00 /* SubBarAimTests.swift */; };
 		6A350C089061E7F1B26B5DF9 /* VisibilityPredicateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6C785279772AAF370925AA6 /* VisibilityPredicateTests.swift */; };
 		6A8B1D61ED0B48983AE8A60E /* CloudAPIProviderDTOs.swift in Sources */ = {isa = PBXBuildFile; fileRef = F227A4E6D0B2F9DFD9F68D88 /* CloudAPIProviderDTOs.swift */; };
@@ -354,6 +355,7 @@
 		B4F498590B58B62BA693B72C /* ExtensionManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D33B3004A90DD3BE1E64DD30 /* ExtensionManagerTests.swift */; };
 		B55BB49CA959B5D31651E12B /* ExtensionManagerTrustTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A96D6E890504758E3F2DF897 /* ExtensionManagerTrustTests.swift */; };
 		B5AA279814C91110F6CF52AF /* InlineResultEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0F4C42AF435D384AA1E0225 /* InlineResultEvaluator.swift */; };
+		B5E46A0033616D2B655701D8 /* PopupPageSwipeRecognizerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A590F45E5E768609E3085D1F /* PopupPageSwipeRecognizerTests.swift */; };
 		B648737BC22B86358E531505 /* SettingsSidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 419CB1B34212FA07CBF6B9F8 /* SettingsSidebar.swift */; };
 		B65680000C72C06585A1B730 /* DebugLogStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28C251D684663DDC867A7E7C /* DebugLogStoreTests.swift */; };
 		B751D4583DE18D224BC91958 /* VisibilityPredicate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FAEA879A4B6B7D2F698BFBF /* VisibilityPredicate.swift */; };
@@ -766,6 +768,7 @@
 		66CC45A4DB583FE383CE8D25 /* ExtensionOutputContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionOutputContractTests.swift; sourceTree = "<group>"; };
 		68398DBF5595C9E8C0BECA0B /* AISettingsSiblingImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AISettingsSiblingImportTests.swift; sourceTree = "<group>"; };
 		691C4AB5E7CCD2F8E5D4A214 /* ExtensionsDirectoryWatcherTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionsDirectoryWatcherTests.swift; sourceTree = "<group>"; };
+		6940D522731AF67C87329508 /* PopupPageSwipeRecognizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupPageSwipeRecognizer.swift; sourceTree = "<group>"; };
 		6A254B2467461C77C6F7B777 /* CLIOutputParsingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CLIOutputParsingTests.swift; sourceTree = "<group>"; };
 		6A9596443229B1173DAB2434 /* ExtensionsStoreViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionsStoreViewTests.swift; sourceTree = "<group>"; };
 		6AC3BCA6E3A1AD4B3B623C09 /* ExtensionUninstallOptionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionUninstallOptionsTests.swift; sourceTree = "<group>"; };
@@ -878,6 +881,7 @@
 		A4A87CFA084BCF3B940A37EC /* ActionResultHandlerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionResultHandlerTests.swift; sourceTree = "<group>"; };
 		A4F2434073F85AB2FC61E746 /* BuiltinActionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BuiltinActionsTests.swift; sourceTree = "<group>"; };
 		A574D624ED260AC9A43E5D22 /* DebugLogCommand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogCommand.swift; sourceTree = "<group>"; };
+		A590F45E5E768609E3085D1F /* PopupPageSwipeRecognizerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupPageSwipeRecognizerTests.swift; sourceTree = "<group>"; };
 		A6C785279772AAF370925AA6 /* VisibilityPredicateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VisibilityPredicateTests.swift; sourceTree = "<group>"; };
 		A84739BEC83F5FF50303C867 /* ActionRegistryGroupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionRegistryGroupTests.swift; sourceTree = "<group>"; };
 		A85D6B583DAD8DA3E981C226 /* StatusFeedback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusFeedback.swift; sourceTree = "<group>"; };
@@ -1297,6 +1301,7 @@
 				182E96BF128E3FFA77FCE3C4 /* PopupMetrics.swift */,
 				4D84ADC2CA427D8FDF571902 /* PopupModeStore.swift */,
 				3DDE8FADF17FFAAA734E652D /* PopupPageLayout.swift */,
+				6940D522731AF67C87329508 /* PopupPageSwipeRecognizer.swift */,
 				087F3A6593D8726BD84CF1F1 /* PopupPanel.swift */,
 				B8D913A22565F43A04740AEB /* PopupPositioner.swift */,
 				7F86844851929D68343D9230 /* PopupPreview.swift */,
@@ -1874,6 +1879,7 @@
 				B8EDDA09802E7A5003EB62A0 /* PopupModeStoreTests.swift */,
 				C922CD3980899FB5E1C2B97E /* PopupMultiClickTests.swift */,
 				DF42F1F38524FF53F4FF61B2 /* PopupPageLayoutTests.swift */,
+				A590F45E5E768609E3085D1F /* PopupPageSwipeRecognizerTests.swift */,
 				5BFF66BC8C0CB6DBE2EEC671 /* PopupPositionerTests.swift */,
 				B7057F1EDC97680EC5B78A83 /* PopupSearchScopeTests.swift */,
 				AC483BDCE6EE16D011D865E8 /* PopupSpaceRecoveryTests.swift */,
@@ -2223,6 +2229,7 @@
 				97D3FA3863ADD2F4448AED27 /* PopupModeStoreTests.swift in Sources */,
 				1D9F6742D5B5311A90FE613A /* PopupMultiClickTests.swift in Sources */,
 				CEC0A74CD58A1B995AFEF646 /* PopupPageLayoutTests.swift in Sources */,
+				B5E46A0033616D2B655701D8 /* PopupPageSwipeRecognizerTests.swift in Sources */,
 				1DAA6E1F5849B540F57EDF56 /* PopupPositionerTests.swift in Sources */,
 				BF71DCDEFFB5F2E6CE6D9B20 /* PopupSearchScopeTests.swift in Sources */,
 				8B884D4135324DC919D8941A /* PopupSpaceRecoveryTests.swift in Sources */,
@@ -2525,6 +2532,7 @@
 				BF274142CBFDA44571538145 /* PopupMetrics.swift in Sources */,
 				9465A89C30C536C4B5E5897A /* PopupModeStore.swift in Sources */,
 				F0469675D9268D8B2FF96930 /* PopupPageLayout.swift in Sources */,
+				6820003D7DCA107ACE19D816 /* PopupPageSwipeRecognizer.swift in Sources */,
 				3632D42098C565F062A379E2 /* PopupPanel.swift in Sources */,
 				850F4271977FEE58D8FA55ED /* PopupPositioner.swift in Sources */,
 				E4CB48BC0B86980657AD96F0 /* PopupPreview.swift in Sources */,

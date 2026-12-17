@@ -136,6 +136,14 @@ public enum PopupPageLayout {
         return pages.isEmpty ? [[]] : pages
     }
 
+    /// Wraps a page step around the available pages; positive moves forward, negative moves back.
+    public static func steppedPage(currentPage: Int, delta: Int, pageCount: Int) -> Int {
+        guard pageCount > 1 else { return 0 }
+        let step = delta == 0 ? 0 : (delta > 0 ? 1 : -1)
+        let clampedCurrent = max(0, min(currentPage, pageCount - 1))
+        return (clampedCurrent + step + pageCount) % pageCount
+    }
+
     /// Measures the total horizontal width in points for a given page configuration.
     public static func measuredBarWidth(
         actions: [any Action],

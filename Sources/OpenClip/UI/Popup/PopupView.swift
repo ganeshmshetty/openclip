@@ -324,6 +324,11 @@ public struct PopupView: View {
         return [contextualCompletionAction] + contextualActions
     }
 
+    /// Suggested actions are only shown on the first page; paginating away hides the contextual island.
+    private var visibleContextualIslandActions: [any Action] {
+        currentPage == 0 ? contextualIslandActions : []
+    }
+
     /// Remaining non-contextual actions shown in the standard actions island.
     private var standardActions: [any Action] {
         if contextualActions.isEmpty {
@@ -362,6 +367,14 @@ public struct PopupView: View {
         return p[clamped]
     }
 
+    private func stepMainBarPage(by delta: Int) {
+        guard !isStatic, delta != 0 else { return }
+        let target = PopupPageLayout.steppedPage(currentPage: currentPage, delta: delta, pageCount: totalPages)
+        guard target != currentPage else { return }
+        onPaginationAnchor?(.center)
+        currentPage = target
+    }
+
     /// True when the contextual island is drawn after (to the right of) the standard island.
     private var contextualIslandTrailing: Bool {
         let position = ContextualPillPosition(rawValue: contextualPillPosition) ?? .auto
@@ -370,7 +383,7 @@ public struct PopupView: View {
 
     /// Bar actions in left-to-right order; `.action(index)` hover targets index into this list.
     private var visibleBarActions: [any Action] {
-        contextualIslandTrailing ? pagedStandardActions + contextualIslandActions : contextualIslandActions + pagedStandardActions
+        contextualIslandTrailing ? pagedStandardActions + visibleContextualIslandActions : visibleContextualIslandActions + pagedStandardActions
     }
 
     private var hasLeftChevron: Bool { currentPage > 0 }
@@ -421,6 +434,10 @@ public struct PopupView: View {
                     currentPage = nav.mainBarPage
                 }
                 syncKeyboardHighlight()
+            }
+            .onChange(of: modeStore.pageStepRequest) { _, request in
+                guard let request, request.surface == .mainBar else { return }
+                stepMainBarPage(by: request.delta)
             }
             .onChange(of: inCompletionMode) { _, _ in
                 publishNavigationContext()
@@ -531,7 +548,7 @@ public struct PopupView: View {
                     colorScheme: effectiveColorScheme
                 )
                 .environment(\.colorScheme, effectiveColorScheme)
-        } else if contextualActions.isEmpty && !showsContextualCompletionButton {
+        } else if visibleContextualIslandActions.isEmpty {
             standardIsland
                 .environment(\.colorScheme, effectiveColorScheme)
         } else {
@@ -741,12 +758,13 @@ public struct PopupView: View {
 
     private var contextualIsland: some View {
         let digits = visibleKeyboardDigitByActionID
+        let contextual = visibleContextualIslandActions
         return HStack(spacing: 0) {
-            ForEach(Array(contextualIslandActions.enumerated()), id: \.element.id) { offset, action in
+            ForEach(Array(contextual.enumerated()), id: \.element.id) { offset, action in
                 let index = contextualIslandTrailing ? pagedStandardActions.count + offset : offset
                 let isDirectlyHovered = hoveredTarget == .action(index)
                 let isActiveParent = modeStore.activeSubGroupID == action.id && !isDirectlyHovered
-                actionButton(action: action, index: index, isHovered: isDirectlyHovered, isActiveParent: isActiveParent, leadingEdge: offset == 0, trailingEdge: offset == contextualIslandActions.count - 1, shortcutDigit: digits[action.id])
+                actionButton(action: action, index: index, isHovered: isDirectlyHovered, isActiveParent: isActiveParent, leadingEdge: offset == 0, trailingEdge: offset == contextual.count - 1, shortcutDigit: digits[action.id])
             }
         }
         .fixedSize()
@@ -770,7 +788,7 @@ public struct PopupView: View {
             }
 
             ForEach(Array(pagedStandardActions.enumerated()), id: \.element.id) { offset, action in
-                let index = contextualIslandTrailing ? offset : contextualIslandActions.count + offset
+                let index = contextualIslandTrailing ? offset : visibleContextualIslandActions.count + offset
                 let isDirectlyHovered = hoveredTarget == .action(index)
                 let isActiveParent = modeStore.activeSubGroupID == action.id && !isDirectlyHovered
                 actionButton(action: action, index: index, isHovered: isDirectlyHovered, isActiveParent: isActiveParent, leadingEdge: offset == 0 && !showsInlineCompletionChevron, trailingEdge: offset == pagedStandardActions.count - 1 && !hasLeftChevron && !hasRightChevron && !showSearchAllActions, shortcutDigit: digits[action.id])
@@ -1115,7 +1133,7 @@ public struct PopupView: View {
     private func publishNavigationContext() {
         guard !isStatic else { return }
         let layout = PopupBarNavigationLayout.build(
-            contextualActions: contextualIslandActions,
+            contextualActions: visibleContextualIslandActions,
             standardPages: pages,
             contextualIslandTrailing: contextualIslandTrailing,
             showsInlineCompletionChevron: showsInlineCompletionChevron,
@@ -1184,7 +1202,7 @@ public struct PopupView: View {
         let leadingChevronCount = showsInlineCompletionChevron ? 1 : 0
         let trailingChevronCount = (hasLeftChevron ? 1 : 0) + (hasRightChevron ? 1 : 0)
         let standardSlotCount = leadingChevronCount + pagedStandardActions.count + trailingChevronCount + (showSearchAllActions ? 1 : 0)
-        let contextualSlotCount = contextualIslandActions.count
+        let contextualSlotCount = visibleContextualIslandActions.count
         let standardStart = contextualIslandTrailing ? 0 : contextualSlotCount
         let contextualStart = contextualIslandTrailing ? standardSlotCount : 0
 

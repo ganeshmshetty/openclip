@@ -578,6 +578,10 @@ private struct SubBarContentView: View {
             .onChange(of: modeStore.keyboardNavigation) { _, nav in
                 syncSubBarKeyboardHighlight(nav)
             }
+            .onChange(of: modeStore.pageStepRequest) { _, request in
+                guard let request, request.surface == .subBar else { return }
+                stepSubBarPage(by: request.delta)
+            }
             .onChange(of: currentPage) { _, _ in
                 if modeStore.keyboardNavigation.isActive {
                     updateTooltip(for: hoveredTarget)
@@ -617,6 +621,19 @@ private struct SubBarContentView: View {
         guard !pages.isEmpty else { return subActions }
         let clamped = max(0, min(currentPage, pages.count - 1))
         return pages[clamped]
+    }
+
+    private func stepSubBarPage(by delta: Int) {
+        guard delta != 0 else { return }
+        let target = PopupPageLayout.steppedPage(
+            currentPage: currentPage,
+            delta: delta,
+            pageCount: liveSubPages.count
+        )
+        guard target != currentPage else { return }
+        onPaginationAnchor?(.center)
+        currentPage = target
+        onPageChanged?(target)
     }
 
     private func syncSubBarKeyboardHighlight(_ nav: PopupKeyboardNavigationState) {
