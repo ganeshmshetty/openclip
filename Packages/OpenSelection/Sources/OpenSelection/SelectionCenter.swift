@@ -274,7 +274,6 @@ public final class SelectionCenter {
         case .explicit:
             electronEnabler.enableIfNeeded(for: targetNSApp)
             let allowsCopy = !appRule.capture.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
-                || (wantsRich && AppCatalog.isRichDocumentApp(targetApp.bundleID))
             let useMenuCopy = !appRule.capture.allowed.contains(.keyboardCopy) && appRule.capture.allowed.contains(.menuCopy)
 
             if wantsRich && allowsCopy, let targetNSApp {

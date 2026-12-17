@@ -75,7 +75,10 @@ final class AppRulesTests: XCTestCase {
         XCTAssertEqual(pages.capture, CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
 
         let textEdit = AppRules.builtIn.rule(for: TargetApp(bundleID: "com.apple.TextEdit"))
-        XCTAssertEqual(textEdit.capture, .accessibilityOnly)
+        XCTAssertEqual(textEdit.capture, CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false))
+
+        let finder = AppRules.builtIn.rule(for: TargetApp(bundleID: "com.apple.finder"))
+        XCTAssertEqual(finder.capture, .accessibilityOnly)
 
         let preview = AppRules.builtIn.rule(for: TargetApp(bundleID: "com.apple.Preview"))
         XCTAssertEqual(preview.capture, CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false))

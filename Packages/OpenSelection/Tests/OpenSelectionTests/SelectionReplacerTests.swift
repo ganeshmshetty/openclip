@@ -347,4 +347,48 @@ final class SelectionReplacerTests: XCTestCase {
         XCTAssertEqual(pasted, "paste payload")
         XCTAssertEqual(board.string(forType: .string), "original")
     }
+
+    @MainActor
+    func testBoundedDirectAXReplaceDistinguishesTimeoutBeforeAndDuringWrite() async {
+        let runner = AXDeadlineRunner(label: "com.openselection.test-ax-replace")
+
+        let beforeWrite = await SelectionReplacer.runBoundedDirectAXReplace(
+            runner: runner,
+            timeout: 0.02,
+            maxConcurrent: 2
+        ) { _, beginWrite in
+            Thread.sleep(forTimeInterval: 0.06)
+            XCTAssertFalse(beginWrite(), "Timed-out runner must abort before mutating AX attribute")
+            return nil
+        }
+        XCTAssertEqual(beforeWrite, .notReplaced)
+
+        let duringWrite = await SelectionReplacer.runBoundedDirectAXReplace(
+            runner: runner,
+            timeout: 0.02,
+            maxConcurrent: 2
+        ) { _, beginWrite in
+            guard beginWrite() else { return nil }
+            Thread.sleep(forTimeInterval: 0.06)
+            return true
+        }
+        XCTAssertEqual(duringWrite, .unknownInFlight)
+    }
+
+    @MainActor
+    func testUnknownInFlightAXReplaceDoesNotPostPasteFallback() async throws {
+        testPasteboard.setString("original", forType: .string)
+        var posted = false
+        let replacer = SelectionReplacer(
+            pasteboard: testPasteboard,
+            boundedDirectAXReplacer: { _, _ in .unknownInFlight },
+            keyPoster: { _, _ in posted = true },
+            appActivator: { _ in },
+            targetActiveChecker: { _ in true }
+        )
+
+        try await replacer.replace(with: .plain("replacement"), in: .current)
+        XCTAssertFalse(posted, "Ambiguous in-flight AX write must not fall back to Cmd+V")
+        XCTAssertEqual(testPasteboard.string(forType: .string), "original")
+    }
 }

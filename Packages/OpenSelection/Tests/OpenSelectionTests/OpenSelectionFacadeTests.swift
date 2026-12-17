@@ -243,4 +243,21 @@ final class OpenSelectionFacadeTests: XCTestCase {
         let fallback = captured.toSelection(app: app, formats: .text, isEditable: nil, traceID: nil)
         XCTAssertTrue(fallback.isEditable)
     }
+
+    func testExplicitRichCaptureRespectsNoCopyOverrideRule() async {
+        let center = SelectionCenter(
+            configuration: SelectionCenter.Configuration(excludedBundleIDs: []),
+            rules: AppRules.builtIn.overriding { _ in AppRule(capture: .accessibilityOnly) }
+        )
+        center.overlayChecker = { _ in
+            XCTFail("Explicit rich capture must not enter copy path when rule forbids Copy")
+            return true
+        }
+        center.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXTextField", selectedText: "")
+        }
+
+        let outcome = await center.capture(in: .current, mode: .explicit, formats: .rich)
+        XCTAssertEqual(outcome, .empty)
+    }
 }

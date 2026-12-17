@@ -7,14 +7,33 @@ internal import AppKit
 internal import ApplicationServices
 internal import Foundation
 internal import OpenSelectionCore
+internal import os
 
 @MainActor
 internal struct SelectionReplacer {
     typealias FocusedElementProvider = @Sendable (NSRunningApplication) -> AXUIElement?
     typealias DirectAXReplacer = @MainActor @Sendable (AXUIElement, String, (any DiagnosticSink)?) -> Bool
+    typealias BoundedDirectAXReplacer = @MainActor @Sendable (pid_t, String) async -> DirectAXReplaceOutcome
     typealias KeyPoster = @MainActor @Sendable (CGKeyCode, CGEventFlags) -> Void
     typealias AppActivator = @MainActor @Sendable (NSRunningApplication) -> Void
     typealias TargetActiveChecker = @MainActor @Sendable (NSRunningApplication) async -> Bool
+
+    enum DirectAXReplaceOutcome: Sendable, Equatable {
+        case replaced
+        case notReplaced
+        case unknownInFlight
+    }
+
+    private struct DirectAXWriteState: Sendable {
+        enum Phase: Sendable {
+            case notStarted
+            case attempted
+            case rejected
+            case succeeded
+        }
+        var timedOut = false
+        var phase: Phase = .notStarted
+    }
 
     private static let axReplaceRunner = AXDeadlineRunner(label: "com.openselection.ax-replace")
 
@@ -23,6 +42,7 @@ internal struct SelectionReplacer {
     let pasteboard: NSPasteboard
     let focusedElementProvider: FocusedElementProvider?
     let directAXReplacer: DirectAXReplacer?
+    let boundedDirectAXReplacer: BoundedDirectAXReplacer?
     let keyPoster: KeyPoster
     let appActivator: AppActivator
     let targetActiveChecker: TargetActiveChecker
@@ -34,6 +54,7 @@ internal struct SelectionReplacer {
         pasteboard: NSPasteboard? = nil,
         focusedElementProvider: FocusedElementProvider? = nil,
         directAXReplacer: DirectAXReplacer? = nil,
+        boundedDirectAXReplacer: BoundedDirectAXReplacer? = nil,
         keyPoster: @escaping KeyPoster = { KeyboardEventPoster.postKey(keyCode: $0, flags: $1) },
         appActivator: @escaping AppActivator = { $0.activate() },
         targetActiveChecker: @escaping TargetActiveChecker = SelectionReplacer.defaultTargetActiveChecker,
@@ -44,6 +65,7 @@ internal struct SelectionReplacer {
         self.pasteboard = pasteboard ?? configuration.pasteboard
         self.focusedElementProvider = focusedElementProvider
         self.directAXReplacer = directAXReplacer
+        self.boundedDirectAXReplacer = boundedDirectAXReplacer
         self.keyPoster = keyPoster
         self.appActivator = appActivator
         self.targetActiveChecker = targetActiveChecker
@@ -120,11 +142,23 @@ internal struct SelectionReplacer {
                    replaceAX(focused, plainText, diagnostics) {
                     return
                 }
-            } else if await tryBoundedDirectAXReplace(
-                pid: targetApp.processIdentifier,
-                text: plainText
-            ) {
-                return
+            } else if let boundedDirectAXReplacer {
+                switch await boundedDirectAXReplacer(targetApp.processIdentifier, plainText) {
+                case .replaced, .unknownInFlight:
+                    return
+                case .notReplaced:
+                    break
+                }
+            } else {
+                switch await tryBoundedDirectAXReplace(
+                    pid: targetApp.processIdentifier,
+                    text: plainText
+                ) {
+                case .replaced, .unknownInFlight:
+                    return
+                case .notReplaced:
+                    break
+                }
             }
         }
 
@@ -199,35 +233,82 @@ internal struct SelectionReplacer {
         }
     }
 
-    private func tryBoundedDirectAXReplace(pid: pid_t, text: String) async -> Bool {
-        guard pid > 0, AXIsProcessTrusted() else { return false }
-        let timeout = configuration.axReadTimeout
-        let maxConcurrent = configuration.axMaxConcurrentInspects
-        let diagnostics = self.diagnostics
-        let replaced = await Self.axReplaceRunner.run(
-            timeout: timeout,
-            maxConcurrent: maxConcurrent,
-            fallback: false
-        ) { deadline in
+    private func tryBoundedDirectAXReplace(pid: pid_t, text: String) async -> DirectAXReplaceOutcome {
+        guard pid > 0, AXIsProcessTrusted() else { return .notReplaced }
+        return await Self.runBoundedDirectAXReplace(
+            runner: Self.axReplaceRunner,
+            timeout: configuration.axReadTimeout,
+            maxConcurrent: configuration.axMaxConcurrentInspects,
+            diagnostics: diagnostics
+        ) { deadline, beginWrite in
             let appElement = AXUIElementCreateApplication(pid)
             guard let focused = AXDeadlineRunner.elementAttribute(
                 kAXFocusedUIElementAttribute,
                 of: appElement,
                 deadline: deadline
-            ) else { return false }
-            guard AXDeadlineRunner.applyTimeout(to: focused, deadline: deadline) else { return false }
+            ) else { return nil }
+            guard AXDeadlineRunner.applyTimeout(to: focused, deadline: deadline) else { return nil }
             var isSettable: DarwinBoolean = false
             let status = AXUIElementIsAttributeSettable(focused, kAXSelectedTextAttribute as CFString, &isSettable)
             guard status == .success, isSettable.boolValue, ContinuousClock.now < deadline else {
-                return false
+                return nil
             }
-            guard AXDeadlineRunner.applyTimeout(to: focused, deadline: deadline) else { return false }
+            guard AXDeadlineRunner.applyTimeout(to: focused, deadline: deadline) else { return nil }
+            // Gate the mutating AX call with an atomic lock so the paste fallback never runs
+            // once `AXUIElementSetAttributeValue` IPC has been dispatched to the target app.
+            guard beginWrite() else { return nil }
             return AXUIElementSetAttributeValue(focused, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success
         }
-        if replaced {
-            SelectionTrace.emit(to: diagnostics, .debug, .ax, "selection replacer set kAXSelectedTextAttribute directly")
+    }
+
+    static func runBoundedDirectAXReplace(
+        runner: AXDeadlineRunner,
+        timeout: TimeInterval,
+        maxConcurrent: Int,
+        diagnostics: (any DiagnosticSink)? = nil,
+        operation: @escaping @Sendable (_ deadline: ContinuousClock.Instant, _ beginWrite: @Sendable () -> Bool) -> Bool?
+    ) async -> DirectAXReplaceOutcome {
+        let stateLock = OSAllocatedUnfairLock(initialState: DirectAXWriteState())
+        let beginWrite: @Sendable () -> Bool = {
+            stateLock.withLock { state in
+                guard !state.timedOut else { return false }
+                state.phase = .attempted
+                return true
+            }
         }
-        return replaced
+
+        _ = await runner.run(
+            timeout: timeout,
+            maxConcurrent: maxConcurrent,
+            fallback: false,
+            onTimeout: {
+                stateLock.withLock { $0.timedOut = true }
+            }
+        ) { deadline in
+            guard let wrote = operation(deadline, beginWrite) else { return false }
+            stateLock.withLock { state in
+                if state.phase == .attempted {
+                    state.phase = wrote ? .succeeded : .rejected
+                }
+            }
+            return wrote
+        }
+
+        switch stateLock.withLock({ $0.phase }) {
+        case .succeeded:
+            SelectionTrace.emit(to: diagnostics, .debug, .ax, "selection replacer set kAXSelectedTextAttribute directly")
+            return .replaced
+        case .attempted:
+            SelectionTrace.emit(
+                to: diagnostics,
+                .warning,
+                .ax,
+                "selection replacer direct AX write timed out in flight; skipping paste fallback"
+            )
+            return .unknownInFlight
+        case .notStarted, .rejected:
+            return .notReplaced
+        }
     }
 
     nonisolated static let defaultFocusedElement: FocusedElementProvider = { app in

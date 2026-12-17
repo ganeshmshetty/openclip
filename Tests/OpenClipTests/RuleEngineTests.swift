@@ -563,10 +563,10 @@ final class RuleEngineTests: XCTestCase {
     func testMenuCopyAppsTokenExcludesMixedModeEditors() async throws {
         let json = """
         {
-            "app-rules": [
+            "rules": [
                 {
                     "bundle-identifiers": [":menu-copy-apps:"],
-                    "deny-paste": true
+                    "hotkey-only": true
                 }
             ]
         }
@@ -577,9 +577,13 @@ final class RuleEngineTests: XCTestCase {
 
         await RuleEngine.shared.loadRules(from: tempURL)
 
+        let ghosttyPolicy = await RuleEngine.shared.resolvePolicies(for: "com.mitchellh.ghostty")
         let pagesPolicy = await RuleEngine.shared.resolvePolicies(for: "com.apple.iWork.Pages")
         let zedPolicy = await RuleEngine.shared.resolvePolicies(for: "dev.zed.Zed")
-        XCTAssertFalse(pagesPolicy.denyPaste)
-        XCTAssertFalse(zedPolicy.denyPaste)
+        let textEditPolicy = await RuleEngine.shared.resolvePolicies(for: "com.apple.TextEdit")
+        XCTAssertTrue(ghosttyPolicy.hotkeyOnly)
+        XCTAssertFalse(pagesPolicy.hotkeyOnly)
+        XCTAssertFalse(zedPolicy.hotkeyOnly)
+        XCTAssertFalse(textEditPolicy.hotkeyOnly)
     }
 }

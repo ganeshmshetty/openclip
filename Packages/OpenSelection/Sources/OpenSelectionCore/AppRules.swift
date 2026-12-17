@@ -459,7 +459,9 @@ package enum AppCatalog: Sendable {
         } else if matchesAny(microsoftOfficeGroup, app: app) {
             capture = CapturePolicy(allowed: [.script, .accessibility, .keyboardCopy], preferCopy: false)
         } else if matchesAny(nativeApps, app: app) {
-            if app.bundleID == "com.apple.Preview" || app.bundleID == "com.apple.mail" {
+            if app.bundleID == "com.apple.Preview"
+                || app.bundleID == "com.apple.mail"
+                || isRichDocumentApp(app.bundleID) {
                 capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
             } else {
                 capture = .accessibilityOnly
