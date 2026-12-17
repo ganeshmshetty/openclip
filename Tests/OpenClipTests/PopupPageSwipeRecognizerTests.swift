@@ -8,6 +8,11 @@ import Core
 
 @MainActor
 final class PopupPageSwipeRecognizerTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        TestIsolation.reset()
+    }
+
     // MARK: - Pure Recognizer
 
     func testHorizontalTrackpadSwipeStepsNextOnceAndIgnoresMomentum() {
@@ -112,6 +117,20 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
         XCTAssertEqual(recognizer.handle(.init(deltaX: 0, phase: .mayBegin, timestamp: 1.03)), .undecided)
         XCTAssertEqual(recognizer.handle(.init(deltaX: 0, phase: .began, timestamp: 2)), .undecided)
         XCTAssertEqual(recognizer.handle(.init(deltaX: 50, phase: .changed, timestamp: 2.01)), .horizontal(step: .previous))
+    }
+
+    func testPausingMidTrackpadGestureDoesNotResetClaimOrStepLimit() {
+        var recognizer = PopupPageSwipeRecognizer()
+        XCTAssertEqual(recognizer.handle(.init(deltaX: 0, phase: .began, timestamp: 1.0)), .undecided)
+        XCTAssertEqual(recognizer.handle(.init(deltaX: -50, phase: .changed, timestamp: 1.02)), .horizontal(step: .next))
+
+        // Pause longer than the discrete mouse-wheel idle gap without lifting fingers.
+        recognizer.resetIfIdle(at: 2.0)
+        XCTAssertEqual(recognizer.handle(.init(deltaX: -50, phase: .changed, timestamp: 2.0)), .horizontal(step: nil))
+        XCTAssertEqual(recognizer.handle(.init(deltaX: 0, phase: .ended, timestamp: 2.05)), .horizontal(step: nil))
+
+        // Once the trackpad gesture ends, a later phase-less mouse-wheel scroll resets cleanly.
+        XCTAssertEqual(recognizer.handle(.init(deltaX: 50, timestamp: 3.0)), .horizontal(step: .previous))
     }
 
     func testSwipeEventDirectionMapping() {
@@ -308,6 +327,38 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dy: 0, phase: 1)))
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dy: -15, phase: 2)))
         XCTAssertFalse(controller.isVisible)
+    }
+
+    @MainActor
+    func testControllerHorizontalScrollStartingOutsideCannotClaimBarMidGesture() {
+        let coordinator = ActionCoordinator.shared
+        let originalActions = coordinator.actions
+        defer { coordinator.replaceActions(matching: { _ in true }, with: originalActions) }
+        coordinator.replaceActions(
+            matching: { _ in true },
+            with: (0..<5).map { SwipeMockAction(id: "outside.claim\($0)", title: "Item \($0)") }
+        )
+
+        let settings = MemorySettingsStore()
+        settings.set(.popupPageSize, value: 3)
+        let controller = PopupWindowController(
+            resultHandler: SwipeMockResultHandler(),
+            pasteProbe: SwipeImmediatePasteProbe(),
+            settingsStore: settings
+        )
+        defer { controller.hide() }
+        controller.show(for: SwipeTestSupport.selection(text: "outside claim"), pasteAvailable: true)
+
+        var surface: PopupPageSurface? = nil
+        controller.pagedBarSurfaceOverride = { _ in surface }
+        controller.pointerLocationProvider = { .zero }
+
+        // Gesture begins outside both bars, then pointer moves over the main bar before stepping.
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, phase: 1)))
+        surface = .mainBar
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -20, phase: 2)))
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -30, phase: 2)))
+        XCTAssertNil(controller.modeStore.pageStepRequest, "gesture that started outside must stay outside")
     }
 
     // MARK: - Helpers

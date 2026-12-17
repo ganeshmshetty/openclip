@@ -77,6 +77,7 @@ public struct PopupPageSwipeRecognizer: Equatable, Sendable {
     private var axis: Axis = .undecided
     private var isSessionActive = false
     private var isPhaseDriven = false
+    private var hasEndedPhysicalGesture = false
     private var accumulatedX: CGFloat = 0
     private var accumulatedY: CGFloat = 0
     private var didStep = false
@@ -93,7 +94,10 @@ public struct PopupPageSwipeRecognizer: Equatable, Sendable {
 
     /// Starts a fresh gesture after a phase-less wheel gap. Safe to call before every event.
     public mutating func resetIfIdle(at timestamp: TimeInterval) {
-        guard let last = lastTimestamp, timestamp > 0, timestamp - last > Self.discreteIdleGap else { return }
+        guard !isPhaseDriven || hasEndedPhysicalGesture,
+              let last = lastTimestamp,
+              timestamp > 0,
+              timestamp - last > Self.discreteIdleGap else { return }
         reset()
     }
 
@@ -129,6 +133,9 @@ public struct PopupPageSwipeRecognizer: Equatable, Sendable {
                 reset()
                 isSessionActive = true
                 isPhaseDriven = event.phase != .none
+            }
+            if event.phase == .ended {
+                hasEndedPhysicalGesture = true
             }
         case .mayBegin:
             return .undecided
@@ -185,7 +192,6 @@ public struct PopupPageSwipeRecognizer: Equatable, Sendable {
     }
 
     private mutating func handleMomentum(_ event: Event) -> PopupPageSwipeResult {
-        resetIfIdle(at: event.timestamp)
         if event.timestamp > 0 {
             lastTimestamp = event.timestamp
         }

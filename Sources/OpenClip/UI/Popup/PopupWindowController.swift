@@ -170,10 +170,15 @@ public class PopupWindowController {
     /// Trackpad scroll accumulator, so resting palms or finger-lift micro-scrolls don't dismiss.
     private var accumulatedScrollDelta: CGFloat = 0
 
+    private enum ActivePaginationClaim: Equatable {
+        case surface(PopupPageSurface)
+        case outside
+    }
+
     /// Horizontal trackpad/Magic Mouse gesture recognizer for bar pagination.
     private var pageSwipeRecognizer = PopupPageSwipeRecognizer()
-    /// Bar claimed by the active horizontal gesture; kept through momentum and panel resizing.
-    private var activePaginationSurface: PopupPageSurface?
+    /// Surface (or explicit outside start) claimed by the active gesture through momentum and panel resizing.
+    private var activePaginationClaim: ActivePaginationClaim?
 
     /// True while a detached interactive surface is open (`ActionResult.suspendsScrollDismissal`). Cleared when the session ends.
     private var isScrollDismissalSuspended = false
@@ -1411,17 +1416,19 @@ public class PopupWindowController {
         }
 
         let timestamp = event.timestamp
-        pageSwipeRecognizer.resetIfIdle(at: timestamp)
+        let phase = Self.gesturePhase(event.phase)
+        let momentumPhase = Self.gesturePhase(event.momentumPhase)
+        if phase == .none && momentumPhase == .none {
+            pageSwipeRecognizer.resetIfIdle(at: timestamp)
+        }
         if !pageSwipeRecognizer.hasActiveSession {
-            activePaginationSurface = nil
+            activePaginationClaim = nil
         }
 
-        let phase = Self.gesturePhase(event.phase)
-        let surfaceAtPointer = (phase == .began || activePaginationSurface == nil)
-            ? pagedBarSurface(at: pointerLocationProvider())
-            : activePaginationSurface
+        let claimAtStart: ActivePaginationClaim = activePaginationClaim
+            ?? (pagedBarSurface(at: pointerLocationProvider()).map(ActivePaginationClaim.surface) ?? .outside)
         if phase == .began {
-            activePaginationSurface = surfaceAtPointer
+            activePaginationClaim = claimAtStart
         }
 
         let deltas = PopupPageSwipeRecognizer.normalizedScrollDeltas(
@@ -1435,26 +1442,29 @@ public class PopupWindowController {
             deltaX: deltas.x,
             deltaY: deltas.y,
             phase: phase,
-            momentumPhase: Self.gesturePhase(event.momentumPhase),
+            momentumPhase: momentumPhase,
             timestamp: timestamp
         )
 
         switch pageSwipeRecognizer.handle(sample) {
         case .undecided:
-            if !pageSwipeRecognizer.hasActiveSession {
-                activePaginationSurface = nil
+            if pageSwipeRecognizer.hasActiveSession {
+                if activePaginationClaim == nil {
+                    activePaginationClaim = claimAtStart
+                }
+            } else {
+                activePaginationClaim = nil
             }
             return false
 
         case .horizontal(let step):
-            if activePaginationSurface == nil {
-                activePaginationSurface = surfaceAtPointer
+            let resolvedClaim = activePaginationClaim ?? claimAtStart
+            if pageSwipeRecognizer.hasActiveSession {
+                activePaginationClaim = resolvedClaim
+            } else {
+                activePaginationClaim = nil
             }
-            let target = activePaginationSurface
-            if !pageSwipeRecognizer.hasActiveSession {
-                activePaginationSurface = nil
-            }
-            guard let target else {
+            guard case .surface(let target) = resolvedClaim else {
                 // Horizontal swipe outside both bars: leave it to the underlying app, never dismiss.
                 return false
             }
@@ -1465,7 +1475,7 @@ public class PopupWindowController {
             return true
 
         case .vertical:
-            activePaginationSurface = nil
+            activePaginationClaim = pageSwipeRecognizer.hasActiveSession ? (activePaginationClaim ?? claimAtStart) : nil
         }
 
         // Ignore the phantom scrollWheel a trackpad right-click emits before rightMouseDown, so it isn't dismissed.
@@ -1493,7 +1503,7 @@ public class PopupWindowController {
 
     private func resetPaginationGesture() {
         pageSwipeRecognizer.reset()
-        activePaginationSurface = nil
+        activePaginationClaim = nil
     }
 
     /// Test seam for routing scroll/swipe events to a bar surface without ordering real panels.
