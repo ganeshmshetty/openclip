@@ -212,10 +212,120 @@ final class PasteboardCopyEngineTests: XCTestCase {
     }
 
     @MainActor
+    func testSnapshotCapturePreservesPropertyListWhenDataIsNil() throws {
+        let pasteboard = makePasteboard()
+        let filenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
+        pasteboard.declareTypes([filenamesType], owner: nil)
+        pasteboard.setPropertyList(["/Users/test/file.txt"], forType: filenamesType)
+
+        let snapshot = PasteboardSnapshot.capture(pasteboard)
+        XCTAssertFalse(snapshot.items.isEmpty, "Snapshot must not drop file list items")
+
+        let restoredPB = makePasteboard()
+        snapshot.restore(to: restoredPB, transientMarkers: false)
+        let restoredFiles = restoredPB.propertyList(forType: filenamesType) as? [String]
+        XCTAssertEqual(restoredFiles, ["/Users/test/file.txt"])
+    }
+
+    @MainActor
+    func testTimeoutWithLazyPasteboardItemDoesNotWipeClipboard() async throws {
+        let pasteboard = makePasteboard()
+        let item = NSPasteboardItem()
+        let lazyType = NSPasteboard.PasteboardType("com.openselection.tests.lazy")
+        item.setDataProvider(DummyLazyDataProvider(), forTypes: [lazyType])
+        pasteboard.writeObjects([item])
+        let initialChangeCount = pasteboard.changeCount
+
+        let engine = PasteboardCopyEngine()
+        let captured = await engine.capture(
+            pasteboard: pasteboard,
+            timeout: 0.05,
+            restoreDelay: 0.05
+        ) {
+            // Trigger does not copy
+        }
+
+        XCTAssertNil(captured)
+        XCTAssertEqual(pasteboard.changeCount, initialChangeCount, "Untouched lazy pasteboard must not have changeCount advanced")
+        XCTAssertEqual(pasteboard.pasteboardItems?.count, 1, "Untouched lazy pasteboard must not lose items")
+        XCTAssertTrue(pasteboard.pasteboardItems?.first?.types.contains(lazyType) == true, "Untouched lazy pasteboard must retain lazy type")
+    }
+
+    @MainActor
+    func testTransientEmptyWriteThenTextIsCaptured() async {
+        let pasteboard = makePasteboard()
+        pasteboard.setString("Original", forType: .string)
+
+        let engine = PasteboardCopyEngine()
+        let captured = await engine.capture(
+            pasteboard: pasteboard,
+            timeout: 1.0,
+            restoreDelay: 0.05
+        ) {
+            Task { @MainActor in
+                pasteboard.clearContents()
+                pasteboard.setString("", forType: .string)
+                try? await Task.sleep(nanoseconds: 20_000_000)
+                pasteboard.clearContents()
+                pasteboard.setString("Real selection", forType: .string)
+            }
+        }
+
+        XCTAssertEqual(captured?.text, "Real selection")
+    }
+
+    @MainActor
+    func testCaptureReadsHtmlAndRtfRepresentations() async throws {
+        let pasteboard = makePasteboard()
+        pasteboard.setString("Original", forType: .string)
+
+        let engine = PasteboardCopyEngine()
+        let captured = await engine.capture(pasteboard: pasteboard) {
+            pasteboard.clearContents()
+            pasteboard.setString("Rich selection", forType: .string)
+            pasteboard.setString("<b>Rich selection</b>", forType: .html)
+            pasteboard.setString("{\\rtf1 Rich selection}", forType: .rtf)
+        }
+
+        XCTAssertEqual(captured?.text, "Rich selection")
+        XCTAssertEqual(captured?.html, "<b>Rich selection</b>")
+        XCTAssertEqual(captured?.rtf, "{\\rtf1 Rich selection}")
+        XCTAssertEqual(pasteboard.string(forType: .string), "Original")
+    }
+
+    @MainActor
+    func testCaptureConvertsRTFToHTMLWhenNoHTMLRepresentation() async throws {
+        let pasteboard = makePasteboard()
+        pasteboard.setString("Original", forType: .string)
+
+        let attributed = NSAttributedString(string: "Rich selection")
+        let rtfData = try attributed.data(
+            from: NSRange(location: 0, length: attributed.length),
+            documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]
+        )
+
+        let engine = PasteboardCopyEngine()
+        let captured = await engine.capture(pasteboard: pasteboard) {
+            pasteboard.clearContents()
+            pasteboard.setString("Rich selection", forType: .string)
+            pasteboard.setData(rtfData, forType: .rtf)
+        }
+
+        XCTAssertEqual(captured?.text, "Rich selection")
+        XCTAssertNotNil(captured?.html)
+        XCTAssertTrue(captured?.html?.contains("Rich selection") == true)
+    }
+
+    @MainActor
     func testHasSelection() {
         XCTAssertTrue(PasteboardCopyEngine.hasSelection("hello"))
+        XCTAssertTrue(PasteboardCopyEngine.hasSelection("x"))
+        XCTAssertTrue(PasteboardCopyEngine.hasSelection("  hello  "))
         XCTAssertFalse(PasteboardCopyEngine.hasSelection(""))
         XCTAssertFalse(PasteboardCopyEngine.hasSelection("   \n \t  "))
+        XCTAssertFalse(PasteboardCopyEngine.hasSelection("\u{00A0}\u{00A0}"))
+        XCTAssertFalse(PasteboardCopyEngine.hasSelection("\u{200B}\u{FEFF}"))
+        XCTAssertFalse(PasteboardCopyEngine.hasSelection("\u{0000}"))
         XCTAssertFalse(PasteboardCopyEngine.hasSelection(nil))
     }
 
@@ -223,6 +333,8 @@ final class PasteboardCopyEngineTests: XCTestCase {
     func testBrowserPollingTimeout() {
         XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "com.apple.Safari"), SelectionConfiguration.default.safariPasteboardCopyTimeout)
         XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "com.google.Chrome"), SelectionConfiguration.default.safariPasteboardCopyTimeout)
+        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "org.mozilla.firefox"), SelectionConfiguration.default.safariPasteboardCopyTimeout)
+        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "company.thebrowser.Browser"), SelectionConfiguration.default.safariPasteboardCopyTimeout)
         XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "com.apple.TextEdit"), SelectionConfiguration.default.pasteboardCopyTimeout)
     }
 

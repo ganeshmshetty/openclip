@@ -21,8 +21,12 @@ final class PasteboardCopySafetyTests: XCTestCase {
         ]))
         XCTAssertFalse(PasteboardCopySafety.containsSlowType([
             .string, .html, .rtf, .fileURL,
+            NSPasteboard.PasteboardType("com.apple.flat-rtfd"),
             NSPasteboard.PasteboardType("public.png"),
-            NSPasteboard.PasteboardType("public.tiff")
+            NSPasteboard.PasteboardType("public.tiff"),
+            NSPasteboard.PasteboardType("public.jpeg"),
+            NSPasteboard.PasteboardType("public.heic"),
+            NSPasteboard.PasteboardType("NSFilenamesPboardType")
         ]))
     }
 
@@ -36,6 +40,13 @@ final class PasteboardCopySafetyTests: XCTestCase {
         XCTAssertTrue(PasteboardCopySafety.canSnapshot(board))
         XCTAssertTrue(PasteboardSnapshot.canCapture(board))
         XCTAssertNotNil(PasteboardSnapshot.captureIfSafe(board))
+
+        board.clearContents()
+        let pngItem = NSPasteboardItem()
+        pngItem.setData(Data([0x89, 0x50, 0x4E, 0x47]), forType: NSPasteboard.PasteboardType("public.png"))
+        pngItem.setData(Data([0x49, 0x49, 0x2A, 0x00]), forType: NSPasteboard.PasteboardType("public.tiff"))
+        board.writeObjects([pngItem])
+        XCTAssertTrue(PasteboardCopySafety.canSnapshot(board))
 
         board.clearContents()
         let rtfdItem = NSPasteboardItem()

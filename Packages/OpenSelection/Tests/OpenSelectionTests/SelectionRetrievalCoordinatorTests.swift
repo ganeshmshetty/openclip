@@ -1125,6 +1125,20 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         XCTAssertEqual(result?.text, "copied fallback")
     }
 
+    func testBrowserScriptFallsBackThroughWebAreaThenCopy() async {
+        let coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.webAreaTarget(selectedText: "") },
+            copyCapture: { _ in SelectionResult(text: "browser copy fallback") }
+        )
+        let policy = AppPolicyContext(retrievalMode: .browserScript)
+        let result = await coordinator.retrieve(
+            for: AppIdentity(bundleIdentifier: "com.apple.Safari"),
+            policy: policy,
+            cursor: .beam
+        )
+        XCTAssertEqual(result?.text, "browser copy fallback")
+    }
+
     // MARK: - Blank-text filtering
 
     func testRetrieveRejectsWhitespaceOnlySelection() async {
@@ -1727,6 +1741,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let pptScript = SelectionRetrievalCoordinator.officeScript(for: "com.microsoft.Powerpoint")
         XCTAssertTrue(pptScript?.contains("com.microsoft.Powerpoint") == true)
         XCTAssertTrue(pptScript?.contains("content of text range of selection") == true)
+        XCTAssertTrue(pptScript?.contains("selection type text") == true)
     }
 
     /// Regression: a blank row inside a selected Excel range must survive as an empty line. The

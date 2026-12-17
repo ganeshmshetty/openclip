@@ -76,8 +76,28 @@ final class EditabilityProbeTests: XCTestCase {
         unblock.signal()
         await fulfillment(of: [finished], timeout: 1)
 
-        let quick = EditabilityProbe(timeout: 1) { _, _, _ in true }
-        let quickResult = await quick.isEditable(at: .zero, pid: 99991)
-        XCTAssertTrue(quickResult)
+        for editable in [false, true] {
+            let quick = EditabilityProbe(timeout: 1) { _, _, _ in editable }
+            let quickResult = await quick.isEditable(at: .zero, pid: 99991)
+            XCTAssertEqual(quickResult, editable)
+        }
+    }
+
+    func testCancelledLookupCannotAuthorizeClipboardFallback() async {
+        let unblock = DispatchSemaphore(value: 0)
+        let started = expectation(description: "lookup started")
+        let probe = EditabilityProbe(timeout: 1) { _, _, _ in
+            started.fulfill()
+            _ = unblock.wait(timeout: .now() + 2)
+            return true
+        }
+        defer { unblock.signal() }
+        let request = Task { await probe.isEditable(at: .zero, pid: 99991) }
+        await fulfillment(of: [started], timeout: 1)
+        request.cancel()
+        unblock.signal()
+
+        let result = await request.value
+        XCTAssertFalse(result)
     }
 }

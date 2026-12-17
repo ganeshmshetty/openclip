@@ -41,4 +41,19 @@ final class AXMenuNavigatorTests: XCTestCase {
         XCTAssertNil(AXMenuNavigator.findMenuItem(.copy, in: nil))
         XCTAssertFalse(AXMenuNavigator.press(.copy, in: nil))
     }
+
+    func testCopyMatchesCaseInsensitivelyAndRejectsExtraModifiers() {
+        XCTAssertTrue(AXMenuNavigator.matches(.copy, title: nil, identifier: nil, cmdChar: "C", cmdModifiers: 0))
+        XCTAssertTrue(AXMenuNavigator.matches(.copy, title: nil, identifier: nil, cmdChar: "c", cmdModifiers: 0))
+        XCTAssertFalse(AXMenuNavigator.matches(.copy, title: nil, identifier: nil, cmdChar: "C", cmdModifiers: UInt(AXMenuItemModifiers.shift.rawValue)))
+        XCTAssertFalse(AXMenuNavigator.matches(.copy, title: nil, identifier: nil, cmdChar: "C", cmdModifiers: UInt(AXMenuItemModifiers.option.rawValue)))
+        XCTAssertFalse(AXMenuNavigator.matches(.copy, title: nil, identifier: nil, cmdChar: "C", cmdModifiers: UInt(AXMenuItemModifiers.control.rawValue)))
+        XCTAssertFalse(AXMenuNavigator.matches(.copy, title: nil, identifier: nil, cmdChar: "C", cmdModifiers: UInt(AXMenuItemModifiers.noCommand.rawValue)))
+    }
+
+    func testFindMenuItemRespectsExpiredDeadline() {
+        let expiredDeadline = Date().addingTimeInterval(-1.0)
+        let result = AXMenuNavigator.findMenuItem(.paste, in: nil, deadline: expiredDeadline)
+        XCTAssertNil(result, "An expired deadline must immediately yield nil without searching")
+    }
 }

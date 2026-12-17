@@ -110,7 +110,20 @@ final class AXElementInspectorTests: XCTestCase {
     func testSelectedTextMarkerRangeFallsBackToWebAreaWhenFocusedElementExposesNoMarker() {
         let focusedEl = AXUIElementCreateApplication(100)
         let webAreaEl = AXUIElementCreateApplication(200)
+        let dummyFocusedMarker = "focused-marker-range" as NSString
         let dummyWebMarker = "webarea-marker-range" as NSString
+
+        let fromFocused = AXElementInspector.selectedTextMarkerRange(
+            focusedElement: focusedEl,
+            webArea: webAreaEl,
+            read: { element, attribute in
+                guard attribute == AXElementInspector.selectedTextMarkerRangeAttribute else { return nil }
+                if CFEqual(element, focusedEl) { return dummyFocusedMarker }
+                if CFEqual(element, webAreaEl) { return dummyWebMarker }
+                return nil
+            }
+        )
+        XCTAssertEqual(fromFocused as? NSString, dummyFocusedMarker)
 
         let fromWebArea = AXElementInspector.selectedTextMarkerRange(
             focusedElement: focusedEl,
@@ -122,6 +135,13 @@ final class AXElementInspectorTests: XCTestCase {
                 return nil
             }
         )
-        XCTAssertNotNil(fromWebArea)
+        XCTAssertEqual(fromWebArea as? NSString, dummyWebMarker)
+
+        let fromNeither = AXElementInspector.selectedTextMarkerRange(
+            focusedElement: focusedEl,
+            webArea: webAreaEl,
+            read: { _, _ in nil }
+        )
+        XCTAssertNil(fromNeither)
     }
 }

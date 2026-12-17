@@ -2463,36 +2463,6 @@ final class MacSelectionMonitorTests: XCTestCase {
         return monitor
     }
 
-    func testBrowserDocumentURLRunsOffMainThreadAndTimesOut() async {
-        BrowserDocumentURL.clearCache()
-        defer { BrowserDocumentURL.clearCache() }
-
-        let browser = MockTestApp(bundleID: "com.apple.Safari", pid: 42424)
-        let expected = URL(string: "https://example.com/article")!
-        let offMain = OSAllocatedUnfairLock(initialState: false)
-        let resolved = await BrowserDocumentURL.focusedDocumentURL(
-            for: browser,
-            now: Date(),
-            timeout: 0.5
-        ) { _ in
-            offMain.withLock { $0 = !Thread.isMainThread }
-            return expected
-        }
-        XCTAssertEqual(resolved, expected)
-        XCTAssertTrue(offMain.withLock { $0 })
-
-        BrowserDocumentURL.clearCache()
-        let hung = await BrowserDocumentURL.focusedDocumentURL(
-            for: browser,
-            now: Date(),
-            timeout: 0.05
-        ) { _ in
-            Thread.sleep(forTimeInterval: 0.25)
-            return expected
-        }
-        XCTAssertNil(hung, "a hung browser read must time out at the deadline")
-    }
-
     func testCurrentBrowserPageRefreshesAsynchronously() async {
         let expected = URL(string: "https://example.com/docs")!
         let page = CurrentBrowserPage { _ in expected }

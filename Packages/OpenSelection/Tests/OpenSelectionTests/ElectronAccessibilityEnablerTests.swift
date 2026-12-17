@@ -49,6 +49,57 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         XCTAssertFalse(ElectronAccessibilityEnabler.isElectronApp(bundleURL: nil))
     }
 
+    func testDetectsRenamedElectronFrameworkByResources() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let renamed = root.appendingPathComponent("Codex.app")
+        try FileManager.default.createDirectory(
+            at: renamed.appendingPathComponent("Contents/Frameworks/Codex Framework.framework"),
+            withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: renamed.appendingPathComponent("Contents/Resources"),
+            withIntermediateDirectories: true)
+        try Data().write(to: renamed.appendingPathComponent("Contents/Resources/app.asar"))
+
+        XCTAssertTrue(ElectronAccessibilityEnabler.isElectronApp(bundleURL: renamed))
+    }
+
+    func testSetsManualAccessibilityOncePerElectronProcess() async {
+        let log = SetterLog()
+        let enabler = ElectronAccessibilityEnabler(isElectron: { _ in true }, setter: { pid in
+            log.pids.withLock { $0.append(pid) }
+            return .success
+        })
+        let app = StubApp(pid: 4242)
+        enabler.enableIfNeeded(for: app)
+        enabler.enableIfNeeded(for: app)
+        await waitForCalls(log, count: 1)
+        enabler.enableIfNeeded(for: app)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(log.pids.withLock { $0 }, [4242], "activation and every mouse-down must not re-send the AX set")
+    }
+
+    func testSkipsNonElectronAndOwnProcess() async {
+        let log = SetterLog()
+        var checked: [pid_t] = []
+        let enabler = ElectronAccessibilityEnabler(isElectron: { app in
+            checked.append(app.processIdentifier)
+            return false
+        }, setter: { pid in
+            log.pids.withLock { $0.append(pid) }
+            return .success
+        })
+        enabler.enableIfNeeded(for: StubApp(pid: 777))
+        enabler.enableIfNeeded(for: StubApp(pid: 777))
+        enabler.enableIfNeeded(for: StubApp(pid: ProcessInfo.processInfo.processIdentifier))
+        enabler.enableIfNeeded(for: nil)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(log.count, 0)
+        XCTAssertEqual(checked, [777], "the bundle check runs once per process and never for the host process itself")
+    }
+
     func testSetsManualAccessibilityOnceAndRetriesFailure() async {
         let log = SetterLog()
         let enabler = ElectronAccessibilityEnabler(isElectron: { _ in true }, setter: { pid in

@@ -100,4 +100,14 @@ final class AXTextControlStrategyTests: XCTestCase {
 
         XCTAssertNil(result)
     }
+
+    func testReadReturnsNilWhenRangeHasZeroLength() {
+        let result = AXTextControlStrategy.read(from: target(
+            selectedText: nil,
+            value: "short",
+            selectedTextRange: cfRangeBox(location: 0, length: 0)
+        ))
+
+        XCTAssertNil(result)
+    }
 }

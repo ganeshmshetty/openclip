@@ -1,5 +1,5 @@
 import XCTest
-import OpenSelection
+@testable import OpenSelection
 
 final class TextSanitizerTests: XCTestCase {
 
@@ -16,13 +16,13 @@ final class TextSanitizerTests: XCTestCase {
     }
 
     func testInvisibleAndZeroWidthCharactersAreNotSubstantial() {
-        XCTAssertFalse(TextSanitizer.isSubstantial("\u{0000}")) // Null byte
-        XCTAssertFalse(TextSanitizer.isSubstantial("\u{00A0}")) // Non-breaking space
-        XCTAssertFalse(TextSanitizer.isSubstantial("\u{200B}")) // Zero-width space
-        XCTAssertFalse(TextSanitizer.isSubstantial("\u{200C}")) // Zero-width non-joiner
-        XCTAssertFalse(TextSanitizer.isSubstantial("\u{200D}")) // Zero-width joiner
-        XCTAssertFalse(TextSanitizer.isSubstantial("\u{2060}")) // Word joiner
-        XCTAssertFalse(TextSanitizer.isSubstantial("\u{FEFF}")) // Zero-width no-break space / BOM
+        XCTAssertFalse(TextSanitizer.isSubstantial("\u{0000}"))
+        XCTAssertFalse(TextSanitizer.isSubstantial("\u{00A0}"))
+        XCTAssertFalse(TextSanitizer.isSubstantial("\u{200B}"))
+        XCTAssertFalse(TextSanitizer.isSubstantial("\u{200C}"))
+        XCTAssertFalse(TextSanitizer.isSubstantial("\u{200D}"))
+        XCTAssertFalse(TextSanitizer.isSubstantial("\u{2060}"))
+        XCTAssertFalse(TextSanitizer.isSubstantial("\u{FEFF}"))
         XCTAssertFalse(TextSanitizer.isSubstantial("\u{200B}\u{00A0}\u{FEFF}   \n"))
     }
 
