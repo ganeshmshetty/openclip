@@ -27,4 +27,57 @@ final class EditabilityProbeTests: XCTestCase {
         let result = await probe.probe()
         XCTAssertNil(result, "a lookup past the deadline must not answer")
     }
+
+    func testPointEditabilityClassification() {
+        XCTAssertTrue(EditabilityProbe.isEditable(
+            hitIsEditableControl: true,
+            focusedIsEditableControl: false,
+            focusedFrame: nil,
+            pressAXPoint: .zero
+        ))
+        let frame = CGRect(x: 100, y: 100, width: 200, height: 30)
+        XCTAssertTrue(EditabilityProbe.isEditable(
+            hitIsEditableControl: false,
+            focusedIsEditableControl: true,
+            focusedFrame: frame,
+            pressAXPoint: CGPoint(x: 92, y: 115)
+        ))
+        XCTAssertFalse(EditabilityProbe.isEditable(
+            hitIsEditableControl: false,
+            focusedIsEditableControl: true,
+            focusedFrame: frame,
+            pressAXPoint: CGPoint(x: 10, y: 10)
+        ))
+    }
+
+    @MainActor
+    func testPointLookupRespectsDeadlineAndCancellation() async {
+        let unblock = DispatchSemaphore(value: 0)
+        let started = expectation(description: "point lookup started")
+        let finished = expectation(description: "point lookup finished")
+        let point = CGPoint(x: 120, y: 240)
+        let probe = EditabilityProbe(timeout: 0.1) { pid, axPoint, deadline in
+            XCTAssertFalse(Thread.isMainThread)
+            XCTAssertEqual(pid, 99991)
+            XCTAssertEqual(axPoint, point)
+            XCTAssertGreaterThan(deadline.timeIntervalSinceNow, 0)
+            started.fulfill()
+            _ = unblock.wait(timeout: .now() + 2)
+            finished.fulfill()
+            return true
+        }
+        defer { unblock.signal() }
+        let start = Date()
+        let request = Task { await probe.isEditable(at: point, pid: 99991) }
+        await fulfillment(of: [started], timeout: 1)
+        let timedOut = await request.value
+        XCTAssertFalse(timedOut)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+        unblock.signal()
+        await fulfillment(of: [finished], timeout: 1)
+
+        let quick = EditabilityProbe(timeout: 1) { _, _, _ in true }
+        let quickResult = await quick.isEditable(at: .zero, pid: 99991)
+        XCTAssertTrue(quickResult)
+    }
 }

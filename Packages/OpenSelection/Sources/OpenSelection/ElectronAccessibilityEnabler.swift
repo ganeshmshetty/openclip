@@ -1,6 +1,10 @@
+// ElectronAccessibilityEnabler.swift
+// OpenSelection
+//
+// Requests Electron web-content AX trees once per process via AXManualAccessibility.
 import AppKit
 import ApplicationServices
-import Core
+import Foundation
 
 /// Electron builds no web-content AX tree until an assistive client sets
 /// `AXManualAccessibility` on its application element. Without that tree the selection in an
@@ -8,19 +12,21 @@ import Core
 /// Chrome ignores this attribute, so detection is limited to Electron bundles — canonical or
 /// renamed — and apps without the attribute simply ignore the set.
 @MainActor
-internal final class ElectronAccessibilityEnabler {
-    typealias Setter = @Sendable (pid_t) -> AXError
+public final class ElectronAccessibilityEnabler {
+    public typealias Setter = @Sendable (pid_t) -> AXError
 
-    static let shared = ElectronAccessibilityEnabler()
-    nonisolated static let attribute = "AXManualAccessibility"
+    public static let shared = ElectronAccessibilityEnabler()
+    nonisolated public static let attribute = "AXManualAccessibility"
 
     private let isElectron: @MainActor (NSRunningApplication) -> Bool
     private let setter: Setter
     /// Keyed by pid and launch date so a recycled pid is not mistaken for an earlier process.
     private var decided: Set<String> = []
 
-    init(
-        isElectron: @escaping @MainActor (NSRunningApplication) -> Bool = { ElectronAccessibilityEnabler.isElectronApp(bundleURL: $0.bundleURL) },
+    public init(
+        isElectron: @escaping @MainActor (NSRunningApplication) -> Bool = {
+            ElectronAccessibilityEnabler.isElectronApp(bundleURL: $0.bundleURL)
+        },
         setter: @escaping Setter = ElectronAccessibilityEnabler.setManualAccessibility
     ) {
         self.isElectron = isElectron
@@ -29,7 +35,7 @@ internal final class ElectronAccessibilityEnabler {
 
     /// Requests the AX tree once per process. The set runs off the main actor; a failure clears
     /// the decision so the next activation retries.
-    func enableIfNeeded(for app: NSRunningApplication?) {
+    public func enableIfNeeded(for app: NSRunningApplication?) {
         guard let app, app.processIdentifier > 0,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
         let key = Self.key(for: app)
@@ -39,7 +45,10 @@ internal final class ElectronAccessibilityEnabler {
         let setter = self.setter
         Task.detached(priority: .utility) { [weak self] in
             let error = setter(pid)
-            Log.selection.debug("monitor: \(ElectronAccessibilityEnabler.attribute, privacy: .public) set for \(bundleID, privacy: .public) result=\(error.rawValue, privacy: .public)")
+            DiagnosticsHub.shared.log(.debug, .ax, "manual accessibility set", fields: [
+                "bundleID": .token(bundleID),
+                "result": .int(Int64(error.rawValue))
+            ])
             guard error != .success else { return }
             await self?.forget(key)
         }
@@ -53,7 +62,7 @@ internal final class ElectronAccessibilityEnabler {
         "\(app.processIdentifier)-\(app.launchDate?.timeIntervalSince1970 ?? 0)"
     }
 
-    nonisolated static func isElectronApp(bundleURL: URL?) -> Bool {
+    nonisolated public static func isElectronApp(bundleURL: URL?) -> Bool {
         guard let bundleURL else { return false }
         let fileManager = FileManager.default
         let contents = bundleURL.appendingPathComponent("Contents")
@@ -68,9 +77,9 @@ internal final class ElectronAccessibilityEnabler {
             || fileManager.fileExists(atPath: resources.appendingPathComponent("app").path)
     }
 
-    nonisolated static func setManualAccessibility(pid: pid_t) -> AXError {
+    nonisolated public static func setManualAccessibility(pid: pid_t) -> AXError {
         let element = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(element, Float(SelectionConfiguration.default.axReadTimeout))
+        AXDeadlineRunner.applyTimeout(to: element, timeout: SelectionConfiguration.default.axReadTimeout)
         return AXUIElementSetAttributeValue(element, attribute as CFString, kCFBooleanTrue)
     }
 }

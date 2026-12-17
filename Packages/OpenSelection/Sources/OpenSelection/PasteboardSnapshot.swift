@@ -115,6 +115,17 @@ public struct PasteboardSnapshot {
         }
     }
 
+    /// Whether `pasteboard` is safe to snapshot automatically (declares no slow or promised types).
+    public static func canCapture(_ pasteboard: NSPasteboard = .general) -> Bool {
+        PasteboardCopySafety.canSnapshot(pasteboard)
+    }
+
+    /// Captures a snapshot only when `pasteboard` declares no slow or promised types.
+    public static func captureIfSafe(_ pasteboard: NSPasteboard = .general) -> PasteboardSnapshot? {
+        guard canCapture(pasteboard) else { return nil }
+        return capture(pasteboard)
+    }
+
     /// Captures every non-redundant type's data off every pasteboard item so the content can be
     /// restored verbatim (and reused across multiple restores without re-reading the pasteboard).
     public static func capture(_ pasteboard: NSPasteboard = .general) -> PasteboardSnapshot {

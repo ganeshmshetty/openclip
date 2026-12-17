@@ -15,23 +15,31 @@ public struct PasteboardCopyEngine {
     /// window. Defaults to the system overlay gate (see `CopyTriggerGate`).
     public typealias CopyAuthorization = @MainActor () -> Bool
 
+    public typealias SafetyPolicy = PasteboardCopySafety.CaptureMode
+
     /// Test seam for physical copy observation; production also watches untagged key events.
     internal var userCopyObserved: @MainActor () -> Bool = { false }
 
     private let configuration: SelectionConfiguration
     private let isCopyAuthorized: CopyAuthorization
     private let authorizationFailure: (@MainActor @Sendable () -> SelectionReadStatus?)?
+    private let pasteboardAccess: PasteboardAccessPolicy
+    private let safetyPolicy: SafetyPolicy?
 
     public init(
         configuration: SelectionConfiguration = .default,
         authorizationFailure: (@MainActor @Sendable () -> SelectionReadStatus?)? = nil,
         isCopyAuthorized: @escaping CopyAuthorization = {
             !CopyTriggerGate.isForeignOverlayPresent(at: NSEvent.mouseLocation)
-        }
+        },
+        pasteboardAccess: PasteboardAccessPolicy = PasteboardAccessPolicy(),
+        safetyPolicy: SafetyPolicy? = nil
     ) {
         self.authorizationFailure = authorizationFailure
         self.configuration = configuration
         self.isCopyAuthorized = isCopyAuthorized
+        self.pasteboardAccess = pasteboardAccess
+        self.safetyPolicy = safetyPolicy
     }
 
     /// Runs `trigger` between archiving the pasteboard and polling for a change.
@@ -70,6 +78,28 @@ public struct PasteboardCopyEngine {
         guard isCopyAuthorized() else {
             DiagnosticsHub.shared.log(.trace, .pasteboard, "copy engine suppressed, foreign overlay owns key window")
             return SelectionReadResponse(status: authorizationFailure?() ?? .copyBlocked)
+        }
+
+        let effectiveSafety = safetyPolicy ?? (priority == .userAction ? .explicit : .automatic)
+        switch PasteboardCopySafety.evaluateCaptureSafety(
+            mode: effectiveSafety,
+            access: pasteboardAccess,
+            pasteboard: pasteboard
+        ) {
+        case .allowed:
+            break
+        case .deniedByAccessPolicy:
+            DiagnosticsHub.shared.log(.info, .pasteboard, "copy engine withheld, clipboard reads denied by access policy")
+            return SelectionReadResponse(status: authorizationFailure?() ?? .copyBlocked)
+        case .blockedBySlowTypes(let matched):
+            DiagnosticsHub.shared.log(.info, .pasteboard, "copy engine withheld, slow or lazy pasteboard types declared", fields: [
+                "types": .token(matched.map(\.rawValue).joined(separator: ","))
+            ])
+            return SelectionReadResponse(status: authorizationFailure?() ?? .copyBlocked)
+        case .allowedWithSlowTypes(let matched):
+            DiagnosticsHub.shared.log(.debug, .pasteboard, "explicit copy proceeding despite slow pasteboard types", fields: [
+                "types": .token(matched.map(\.rawValue).joined(separator: ","))
+            ])
         }
 
         let acquired: PasteboardSession?
