@@ -352,4 +352,52 @@ final class PopupPaginationAnimationTests: XCTestCase {
         let activeHosting = NSHostingView(rootView: active)
         XCTAssertEqual(activeHosting.fittingSize.width, 276, accuracy: 0.5)
     }
+
+    func testMaxAnchoredWidthCapsPreExpansionNearScreenEdges() {
+        let screen = NSRect(x: 0, y: 0, width: 1000, height: 800)
+        let padding = PopupMetrics.popupPadding
+
+        // Near the left edge, right-anchored expansion cannot grow past frame.maxX - (minX + padding).
+        let nearLeft = NSRect(x: 20, y: 200, width: 260, height: 90)
+        XCTAssertEqual(
+            PopupPanel.HorizontalAnchor.right.maxAnchoredWidth(for: nearLeft, in: screen),
+            nearLeft.maxX - (screen.minX + padding),
+            accuracy: 0.5
+        )
+
+        // Near the right edge, center-anchored expansion is bounded by 2x the tighter side headroom.
+        let nearRight = NSRect(x: 720, y: 200, width: 240, height: 90)
+        XCTAssertEqual(
+            PopupPanel.HorizontalAnchor.center.maxAnchoredWidth(for: nearRight, in: screen),
+            2 * ((screen.maxX - padding) - nearRight.midX),
+            accuracy: 0.5
+        )
+    }
+
+    func testSubBarPanelEqualWidthPreExpansionTrimsWithoutResizeCallback() async {
+        final class VisibleSubBarPanel: SubBarPanel {
+            override var isVisible: Bool { true }
+        }
+
+        let panel = VisibleSubBarPanel()
+        let contentView = SubBarPanel.ContentView(rootView: AnyView(Color.clear.frame(width: 300, height: 90)))
+        panel.contentView = contentView
+        panel.setFrame(NSRect(x: 220, y: 200, width: 300, height: 90), display: false)
+
+        let controller = SubBarPanelController(panel: panel)
+        controller.pageMorphSettleDelayNanoseconds = 40_000_000
+        controller.reduceMotionProvider = { false }
+
+        // Pre-expand by the 64pt cushion without calling resizePanel (simulating an equal-width page turn).
+        let didExpand = controller.prepareForPagination(anchor: .right, expectedWidth: 364)
+        XCTAssertTrue(didExpand)
+        XCTAssertEqual(panel.frame.width, 364, accuracy: 0.5)
+        XCTAssertEqual(contentView.activeContentWidth, 300)
+
+        // Settle timer must re-measure and trim the cushion so no invisible gutter catches clicks.
+        try? await Task.sleep(nanoseconds: 90_000_000)
+        XCTAssertEqual(panel.frame.width, 300, accuracy: 0.5)
+        XCTAssertEqual(panel.frame.maxX, 520, accuracy: 0.5)
+        XCTAssertNil(contentView.activeContentWidth)
+    }
 }

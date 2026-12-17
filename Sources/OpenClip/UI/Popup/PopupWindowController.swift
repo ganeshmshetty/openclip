@@ -1224,7 +1224,9 @@ public class PopupWindowController {
             let targetWidth = expectedWidth.map {
                 sanitizedPopupSize(CGSize(width: $0, height: currentFrame.height)).width
             } ?? currentFrame.width
-            let preExpandedWidth = max(currentFrame.width, targetWidth)
+            let activeScreenFrame = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+            let maxHeadroom = anchor.maxAnchoredWidth(for: currentFrame, in: activeScreenFrame)
+            let preExpandedWidth = min(max(currentFrame.width, targetWidth), maxHeadroom)
             if preExpandedWidth > currentFrame.width + 0.5 {
                 if let contentView = panel.contentView as? PopupPanel.ContentView {
                     contentView.activeContentWidth = pendingPageTargetSize?.width ?? currentFrame.width
@@ -1253,6 +1255,10 @@ public class PopupWindowController {
             guard let self else { return }
             if let pending = self.pendingPageTargetSize {
                 self.settlePageWidthMorph(to: pending)
+            } else if let contentView = self.panel?.contentView as? PopupPanel.ContentView {
+                // Equal-width page turns skip GeometryReader.onChange; re-measure so pre-expanded cushions trim away.
+                let measured = self.sanitizedPopupSize(contentView.measuredFittingSize())
+                self.settlePageWidthMorph(to: measured)
             } else {
                 self.cancelPageWidthMorph()
             }

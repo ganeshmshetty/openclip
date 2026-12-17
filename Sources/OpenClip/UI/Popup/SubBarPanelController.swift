@@ -404,7 +404,9 @@ public final class SubBarPanelController {
         if panel.isVisible {
             let currentFrame = panel.frame
             let targetWidth = expectedWidth.map { max($0, PopupMetrics.actionButtonWidth) } ?? currentFrame.width
-            let preExpandedWidth = max(currentFrame.width, targetWidth)
+            let activeScreenFrame = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+            let maxHeadroom = anchor.maxAnchoredWidth(for: currentFrame, in: activeScreenFrame)
+            let preExpandedWidth = min(max(currentFrame.width, targetWidth), maxHeadroom)
             if preExpandedWidth > currentFrame.width + 0.5 {
                 if let contentView = panel.contentView as? SubBarPanel.ContentView {
                     contentView.activeContentWidth = pendingPageTargetSize?.width ?? currentFrame.width
@@ -434,6 +436,14 @@ public final class SubBarPanelController {
             guard let self else { return }
             if let pending = self.pendingPageTargetSize {
                 self.settlePageWidthMorph(to: pending, mouseLocation: nil)
+            } else if let contentView = self.panel.contentView as? SubBarPanel.ContentView {
+                // Equal-width page turns skip GeometryReader.onChange; re-measure so pre-expanded cushions trim away.
+                let fit = contentView.measuredFittingSize()
+                let targetSize = CGSize(
+                    width: max(fit.width, PopupMetrics.actionButtonWidth),
+                    height: max(fit.height, 30)
+                )
+                self.settlePageWidthMorph(to: targetSize, mouseLocation: nil)
             } else {
                 self.cancelPageWidthMorph()
             }

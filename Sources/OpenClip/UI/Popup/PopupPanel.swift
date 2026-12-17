@@ -30,6 +30,24 @@ public class PopupPanel: NSPanel {
             case .center, .none: return .center
             }
         }
+
+        /// Maximum panel width reachable from `frame` without pushing the anchored edge into the screen boundary.
+        public func maxAnchoredWidth(for frame: NSRect, in screenFrame: NSRect?) -> CGFloat {
+            guard let screenFrame else { return .greatestFiniteMagnitude }
+            let padding = PopupMetrics.popupPadding
+            switch self {
+            case .right:
+                return max(frame.width, frame.maxX - (screenFrame.minX + padding))
+            case .left:
+                return max(frame.width, (screenFrame.maxX - padding) - frame.minX)
+            case .center:
+                let leftRoom = frame.midX - (screenFrame.minX + padding)
+                let rightRoom = (screenFrame.maxX - padding) - frame.midX
+                return max(frame.width, 2 * max(0, min(leftRoom, rightRoom)))
+            case .none:
+                return frame.width
+            }
+        }
     }
 
     /// Controls how horizontal width changes anchor the window:
