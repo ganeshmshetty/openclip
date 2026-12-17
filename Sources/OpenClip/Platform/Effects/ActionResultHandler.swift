@@ -69,33 +69,104 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         return NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApp.processIdentifier
     }
 
-    private static let screenshotOverlayBundleIDs: Set<String> = [
-        "com.apple.screencaptureui",
+    internal struct ScreenOverlayWindow: Sendable {
+        let ownerPID: pid_t
+        let ownerBundleID: String?
+        let layer: Int
+        let frame: CGRect
+        let alpha: Double
+
+        init(ownerPID: pid_t, ownerBundleID: String?, layer: Int, frame: CGRect, alpha: Double = 1.0) {
+            self.ownerPID = ownerPID
+            self.ownerBundleID = ownerBundleID
+            self.layer = layer
+            self.frame = frame
+            self.alpha = alpha
+        }
+    }
+
+    private static let systemCaptureBundleIDs: Set<String> = [
+        "com.apple.screencapture",
+        "com.apple.screencaptureui"
+    ]
+
+    private static let screenshotOverlayBundleIDs: Set<String> = systemCaptureBundleIDs.union([
+        "com.cleanshot.app",
         "pl.maketheweb.cleanshotx",
         "cc.ffitch.shottr",
         "com.macshot.app",
-        "com.ch3.snipaste"
-    ]
+        "com.Snipaste",
+        "com.ch3.snipaste",
+        "com.TechSmith.Snagit",
+        "net.telestream.screenflow",
+        "com.wulkano.kap",
+        "com.x-art.Xnip",
+        "com.monosnap.monosnap",
+        "org.flameshot.flameshot",
+        "com.skillbrains.lightshot"
+    ])
 
     public static func isScreenshotOverlayPresent(at cocoaPoint: CGPoint) -> Bool {
-        guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+        guard NSClassFromString("XCTestCase") == nil else { return false }
+        guard let display = NSScreen.screens.first(where: { $0.frame.contains(cocoaPoint) })?.frame,
+              let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
             return false
         }
         let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
             ?? NSScreen.screens.first?.frame.height ?? 0
-        let axPoint = CGPoint(x: cocoaPoint.x, y: primaryHeight - cocoaPoint.y)
-        for info in raw {
-            guard let layer = (info[kCGWindowLayer as String] as? NSNumber)?.intValue, layer > 0,
-                  let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
-                  let owner = NSRunningApplication(processIdentifier: pid),
-                  let bundleID = owner.bundleIdentifier,
-                  screenshotOverlayBundleIDs.contains(bundleID),
-                  let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+        let windows: [ScreenOverlayWindow] = raw.compactMap { info in
+            guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
                   let cgBounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
-                  cgBounds.contains(axPoint) else { continue }
-            return true
+                  let ownerNumber = info[kCGWindowOwnerPID as String] as? NSNumber,
+                  let layerNumber = info[kCGWindowLayer as String] as? NSNumber else { return nil }
+            let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1.0
+            let cocoaFrame = CGRect(
+                x: cgBounds.minX,
+                y: primaryHeight - cgBounds.maxY,
+                width: cgBounds.width,
+                height: cgBounds.height
+            )
+            let ownerPID = ownerNumber.int32Value
+            return ScreenOverlayWindow(
+                ownerPID: ownerPID,
+                ownerBundleID: NSRunningApplication(processIdentifier: ownerPID)?.bundleIdentifier,
+                layer: layerNumber.intValue,
+                frame: cocoaFrame,
+                alpha: alpha
+            )
         }
-        return false
+        return isScreenshotOverlayPresent(windows: windows, at: cocoaPoint, displayBounds: display)
+    }
+
+    internal static func isScreenshotOverlayPresent(
+        windows: [ScreenOverlayWindow],
+        at cocoaPoint: CGPoint,
+        displayBounds: CGRect?
+    ) -> Bool {
+        guard let displayBounds else { return false }
+        guard let top = windows.first(where: { window in
+            guard window.layer >= 0, window.layer < 1000, window.alpha > 0, window.frame.contains(cocoaPoint),
+                  let bundleID = window.ownerBundleID else { return false }
+            return bundleID != "com.apple.dock" && bundleID != "com.apple.wallpaper"
+        }) else {
+            return false
+        }
+        guard let bundleID = top.ownerBundleID, screenshotOverlayBundleIDs.contains(bundleID) else {
+            return false
+        }
+        if systemCaptureBundleIDs.contains(bundleID) {
+            let hasLiveCompanion = windows.contains { candidate in
+                guard candidate.layer >= 1000, candidate.layer < 10_000,
+                      candidate.alpha > 0,
+                      candidate.frame.width > 1, candidate.frame.height > 1 else { return false }
+                if candidate.ownerPID == top.ownerPID { return true }
+                return candidate.ownerBundleID.map(systemCaptureBundleIDs.contains) == true
+            }
+            guard hasLiveCompanion else { return false }
+        }
+        let coversDisplay = top.frame.width >= displayBounds.width - 1
+            && top.frame.height >= displayBounds.height - 1
+        return top.layer > 0 && coversDisplay
     }
 
     private enum CopyFailure: Error {

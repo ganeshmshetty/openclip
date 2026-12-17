@@ -42,6 +42,72 @@ final class ActionResultHandlerTests: XCTestCase {
         XCTAssertEqual(board.string(forType: .string), "Original")
     }
 
+    func testScreenshotOverlayDetectionCoversAllKnownCaptureToolsAndIgnoresStaleBackdrop() {
+        let display = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let point = CGPoint(x: 500, y: 400)
+
+        for bundleID in [
+            "com.cleanshot.app",
+            "pl.maketheweb.cleanshotx",
+            "cc.ffitch.shottr",
+            "com.macshot.app",
+            "com.Snipaste",
+            "com.ch3.snipaste",
+            "com.TechSmith.Snagit",
+            "net.telestream.screenflow",
+            "com.wulkano.kap",
+            "com.x-art.Xnip",
+            "com.monosnap.monosnap",
+            "org.flameshot.flameshot",
+            "com.skillbrains.lightshot"
+        ] {
+            let windows = [
+                DefaultActionResultHandler.ScreenOverlayWindow(
+                    ownerPID: 999,
+                    ownerBundleID: bundleID,
+                    layer: 100,
+                    frame: display
+                )
+            ]
+            XCTAssertTrue(
+                DefaultActionResultHandler.isScreenshotOverlayPresent(windows: windows, at: point, displayBounds: display),
+                "Expected \(bundleID) full-screen overlay to block Copy"
+            )
+        }
+
+        let staleSystemBackdrop = [
+            DefaultActionResultHandler.ScreenOverlayWindow(
+                ownerPID: 999,
+                ownerBundleID: "com.apple.screencaptureui",
+                layer: 24,
+                frame: display
+            )
+        ]
+        XCTAssertFalse(
+            DefaultActionResultHandler.isScreenshotOverlayPresent(
+                windows: staleSystemBackdrop,
+                at: point,
+                displayBounds: display
+            )
+        )
+
+        let liveSystemCapture = staleSystemBackdrop + [
+            DefaultActionResultHandler.ScreenOverlayWindow(
+                ownerPID: 999,
+                ownerBundleID: "com.apple.screencaptureui",
+                layer: 1000,
+                frame: CGRect(x: 200, y: 200, width: 80, height: 80)
+            )
+        ]
+        XCTAssertTrue(
+            DefaultActionResultHandler.isScreenshotOverlayPresent(
+                windows: liveSystemCapture,
+                at: point,
+                displayBounds: display
+            )
+        )
+    }
+
     func testLiveCopyPostsNativeCommandAndLeavesSourceFormatsIntact() async throws {
         let board = NSPasteboard(name: .init("OpenClipNativeCopy-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
