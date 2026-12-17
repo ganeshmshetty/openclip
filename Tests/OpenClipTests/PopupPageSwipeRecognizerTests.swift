@@ -121,10 +121,10 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
         XCTAssertNil(PopupPageSwipeRecognizer.swipeStep(deltaX: 1, deltaY: 2))
     }
 
-    func testSteppedPageClampsToAvailablePages() {
+    func testSteppedPageWrapsAcrossAvailablePages() {
         XCTAssertEqual(PopupPageLayout.steppedPage(currentPage: 0, delta: 1, pageCount: 3), 1)
-        XCTAssertEqual(PopupPageLayout.steppedPage(currentPage: 2, delta: 1, pageCount: 3), 2)
-        XCTAssertEqual(PopupPageLayout.steppedPage(currentPage: 0, delta: -1, pageCount: 3), 0)
+        XCTAssertEqual(PopupPageLayout.steppedPage(currentPage: 2, delta: 1, pageCount: 3), 0)
+        XCTAssertEqual(PopupPageLayout.steppedPage(currentPage: 0, delta: -1, pageCount: 3), 2)
         XCTAssertEqual(PopupPageLayout.steppedPage(currentPage: 1, delta: 5, pageCount: 3), 2)
         XCTAssertEqual(PopupPageLayout.steppedPage(currentPage: 0, delta: 1, pageCount: 1), 0)
         XCTAssertEqual(PopupPageLayout.steppedPage(currentPage: 0, delta: 1, pageCount: 0), 0)
