@@ -1,3 +1,4 @@
+import OpenSelection
 import XCTest
 import AppKit
 import ApplicationServices

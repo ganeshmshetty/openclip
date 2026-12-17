@@ -58,29 +58,20 @@ final class PasteboardCopySafetyTests: XCTestCase {
         rtfdItem.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("public.rtfd"))
         board.writeObjects([rtfdItem])
 
-        var didLogDenied = false
-        var didLogSlow = false
         XCTAssertTrue(
-            PasteboardCopySafety.evaluateExplicitCopyEligibility(
+            PasteboardCopySafety.evaluateCaptureSafety(
+                mode: .explicit,
                 access: PasteboardAccessPolicy(read: { .allowed }),
-                pasteboard: board,
-                didLogDenied: &didLogDenied,
-                didLogSlow: &didLogSlow
-            )
+                pasteboard: board
+            ).allowsCapture
         )
-        XCTAssertTrue(didLogSlow)
-        XCTAssertFalse(didLogDenied)
 
-        didLogSlow = false
         XCTAssertFalse(
-            PasteboardCopySafety.evaluateExplicitCopyEligibility(
+            PasteboardCopySafety.evaluateCaptureSafety(
+                mode: .explicit,
                 access: PasteboardAccessPolicy(read: { .denied }),
-                pasteboard: board,
-                didLogDenied: &didLogDenied,
-                didLogSlow: &didLogSlow
-            )
+                pasteboard: board
+            ).allowsCapture
         )
-        XCTAssertTrue(didLogDenied)
-        XCTAssertFalse(didLogSlow)
     }
 }

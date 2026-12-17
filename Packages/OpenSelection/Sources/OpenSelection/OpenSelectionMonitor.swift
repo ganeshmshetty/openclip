@@ -140,11 +140,39 @@ public struct SelectionMonitorHooks {
         allowCopyFallback: @escaping @MainActor (_ policy: SelectionPolicy, _ gesture: SelectionGesture) -> Bool = { policy, _ in !policy.hotkeyOnly },
         ignoredWindowFrames: @escaping @MainActor () -> [CGRect] = { [] },
         holdDuration: @escaping @MainActor () -> TimeInterval? = { nil },
-        isWindowChrome: @escaping @MainActor (_ cocoaPoint: CGPoint, _ pid: pid_t) async -> Bool = { _, _ in false },
-        enableAccessibility: @escaping @MainActor (_ app: NSRunningApplication?) -> Void = { _ in },
-        admitsLocality: @escaping @MainActor (_ axBounds: CGRect?, _ gesture: SelectionGesture) -> Bool = { _, _ in true },
-        isEditableAtPoint: @escaping @MainActor (_ cocoaPoint: CGPoint, _ pid: pid_t) async -> Bool = { _, _ in false },
-        canSnapshotPasteboard: @escaping @MainActor () -> Bool = { true },
+        isWindowChrome: @escaping @MainActor (_ cocoaPoint: CGPoint, _ pid: pid_t) async -> Bool = { point, pid in
+            guard NSClassFromString("XCTestCase") == nil else { return false }
+            let screenTop = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.maxY
+                ?? NSScreen.screens.first?.frame.maxY ?? 0
+            return await SelectionGestureTargetProbe.default.isWindowChrome(
+                at: CGPoint(x: point.x, y: screenTop - point.y), pid: pid)
+        },
+        enableAccessibility: @escaping @MainActor (_ app: NSRunningApplication?) -> Void = { app in
+            guard NSClassFromString("XCTestCase") == nil else { return }
+            ElectronAccessibilityEnabler.shared.enableIfNeeded(for: app)
+        },
+        admitsLocality: @escaping @MainActor (_ axBounds: CGRect?, _ gesture: SelectionGesture) -> Bool = { axBounds, gesture in
+            guard NSClassFromString("XCTestCase") == nil else { return true }
+            let screens = SelectionGestureLocality.ScreenLayout.current
+            switch gesture {
+            case .drag(let from, let to):
+                return SelectionGestureLocality.admits(axBounds: axBounds, gesture: .drag(from: from, to: to), screens: screens)
+            case .multiClick(let at, let clickCount) where clickCount == 2:
+                return SelectionGestureLocality.admits(axBounds: axBounds, gesture: .multiClick(at: at), screens: screens)
+            default:
+                return true
+            }
+        },
+        isEditableAtPoint: @escaping @MainActor (_ cocoaPoint: CGPoint, _ pid: pid_t) async -> Bool = { point, pid in
+            guard NSClassFromString("XCTestCase") == nil else { return false }
+            let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
+                ?? NSScreen.screens.first?.frame.height ?? 0
+            let axPoint = CGPoint(x: point.x, y: primaryHeight - point.y)
+            return await EditabilityProbe.default.isEditable(at: axPoint, pid: pid)
+        },
+        canSnapshotPasteboard: @escaping @MainActor () -> Bool = {
+            PasteboardCopySafety.evaluateCaptureSafety(mode: .automatic).allowsCapture
+        },
         isOverlayPresent: @escaping @MainActor (_ cocoaPoint: CGPoint) -> Bool = { CopyTriggerGate.isForeignOverlayPresent(at: $0) },
         onWillRetrieve: @escaping @MainActor (_ app: NSRunningApplication, _ policy: SelectionPolicy, _ gesture: SelectionGesture) -> Void = { _, _, _ in },
         onGestureInvalidated: @escaping @MainActor () -> Void = {},
@@ -391,7 +419,7 @@ public final class OpenSelectionMonitor {
     }
 
     private func isPointInIgnoredWindows(_ point: CGPoint) -> Bool {
-        hooks.ignoredWindowFrames().contains { !$0.isEmpty && $0.contains(point) }
+        CocoaWindowFrameIndex(cocoaFrames: hooks.ignoredWindowFrames()).contains(cocoaPoint: point)
     }
 
     // MARK: - System Chrome Gate

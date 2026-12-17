@@ -176,7 +176,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             ?? NSScreen.screens.first?.frame.height
             ?? 0
         let axPoint = CGPoint(x: point.x, y: primaryHeight - point.y)
-        return await SelectionEditabilityProbe.default.isEditable(at: axPoint, pid: pid)
+        return await EditabilityProbe.default.isEditable(at: axPoint, pid: pid)
     }
 
     internal static func pressIsOverEditableText(
@@ -186,7 +186,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         pressAXPoint: CGPoint,
         tolerance: CGFloat = 12
     ) -> Bool {
-        SelectionEditabilityProbe.isEditable(
+        EditabilityProbe.isEditable(
             hitIsEditableControl: hitIsEditableControl,
             focusedIsEditableControl: focusedIsEditableControl,
             focusedFrame: focusedFrame,

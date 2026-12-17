@@ -1,3 +1,4 @@
+import OpenSelection
 import XCTest
 @testable import OpenClip
 
@@ -8,7 +9,7 @@ final class SelectionEditabilityProbeTests: XCTestCase {
         let started = expectation(description: "lookup started off the main thread")
         let finished = expectation(description: "worker finished after timeout")
         let point = CGPoint(x: 120, y: 240)
-        let probe = SelectionEditabilityProbe(timeout: 0.1) { pid, axPoint, deadline in
+        let probe = EditabilityProbe(timeout: 0.1) { pid, axPoint, deadline in
             XCTAssertFalse(Thread.isMainThread)
             XCTAssertEqual(pid, 99991)
             XCTAssertEqual(axPoint, point)
@@ -33,7 +34,7 @@ final class SelectionEditabilityProbeTests: XCTestCase {
 
     func testQuickLookupReturnsItsAnswer() async {
         for editable in [false, true] {
-            let probe = SelectionEditabilityProbe(timeout: 1) { _, _, _ in editable }
+            let probe = EditabilityProbe(timeout: 1) { _, _, _ in editable }
             let result = await probe.isEditable(at: .zero, pid: 99991)
             XCTAssertEqual(result, editable)
         }
@@ -42,7 +43,7 @@ final class SelectionEditabilityProbeTests: XCTestCase {
     func testCancelledLookupCannotAuthorizeClipboardFallback() async {
         let unblock = DispatchSemaphore(value: 0)
         let started = expectation(description: "lookup started")
-        let probe = SelectionEditabilityProbe(timeout: 1) { _, _, _ in
+        let probe = EditabilityProbe(timeout: 1) { _, _, _ in
             started.fulfill()
             _ = unblock.wait(timeout: .now() + 2)
             return true

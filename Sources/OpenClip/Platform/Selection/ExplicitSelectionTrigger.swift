@@ -105,18 +105,38 @@ internal enum ExplicitSelectionTrigger {
 
         var didLogDenied = request.didLogPasteboardDenied
         var didLogSlow = request.didLogSlowPasteboard
-        let allowCopyFallback = PasteboardCopySafety.evaluateExplicitCopyEligibility(
+        let safety = PasteboardCopySafety.evaluateCaptureSafety(
+            mode: .explicit,
             access: request.pasteboardAccess,
-            pasteboard: request.clipboardPasteboard,
-            didLogDenied: &didLogDenied,
-            didLogSlow: &didLogSlow
+            pasteboard: request.clipboardPasteboard
         )
+        switch safety {
+        case .deniedByAccessPolicy:
+            if !didLogDenied {
+                didLogDenied = true
+                Log.selection.notice("automatic copy withheld: clipboard reads are denied by the system pasteboard access policy")
+            }
+        case .allowedWithSlowTypes(let matched):
+            if !didLogSlow {
+                didLogSlow = true
+                let names = matched.map(\.rawValue).joined(separator: ", ")
+                Log.selection.debug("explicit copy proceeding despite slow pasteboard types: \(names, privacy: .public)")
+            }
+        case .allowed, .blockedBySlowTypes:
+            break
+        }
+        let allowCopyFallback = safety.allowsCapture
         request.updatePasteboardLogFlags(didLogDenied, didLogSlow)
 
-        let copyCapture = PasteboardCopySafety.makeExplicitCopyCapture(
-            allowCopy: allowCopyFallback,
-            isTriggerAuthorized: isTriggerAuthorized
-        )
+        let copyCapture: SelectionRetrievalCoordinator.DetailedCopyCapture = { captureRequest in
+            guard allowCopyFallback else {
+                return SelectionReadResponse(status: .copyBlocked)
+            }
+            return await PasteboardCopyEngine(authorizationFailure: {
+                if Task.isCancelled { return .cancelled }
+                return isTriggerAuthorized() ? nil : .targetChanged
+            }, isCopyAuthorized: isTriggerAuthorized).captureResponse(trigger: captureRequest.trigger)
+        }
 
         let coordinator = request.retriever ?? SelectionRetrievalCoordinator(detailedCopyCapture: copyCapture)
         let options = SelectionReadOptions(
