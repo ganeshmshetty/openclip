@@ -1861,6 +1861,50 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         XCTAssertNil(programmatic)
         XCTAssertTrue(programmaticBox.requests.isEmpty)
     }
+
+    func testRetrieveResponseWithSelectionReadOptions() async {
+        let tracker = CopyCallTracker()
+        let coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.opaqueTarget(containedInRoles: ["AXWebArea"]) },
+            copyCapture: { _ in
+                await tracker.recordCopy()
+                return SelectionResult(text: "explicit read", strategy: .keyboardCopy)
+            }
+        )
+
+        let disabledOptions = SelectionReadOptions(
+            trigger: .mouseHold,
+            isSelectAll: false,
+            copyFallback: .disabled,
+            requireCopyEvidence: true
+        )
+        let disabledResponse = await coordinator.retrieveResponse(
+            for: AppIdentity(bundleIdentifier: "com.figma.Desktop"),
+            policy: SelectionPolicy(retrievalMode: .keyboardCopy),
+            cursor: .arrow,
+            options: disabledOptions
+        )
+        XCTAssertNil(disabledResponse.result)
+        let disabledCopyCalled = await tracker.copyInvoked
+        XCTAssertFalse(disabledCopyCalled)
+
+        let explicitOptions = SelectionReadOptions(
+            trigger: .keyboardShortcut,
+            isSelectAll: false,
+            copyFallback: .explicit,
+            requireCopyEvidence: false
+        )
+        let explicitResponse = await coordinator.retrieveResponse(
+            for: AppIdentity(bundleIdentifier: "com.figma.Desktop"),
+            policy: SelectionPolicy(retrievalMode: .keyboardCopy),
+            cursor: .arrow,
+            options: explicitOptions
+        )
+        XCTAssertEqual(explicitResponse.status, .selection)
+        XCTAssertEqual(explicitResponse.result?.text, "explicit read")
+        let explicitCopyCalled = await tracker.copyInvoked
+        XCTAssertTrue(explicitCopyCalled)
+    }
 }
 
 private final class PressStartSignal: @unchecked Sendable {

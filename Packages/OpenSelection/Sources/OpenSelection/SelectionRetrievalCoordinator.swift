@@ -237,6 +237,44 @@ public struct SelectionRetrievalCoordinator: Sendable {
 
     // MARK: - Retrieval Methods
 
+    /// Reads the current selection and context details for an app under `policy` and `options`.
+    public func retrieveResponse(
+        for app: AppIdentity = AppIdentity(),
+        policy: SelectionPolicy = .default,
+        cursor: CursorClass = .unknown,
+        options: SelectionReadOptions,
+        trace: SelectionTrace? = nil
+    ) async -> SelectionReadResponse {
+        let activeTrace = trace ?? SelectionTrace.create(trigger: options.trigger)
+        return await SelectionTrace.$current.withValue(activeTrace) {
+            await retrieveTraced(
+                for: app,
+                policy: policy,
+                cursor: cursor,
+                options: options,
+                trace: activeTrace,
+                callerSuppliedTrace: trace != nil
+            )
+        }
+    }
+
+    /// Convenience for `NSRunningApplication` with `SelectionReadOptions`.
+    public func retrieveResponse(
+        for app: NSRunningApplication?,
+        policy: SelectionPolicy = .default,
+        cursor: CursorClass = .unknown,
+        options: SelectionReadOptions,
+        trace: SelectionTrace? = nil
+    ) async -> SelectionReadResponse {
+        await retrieveResponse(
+            for: AppIdentity(app),
+            policy: policy,
+            cursor: cursor,
+            options: options,
+            trace: trace
+        )
+    }
+
     /// Reads the current selection and context details for an app under `policy`.
     public func retrieveResponse(
         for app: AppIdentity = AppIdentity(),
@@ -248,25 +286,29 @@ public struct SelectionRetrievalCoordinator: Sendable {
         trigger: TriggerSource = .programmatic,
         trace: SelectionTrace? = nil
     ) async -> SelectionReadResponse {
-        let activeTrace = trace ?? SelectionTrace.create(trigger: trigger)
-        return await SelectionTrace.$current.withValue(activeTrace) {
-            await retrieveTraced(for: app, policy: policy, cursor: cursor,
-                isSelectAll: isSelectAll, allowCopyFallback: allowCopyFallback,
-                requireCopyEvidence: requireCopyEvidence, trigger: trigger, trace: activeTrace)
-        }
+        let options = SelectionReadOptions(
+            trigger: trigger,
+            isSelectAll: isSelectAll,
+            copyFallback: allowCopyFallback ? .automatic : .disabled,
+            requireCopyEvidence: requireCopyEvidence
+        )
+        return await retrieveResponse(
+            for: app,
+            policy: policy,
+            cursor: cursor,
+            options: options,
+            trace: trace
+        )
     }
 
     private func retrieveTraced(
-        for app: AppIdentity = AppIdentity(),
-        policy: SelectionPolicy = .default,
-        cursor: CursorClass = .unknown,
-        isSelectAll: Bool = false,
-        allowCopyFallback: Bool = true,
-        requireCopyEvidence: Bool = true,
-        trigger: TriggerSource = .programmatic,
-        trace: SelectionTrace? = nil
+        for app: AppIdentity,
+        policy: SelectionPolicy,
+        cursor: CursorClass,
+        options: SelectionReadOptions,
+        trace activeTrace: SelectionTrace,
+        callerSuppliedTrace: Bool
     ) async -> SelectionReadResponse {
-        let activeTrace = trace ?? SelectionTrace.create(trigger: trigger)
         let bundleID = app.bundleIdentifier ?? "unknown"
         func finish(_ result: SelectionResult? = nil, _ editable: Bool = false,
                     _ status: SelectionReadStatus) -> SelectionReadResponse {
@@ -275,7 +317,7 @@ public struct SelectionRetrievalCoordinator: Sendable {
             let final: FinalOutcome = status == .cancelled ? .cancelled
                 : result.map { .selection(strategy: $0.strategy, presence: .nonEmpty) } ?? .none
             let report = activeTrace.buildReport(outcome: final)
-            if trace != nil || DiagnosticsHub.shared.isReportRequired(outcome: final, elapsedMicros: activeTrace.elapsedMicros) {
+            if callerSuppliedTrace || DiagnosticsHub.shared.isReportRequired(outcome: final, elapsedMicros: activeTrace.elapsedMicros) {
                 DiagnosticsHub.shared.emitReport(report)
                 return SelectionReadResponse(result: result?.withDiagnostics(report), isEditable: editable, status: status, traceID: activeTrace.id.rawValue)
             }
@@ -406,7 +448,7 @@ public struct SelectionRetrievalCoordinator: Sendable {
         }
 
         // Whole-container select gesture (⌘A, ⌘L) landing on a row selection (Finder, Mail, table views)
-        if isSelectAll, Self.isRowSelectionContext(target) {
+        if options.isSelectAll, Self.isRowSelectionContext(target) {
             activeTrace.log(.debug, .gate, "select-all on row-selection element skipped")
             return finish(nil, isEditable, .copyBlocked)
         }
@@ -421,8 +463,8 @@ public struct SelectionRetrievalCoordinator: Sendable {
             target: target,
             policy: policy,
             cursor: cursor,
-            allowCopyFallback: allowCopyFallback,
-            requireCopyEvidence: requireCopyEvidence,
+            allowCopyFallback: options.allowCopyFallback,
+            requireCopyEvidence: options.requireCopyEvidence,
             trace: activeTrace
         ))
 

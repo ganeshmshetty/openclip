@@ -64,6 +64,7 @@ final class OpenSelectionMonitorTests: XCTestCase {
     func testTextDragInStationaryWindowStillDelivers() async {
         let monitor = OpenSelectionMonitor()
         let frame = CGRect(x: 100, y: 100, width: 500, height: 400)
+        monitor.frontmostAppProvider = { .current }
         monitor.isSystemChrome = { _ in false }
         monitor.windowAtPoint = { _ in SelectionGestureWindow(id: 123, frame: frame) }
         monitor.windowFrame = { _ in frame }
@@ -385,5 +386,123 @@ final class OpenSelectionMonitorTests: XCTestCase {
         XCTAssertFalse(OpenSelectionMonitor.isSystemChrome(
             CGPoint(x: 400, y: 1085), visibleFrame: visibleFrame,
             menuBarVisible: false, dockFrames: dockOnLeftEdge))
+    }
+
+    func testResolvePolicyNilSuppressesBeforeProbes() {
+        var cursorReads = 0
+        var chromeChecks = 0
+        let monitor = OpenSelectionMonitor(
+            hooks: SelectionMonitorHooks(
+                resolvePolicy: { _ in nil }
+            )
+        )
+        monitor.frontmostAppProvider = { .current }
+        monitor.isSystemChrome = { _ in chromeChecks += 1; return false }
+        monitor.currentCursorProvider = { cursorReads += 1; return .beam }
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+
+        XCTAssertEqual(chromeChecks, 0)
+        XCTAssertEqual(cursorReads, 0)
+        XCTAssertNil(monitor.debounceTask)
+    }
+
+    func testIgnoredWindowFramesSkipChromeProbeAndEmitSelectionEvent() async {
+        var chromeProbeCalls = 0
+        var capturedEvent: SelectionEvent?
+        let monitor = OpenSelectionMonitor(
+            hooks: SelectionMonitorHooks(
+                ignoredWindowFrames: { [CGRect(x: 0, y: 0, width: 300, height: 300)] },
+                isWindowChrome: { _, _ in
+                    chromeProbeCalls += 1
+                    return true
+                }
+            )
+        )
+        monitor.frontmostAppProvider = { .current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.currentCursorProvider = { .beam }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "event payload", bounds: CGRect(x: 10, y: 10, width: 80, height: 20))
+        }, copyCapture: { _ in nil })
+        monitor.onEvent = { event in
+            capturedEvent = event
+            return true
+        }
+
+        let down = CGPoint(x: 100, y: 100)
+        let up = CGPoint(x: 200, y: 120)
+        monitor.handleMouseDown(at: down)
+        monitor.handleMouseUp(app: .current, cursor: up, clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(chromeProbeCalls, 0)
+        XCTAssertEqual(capturedEvent?.response.result?.text, "event payload")
+        XCTAssertEqual(capturedEvent?.gesture, .drag(from: down, to: up))
+        XCTAssertEqual(capturedEvent?.anchor, up)
+        XCTAssertEqual(capturedEvent?.mouseDownPoint, down)
+    }
+
+    func testHoldToTriggerRespectsStationarityAndEmitsHoldEvent() async {
+        var capturedEvent: SelectionEvent?
+        let monitor = OpenSelectionMonitor(
+            hooks: SelectionMonitorHooks(
+                holdDuration: { 0.02 }
+            )
+        )
+        monitor.holdStationaryConfirmDelayNanoseconds = 5_000_000
+        monitor.frontmostAppProvider = { .current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.primaryButtonPressed = { true }
+        monitor.currentMouseLocation = { CGPoint(x: 150, y: 150) }
+        monitor.currentCursorProvider = { .beam }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "held selection")
+        }, copyCapture: { _ in nil })
+        monitor.onEvent = { event in
+            capturedEvent = event
+            return true
+        }
+
+        monitor.handleMouseDown(at: CGPoint(x: 150, y: 150))
+        await monitor.mouseHoldTask?.value
+
+        XCTAssertEqual(capturedEvent?.gesture, .mouseHold(at: CGPoint(x: 150, y: 150)))
+        XCTAssertEqual(capturedEvent?.response.result?.text, "held selection")
+        XCTAssertTrue(monitor.triggeredByHold)
+    }
+
+    func testOverlayPresentDisablesCopyFallbackWhileAllowingAXRead() async {
+        let tracker = CopyCallTracker()
+        let monitor = OpenSelectionMonitor(
+            hooks: SelectionMonitorHooks(
+                isOverlayPresent: { _ in true }
+            )
+        )
+        monitor.frontmostAppProvider = { .current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.currentCursorProvider = { .beam }
+        monitor.coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.textTarget(role: "AXGroup", selectedText: "") },
+            copyCapture: { _ in
+                await tracker.record()
+                return SelectionResult(text: "should not copy", strategy: .keyboardCopy)
+            }
+        )
+        let box = ResultBox()
+        monitor.onSelection = { box.result = $0 }
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        let copyCalls = await tracker.calls
+        XCTAssertEqual(copyCalls, 0)
+        XCTAssertNil(box.result)
+    }
+
+    private actor CopyCallTracker {
+        var calls = 0
+        func record() { calls += 1 }
     }
 }

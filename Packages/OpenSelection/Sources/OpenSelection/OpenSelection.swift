@@ -7,61 +7,17 @@ import Foundation
 @_exported import OpenSelectionCore
 import os
 
-public typealias OpenSelectionCursorClass = CursorClass
-public typealias OpenSelectionAppIdentity = AppIdentity
-public typealias OpenSelectionGatePolicy = SelectionGatePolicy
-public typealias OpenSelectionResult = SelectionResult
-public typealias OpenSelectionPolicy = SelectionPolicy
-public typealias OpenSelectionStrategy = SelectionStrategy
-public typealias OpenSelectionConfiguration = SelectionConfiguration
-public typealias OpenSelectionCoordinator = SelectionRetrievalCoordinator
-public typealias OpenSelectionReplacer = SelectionReplacer
-public typealias OpenSelectionMonitorType = OpenSelectionMonitor
 public typealias OpenSelectionPasteAvailabilityProbe = PasteAvailabilityProbe
 public typealias OpenSelectionEditabilityProbe = EditabilityProbe
 public typealias DiagnosticsLogLevel = LogLevel
-public typealias DiagnosticsLogCategory = LogCategory
 public typealias DiagnosticsFieldValue = FieldValue
-public typealias DiagnosticsEvent = DiagnosticEvent
-public typealias DiagnosticsCascadeReport = CascadeReport
-public typealias DiagnosticsTraceID = TraceID
-public typealias DiagnosticsTriggerSource = TriggerSource
-public typealias DiagnosticsSelectionTrace = SelectionTrace
 
 public enum OpenSelection: Sendable {
-    public typealias CursorClass = OpenSelectionCursorClass
-    public typealias AppIdentity = OpenSelectionAppIdentity
-    public typealias GatePolicy = OpenSelectionGatePolicy
-    public typealias SelectionGatePolicy = OpenSelectionGatePolicy
-    public typealias Result = OpenSelectionResult
-    public typealias SelectionResult = OpenSelectionResult
-    public typealias Policy = OpenSelectionPolicy
-    public typealias SelectionPolicy = OpenSelectionPolicy
-    public typealias Strategy = OpenSelectionStrategy
-    public typealias SelectionStrategy = OpenSelectionStrategy
-    public typealias Configuration = OpenSelectionConfiguration
-    public typealias SelectionConfiguration = OpenSelectionConfiguration
-    public typealias Coordinator = OpenSelectionCoordinator
-    public typealias SelectionRetrievalCoordinator = OpenSelectionCoordinator
-    public typealias Replacer = OpenSelectionReplacer
-    public typealias SelectionReplacer = OpenSelectionReplacer
-    public typealias Monitor = OpenSelectionMonitorType
-    public typealias OpenSelectionMonitor = OpenSelectionMonitorType
-    public typealias PasteProbe = OpenSelectionPasteAvailabilityProbe
     public typealias PasteAvailabilityProbe = OpenSelectionPasteAvailabilityProbe
     public typealias EditabilityProbe = OpenSelectionEditabilityProbe
     public typealias ClipboardCoordinator = PasteboardCoordinator
-    public typealias ClipboardSession = PasteboardSession
-    public typealias ClipboardPriority = PasteboardOperationPriority
     public typealias LogLevel = DiagnosticsLogLevel
-    public typealias LogCategory = DiagnosticsLogCategory
     public typealias FieldValue = DiagnosticsFieldValue
-    public typealias DiagnosticEvent = DiagnosticsEvent
-    public typealias CascadeReport = DiagnosticsCascadeReport
-    public typealias DiagnosticsSink = OpenSelectionDiagnosticsSink
-    public typealias TraceID = DiagnosticsTraceID
-    public typealias TriggerSource = DiagnosticsTriggerSource
-    public typealias SelectionTrace = DiagnosticsSelectionTrace
 
     private static let configLock = OSAllocatedUnfairLock(initialState: SelectionConfiguration.default)
 
@@ -253,11 +209,13 @@ public enum OpenSelection: Sendable {
     public static func monitor(
         configuration: SelectionConfiguration? = nil,
         excludedBundleIDs: Set<String> = [],
+        hooks: SelectionMonitorHooks = SelectionMonitorHooks(),
         onSelection: (@Sendable (SelectionResult) -> Void)? = nil
     ) -> OpenSelectionMonitor {
         OpenSelectionMonitor(
             configuration: configuration ?? Self.configuration,
             excludedBundleIDs: excludedBundleIDs,
+            hooks: hooks,
             onSelection: onSelection
         )
     }

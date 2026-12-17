@@ -343,6 +343,7 @@
 		A571B116559543251679E39F /* ExtensionManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 704D6BE45F2AF94603F2FA07 /* ExtensionManifest.swift */; };
 		A580D05C2847CE1E3838B371 /* QuickLookPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B9D14F126A7A6B0BAF69C1B /* QuickLookPresenter.swift */; };
 		A652770546448411955ADD0E /* SettingsToolbarAccessories.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE01BC94B28C281E99C97DDE /* SettingsToolbarAccessories.swift */; };
+		A66B18217019AD923D439C3E /* ExplicitSelectionTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31674CB2C96E132EA70255C5 /* ExplicitSelectionTrigger.swift */; };
 		A68E3E6C2500AB9707C47DBD /* ActionChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 108E36CD124AAFD86FD11118 /* ActionChrome.swift */; };
 		A7E82FF079C421CFC34B859B /* ElectronAccessibilityEnablerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAF4E2C5E04391EE62481CFB /* ElectronAccessibilityEnablerTests.swift */; };
 		A84AC0EE09C7C092975A8641 /* GroupEditorPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CF590B61F0C97749C6628A1 /* GroupEditorPage.swift */; };
@@ -675,6 +676,7 @@
 		30E6ABB38EB5BC9DD5A41259 /* ActionResultDismissPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionResultDismissPolicyTests.swift; sourceTree = "<group>"; };
 		313621DB2FBED62C661AA3AD /* PermissionCopy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionCopy.swift; sourceTree = "<group>"; };
 		31413D1B3A41341818B8B6F6 /* ManifestValidationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManifestValidationTests.swift; sourceTree = "<group>"; };
+		31674CB2C96E132EA70255C5 /* ExplicitSelectionTrigger.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExplicitSelectionTrigger.swift; sourceTree = "<group>"; };
 		31BA6EC72D0F0B9DB692C71A /* CustomActionSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomActionSound.swift; sourceTree = "<group>"; };
 		31BDB1C889A7A5A40C3BF555 /* ToastClickCopyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToastClickCopyTests.swift; sourceTree = "<group>"; };
 		3359F30EB7FC15DFC02A4D9B /* OpenClipSnippetParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenClipSnippetParserTests.swift; sourceTree = "<group>"; };
@@ -1165,6 +1167,7 @@
 				69568E90CEED904F4073EEBD /* CocoaWindowFrameIndex.swift */,
 				E4D950CB69108836832D2A0F /* CurrentBrowserPage.swift */,
 				FC7FBE249ECC224CA984309D /* ElectronAccessibilityEnabler.swift */,
+				31674CB2C96E132EA70255C5 /* ExplicitSelectionTrigger.swift */,
 				635AEC1DCB29B77CB9444E78 /* PasteboardCopySafety.swift */,
 				28738CA98A3B9F200561D4C4 /* RichInputAction.swift */,
 				C68D58BC0D8D00D9FAA3D89D /* SelectionEditabilityProbe.swift */,
@@ -2542,6 +2545,7 @@
 				A4B07F7C0AA32D61F32510D5 /* DynamicActionConfigView.swift in Sources */,
 				FDAFD9DB72CEE03E7AE0AFCF /* EditabilityProbe.swift in Sources */,
 				0205C660FDC570C0E39AE4DA /* ElectronAccessibilityEnabler.swift in Sources */,
+				A66B18217019AD923D439C3E /* ExplicitSelectionTrigger.swift in Sources */,
 				CD5229C8D915490717880715 /* ExtensionCardView.swift in Sources */,
 				8338B9836EE4705E1F77FABF /* ExtensionInstallPanel.swift in Sources */,
 				3856A40C6EF48A440A8AF884 /* ExtensionPackagePage.swift in Sources */,
