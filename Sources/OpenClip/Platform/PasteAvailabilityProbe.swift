@@ -20,30 +20,24 @@ public struct PasteAvailabilityProbe: PasteAvailabilityProbing {
 
     /// Creates a probe instance using OpenSelection menu bar inspection and default timeout.
     public init() {
-        self.inner = OpenSelection.PasteAvailabilityProbe(
-            configuration: SelectionConfiguration(
-                axReadTimeout: Constants.axReadTimeout,
-                pasteProbeTimeout: Constants.pasteProbeTimeout,
-                pasteProbeMaxConcurrent: Constants.pasteProbeMaxConcurrent
-            )
-        )
+        self.inner = OpenSelection.PasteAvailabilityProbe(configuration: .default)
     }
 
     /// Testing initializer allowing callers to supply a pid-only lookup closure and custom timeout.
-    init(lookup: @escaping @Sendable (pid_t) -> Bool?, timeout: TimeInterval = Constants.pasteProbeTimeout) {
+    init(lookup: @escaping @Sendable (pid_t) -> Bool?, timeout: TimeInterval = SelectionConfiguration.default.pasteProbeTimeout) {
         self.inner = OpenSelection.PasteAvailabilityProbe(
             lookup: lookup,
             timeout: timeout,
-            maxConcurrent: Constants.pasteProbeMaxConcurrent
+            maxConcurrent: SelectionConfiguration.default.pasteProbeMaxConcurrent
         )
     }
 
     /// Testing initializer allowing callers to supply a deadline-aware lookup closure and custom timeout.
-    init(lookupWithDeadline lookup: @escaping Lookup, timeout: TimeInterval = Constants.pasteProbeTimeout) {
+    init(lookupWithDeadline lookup: @escaping Lookup, timeout: TimeInterval = SelectionConfiguration.default.pasteProbeTimeout) {
         self.inner = OpenSelection.PasteAvailabilityProbe(
             lookupWithDeadline: lookup,
             timeout: timeout,
-            maxConcurrent: Constants.pasteProbeMaxConcurrent
+            maxConcurrent: SelectionConfiguration.default.pasteProbeMaxConcurrent
         )
     }
 

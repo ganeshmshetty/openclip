@@ -5,6 +5,7 @@
 import AppKit
 import ApplicationServices
 import Core
+import OpenSelection
 
 /// Polls `AXIsProcessTrusted` with an async loop on the main actor rather than a Timer.
 @MainActor
@@ -81,7 +82,7 @@ public final class PermissionManager: ObservableObject {
     /// behavior is still `.default`, do a programmatic read first so macOS files OpenClip under the
     /// pane and shows its access prompt.
     public func requestPasteboardAccess() {
-        if #available(macOS 15.4, *), NSPasteboard.general.accessBehavior == .default {
+        if PasteboardAccessPolicy().isUnconfigured {
             _ = NSPasteboard.general.string(forType: .string)
         }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard") {
@@ -153,7 +154,6 @@ public final class PermissionManager: ObservableObject {
     }
 
     private static func queryPasteboardAccessDenied() -> Bool {
-        guard #available(macOS 15.4, *) else { return false }
-        return NSPasteboard.general.accessBehavior == .alwaysDeny
+        PasteboardAccessPolicy().deniesReads
     }
 }

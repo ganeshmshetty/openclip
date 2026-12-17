@@ -11,6 +11,7 @@ import AppKit
 import SwiftUI
 import Combine
 import Core
+import OpenSelection
 
 @MainActor
 public class PopupWindowController {

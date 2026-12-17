@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import OpenSelection
 import os
 @testable import Core
 @testable import OpenClip
@@ -1306,7 +1307,7 @@ final class MacSelectionMonitorTests: XCTestCase {
                 return Self.fixtureTarget(role: "AXTextField", selectedText: "old selection")
             }, copyCapture: { _ in
                 XCTFail("Window gestures must never attempt Copy")
-                return nil as Core.TextResult?
+                return nil as SelectionResult?
             })
 
             monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
@@ -1342,7 +1343,7 @@ final class MacSelectionMonitorTests: XCTestCase {
             return Self.fixtureTarget(role: "AXTextField", selectedText: "stale selection")
         }, copyCapture: { _ in
             XCTFail("A multi-click on window chrome must not attempt Copy")
-            return nil as Core.TextResult?
+            return nil as SelectionResult?
         })
         var pasteProbeCalls = 0
         monitor.preparePasteProbe = { _, _ in
@@ -1380,7 +1381,7 @@ final class MacSelectionMonitorTests: XCTestCase {
             return Self.fixtureTarget(role: "AXTextField", selectedText: "stale selection")
         }, copyCapture: { _ in
             XCTFail("A window changed during the settle interval must not attempt Copy")
-            return nil as Core.TextResult?
+            return nil as SelectionResult?
         })
         var pasteProbeCalls = 0
         monitor.preparePasteProbe = { _, _ in
@@ -2392,7 +2393,7 @@ final class MacSelectionMonitorTests: XCTestCase {
                 inspect: { Self.fixtureTarget(role: "AXTextField", selectedText: "native selection") },
                 copyCapture: { _ in
                     XCTFail("Native selection caching must not copy")
-                    return nil as Core.TextResult?
+                    return nil as SelectionResult?
                 }
             )
             monitor.onSelection = { _, _ in XCTFail("Passive caching must not show a popup") }
@@ -2460,36 +2461,6 @@ final class MacSelectionMonitorTests: XCTestCase {
             copyCapture: { _ in SelectionResult(text: "from copy", strategy: .keyboardCopy) }
         )
         return monitor
-    }
-
-    func testBrowserDocumentURLRunsOffMainThreadAndTimesOut() async {
-        BrowserDocumentURL.clearCache()
-        defer { BrowserDocumentURL.clearCache() }
-
-        let browser = MockTestApp(bundleID: "com.apple.Safari", pid: 42424)
-        let expected = URL(string: "https://example.com/article")!
-        let offMain = OSAllocatedUnfairLock(initialState: false)
-        let resolved = await BrowserDocumentURL.focusedDocumentURL(
-            for: browser,
-            now: Date(),
-            timeout: 0.5
-        ) { _ in
-            offMain.withLock { $0 = !Thread.isMainThread }
-            return expected
-        }
-        XCTAssertEqual(resolved, expected)
-        XCTAssertTrue(offMain.withLock { $0 })
-
-        BrowserDocumentURL.clearCache()
-        let hung = await BrowserDocumentURL.focusedDocumentURL(
-            for: browser,
-            now: Date(),
-            timeout: 0.05
-        ) { _ in
-            Thread.sleep(forTimeInterval: 0.25)
-            return expected
-        }
-        XCTAssertNil(hung, "a hung browser read must time out at the deadline")
     }
 
     func testCurrentBrowserPageRefreshesAsynchronously() async {
@@ -3035,6 +3006,59 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.handleKeyDown(keyCode: 0x00, flags: [])         // Plain 'a'
 
         XCTAssertEqual(invalidated, 2)
+    }
+
+    func testStaleWebsiteModeLookupDoesNotOverwriteNewerGestureContext() async {
+        let store = MemorySettingsStore()
+        store.set(.isAppEnabled, value: true)
+        let monitor = makeMonitor(settingsStore: store)
+        monitor.isExcludedBundle = { _ in false }
+        let safari = MockTestApp(bundleID: "com.apple.Safari", pid: 7771)
+        monitor.frontmostAppProvider = { safari }
+        monitor.policyResolver = { _ in
+            AppPolicyContext(
+                retrievalMode: .axWebArea,
+                websiteRules: [WebsiteRule(pattern: "claude.ai", mode: .hotkeyOnly)]
+            )
+        }
+
+        var urlCall = 0
+        var firstLookupContinuation: CheckedContinuation<URL?, Never>?
+        let firstLookupStarted = expectation(description: "first website lookup started")
+        monitor.documentURLProvider = { _ in
+            urlCall += 1
+            if urlCall == 1 {
+                firstLookupStarted.fulfill()
+                return await withCheckedContinuation { firstLookupContinuation = $0 }
+            }
+            return URL(string: "https://claude.ai/chat/new")
+        }
+
+        var onSelectionCalls = 0
+        monitor.onSelection = { _, _ in onSelectionCalls += 1 }
+        monitor.retriever = SelectionRetrievalCoordinator(
+            inspect: { Self.fixtureTarget(role: "AXTextArea", selectedText: "hotkey-only selection") },
+            copyCapture: { _ in nil }
+        )
+
+        // Start gesture 1 on an allowed URL, paused mid-websiteMode lookup.
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: safari, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        let firstTask = monitor.debounceTask
+        await fulfillment(of: [firstLookupStarted], timeout: 1.0)
+
+        // Start gesture 2 on a hotkeyOnly URL, cancelling gesture 1.
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: safari, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        // Resume stale gesture 1 lookup after gesture 2 already resolved.
+        firstLookupContinuation?.resume(returning: URL(string: "https://example.com/allowed"))
+        await firstTask?.value
+
+        XCTAssertEqual(onSelectionCalls, 0, "Stale website lookup must never override hotkeyOnly suppression")
+        XCTAssertEqual(monitor.latestSelection?.context.text, "hotkey-only selection")
+        XCTAssertEqual(monitor.lastReadResponse?.status, .policyBlocked)
     }
 }
 

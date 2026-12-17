@@ -14,7 +14,7 @@ final class ActionEligibilityTests: XCTestCase {
         editable: Bool? = true,
         paste: Bool? = true,
         usedKeyboardCopy: Bool = false,
-        retrievalMode: SelectionRetrievalMode = .axTextControl
+        retrievalMode: SelectionStrategy = .axTextControl
     ) -> SelectionContext {
         SelectionContext(
             text: text,
@@ -108,7 +108,7 @@ final class ActionEligibilityTests: XCTestCase {
         )
         XCTAssertEqual(
             ActionEligibility.requirement(for: .pasteContent(RichPasteboardPayload(flavors: [
-                RichPasteboardFlavor(type: "public.file-url", data: Data())
+                PasteboardFlavor(type: "public.file-url", data: Data())
             ]))),
             .pasteboardPaste
         )

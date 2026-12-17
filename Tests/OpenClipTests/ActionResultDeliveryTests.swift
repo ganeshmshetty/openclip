@@ -131,7 +131,7 @@ final class ActionResultDeliveryTests: XCTestCase {
 
     func testFilePayloadUsesThePasteMenuInsteadOfTextInsertion() {
         let payload = RichPasteboardPayload(flavors: [
-            RichPasteboardFlavor(type: "public.file-url", data: Data("file:///tmp/a".utf8))
+            PasteboardFlavor(type: "public.file-url", data: Data("file:///tmp/a".utf8))
         ])
         let (pasted, _) = ActionResultDelivery.resolve(
             raw: .pasteContent(payload),
@@ -1071,7 +1071,7 @@ final class ActionResultDeliveryTests: XCTestCase {
         defer { controller.hide() }
 
         let payload = RichPasteboardPayload(flavors: [
-            RichPasteboardFlavor(type: "public.file-url", data: Data("file:///tmp/a".utf8))
+            PasteboardFlavor(type: "public.file-url", data: Data("file:///tmp/a".utf8))
         ])
         controller.deliverResult(.pasteContent(payload))
 

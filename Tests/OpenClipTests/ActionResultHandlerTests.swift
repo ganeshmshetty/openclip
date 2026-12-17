@@ -1,4 +1,5 @@
 import XCTest
+import OpenSelection
 @testable import Core
 @testable import OpenClip
 
@@ -66,7 +67,7 @@ final class ActionResultHandlerTests: XCTestCase {
         let selection = SelectionContext(text: "AX plain text", sourceApp: AppIdentity(source), selectionGeneration: 12)
         try await handler.handle(.copySelection(selection), in: nil, targetApp: source,
                                  isSelectionCurrent: { $0.selectionGeneration == 12 })
-        XCTAssertEqual(poster.keys, [Constants.copyVirtualKey])
+        XCTAssertEqual(poster.keys, [SelectionConfiguration.default.copyVirtualKey])
         XCTAssertEqual(board.changeCount, copiedCount)
         XCTAssertEqual(board.data(forType: custom), Data([1, 2, 3]))
         XCTAssertEqual(board.string(forType: .html), "<b>Bold</b>")
@@ -223,8 +224,8 @@ final class ActionResultHandlerTests: XCTestCase {
         let payload = RichPasteboardPayload(
             plainText: "Checklist",
             flavors: [
-                RichPasteboardFlavor(type: "public.utf8-plain-text", data: Data("Checklist".utf8)),
-                RichPasteboardFlavor(type: proprietaryType, data: proprietaryData)
+                PasteboardFlavor(type: "public.utf8-plain-text", data: Data("Checklist".utf8)),
+                PasteboardFlavor(type: proprietaryType, data: proprietaryData)
             ]
         )
         try await handler.handle(.copyContent(payload), in: nil)
@@ -274,7 +275,7 @@ final class ActionResultHandlerTests: XCTestCase {
         try await handler.handle(.paste("TargetAppText"), in: nil, targetApp: app)
         XCTAssertEqual(activatedPID, app.processIdentifier)
         XCTAssertEqual(checkedPID, app.processIdentifier)
-        XCTAssertEqual(poster.keys, [Constants.vVirtualKey])
+        XCTAssertEqual(poster.keys, [SelectionConfiguration.default.pasteVirtualKey])
     }
 
     func testFailedActivationDoesNotWriteClipboardOrPostPaste() async {

@@ -40,7 +40,7 @@ internal final class DoubleTapModifierMonitor {
         NSWorkspace.shared.frontmostApplication
     }
     internal var currentMouseLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
-    internal var currentCursorProvider: @MainActor () -> CursorClass = { CursorClassifier.current.asCore }
+    internal var currentCursorProvider: @MainActor () -> CursorClass = { CursorClassifier.current }
     internal var now: @MainActor () -> Date = { Date() }
     internal var isExcludedBundle: @MainActor (String) -> Bool = { AppFilter.isExcluded(bundleID: $0) }
     internal var policyResolver: @MainActor (AppIdentity) -> AppPolicyContext = { identity in
@@ -261,131 +261,63 @@ internal final class DoubleTapModifierMonitor {
         appIdentity: AppIdentity,
         taskID: UUID
     ) async {
-        let generation = selectionMonitor?.selectionGeneration
-        let requiredPID = frontApp.processIdentifier
-
-        let isTriggerAuthorized: PasteboardCopyEngine.CopyAuthorization = { [weak self] in
-            guard let self, !Task.isCancelled, self.activeTriggerID == taskID else { return false }
-            guard self.configuredModifier != .none else { return false }
-            guard self.settingsStore.get(.pauseUntilTimestamp) <= self.now().timeIntervalSince1970 else {
-                return false
-            }
-            guard !self.isCaptureTextActive() else { return false }
-            guard let currentApp = self.frontmostAppProvider(),
-                  currentApp.processIdentifier == requiredPID else { return false }
-            if let popupController = self.popupController {
-                if popupController.cardIsModal,
-                   let cardSourceBundleID = popupController.sourceAppBundleID,
-                   let activeBundleID = currentApp.bundleIdentifier,
-                   cardSourceBundleID == activeBundleID {
+        let response = await ExplicitSelectionTrigger.collect(.init(
+            frontmostApp: frontApp,
+            requestedPID: frontApp.processIdentifier,
+            selectionMonitor: selectionMonitor,
+            popupController: popupController,
+            retriever: retriever,
+            pasteboardAccess: pasteboardAccess,
+            clipboardPasteboard: clipboardPasteboard,
+            didLogPasteboardDenied: didLogPasteboardDenied,
+            didLogSlowPasteboard: didLogSlowPasteboard,
+            updatePasteboardLogFlags: { [weak self] denied, slow in
+                self?.didLogPasteboardDenied = denied
+                self?.didLogSlowPasteboard = slow
+            },
+            policyResolver: policyResolver,
+            documentURLProvider: documentURLProvider,
+            currentCursorProvider: currentCursorProvider,
+            currentMouseLocation: currentMouseLocation,
+            now: now,
+            isAuthorized: { [weak self] _, requiredPID, generation in
+                guard let self, self.activeTriggerID == taskID else { return false }
+                guard self.configuredModifier != .none else { return false }
+                guard self.settingsStore.get(.pauseUntilTimestamp) <= self.now().timeIntervalSince1970 else {
                     return false
                 }
-                if popupController.isVisible, popupController.modeStore.mode != .content {
+                guard !self.isCaptureTextActive() else { return false }
+                guard let currentApp = self.frontmostAppProvider(),
+                      currentApp.processIdentifier == requiredPID else { return false }
+                if let popupController = self.popupController {
+                    if popupController.cardIsModal,
+                       let cardSourceBundleID = popupController.sourceAppBundleID,
+                       let activeBundleID = currentApp.bundleIdentifier,
+                       cardSourceBundleID == activeBundleID {
+                        return false
+                    }
+                    if popupController.isVisible, popupController.modeStore.mode != .content {
+                        return false
+                    }
+                }
+                if let bundleID = currentApp.bundleIdentifier, self.isExcludedBundle(bundleID) {
                     return false
                 }
-            }
-            if let bundleID = currentApp.bundleIdentifier, self.isExcludedBundle(bundleID) {
-                return false
-            }
-            let currentIdentity = AppIdentity(currentApp)
-            guard currentIdentity.ruleIdentifier != nil else { return false }
-            guard !self.policyResolver(currentIdentity).disabled else { return false }
-            guard self.selectionMonitor?.selectionGeneration == generation else { return false }
-            return true
-        }
-
-        guard isTriggerAuthorized() else { return }
-
-        var policy = policyResolver(appIdentity)
-        if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: appIdentity.bundleIdentifier, policy: policy) {
-            let url = await documentURLProvider(frontApp)
-            guard isTriggerAuthorized() else { return }
-            policy = policyResolver(appIdentity)
-            if policy.disabled || WebsitePolicyGate.isDisabled(url: url, policy: policy) {
-                return
-            }
-        }
-
-        if let monitored = await selectionMonitor?.currentSelection(for: appIdentity) {
-            guard isTriggerAuthorized() else { return }
-            let text = monitored.context.text
-            if !monitored.context.isClipboardFallback,
-               TextSanitizer.isSubstantial(text),
-               text.utf8.count <= Constants.maxTextLength {
-                let canPaste: Bool?
-                if let cachedCanPaste = monitored.canPaste {
-                    canPaste = cachedCanPaste
-                } else {
-                    canPaste = await popupController?.preparePasteProbe(for: frontApp, policy: policy).value
-                    guard isTriggerAuthorized() else { return }
-                }
-        let context = monitored.context
-                    .with(cursorPosition: currentMouseLocation())
-                    .with(pasteTargetAvailable: canPaste)
-                showActionBar(for: context, pasteAvailable: canPaste, enterKeyboardNavigation: true)
-                return
-            }
-        }
-
-        guard isTriggerAuthorized() else { return }
-        policy = policyResolver(appIdentity)
-        guard !policy.disabled else { return }
-        let probeTask = popupController?.preparePasteProbe(for: frontApp, policy: policy)
-
-        let allowCopyFallback = PasteboardCopySafety.evaluateExplicitCopyEligibility(
-            access: pasteboardAccess,
-            pasteboard: clipboardPasteboard,
-            didLogDenied: &didLogPasteboardDenied,
-            didLogSlow: &didLogSlowPasteboard
-        )
-        let copyCapture = PasteboardCopySafety.makeExplicitCopyCapture(
-            allowCopy: allowCopyFallback,
-            isTriggerAuthorized: isTriggerAuthorized
-        )
-
-        let coordinator = retriever ?? SelectionRetrievalCoordinator(detailedCopyCapture: copyCapture)
-        let read = await coordinator.retrieveResponse(
-            for: appIdentity,
-            policy: policy,
-            cursor: currentCursorProvider(),
-            allowCopyFallback: allowCopyFallback,
-            requireCopyEvidence: false,
-            trigger: .keyboardShortcut
-        )
-        guard isTriggerAuthorized() else { return }
-        guard read.status != .cancelled,
-              read.status != .targetChanged,
-              read.status != .policyBlocked,
-              read.status != .busy,
-              let result = read.result else {
-            return
-        }
-        guard TextSanitizer.isSubstantial(result.text),
-              result.text.utf8.count <= Constants.maxTextLength else {
-            return
-        }
-
-        let canPaste = await probeTask?.value
-        guard isTriggerAuthorized() else { return }
-
-        let context = SelectionContext(
-            text: result.text,
-            sourceApp: appIdentity,
-            cursorPosition: currentMouseLocation(),
-            selectionBounds: result.bounds,
-            timestamp: now(),
-            appPolicy: policy,
-            isClipboardFallback: false,
-            html: result.html,
-            rtf: result.rtf,
-            flavors: result.flavors,
-            selectionGeneration: generation,
-            isEditable: read.isEditable,
-            usedKeyboardCopy: read.usedKeyboardCopy,
-            pasteTargetAvailable: canPaste,
-            traceID: read.traceID
-        )
-        showActionBar(for: context, pasteAvailable: canPaste, enterKeyboardNavigation: true)
+                let currentIdentity = AppIdentity(currentApp)
+                guard currentIdentity.ruleIdentifier != nil else { return false }
+                guard !self.policyResolver(currentIdentity).disabled else { return false }
+                guard self.selectionMonitor?.selectionGeneration == generation else { return false }
+                return true
+            },
+            deniedStatus: { _ in .targetChanged },
+            allowsCachedClipboardFallback: false,
+            probePasteWhenCachedCanPasteMissing: true,
+            allowsClipboardFallback: false,
+            allowsEmptyText: false,
+            onClipboardFallback: nil
+        ))
+        guard let context = response.context else { return }
+        showActionBar(for: context, pasteAvailable: response.canPaste, enterKeyboardNavigation: true)
     }
 
     private func showActionBar(

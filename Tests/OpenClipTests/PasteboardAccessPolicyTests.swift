@@ -1,17 +1,9 @@
 import AppKit
+import OpenSelection
 import os
 import XCTest
 @testable import Core
 @testable import OpenClip
-
-final class PasteboardAccessPolicyTests: XCTestCase {
-    func testOnlyAlwaysDenyBlocksReads() {
-        XCTAssertTrue(PasteboardAccessPolicy(read: { .denied }).deniesReads)
-        XCTAssertFalse(PasteboardAccessPolicy(read: { .allowed }).deniesReads)
-        XCTAssertFalse(PasteboardAccessPolicy(read: { .asks }).deniesReads)
-        XCTAssertFalse(PasteboardAccessPolicy(read: { .unknown }).deniesReads)
-    }
-}
 
 @MainActor
 final class HotkeyPasteboardDenialTests: XCTestCase {

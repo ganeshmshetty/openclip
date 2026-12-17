@@ -324,7 +324,7 @@ public final class ToastPanelController {
 
     private static func defaultCopyToPasteboard(_ text: String) {
         Task { @MainActor in
-            let session = try? await OpenSelection.ClipboardCoordinator.shared.acquireSession(
+            let session = try? await PasteboardCoordinator.shared.acquireSession(
                 priority: .userAction,
                 pasteboard: .general
             )

@@ -7,6 +7,7 @@ import SwiftUI
 import AppKit
 import ImageIO
 import Core
+import OpenSelection
 
 @MainActor
 struct PopupPreview: View {

@@ -7,6 +7,7 @@ import AppKit
 import Combine
 import KeyboardShortcuts
 import Core
+import OpenSelection
 
 extension KeyboardShortcuts.Name {
     public static let togglePopup = Self("togglePopup", initial: .init(.c, modifiers: [.command, .option]))
@@ -387,147 +388,48 @@ public final class HotkeyManager {
             }
             return response
         }
-        let generation = selectionMonitor?.selectionGeneration
         guard !Task.isCancelled,
               Self.triggerAllowed(frontmost: frontmostApp),
-              let frontApp = frontmostApp else { return finish(.init(status: Task.isCancelled ? .cancelled : .policyBlocked)) }
-
-        let requiredPID = requestedPID ?? frontApp.processIdentifier
-        let isTriggerAuthorized: PasteboardCopyEngine.CopyAuthorization = { [weak self] in
-            guard !Task.isCancelled,
-                  Self.triggerAllowed(frontmost: frontApp) else { return false }
-            guard self?.frontmostPIDProvider() == requiredPID else { return false }
-            guard self?.selectionMonitor?.selectionGeneration == generation else { return false }
-            return true
+              let frontApp = frontmostApp else {
+            return finish(.init(status: Task.isCancelled ? .cancelled : .policyBlocked))
         }
 
-        var retrievalTraceID: UInt64?
-        func denied() -> SelectionTriggerResponse {
-            let status: SelectionReadStatus = Task.isCancelled
-                ? .cancelled : (!Self.triggerAllowed(frontmost: frontApp) ? .policyBlocked : .targetChanged)
-            return finish(.init(status: status, traceID: retrievalTraceID))
-        }
-
-        guard isTriggerAuthorized() else { return denied() }
-
-        let appIdentity = AppIdentity(frontApp)
-        var policy = RuleEngine.shared.resolvePolicies(for: appIdentity)
-        if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: appIdentity.bundleIdentifier, policy: policy) {
-            let url = await documentURLProvider(frontApp)
-            guard isTriggerAuthorized() else { return denied() }
-            policy = RuleEngine.shared.resolvePolicies(for: appIdentity)
-            if policy.disabled || WebsitePolicyGate.isDisabled(url: url, policy: policy) {
-                return finish(.init(status: .policyBlocked))
+        let response = await ExplicitSelectionTrigger.collect(.init(
+            frontmostApp: frontApp,
+            requestedPID: requestedPID,
+            selectionMonitor: selectionMonitor,
+            popupController: popupController,
+            retriever: retriever,
+            pasteboardAccess: pasteboardAccess,
+            clipboardPasteboard: clipboardPasteboard,
+            didLogPasteboardDenied: didLogPasteboardDenied,
+            didLogSlowPasteboard: didLogSlowPasteboard,
+            updatePasteboardLogFlags: { [weak self] denied, slow in
+                self?.didLogPasteboardDenied = denied
+                self?.didLogSlowPasteboard = slow
+            },
+            policyResolver: { RuleEngine.shared.resolvePolicies(for: $0) },
+            documentURLProvider: documentURLProvider,
+            currentCursorProvider: { CursorClassifier.current },
+            currentMouseLocation: { NSEvent.mouseLocation },
+            now: { Date() },
+            isAuthorized: { [weak self] app, requiredPID, generation in
+                guard let self, Self.triggerAllowed(frontmost: app) else { return false }
+                guard self.frontmostPIDProvider() == requiredPID else { return false }
+                guard self.selectionMonitor?.selectionGeneration == generation else { return false }
+                return true
+            },
+            deniedStatus: { app in
+                !Self.triggerAllowed(frontmost: app) ? .policyBlocked : .targetChanged
+            },
+            allowsCachedClipboardFallback: true,
+            probePasteWhenCachedCanPasteMissing: false,
+            allowsClipboardFallback: true,
+            allowsEmptyText: allowsEmptyText,
+            onClipboardFallback: { [weak self] changeCount, text in
+                self?.lastFallbackClipboard = (changeCount, text)
             }
-        }
-
-        // Fast path: reuse active monitored selection without blocking on AX tree walk
-        if let monitored = await selectionMonitor?.currentSelection(for: appIdentity) {
-            guard isTriggerAuthorized() else { return denied() }
-            let text = monitored.context.text
-            if TextSanitizer.isSubstantial(text),
-               text.utf8.count <= Constants.maxTextLength {
-                let context = monitored.context.with(cursorPosition: NSEvent.mouseLocation)
-                return finish(.init(context: context, canPaste: monitored.canPaste,
-                    status: context.isClipboardFallback ? .clipboardFallback : .selection))
-            }
-        }
-
-        guard isTriggerAuthorized() else { return denied() }
-        policy = RuleEngine.shared.resolvePolicies(for: appIdentity)
-        guard !policy.disabled else { return denied() }
-        let probeTask = popupController?.preparePasteProbe(for: frontApp, policy: policy)
-
-        var retrievedText = ""
-        var selectionBounds: CGRect? = nil
-        var selectionHTML: String?
-        var selectionRTF: String?
-        var selectionFlavors: [RichPasteboardFlavor] = []
-
-        let allowCopyFallback = PasteboardCopySafety.evaluateExplicitCopyEligibility(
-            access: pasteboardAccess,
-            pasteboard: clipboardPasteboard,
-            didLogDenied: &didLogPasteboardDenied,
-            didLogSlow: &didLogSlowPasteboard
-        )
-        let copyCapture = PasteboardCopySafety.makeExplicitCopyCapture(
-            allowCopy: allowCopyFallback,
-            isTriggerAuthorized: isTriggerAuthorized
-        )
-
-        let coordinator = retriever ?? SelectionRetrievalCoordinator(detailedCopyCapture: copyCapture)
-        let read = await coordinator.retrieveResponse(
-            for: appIdentity,
-            policy: policy,
-            cursor: CursorClassifier.current.asCore,
-            allowCopyFallback: allowCopyFallback,
-            requireCopyEvidence: false,
-            trigger: .keyboardShortcut
-        )
-        retrievalTraceID = read.traceID
-        if let result = read.result {
-            retrievedText = result.text
-            selectionBounds = result.bounds
-            selectionHTML = result.html
-            selectionRTF = result.rtf
-            selectionFlavors = result.flavors
-        }
-
-        guard isTriggerAuthorized() else { return denied() }
-
-        if read.status == .cancelled || read.status == .targetChanged || read.status == .policyBlocked || read.status == .busy {
-            return finish(.init(status: read.status))
-        }
-        var isClipboardFallback = false
-        if retrievedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           allowCopyFallback {
-            let pasteboard = clipboardPasteboard
-            let currentChangeCount = pasteboard.changeCount
-            if let clipboard = clipboardString(from: pasteboard),
-               !clipboard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                retrievedText = clipboard
-                isClipboardFallback = true
-                lastFallbackClipboard = (currentChangeCount, clipboard)
-                selectionHTML = pasteboard.string(forType: .html)
-                selectionRTF = pasteboard.string(forType: .rtf)
-                selectionFlavors = []
-            }
-        }
-
-        if Task.isCancelled { return denied() }
-        guard retrievedText.utf8.count <= Constants.maxTextLength else {
-            return finish(.init(status: .tooLarge, retrievalStatus: read.status, traceID: read.traceID))
-        }
-        if !TextSanitizer.isSubstantial(retrievedText) {
-            guard allowsEmptyText else { return finish(.init(status: read.status, retrievalStatus: read.status, traceID: read.traceID)) }
-            retrievedText = ""
-            isClipboardFallback = false
-            selectionHTML = nil
-            selectionRTF = nil
-            selectionFlavors = []
-        }
-
-        var context = SelectionContext(
-            text: retrievedText,
-            sourceApp: appIdentity,
-            cursorPosition: NSEvent.mouseLocation,
-            selectionBounds: selectionBounds,
-            timestamp: Date(),
-            appPolicy: policy,
-            isClipboardFallback: isClipboardFallback,
-            html: selectionHTML,
-            rtf: selectionRTF,
-            flavors: selectionFlavors,
-            selectionGeneration: generation,
-            isEditable: read.isEditable,
-            usedKeyboardCopy: read.usedKeyboardCopy,
-            traceID: read.traceID
-        )
-        let canPaste = await probeTask?.value
-        context = context.with(pasteTargetAvailable: canPaste)
-        guard isTriggerAuthorized() else { return denied() }
-        return finish(.init(context: context, canPaste: canPaste,
-            status: isClipboardFallback ? .clipboardFallback : (retrievedText.isEmpty ? .noSelection : .selection),
-            retrievalStatus: read.status, traceID: read.traceID))
+        ))
+        return finish(response)
     }
 }
