@@ -12,19 +12,19 @@ final class SelectionGatePolicyTests: XCTestCase {
         XCTAssertEqual(SelectionGatePolicy.lenient.allowedCursors, [.beam, .arrow, .pointingHand, .unknown])
     }
 
-    func testSelectionRetrievalModeCodableRoundTripsAllCases() throws {
+    func testSelectionStrategyCodableRoundTripsAllCases() throws {
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
-        for mode in SelectionRetrievalMode.allCases {
-            let decoded = try decoder.decode(SelectionRetrievalMode.self, from: encoder.encode(mode))
+        for mode in SelectionStrategy.allCases {
+            let decoded = try decoder.decode(SelectionStrategy.self, from: encoder.encode(mode))
             XCTAssertEqual(mode, decoded)
         }
     }
 
-    func testSelectionRetrievalModeDecodesKebabCaseRawValues() throws {
-        let json = #"["ax-text-control","ax-web-area","browser-script","menu-copy","keyboard-copy"]"#
-        let modes = try JSONDecoder().decode([SelectionRetrievalMode].self, from: Data(json.utf8))
-        XCTAssertEqual(modes, SelectionRetrievalMode.allCases)
+    func testSelectionStrategyDecodesKebabCaseRawValues() throws {
+        let json = #"["ax-text-control","ax-web-area","browser-script","menu-copy","keyboard-copy","office-script"]"#
+        let modes = try JSONDecoder().decode([SelectionStrategy].self, from: Data(json.utf8))
+        XCTAssertEqual(modes, SelectionStrategy.allCases)
     }
 
     func testCursorClassCodableRoundTrips() throws {

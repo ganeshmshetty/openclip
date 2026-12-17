@@ -6,6 +6,7 @@
 import SwiftUI
 import AppKit
 import Core
+import OpenSelection
 
 @MainActor
 public struct AddApplicationPage: View {

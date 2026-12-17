@@ -7,6 +7,7 @@
 import AppKit
 import Combine
 import Core
+import OpenSelection
 
 @MainActor
 final class CurrentBrowserPage: NSObject, ObservableObject {

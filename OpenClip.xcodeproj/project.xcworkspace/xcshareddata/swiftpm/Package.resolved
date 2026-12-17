@@ -1,5 +1,5 @@
 {
-  "originHash" : "2c396b0e224b887dd352ec06da082964500bd4f69d8594b5a15c0756139501f2",
+  "originHash" : "3fa7bc311b166f80fea9dde6812f5cbe61a96ceca2ac4fc5252691ef90ba6bf5",
   "pins" : [
     {
       "identity" : "keyboardshortcuts",
@@ -17,15 +17,6 @@
       "state" : {
         "revision" : "2849f5323265386e200484b0d0f896e73c3411b9",
         "version" : "6.0.1"
-      }
-    },
-    {
-      "identity" : "openselection",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/ganeshmshetty/OpenSelection.git",
-      "state" : {
-        "revision" : "e5e126a7629c9d043ec1b2e8fc8f6e583a19837b",
-        "version" : "2.16.10"
       }
     },
     {

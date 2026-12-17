@@ -4,6 +4,7 @@
 // Evaluates active selection contexts against application rules to determine if OpenClip actions should be enabled or suppressed.
 import Foundation
 import Combine
+import OpenSelectionCore
 
 public struct RuleEngineConfig: Codable, Sendable, Equatable {
     public let rules: [AppRule]

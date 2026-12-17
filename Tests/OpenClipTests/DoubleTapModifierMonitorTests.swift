@@ -457,7 +457,7 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
                 await MainActor.run {
                     monitor.frontmostAppProvider = { MockApp(bundleID: "com.apple.Safari", pid: 6002) }
                 }
-                return TextResult(text: "stale selection")
+                return SelectionResult(text: "stale selection", strategy: .keyboardCopy)
             }
         )
         performDoubleTap(.option, on: monitor, startAt: 3.0)
@@ -474,7 +474,7 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
                 await MainActor.run {
                     cachedMonitor.clearSelection()
                 }
-                return TextResult(text: "invalidated selection")
+                return SelectionResult(text: "invalidated selection", strategy: .keyboardCopy)
             }
         )
         performDoubleTap(.option, on: monitor, startAt: 4.0)
@@ -533,7 +533,7 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
             inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: nil) },
             copyCapture: { _ in
                 try? await Task.sleep(nanoseconds: 40_000_000)
-                return TextResult(text: "copied from whatsapp")
+                return SelectionResult(text: "copied from whatsapp", strategy: .keyboardCopy)
             }
         )
 

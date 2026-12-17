@@ -9,8 +9,6 @@ public enum Constants {
     public static let maxTextLength: Int = 10_485_760
     public static let pasteboardRestoreDelay: TimeInterval = 0.8
     public static let deleteVirtualKey: CGKeyCode = 0x33
-    public static let vVirtualKey: CGKeyCode = 0x09
-    public static let copyVirtualKey: CGKeyCode = 0x08
     public static let actionErrorDomain: String = "OpenClip.ActionError"
     public static let actionErrorCode: Int = 1
 
@@ -85,31 +83,6 @@ public enum Constants {
 
     /// Delay before a handed-off .ics file is deleted, long enough for Calendar to finish importing it.
     public static let icsCleanupDelay: TimeInterval = 20
-
-    /// Max seconds for one AX inspect or Edit ▸ Copy press; a blocked AX call must not hold a permit past this.
-    public static let axReadTimeout: TimeInterval = 0.5
-    /// Max concurrent AX inspects and Edit ▸ Copy presses. Permits release at the deadline, not when a blocked call returns.
-    public static let axMaxConcurrentInspects: Int = 4
-
-    /// Hard deadline for the Paste-probe's AX menu walk so an unresponsive app cannot hang delivery; timeout reads as "unknown" (copy).
-    public static let pasteProbeTimeout: TimeInterval = 0.4
-    /// Max concurrent paste probes, separate from the inspect limit. Permits release at `pasteProbeTimeout`.
-    public static let pasteProbeMaxConcurrent: Int = 4
-
-    /// Hard deadline (seconds) for the browser-script retrieval bridge to return a selection.
-    public static let browserScriptTimeout: TimeInterval = 1.0
-
-    /// Hard deadline (seconds) for reading the clipboard after issuing a Cmd+C copy.
-    public static let pasteboardCopyTimeout: TimeInterval = 0.25
-
-    /// Longer copy-poll deadline for Safari, whose copy path settles more slowly.
-    public static let safariPasteboardCopyTimeout: TimeInterval = 0.4
-
-    /// Poll interval (seconds) while waiting for the AX web-area text to settle after focus.
-    public static let webAreaSettleInterval: TimeInterval = 0.05
-
-    /// Max polls before giving up on the AX web-area text settling.
-    public static let webAreaSettleMaxRetries: Int = 6
 
     /// Throttle interval (seconds) for keyboard selection gestures (Cmd+A, Shift+arrow) to prevent rapid repeated retrievals while holding keys.
     public static let keyboardSelectionDebounceInterval: TimeInterval = 0.15

@@ -1,10 +1,5 @@
 import Foundation
-
-/// Domain outcome vocabulary: no platform APIs or user content in reason codes.
-public enum SelectionReadStatus: String, Sendable, Codable, Equatable {
-    case selection, noSelection, targetChanged, timedOut, copyBlocked, cancelled
-    case clipboardFallback, policyBlocked, busy, failed, tooLarge
-}
+import OpenSelectionCore
 
 public struct TextReadResponse: Sendable {
     public let result: TextResult?

@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import SwiftUI
+import OpenSelection
 @testable import OpenClip
 @testable import Core
 

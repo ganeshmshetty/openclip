@@ -3,6 +3,7 @@
 //
 // Defines the protocol interface for monitoring system-wide text selection events.
 import Foundation
+import OpenSelectionCore
 
 public protocol SelectionMonitoring: AnyObject, Sendable {
     @MainActor var onSelection: ((SelectionContext, Bool?) -> Void)? { get set }

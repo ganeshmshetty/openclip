@@ -3,3 +3,4 @@
 //
 // Defines the root Core module structure and architectural boundaries.
 // Enforces that the Core target contains pure domain models and logic free of AppKit and SwiftUI dependencies.
+@_exported import OpenSelectionCore

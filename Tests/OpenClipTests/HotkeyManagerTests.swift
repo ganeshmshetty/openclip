@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import KeyboardShortcuts
+import OpenSelection
 @testable import OpenClip
 @testable import Core
 
@@ -60,7 +61,7 @@ final class HotkeyManagerTests: XCTestCase {
             inspect: { _ in AXElementInspector.Target() },
             copyCapture: { _ in
                 await MainActor.run { manager.frontmostPIDProvider = { 2002 } }
-                return Core.TextResult(text: "stale text")
+                return SelectionResult(text: "stale text", strategy: .keyboardCopy)
             }
         )
         let result = await manager.collectTrigger(frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"))
@@ -73,7 +74,7 @@ final class HotkeyManagerTests: XCTestCase {
             inspect: { _ in AXElementInspector.Target() },
             copyCapture: { _ in
                 await MainActor.run { manager.frontmostPIDProvider = { 2002 } }
-                return Core.TextResult(text: "old selection")
+                return SelectionResult(text: "old selection", strategy: .keyboardCopy)
             })
         let response = await manager.collectTriggerResponse(frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"))
         XCTAssertEqual(response.status, .targetChanged)
@@ -88,7 +89,7 @@ final class HotkeyManagerTests: XCTestCase {
             inspect: { _ in AXElementInspector.Target() },
             copyCapture: { _ in
                 await MainActor.run { monitor.clearSelection() }
-                return Core.TextResult(text: "old field")
+                return SelectionResult(text: "old field", strategy: .keyboardCopy)
             })
         let response = await manager.collectTriggerResponse(frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"))
         XCTAssertEqual(response.status, .targetChanged)
@@ -629,7 +630,7 @@ final class HotkeyManagerTests: XCTestCase {
 
         let app = MockFrontmostApp(bundleID: "com.apple.TextEdit")
         let sourceApp = AppIdentity(app)
-        let sampleFlavors = [RichPasteboardFlavor(type: "public.utf8-plain-text", data: Data("Cached sample text".utf8))]
+        let sampleFlavors = [PasteboardFlavor(type: "public.utf8-plain-text", data: Data("Cached sample text".utf8))]
         let context = SelectionContext(
             text: "Cached sample text",
             sourceApp: sourceApp,
@@ -660,7 +661,7 @@ final class HotkeyManagerTests: XCTestCase {
 
         let app = MockFrontmostApp(bundleID: "com.apple.TextEdit")
         let sourceApp = AppIdentity(app)
-        let sampleFlavors = [RichPasteboardFlavor(type: "public.utf8-plain-text", data: Data("Sync sample text".utf8))]
+        let sampleFlavors = [PasteboardFlavor(type: "public.utf8-plain-text", data: Data("Sync sample text".utf8))]
         let context = SelectionContext(
             text: "Sync sample text",
             sourceApp: sourceApp,
@@ -690,8 +691,8 @@ final class HotkeyManagerTests: XCTestCase {
 
         let app = MockFrontmostApp(bundleID: "com.sublimetext.4")
         let sampleFlavors = [
-            RichPasteboardFlavor(type: "public.html", data: Data("<p>Fresh text</p>".utf8)),
-            RichPasteboardFlavor(type: "com.apple.custom", data: Data([10, 20, 30]))
+            PasteboardFlavor(type: "public.html", data: Data("<p>Fresh text</p>".utf8)),
+            PasteboardFlavor(type: "com.apple.custom", data: Data([10, 20, 30]))
         ]
 
         manager.retriever = SelectionRetrievalCoordinator(
@@ -699,12 +700,13 @@ final class HotkeyManagerTests: XCTestCase {
                 AXElementInspector.Target()
             },
             copyCapture: { _ in
-                Core.TextResult(
+                SelectionResult(
                     text: "Fresh text",
                     bounds: CGRect(x: 10, y: 20, width: 30, height: 40),
                     html: "<p>Fresh text</p>",
                     rtf: "{\\rtf1 Fresh text}",
-                    flavors: sampleFlavors
+                    flavors: sampleFlavors,
+                    strategy: .keyboardCopy
                 )
             }
         )
@@ -835,6 +837,38 @@ final class HotkeyManagerTests: XCTestCase {
         manager.handleTogglePopup(frontmostApp: MockFrontmostApp(bundleID: "com.apple.TextEdit"), settingsStore: store)
         XCTAssertTrue(controller.isVisible)
         XCTAssertEqual(controller.modeStore.mode, .search)
+    }
+
+    func testExplicitCopyCaptureReachesRealPasteboardEngineDespiteSlowTypes() async {
+        let manager = HotkeyManager.shared
+        let board = manager.clipboardPasteboard
+        let boardName = board.name
+        defer { board.releaseGlobally() }
+
+        let rtfdItem = NSPasteboardItem()
+        rtfdItem.setData(Data([0x01]), forType: NSPasteboard.PasteboardType("public.rtfd"))
+        board.clearContents()
+        board.writeObjects([rtfdItem])
+
+        let copyCapture = ExplicitSelectionTrigger.makeCopyCapture(
+            allowCopyFallback: true,
+            pasteboardAccess: PasteboardAccessPolicy(read: { .allowed }),
+            pasteboard: board,
+            isTriggerAuthorized: { true },
+            copyTriggerOverride: {
+                let targetBoard = NSPasteboard(name: boardName)
+                targetBoard.clearContents()
+                targetBoard.setString("copied despite rtfd", forType: .string)
+            }
+        )
+        manager.retriever = SelectionRetrievalCoordinator(
+            inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: nil) },
+            detailedCopyCapture: copyCapture
+        )
+
+        let response = await manager.collectTriggerResponse(frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"))
+        XCTAssertEqual(response.status, .selection)
+        XCTAssertEqual(response.context?.text, "copied despite rtfd")
     }
 }
 
