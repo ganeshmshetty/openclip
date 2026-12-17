@@ -355,9 +355,16 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
         // Gesture begins outside both bars, then pointer moves over the main bar before stepping.
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, phase: 1)))
         surface = .mainBar
-        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -20, phase: 2)))
-        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -30, phase: 2)))
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -5, phase: 2)))
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -5, phase: 2)))
+        XCTAssertTrue(controller.isVisible)
         XCTAssertNil(controller.modeStore.pageStepRequest, "gesture that started outside must stay outside")
+
+        // Once outside scrolling passes the dismissal threshold, further events over the bar cannot page.
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -20, phase: 2)))
+        XCTAssertFalse(controller.isVisible)
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -30, phase: 2)))
+        XCTAssertNil(controller.modeStore.pageStepRequest)
     }
 
     @MainActor

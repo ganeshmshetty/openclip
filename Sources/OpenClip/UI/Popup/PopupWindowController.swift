@@ -1574,7 +1574,7 @@ public class PopupWindowController {
 
     @discardableResult
     func handleEventAndShouldSwallow(_ event: NSEvent, isLocal: Bool = true) -> Bool {
-        if isMenuTracking { return false }
+        guard isVisible, !isMenuTracking else { return false }
         if #available(macOS 26.0, *), event.type == .mouseCancelled {
             isRightClickInProgress = false
             pendingClickIntent = .primary
