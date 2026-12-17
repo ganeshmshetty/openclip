@@ -129,10 +129,9 @@ final class TextPlaceholderEngineTests: XCTestCase {
                 urlTemplate: scheme
             )
             let result = try await action.perform(context)
-            if case .none = result {
-                // Expected
-            } else {
+            guard case .none = result else {
                 XCTFail("Expected blocked URL scheme \(scheme) to return .none, got \(result)")
+                continue
             }
         }
     }

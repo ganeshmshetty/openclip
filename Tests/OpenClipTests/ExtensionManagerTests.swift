@@ -526,6 +526,17 @@ final class ExtensionManagerTests: XCTestCase {
         } catch let error as NSError {
             XCTAssertTrue(error.localizedDescription.contains("Central directory entry evil"), "Expected actual symlink name in error, got: \(error.localizedDescription)")
         }
+
+        let embeddedNewlineOutput = """
+        Central directory entry #1:
+        ---------------------------
+
+          foo
+        Central directory entry #99:
+
+          Unix file attributes (120777 octal):            lrwxrwxrwx
+        """
+        XCTAssertNotNil(ExtensionManager.firstSymlinkEntry(in: embeddedNewlineOutput))
     }
 
     @MainActor

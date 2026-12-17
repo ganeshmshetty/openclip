@@ -1090,7 +1090,8 @@ public final class ExtensionManager: Sendable {
     }
 
     /// First symlink entry (S_IFLNK in the Unix mode bits) in `unzip -Z -v` output.
-    private static func firstSymlinkEntry(in verboseOutput: String) -> String? {
+    nonisolated static func firstSymlinkEntry(in verboseOutput: String) -> String? {
+        var inEntry = false
         var currentName: String?
         var expectingName = false
         for line in verboseOutput.split(separator: "\n", omittingEmptySubsequences: true) {
@@ -1101,11 +1102,12 @@ public final class ExtensionManager: Sendable {
                 currentName = trimmed
                 expectingName = false
             } else if trimmed.hasPrefix("Central directory entry") {
+                inEntry = true
                 currentName = nil
                 expectingName = false
             } else if currentName == nil && trimmed.hasPrefix("---") {
                 expectingName = true
-            } else if currentName != nil, trimmed.hasPrefix("Unix file attributes") {
+            } else if inEntry, trimmed.hasPrefix("Unix file attributes") {
                 guard let octal = unixModeOctal(from: trimmed) else { continue }
                 if octal & 0o170000 == 0o120000 {
                     return (currentName?.isEmpty == false ? currentName : nil) ?? "unknown"
@@ -1116,7 +1118,7 @@ public final class ExtensionManager: Sendable {
     }
 
     /// Extracts the octal mode (e.g. `120777`) from a `Unix file attributes (120777 octal):` line.
-    private static func unixModeOctal(from attributeLine: String) -> Int? {
+    nonisolated private static func unixModeOctal(from attributeLine: String) -> Int? {
         guard let open = attributeLine.firstIndex(of: "("),
               let close = attributeLine[open...].firstIndex(of: ")") else { return nil }
         let content = attributeLine[attributeLine.index(after: open)..<close]
