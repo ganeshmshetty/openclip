@@ -4,6 +4,7 @@
 // Represents the full context of a text selection event, including selected text, source application, screen coordinates, and app policy.
 import Foundation
 import CoreGraphics
+import OpenSelectionCore
 
 public enum SelectionSource: Sendable {
     case selection, clipboard, ocr
@@ -39,7 +40,7 @@ public struct SelectionContext: Sendable {
     public let html: String?
     public let rtf: String?
     /// Raw pasteboard representations captured alongside the text, including app-private types.
-    public let flavors: [RichPasteboardFlavor]
+    public let flavors: [PasteboardFlavor]
     private let contentDetection: ContentDetectionCache
 
     public func detectedContent(for types: [ContentType]) -> DetectedContent {
@@ -57,7 +58,7 @@ public struct SelectionContext: Sendable {
         isClipboardFallback: Bool = false,
         html: String? = nil,
         rtf: String? = nil,
-        flavors: [RichPasteboardFlavor] = [],
+        flavors: [PasteboardFlavor] = [],
         contentDetection: ContentDetectionCache? = nil,
         selectionGeneration: UInt64? = nil,
         source: SelectionSource? = nil,
@@ -87,7 +88,7 @@ public struct SelectionContext: Sendable {
     }
 
     /// Enrich representation fields while preserving the original text and source identity.
-    public func withRichContent(html: String?, rtf: String?, flavors: [RichPasteboardFlavor]) -> SelectionContext {
+    public func withRichContent(html: String?, rtf: String?, flavors: [PasteboardFlavor]) -> SelectionContext {
         SelectionContext(text: text, sourceApp: sourceApp, cursorPosition: cursorPosition,
                          mouseDownLocation: mouseDownLocation, selectionBounds: selectionBounds,
                          timestamp: timestamp, appPolicy: appPolicy, html: html ?? self.html,

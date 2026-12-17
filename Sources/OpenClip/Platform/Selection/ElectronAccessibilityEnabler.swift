@@ -70,7 +70,7 @@ internal final class ElectronAccessibilityEnabler {
 
     nonisolated static func setManualAccessibility(pid: pid_t) -> AXError {
         let element = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(element, Float(Constants.axReadTimeout))
+        AXUIElementSetMessagingTimeout(element, Float(SelectionConfiguration.default.axReadTimeout))
         return AXUIElementSetAttributeValue(element, attribute as CFString, kCFBooleanTrue)
     }
 }

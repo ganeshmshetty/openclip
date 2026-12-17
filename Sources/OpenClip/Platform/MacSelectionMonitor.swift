@@ -7,6 +7,7 @@
 import AppKit
 import CoreGraphics
 import Core
+import OpenSelection
 
 @MainActor
 internal final class MacSelectionMonitor: SelectionMonitoring {
@@ -65,7 +66,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     /// Injectable seams for headless tests; production uses live system state.
     internal var frontmostAppProvider: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
     internal var currentMouseLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
-    internal var currentCursorProvider: @MainActor () -> CursorClass = { CursorClassifier.current.asCore }
+    internal var currentCursorProvider: @MainActor () -> CursorClass = { CursorClassifier.current }
     /// Whether the primary button is physically down (fire-time stationarity input); production
     /// reads AppKit live, tests force it true.
     internal var primaryButtonPressed: @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
@@ -573,13 +574,13 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             var selectionBounds: CGRect? = nil
             var selectionHTML: String?
             var selectionRTF: String?
-            var selectionFlavors: [RichPasteboardFlavor] = []
+            var selectionFlavors: [PasteboardFlavor] = []
             var isClipboardFallback = false
 
             let cursor = self.currentCursorProvider()
             let read = await retriever.retrieveResponse(
                 for: appIdentity,
-                policy: policy,
+                policy: policy.selectionPolicy,
                 cursor: cursor,
                 allowCopyFallback: false,
                 trigger: TriggerSource(raw: "mouseHold")
@@ -588,7 +589,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             if read.status == .targetChanged || read.status == .cancelled || read.status == .policyBlocked { return }
             let isEditable = read.isEditable
             if let result = read.result {
-                retrievedText = result.text
+                retrievedText = result.formattedText
                 selectionBounds = result.bounds
                 selectionHTML = result.html
                 selectionRTF = result.rtf
@@ -650,7 +651,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 flavors: selectionFlavors,
                 selectionGeneration: self.selectionGeneration,
                 isEditable: isEditable,
-                usedKeyboardCopy: read.usedKeyboardCopy,
+                usedKeyboardCopy: read.result?.strategy == .keyboardCopy,
                 pasteTargetAvailable: canPaste,
                 traceID: read.traceID
             )
@@ -880,7 +881,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             // Direct AX check executed IMMEDIATELY (0ms delay) for instant smooth opening
             let response = await retriever.retrieveResponse(
                 for: appIdentity,
-                policy: policy,
+                policy: policy.selectionPolicy,
                 cursor: retrievalCursor,
                 allowCopyFallback: allowCopyFallback,
                 trigger: clickCount >= 2 ? .doubleClick : .dragEnd
@@ -965,7 +966,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             // window, the system denies clipboard reads, or the clipboard holds a slow/lazy type.
             let response = await retriever.retrieveResponse(
                 for: appIdentity,
-                policy: policy,
+                policy: policy.selectionPolicy,
                 cursor: self.currentCursorProvider(),
                 isSelectAll: isSelectAll,
                 allowCopyFallback: allowCopyFallback,
@@ -1001,7 +1002,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     /// Shared post-retrieval assembly: build the length-gated SelectionContext and notify
     /// `onSelection` with the paste-probe result. Used by both the mouse and keyboard paths.
     private func deliverSelection(
-        response: TextReadResponse,
+        response: SelectionReadResponse,
         app: NSRunningApplication,
         appIdentity: AppIdentity,
         policy: AppPolicyContext,
@@ -1020,8 +1021,9 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             latestSelection = nil
             return
         }
-        guard TextSanitizer.isSubstantial(result.text), result.text.utf8.count <= Constants.maxTextLength else {
-            recordRead(.init(status: result.text.utf8.count > Constants.maxTextLength ? .tooLarge : .noSelection, traceID: response.traceID))
+        let text = result.formattedText
+        guard TextSanitizer.isSubstantial(text), text.utf8.count <= Constants.maxTextLength else {
+            recordRead(.init(status: text.utf8.count > Constants.maxTextLength ? .tooLarge : .noSelection, traceID: response.traceID))
             latestSelection = nil
             return
         }
@@ -1032,7 +1034,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             return
         }
         let capturedContext = SelectionContext(
-            text: result.text,
+            text: text,
             sourceApp: appIdentity,
             cursorPosition: cursor,
             mouseDownLocation: mouseDownLocation,
@@ -1044,7 +1046,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             flavors: result.flavors,
             selectionGeneration: selectionGeneration,
             isEditable: response.isEditable,
-            usedKeyboardCopy: response.usedKeyboardCopy,
+            usedKeyboardCopy: result.strategy == .keyboardCopy,
             pasteTargetAvailable: nil,
             traceID: response.traceID
         )

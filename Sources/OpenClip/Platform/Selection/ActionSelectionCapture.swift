@@ -1,5 +1,6 @@
 import AppKit
 import Core
+import OpenSelection
 
 /// Explicit action-time enrichment; discovery remains free of extra clipboard operations.
 @MainActor
@@ -13,7 +14,7 @@ struct ActionSelectionCapture {
     }
     var pasteboard: NSPasteboard = .general
     var postCopy: @MainActor () -> Void = {
-        KeyboardEventPoster.postKey(keyCode: Constants.copyVirtualKey, flags: .maskCommand)
+        KeyboardEventPoster.postKey(keyCode: SelectionConfiguration.default.copyVirtualKey, flags: .maskCommand)
     }
 
     func capture(_ selection: SelectionContext) async throws -> SelectionContext {
@@ -66,8 +67,7 @@ struct ActionSelectionCapture {
             }
             throw failure(String(localized: "The application did not confirm Copy in time."))
         }
-        return selection.withRichContent(html: content.html, rtf: content.rtf,
-                                         flavors: content.flavors.map { Core.RichPasteboardFlavor($0) })
+        return selection.withRichContent(html: content.html, rtf: content.rtf, flavors: content.flavors)
     }
 
     private func failure(_ message: String) -> NSError {

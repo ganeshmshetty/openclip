@@ -1,4 +1,5 @@
 import AppKit
+import OpenSelection
 import os
 import XCTest
 @testable import Core

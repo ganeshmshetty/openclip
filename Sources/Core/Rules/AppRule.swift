@@ -3,6 +3,7 @@
 //
 // Defines application-specific policy rules and match conditions for controlling OpenClip behavior per target application.
 import Foundation
+import OpenSelectionCore
 
 public struct AppPolicyContext: Sendable {
     /// Disables OpenClip entirely for the matching application (no popup, hotkeys ignored).
@@ -16,13 +17,23 @@ public struct AppPolicyContext: Sendable {
     /// Apps opting into menu-based copy read selected text via the AX Edit ▸ Copy menu item.
     public let useMenuCopy: Bool
     /// Which mechanism should be used to read the current selection from the target app.
-    public let retrievalMode: SelectionRetrievalMode
+    public let retrievalMode: SelectionStrategy
     /// Gate rules (skip roles / allowed cursors / selection requirement) applied before retrieval.
     public let gate: SelectionGatePolicy
     /// Website-specific rules controlling popup and hotkey behavior on matching pages.
     public let websiteRules: [WebsiteRule]
     /// Page patterns covered by any website rule. Kept for callers checking blocked patterns.
     public var blockedWebsitePatterns: [String] { websiteRules.map(\.pattern) }
+
+    public var selectionPolicy: SelectionPolicy {
+        SelectionPolicy(
+            strategy: retrievalMode,
+            gate: gate,
+            disabled: disabled,
+            hotkeyOnly: hotkeyOnly,
+            denyPaste: denyPaste
+        )
+    }
 
     public static let `default` = AppPolicyContext()
 
@@ -31,7 +42,7 @@ public struct AppPolicyContext: Sendable {
         hotkeyOnly: Bool = false,
         denyPaste: Bool = false,
         useMenuCopy: Bool = false,
-        retrievalMode: SelectionRetrievalMode = .axTextControl,
+        retrievalMode: SelectionStrategy = .axTextControl,
         gate: SelectionGatePolicy = .default,
         websiteRules: [WebsiteRule] = []
     ) {
@@ -49,7 +60,7 @@ public struct AppPolicyContext: Sendable {
         hotkeyOnly: Bool = false,
         denyPaste: Bool = false,
         useMenuCopy: Bool = false,
-        retrievalMode: SelectionRetrievalMode = .axTextControl,
+        retrievalMode: SelectionStrategy = .axTextControl,
         gate: SelectionGatePolicy = .default,
         blockedWebsitePatterns: [String]
     ) {
@@ -88,7 +99,7 @@ public struct AppRule: Codable, Sendable, Equatable, Identifiable {
     public let hotkeyOnly: Bool?
     public let useMenuCopy: Bool?
     public let denyPaste: Bool?
-    public let retrievalMode: SelectionRetrievalMode?
+    public let retrievalMode: SelectionStrategy?
     public let gate: SelectionGatePolicy?
 
     public init(
@@ -97,7 +108,7 @@ public struct AppRule: Codable, Sendable, Equatable, Identifiable {
         hotkeyOnly: Bool? = nil,
         useMenuCopy: Bool? = nil,
         denyPaste: Bool? = nil,
-        retrievalMode: SelectionRetrievalMode? = nil,
+        retrievalMode: SelectionStrategy? = nil,
         gate: SelectionGatePolicy? = nil
     ) {
         self.bundleIdentifiers = bundleIdentifiers

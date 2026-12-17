@@ -16,7 +16,7 @@ internal struct SelectionEditabilityProbe: Sendable {
 
     static let `default` = SelectionEditabilityProbe()
 
-    init(timeout: TimeInterval = Constants.axReadTimeout, lookup: @escaping Lookup = Self.lookupEditableText) {
+    init(timeout: TimeInterval = SelectionConfiguration.default.axReadTimeout, lookup: @escaping Lookup = Self.lookupEditableText) {
         self.timeout = timeout
         self.lookup = lookup
     }
@@ -24,7 +24,7 @@ internal struct SelectionEditabilityProbe: Sendable {
     func isEditable(at axPoint: CGPoint, pid: pid_t) async -> Bool {
         guard pid > 0, !Task.isCancelled else { return false }
         let acquired = Self.inFlight.withLock { count in
-            guard count < Constants.axMaxConcurrentInspects else { return false }
+            guard count < SelectionConfiguration.default.axMaxConcurrentInspects else { return false }
             count += 1
             return true
         }

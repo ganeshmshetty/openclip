@@ -6,6 +6,7 @@ import AppKit
 @preconcurrency import ApplicationServices
 import SwiftUI
 import Core
+import OpenSelection
 import SDWebImage
 import SDWebImageSVGCoder
 @preconcurrency import UserNotifications

@@ -68,13 +68,13 @@ public struct SelectionConfiguration: Sendable, Equatable {
     /// rich content.
     public var enrichRichContent: Bool
 
-    /// Default excluded bundle IDs (e.g. password managers, security utilities).
-    public static let defaultExcludedBundleIDs: Set<String> = [
+    /// Default excluded bundle IDs (security utilities and universal macOS non-targets).
+    public static let defaultExcludedBundleIDs: Set<String> = AppMatching.universalExcludedBundleIDs.union([
         "com.1password.1password",
         "com.1password.1password7",
         "com.bitwarden.desktop",
         "com.apple.keychainaccess"
-    ]
+    ])
 
     public init(
         axReadTimeout: TimeInterval = 0.5,

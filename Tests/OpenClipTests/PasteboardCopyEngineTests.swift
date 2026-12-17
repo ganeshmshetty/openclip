@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import OpenSelection
 @testable import Core
 @testable import OpenClip
 
@@ -239,23 +240,23 @@ final class PasteboardCopyEngineTests: XCTestCase {
     func testBrowserPollingTimeout() {
         XCTAssertEqual(
             PasteboardCopyEngine.pollingTimeout(for: "com.google.Chrome"),
-            Constants.safariPasteboardCopyTimeout
+            SelectionConfiguration.default.safariPasteboardCopyTimeout
         )
         XCTAssertEqual(
             PasteboardCopyEngine.pollingTimeout(for: "org.mozilla.firefox"),
-            Constants.safariPasteboardCopyTimeout
+            SelectionConfiguration.default.safariPasteboardCopyTimeout
         )
         XCTAssertEqual(
             PasteboardCopyEngine.pollingTimeout(for: "com.apple.Safari"),
-            Constants.safariPasteboardCopyTimeout
+            SelectionConfiguration.default.safariPasteboardCopyTimeout
         )
         XCTAssertEqual(
             PasteboardCopyEngine.pollingTimeout(for: "company.thebrowser.Browser"),
-            Constants.safariPasteboardCopyTimeout
+            SelectionConfiguration.default.safariPasteboardCopyTimeout
         )
         XCTAssertEqual(
             PasteboardCopyEngine.pollingTimeout(for: "com.apple.TextEdit"),
-            Constants.pasteboardCopyTimeout
+            SelectionConfiguration.default.pasteboardCopyTimeout
         )
     }
 }

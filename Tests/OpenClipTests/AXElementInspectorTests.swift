@@ -1,6 +1,7 @@
 import XCTest
 import ApplicationServices
 import CoreGraphics
+import OpenSelection
 @testable import OpenClip
 
 final class AXElementInspectorTests: XCTestCase {

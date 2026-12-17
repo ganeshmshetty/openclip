@@ -1,7 +1,10 @@
 import XCTest
 import AppKit
+import OpenSelection
 @testable import Core
 @testable import OpenClip
+
+private typealias PasteAvailabilityProbe = OpenClip.PasteAvailabilityProbe
 
 /// Menu-item classification for `PasteAvailabilityProbe`, driven by plain AX values so non-English
 /// menus are covered without a live AX session.
@@ -124,7 +127,7 @@ final class PasteAvailabilityProbeGateTests: XCTestCase {
 
     /// A full gate fails new probes at once; permits come back only when the parked workers exit.
     func testSaturatedGateRecoversOnlyAfterWorkersExit() async {
-        let limit = Constants.pasteProbeMaxConcurrent
+        let limit = SelectionConfiguration.default.pasteProbeMaxConcurrent
         let started = expectation(description: "cap-filling lookups started")
         started.expectedFulfillmentCount = limit
         started.assertForOverFulfill = true
@@ -177,7 +180,7 @@ final class PasteAvailabilityProbeGateTests: XCTestCase {
     /// A completed lookup must release its permit. Later lookups must get their real result.
     func testCompletedLookupsReleasePermitsAndPropagateResults() async {
         let answers: [Bool?] = [true, false, nil, true, false, nil]
-        XCTAssertGreaterThan(answers.count, Constants.pasteProbeMaxConcurrent)
+        XCTAssertGreaterThan(answers.count, SelectionConfiguration.default.pasteProbeMaxConcurrent)
         for expected in answers {
             let probe = PasteAvailabilityProbe(lookup: { _ in expected }, timeout: 1.0)
             let start = Date()

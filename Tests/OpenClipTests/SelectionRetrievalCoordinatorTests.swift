@@ -1,6 +1,7 @@
 import XCTest
 import ApplicationServices
 import CoreGraphics
+import OpenSelection
 import os
 @testable import Core
 @testable import OpenClip
@@ -70,7 +71,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "button text", role: "AXButton") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl, gate: .default)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl, gate: .default)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"),
             policy: policy,
@@ -98,7 +99,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
                 )
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl, gate: .default)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl, gate: .default)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"),
             policy: policy,
@@ -111,7 +112,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "proceed") }
         )
-        let policy = AppPolicyContext(
+        let policy = SelectionPolicy(
             retrievalMode: .axTextControl,
             gate: SelectionGatePolicy(allowedCursors: [.beam])
         )
@@ -127,7 +128,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "blocked") }
         )
-        let policy = AppPolicyContext(
+        let policy = SelectionPolicy(
             retrievalMode: .axTextControl,
             gate: SelectionGatePolicy(allowedCursors: [.beam])
         )
@@ -146,7 +147,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "hello", bounds: bounds) }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"),
             policy: policy,
@@ -160,7 +161,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.webAreaTarget(selectedText: "web text") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axWebArea)
+        let policy = SelectionPolicy(retrievalMode: .axWebArea)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"),
             policy: policy,
@@ -182,7 +183,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             },
             copyCapture: { _ in nil }
         )
-        let policy = AppPolicyContext(retrievalMode: .axWebArea)
+        let policy = SelectionPolicy(retrievalMode: .axWebArea)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"),
             policy: policy,
@@ -196,7 +197,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.webAreaTarget(selectedText: "web selection") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axWebArea)
+        let policy = SelectionPolicy(retrievalMode: .axWebArea)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Safari"),
             policy: policy,
@@ -208,9 +209,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testBrowserModeNilFallsBackToKeyboardCopy() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
-            copyCapture: { _ in TextResult(text: "copy fallback") }
+            copyCapture: { _ in SelectionResult(text: "copy fallback") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axWebArea)
+        let policy = SelectionPolicy(retrievalMode: .axWebArea)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Safari"),
             policy: policy,
@@ -230,10 +231,10 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in
                 await tracker.recordCopy()
-                return TextResult(text: "should not be called")
+                return SelectionResult(text: "should not be called")
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .axWebArea)
+        let policy = SelectionPolicy(retrievalMode: .axWebArea)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.openai.codex"),
             policy: policy,
@@ -252,7 +253,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
         let outcome = await coordinator.retrieveDetails(
             for: AppIdentity(bundleIdentifier: "com.openai.codex"),
-            policy: AppPolicyContext.default,
+            policy: SelectionPolicy.default,
             cursor: CursorClass.unknown,
             allowCopyFallback: false
         )
@@ -266,9 +267,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testMenuCopyProceedsWithoutConfirmedSelection() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
-            copyCapture: { _ in TextResult(text: "captured via menu copy") }
+            copyCapture: { _ in SelectionResult(text: "captured via menu copy") }
         )
-        let policy = AppPolicyContext(retrievalMode: .menuCopy, gate: .default)
+        let policy = SelectionPolicy(retrievalMode: .menuCopy, gate: .default)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Terminal"),
             policy: policy,
@@ -281,9 +282,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         // A menu-copy rule starts at menu copy and skips the AX text strategy, even if AX text is exposed.
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "ax text") },
-            copyCapture: { _ in TextResult(text: "captured via menu copy") }
+            copyCapture: { _ in SelectionResult(text: "captured via menu copy") }
         )
-        let policy = AppPolicyContext(retrievalMode: .menuCopy)
+        let policy = SelectionPolicy(retrievalMode: .menuCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Terminal"),
             policy: policy,
@@ -295,9 +296,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testKeyboardCopyStartsAtKeyboardCopyEvenWhenAXTextAvailable() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "ax text") },
-            copyCapture: { _ in TextResult(text: "captured keyboard copy") }
+            copyCapture: { _ in SelectionResult(text: "captured keyboard copy") }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = SelectionPolicy(retrievalMode: .keyboardCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.sublimetext.3"),
             policy: policy,
@@ -314,10 +315,10 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.textFieldTarget(selectedText: "electron ax text") },
             copyCapture: { _ in
                 counter.calls += 1
-                return TextResult(text: "captured keyboard copy")
+                return SelectionResult(text: "captured keyboard copy")
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = SelectionPolicy(retrievalMode: .keyboardCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.microsoft.VSCode"),
             policy: policy,
@@ -339,7 +340,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
                 return nil
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = SelectionPolicy(retrievalMode: .keyboardCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.microsoft.VSCode"),
             policy: policy,
@@ -360,7 +361,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
                 return nil
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .menuCopy)
+        let policy = SelectionPolicy(retrievalMode: .menuCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.mitchellh.ghostty"),
             policy: policy,
@@ -375,7 +376,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in nil }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = SelectionPolicy(retrievalMode: .keyboardCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.microsoft.VSCode"),
             policy: policy,
@@ -389,7 +390,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in nil }
         )
-        let policy = AppPolicyContext(retrievalMode: .menuCopy)
+        let policy = SelectionPolicy(retrievalMode: .menuCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Terminal"),
             policy: policy,
@@ -403,9 +404,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testSelectAllMenuCopySkippedOnNonTextElement() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil, role: "AXOutline") },
-            copyCapture: { _ in TextResult(text: "should not copy rows") }
+            copyCapture: { _ in SelectionResult(text: "should not copy rows") }
         )
-        let policy = AppPolicyContext(retrievalMode: .menuCopy, gate: .lenient)
+        let policy = SelectionPolicy(retrievalMode: .menuCopy, gate: .lenient)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.finder"),
             policy: policy,
@@ -418,9 +419,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testSelectAllMenuCopySkippedOnNonTextElementWithoutSelection() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "row text", role: "AXTable") },
-            copyCapture: { _ in TextResult(text: "should not copy") }
+            copyCapture: { _ in SelectionResult(text: "should not copy") }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = SelectionPolicy(retrievalMode: .keyboardCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.mail"),
             policy: policy,
@@ -433,9 +434,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testSelectAllMenuCopyProceedsOnTextElement() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil, role: "AXTextArea") },
-            copyCapture: { _ in TextResult(text: "captured select-all text") }
+            copyCapture: { _ in SelectionResult(text: "captured select-all text") }
         )
-        let policy = AppPolicyContext(retrievalMode: .menuCopy, gate: .lenient)
+        let policy = SelectionPolicy(retrievalMode: .menuCopy, gate: .lenient)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Terminal"),
             policy: policy,
@@ -449,9 +450,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testSelectAllProceedsOnAppWithNoRecognizableAXRole() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.opaqueTarget() },
-            copyCapture: { _ in TextResult(text: "captured select-all text") }
+            copyCapture: { _ in SelectionResult(text: "captured select-all text") }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = SelectionPolicy(retrievalMode: .keyboardCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "dev.zed.Zed"),
             policy: policy,
@@ -469,10 +470,10 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.opaqueTarget(containedInRoles: ["AXWebArea"]) },
             copyCapture: { _ in
                 counter.calls += 1
-                return TextResult(text: "copied object")
+                return SelectionResult(text: "copied object")
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = SelectionPolicy(retrievalMode: .keyboardCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.figma.Desktop"),
             policy: policy,
@@ -485,9 +486,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testCopyEvidenceGateDisabledForExplicitTriggers() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.opaqueTarget(containedInRoles: ["AXWebArea"]) },
-            copyCapture: { _ in TextResult(text: "explicit hotkey capture") }
+            copyCapture: { _ in SelectionResult(text: "explicit hotkey capture") }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = SelectionPolicy(retrievalMode: .keyboardCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.figma.Desktop"),
             policy: policy,
@@ -517,7 +518,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
 
         let response = await coordinator.retrieveResponse(
             for: AppIdentity(bundleIdentifier: "com.sublimetext.3"),
-            policy: AppPolicyContext(retrievalMode: .keyboardCopy),
+            policy: AppPolicyContext(retrievalMode: .keyboardCopy).selectionPolicy,
             cursor: .unknown
         )
 
@@ -532,9 +533,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testSelectAllSkippedInsideRowContainer() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.opaqueTarget(containedInRoles: ["AXScrollArea", "AXOutline"]) },
-            copyCapture: { _ in TextResult(text: "should not copy rows") }
+            copyCapture: { _ in SelectionResult(text: "should not copy rows") }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = SelectionPolicy(retrievalMode: .keyboardCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.finder"),
             policy: policy,
@@ -548,9 +549,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testSelectAllProceedsInTextFieldInsideTable() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "cell text", role: "AXTextField") },
-            copyCapture: { _ in TextResult(text: "cell text") }
+            copyCapture: { _ in SelectionResult(text: "cell text") }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = SelectionPolicy(retrievalMode: .keyboardCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Numbers"),
             policy: policy,
@@ -564,7 +565,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "selected text") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"),
             policy: policy,
@@ -579,9 +580,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testAXTextControlFallsBackToCopyWhenAXReadIsEmpty() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil, role: "AXTextArea") },
-            copyCapture: { _ in TextResult(text: "copied fallback") }
+            copyCapture: { _ in SelectionResult(text: "copied fallback") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"),
             policy: policy,
@@ -593,9 +594,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testBrowserScriptFallsBackThroughWebAreaThenCopy() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.webAreaTarget(selectedText: "") },
-            copyCapture: { _ in TextResult(text: "browser copy fallback") }
+            copyCapture: { _ in SelectionResult(text: "browser copy fallback") }
         )
-        let policy = AppPolicyContext(retrievalMode: .browserScript)
+        let policy = SelectionPolicy(retrievalMode: .browserScript)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Safari"),
             policy: policy,
@@ -611,7 +612,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.textFieldTarget(selectedText: "   \n  ") },
             copyCapture: { _ in nil }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"),
             policy: policy,
@@ -623,9 +624,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testRetrieveRejectsWhitespaceOnlyCopyCapture() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil, role: "AXTextArea") },
-            copyCapture: { _ in TextResult(text: "  ") }
+            copyCapture: { _ in SelectionResult(text: "  ") }
         )
-        let policy = AppPolicyContext(retrievalMode: .menuCopy, gate: .lenient)
+        let policy = SelectionPolicy(retrievalMode: .menuCopy, gate: .lenient)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Terminal"),
             policy: policy,
@@ -637,9 +638,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testBlankAXTextFallsThroughToCopyFallback() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "   \t  ") },
-            copyCapture: { _ in TextResult(text: "copied text") }
+            copyCapture: { _ in SelectionResult(text: "copied text") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"),
             policy: policy,
@@ -655,10 +656,10 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in
                 counter.calls += 1
-                return TextResult(text: "unexpected copy")
+                return SelectionResult(text: "unexpected copy")
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
         let nativeBundleID = try XCTUnwrap(DefaultAppRules.nativeApps.first)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: nativeBundleID),
@@ -672,9 +673,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testNotesResolvesKeyboardCopyFallback() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
-            copyCapture: { _ in TextResult(text: "copied from notes") }
+            copyCapture: { _ in SelectionResult(text: "copied from notes") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Notes"),
             policy: policy,
@@ -687,7 +688,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.webAreaTarget(selectedText: "mail web body") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.mail"),
             policy: policy,
@@ -699,9 +700,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testPreviewAppFallsBackToKeyboardCopy() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
-            copyCapture: { _ in TextResult(text: "copied from preview pdf") }
+            copyCapture: { _ in SelectionResult(text: "copied from preview pdf") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Preview"),
             policy: policy,
@@ -720,10 +721,10 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.webAreaTarget(selectedText: "plain selection") },
             copyCapture: { _ in
                 counter.calls += 1
-                return TextResult(text: "rich selection", html: "<b>rich</b> selection")
+                return SelectionResult(text: "rich selection", html: "<b>rich</b> selection")
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .axWebArea)
+        let policy = SelectionPolicy(retrievalMode: .axWebArea)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.google.Chrome"),
             policy: policy,
@@ -741,10 +742,10 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.textFieldTarget(selectedText: "native text") },
             copyCapture: { _ in
                 counter.calls += 1
-                return TextResult(text: "unexpected", html: "<b>unexpected</b>")
+                return SelectionResult(text: "unexpected", html: "<b>unexpected</b>")
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
         // A strictly-native app that is *not* a rich document app (those now enrich from the pasteboard).
         let richDocumentBundleIDs: Set<String> = [
             "com.apple.Notes", "com.apple.TextEdit", "com.apple.iWork.Pages",
@@ -768,10 +769,10 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in
                 counter.calls += 1
-                return TextResult(text: "captured", html: "<b>captured</b>")
+                return SelectionResult(text: "captured", html: "<b>captured</b>")
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .keyboardCopy)
+        let policy = SelectionPolicy(retrievalMode: .keyboardCopy)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.google.Chrome"),
             policy: policy,
@@ -785,9 +786,9 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     func testEnrichmentKeepsOriginalWhenCaptureYieldsNoRichContent() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.webAreaTarget(selectedText: "plain selection") },
-            copyCapture: { _ in TextResult(text: "plain capture") }
+            copyCapture: { _ in SelectionResult(text: "plain capture") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axWebArea)
+        let policy = SelectionPolicy(retrievalMode: .axWebArea)
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.google.Chrome"),
             policy: policy,
@@ -813,7 +814,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
                 return Self.textFieldTarget(selectedText: "overlap text")
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
 
         async let firstResult = coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"),
@@ -851,7 +852,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let freshCoordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "fresh") }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
 
         let hungResult = await hungCoordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"),
@@ -867,7 +868,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             policy: policy,
             cursor: .unknown
         )
-        XCTAssertLessThan(Date().timeIntervalSince(freshStart), Constants.axReadTimeout,
+        XCTAssertLessThan(Date().timeIntervalSince(freshStart), SelectionConfiguration.default.axReadTimeout,
                           "new read must not wait behind the abandoned hung worker")
         XCTAssertEqual(freshResult?.text, "fresh",
                        "permit must be usable again right after the watchdog deadline")
@@ -875,10 +876,10 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         zombieUnblock.signal() // release the abandoned AX worker thread
     }
 
-    /// Caps pile-up: beyond `Constants.axMaxConcurrentInspects` awaited reads, further requests skip.
+    /// Caps pile-up: beyond `SelectionConfiguration.default.axMaxConcurrentInspects` awaited reads, further requests skip.
     func testConcurrencyCapFailsFastWhenSaturated() async {
         let inspectStarted = expectation(description: "cap-filling inspects started")
-        inspectStarted.expectedFulfillmentCount = Constants.axMaxConcurrentInspects
+        inspectStarted.expectedFulfillmentCount = SelectionConfiguration.default.axMaxConcurrentInspects
         inspectStarted.assertForOverFulfill = true
         let unblock = DispatchSemaphore(value: 0)
 
@@ -889,10 +890,10 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
                 return Self.textFieldTarget(selectedText: "parked")
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
+        let policy = SelectionPolicy(retrievalMode: .axTextControl)
 
-        var parkedResults: [Task<TextResult?, Never>] = []
-        for _ in 0..<Constants.axMaxConcurrentInspects {
+        var parkedResults: [Task<SelectionResult?, Never>] = []
+        for _ in 0..<SelectionConfiguration.default.axMaxConcurrentInspects {
             parkedResults.append(Task {
                 await coordinator.retrieve(
                     for: AppIdentity(bundleIdentifier: "com.test.app"),
@@ -914,7 +915,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
                           "the overflow read must fail fast, not queue")
 
         unblock.signal()
-        for _ in 0..<Constants.axMaxConcurrentInspects { unblock.signal() }
+        for _ in 0..<SelectionConfiguration.default.axMaxConcurrentInspects { unblock.signal() }
         for task in parkedResults {
             let value = await task.value
             XCTAssertEqual(value?.text, "parked")
@@ -930,8 +931,8 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
 
         let hungCoordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
-            copyCapture: { trigger in
-                await MainActor.run { trigger() }
+            copyCapture: { request in
+                await MainActor.run { request.trigger() }
                 return nil
             },
             menuPress: { _ in
@@ -942,8 +943,8 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let freshCoordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "fresh") }
         )
-        let menuPolicy = AppPolicyContext(retrievalMode: .menuCopy)
-        let inspectPolicy = AppPolicyContext(retrievalMode: .axTextControl)
+        let menuPolicy = SelectionPolicy(retrievalMode: .menuCopy)
+        let inspectPolicy = SelectionPolicy(retrievalMode: .axTextControl)
 
         async let hungResult = hungCoordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.apple.Terminal"),
@@ -954,7 +955,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         await fulfillment(of: [pressStarted], timeout: 2.0)
         _ = await hungResult
 
-        try? await Task.sleep(nanoseconds: UInt64((Constants.axReadTimeout + 0.1) * 1_000_000_000))
+        try? await Task.sleep(nanoseconds: UInt64((SelectionConfiguration.default.axReadTimeout + 0.1) * 1_000_000_000))
 
         let freshStart = Date()
         let freshResult = await freshCoordinator.retrieve(
@@ -962,7 +963,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             policy: inspectPolicy,
             cursor: .unknown
         )
-        XCTAssertLessThan(Date().timeIntervalSince(freshStart), Constants.axReadTimeout,
+        XCTAssertLessThan(Date().timeIntervalSince(freshStart), SelectionConfiguration.default.axReadTimeout,
                           "new read must not wait behind the abandoned hung menu press")
         XCTAssertEqual(freshResult?.text, "fresh",
                        "permit must be usable again right after the press watchdog deadline")
@@ -974,13 +975,13 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let starts = PressStartSignal()
         let zombieUnblock = DispatchSemaphore(value: 0)
         defer {
-            for _ in 0..<Constants.axMaxConcurrentInspects { zombieUnblock.signal() }
+            for _ in 0..<SelectionConfiguration.default.axMaxConcurrentInspects { zombieUnblock.signal() }
         }
 
         let hungCoordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
-            copyCapture: { trigger in
-                await MainActor.run { trigger() }
+            copyCapture: { request in
+                await MainActor.run { request.trigger() }
                 return nil
             },
             menuPress: { _ in
@@ -991,11 +992,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let freshCoordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "fresh") }
         )
-        let menuPolicy = AppPolicyContext(retrievalMode: .menuCopy)
-        let inspectPolicy = AppPolicyContext(retrievalMode: .axTextControl)
+        let menuPolicy = SelectionPolicy(retrievalMode: .menuCopy)
+        let inspectPolicy = SelectionPolicy(retrievalMode: .axTextControl)
 
-        var hungTasks: [Task<TextResult?, Never>] = []
-        for index in 1...Constants.axMaxConcurrentInspects {
+        var hungTasks: [Task<SelectionResult?, Never>] = []
+        for index in 1...SelectionConfiguration.default.axMaxConcurrentInspects {
             hungTasks.append(Task {
                 await hungCoordinator.retrieve(
                     for: AppIdentity(bundleIdentifier: "com.apple.Terminal"),
@@ -1016,13 +1017,13 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(overflowStart), 0.3,
                           "the overflow read must fail fast, not queue")
 
-        try? await Task.sleep(nanoseconds: UInt64((Constants.axReadTimeout + 0.1) * 1_000_000_000))
+        try? await Task.sleep(nanoseconds: UInt64((SelectionConfiguration.default.axReadTimeout + 0.1) * 1_000_000_000))
 
         let stillBlocked = await freshCoordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.test.app"), policy: inspectPolicy, cursor: .unknown
         )
         XCTAssertNil(stillBlocked, "Timed-out workers must continue to hold the cap")
-        for _ in 0..<Constants.axMaxConcurrentInspects { zombieUnblock.signal() }
+        for _ in 0..<SelectionConfiguration.default.axMaxConcurrentInspects { zombieUnblock.signal() }
         // Allow the returning workers to execute their permit-release defer.
         try? await Task.sleep(nanoseconds: 50_000_000)
         let recoveredStart = Date()
@@ -1031,7 +1032,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             policy: inspectPolicy,
             cursor: .unknown
         )
-        XCTAssertLessThan(Date().timeIntervalSince(recoveredStart), Constants.axReadTimeout,
+        XCTAssertLessThan(Date().timeIntervalSince(recoveredStart), SelectionConfiguration.default.axReadTimeout,
                           "inspect must not stay locked out after press watchdogs fire")
         XCTAssertEqual(recovered?.text, "fresh")
 
@@ -1047,7 +1048,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in
                 copyCounter.count += 1
-                return TextResult(text: "clobbered copy")
+                return SelectionResult(text: "clobbered copy")
             },
             scriptRunner: { script in
                 XCTAssertTrue(script.contains("com.microsoft.Word"))
@@ -1057,7 +1058,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
 
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.microsoft.Word"),
-            policy: AppPolicyContext(retrievalMode: .axTextControl),
+            policy: SelectionPolicy(retrievalMode: .axTextControl),
             cursor: .unknown
         )
 
@@ -1072,14 +1073,14 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in
                 copyCounter.count += 1
-                return TextResult(text: "clobbered copy")
+                return SelectionResult(text: "clobbered copy")
             },
             scriptRunner: { _ in "missing value" }
         )
 
         let result = await coordinator.retrieve(
             for: AppIdentity(bundleIdentifier: "com.microsoft.Word"),
-            policy: AppPolicyContext(retrievalMode: .axTextControl),
+            policy: SelectionPolicy(retrievalMode: .axTextControl),
             cursor: .unknown
         )
 

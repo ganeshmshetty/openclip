@@ -24,7 +24,7 @@ enum BrowserDocumentURL {
     static func focusedDocumentURL(
         for app: NSRunningApplication,
         now: Date = Date(),
-        timeout: TimeInterval = Constants.axReadTimeout,
+        timeout: TimeInterval = SelectionConfiguration.default.axReadTimeout,
         ignoreCache: Bool = false,
         read: @escaping @Sendable (NSRunningApplication) -> URL? = { read($0) }
     ) async -> URL? {
@@ -41,7 +41,7 @@ enum BrowserDocumentURL {
         }
 
         let acquired = inFlight.withLock { count in
-            guard count < Constants.axMaxConcurrentInspects else { return false }
+            guard count < SelectionConfiguration.default.axMaxConcurrentInspects else { return false }
             count += 1
             return true
         }
@@ -106,11 +106,11 @@ enum BrowserDocumentURL {
         guard BrowserDetector.isBrowser(bundleIdentifier: app.bundleIdentifier),
               AXIsProcessTrusted() else { return nil }
         let application = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(application, Float(Constants.axReadTimeout))
+        AXUIElementSetMessagingTimeout(application, Float(SelectionConfiguration.default.axReadTimeout))
         guard let rawWindow = attribute(application, kAXFocusedWindowAttribute),
               CFGetTypeID(rawWindow) == AXUIElementGetTypeID() else { return nil }
         let window = rawWindow as! AXUIElement
-        AXUIElementSetMessagingTimeout(window, Float(Constants.axReadTimeout))
+        AXUIElementSetMessagingTimeout(window, Float(SelectionConfiguration.default.axReadTimeout))
         guard let document = attribute(window, kAXDocumentAttribute) as? String,
               let url = URL(string: document), url.scheme != nil else { return nil }
         return url

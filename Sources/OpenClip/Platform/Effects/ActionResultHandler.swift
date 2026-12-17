@@ -8,6 +8,7 @@ import AppKit
 @preconcurrency import UserNotifications
 import CoreServices
 import Core
+import OpenSelection
 import SDWebImageSVGCoder
 
 public protocol ActionResultHandler: Sendable {
@@ -250,38 +251,15 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             postKey(keyCode: Constants.deleteVirtualKey, flags: [])
 
         case .paste(let text):
-            let copyToClipboard = settingsStore.get(.completionCopyToClipboard)
-            let destinationApp = targetApp ?? NSWorkspace.shared.frontmostApplication
-            try await OpenSelection.replace(
-                with: text,
-                in: destinationApp,
-                pasteboard: self.pasteboard,
-                restoreDelay: self.pasteboardRestoreDelay,
-                restorePasteboard: !copyToClipboard,
-                appActivator: self.appActivator,
-                targetActiveChecker: self.targetActiveChecker,
-                keyPoster: { [weak self] keyCode, flags in
-                    self?.postKey(keyCode: keyCode, flags: flags)
-                }
-            )
+            try await replaceSelection(text: text, targetApp: targetApp)
 
         case .pasteContent(let payload):
-            let copyToClipboard = settingsStore.get(.completionCopyToClipboard)
-            let destinationApp = targetApp ?? NSWorkspace.shared.frontmostApplication
-            try await OpenSelection.replace(
-                with: payload.plainText ?? "",
+            try await replaceSelection(
+                text: payload.plainText ?? "",
                 html: payload.html,
                 rtf: payload.rtf,
-                flavors: payload.flavors.map { PasteboardFlavor(type: $0.type, data: $0.data) },
-                in: destinationApp,
-                pasteboard: self.pasteboard,
-                restoreDelay: self.pasteboardRestoreDelay,
-                restorePasteboard: !copyToClipboard,
-                appActivator: self.appActivator,
-                targetActiveChecker: self.targetActiveChecker,
-                keyPoster: { [weak self] keyCode, flags in
-                    self?.postKey(keyCode: keyCode, flags: flags)
-                }
+                flavors: payload.flavors,
+                targetApp: targetApp
             )
 
         case .openURL(let url):
@@ -377,7 +355,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             // then put the original word (and marker) back.
             let padding = targetApp != nil ? smartPastePadding() : nil
             if let padding { writeSmartClipboard(padding.padded, marker: false) }
-            postKey(keyCode: Constants.vVirtualKey, flags: .maskCommand)
+            postKey(keyCode: SelectionConfiguration.default.pasteVirtualKey, flags: .maskCommand)
             let deliveryWindow = Task { try? await Task.sleep(nanoseconds: UInt64(self.pasteboardRestoreDelay * 1_000_000_000)) }
             _ = await deliveryWindow.value
             if let padding { writeSmartClipboard(padding.original, marker: true) }
@@ -535,9 +513,39 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             if selection.appPolicy.useMenuCopy || selection.appPolicy.retrievalMode == .menuCopy {
                 try await NativeCopyOperation.pressMenuCopy(processIdentifier: pid, timeout: 0.5, isAuthorized: canPost)
             } else {
-                self.postKey(keyCode: Constants.copyVirtualKey, flags: .maskCommand)
+                self.postKey(keyCode: SelectionConfiguration.default.copyVirtualKey, flags: .maskCommand)
             }
         }
+    }
+
+    private func replaceSelection(
+        text: String,
+        html: String? = nil,
+        rtf: String? = nil,
+        flavors: [PasteboardFlavor] = [],
+        targetApp: NSRunningApplication?
+    ) async throws {
+        let copyToClipboard = settingsStore.get(.completionCopyToClipboard)
+        let destinationApp = targetApp ?? NSWorkspace.shared.frontmostApplication
+        let replacer = SelectionReplacer(
+            configuration: SelectionConfiguration(pasteboardDeliveryRestoreDelay: self.pasteboardRestoreDelay),
+            pasteboard: self.pasteboard,
+            focusedElementProvider: { _ in nil },
+            directAXReplacer: { _, _ in false },
+            keyPoster: { [weak self] keyCode, flags in
+                self?.postKey(keyCode: keyCode, flags: flags)
+            },
+            appActivator: self.appActivator,
+            targetActiveChecker: self.targetActiveChecker
+        )
+        try await replacer.replace(
+            with: text,
+            html: html,
+            rtf: rtf,
+            flavors: flavors,
+            in: destinationApp,
+            restorePasteboard: !copyToClipboard
+        )
     }
 
     private func activateTarget(_ targetApp: NSRunningApplication?) async throws {

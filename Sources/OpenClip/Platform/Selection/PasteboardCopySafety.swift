@@ -1,5 +1,6 @@
 import AppKit
 import Core
+import OpenSelection
 
 /// Refuses automatic copy capture when the current clipboard declares a compound or promised type
 /// a source can fulfill lazily (RTFD packages, PDFs, promised files). Raster images and Finder file

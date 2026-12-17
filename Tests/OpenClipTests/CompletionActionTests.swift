@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import OpenSelection
 @testable import OpenClip
 @testable import Core
 

@@ -1,6 +1,7 @@
 import XCTest
 import Foundation
 import CoreGraphics
+import OpenSelection
 @testable import OpenClip
 
 final class AXWebAreaStrategyTests: XCTestCase {

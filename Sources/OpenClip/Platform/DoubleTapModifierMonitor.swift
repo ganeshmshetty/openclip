@@ -40,7 +40,7 @@ internal final class DoubleTapModifierMonitor {
         NSWorkspace.shared.frontmostApplication
     }
     internal var currentMouseLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
-    internal var currentCursorProvider: @MainActor () -> CursorClass = { CursorClassifier.current.asCore }
+    internal var currentCursorProvider: @MainActor () -> CursorClass = { CursorClassifier.current }
     internal var now: @MainActor () -> Date = { Date() }
     internal var isExcludedBundle: @MainActor (String) -> Bool = { AppFilter.isExcluded(bundleID: $0) }
     internal var policyResolver: @MainActor (AppIdentity) -> AppPolicyContext = { identity in
@@ -346,7 +346,7 @@ internal final class DoubleTapModifierMonitor {
         let coordinator = retriever ?? SelectionRetrievalCoordinator(detailedCopyCapture: copyCapture)
         let read = await coordinator.retrieveResponse(
             for: appIdentity,
-            policy: policy,
+            policy: policy.selectionPolicy,
             cursor: currentCursorProvider(),
             allowCopyFallback: allowCopyFallback,
             requireCopyEvidence: false,
@@ -360,8 +360,9 @@ internal final class DoubleTapModifierMonitor {
               let result = read.result else {
             return
         }
-        guard TextSanitizer.isSubstantial(result.text),
-              result.text.utf8.count <= Constants.maxTextLength else {
+        let text = result.formattedText
+        guard TextSanitizer.isSubstantial(text),
+              text.utf8.count <= Constants.maxTextLength else {
             return
         }
 
@@ -369,7 +370,7 @@ internal final class DoubleTapModifierMonitor {
         guard isTriggerAuthorized() else { return }
 
         let context = SelectionContext(
-            text: result.text,
+            text: text,
             sourceApp: appIdentity,
             cursorPosition: currentMouseLocation(),
             selectionBounds: result.bounds,
@@ -381,7 +382,7 @@ internal final class DoubleTapModifierMonitor {
             flavors: result.flavors,
             selectionGeneration: generation,
             isEditable: read.isEditable,
-            usedKeyboardCopy: read.usedKeyboardCopy,
+            usedKeyboardCopy: result.strategy == .keyboardCopy,
             pasteTargetAvailable: canPaste,
             traceID: read.traceID
         )

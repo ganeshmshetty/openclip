@@ -6,6 +6,7 @@
 import AppKit
 import CoreGraphics
 import Core
+import OpenSelection
 import Vision
 
 /// Owns the one-shot screen region capture and local Vision OCR flow.

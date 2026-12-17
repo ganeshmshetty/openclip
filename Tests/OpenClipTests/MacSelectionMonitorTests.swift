@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import OpenSelection
 import os
 @testable import Core
 @testable import OpenClip
@@ -1306,7 +1307,7 @@ final class MacSelectionMonitorTests: XCTestCase {
                 return Self.fixtureTarget(role: "AXTextField", selectedText: "old selection")
             }, copyCapture: { _ in
                 XCTFail("Window gestures must never attempt Copy")
-                return nil as Core.TextResult?
+                return nil as SelectionResult?
             })
 
             monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
@@ -1342,7 +1343,7 @@ final class MacSelectionMonitorTests: XCTestCase {
             return Self.fixtureTarget(role: "AXTextField", selectedText: "stale selection")
         }, copyCapture: { _ in
             XCTFail("A multi-click on window chrome must not attempt Copy")
-            return nil as Core.TextResult?
+            return nil as SelectionResult?
         })
         var pasteProbeCalls = 0
         monitor.preparePasteProbe = { _, _ in
@@ -1380,7 +1381,7 @@ final class MacSelectionMonitorTests: XCTestCase {
             return Self.fixtureTarget(role: "AXTextField", selectedText: "stale selection")
         }, copyCapture: { _ in
             XCTFail("A window changed during the settle interval must not attempt Copy")
-            return nil as Core.TextResult?
+            return nil as SelectionResult?
         })
         var pasteProbeCalls = 0
         monitor.preparePasteProbe = { _, _ in
@@ -2392,7 +2393,7 @@ final class MacSelectionMonitorTests: XCTestCase {
                 inspect: { Self.fixtureTarget(role: "AXTextField", selectedText: "native selection") },
                 copyCapture: { _ in
                     XCTFail("Native selection caching must not copy")
-                    return nil as Core.TextResult?
+                    return nil as SelectionResult?
                 }
             )
             monitor.onSelection = { _, _ in XCTFail("Passive caching must not show a popup") }

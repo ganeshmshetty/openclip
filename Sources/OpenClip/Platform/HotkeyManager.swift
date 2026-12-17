@@ -7,6 +7,7 @@ import AppKit
 import Combine
 import KeyboardShortcuts
 import Core
+import OpenSelection
 
 extension KeyboardShortcuts.Name {
     public static let togglePopup = Self("togglePopup", initial: .init(.c, modifiers: [.command, .option]))
@@ -442,7 +443,7 @@ public final class HotkeyManager {
         var selectionBounds: CGRect? = nil
         var selectionHTML: String?
         var selectionRTF: String?
-        var selectionFlavors: [RichPasteboardFlavor] = []
+        var selectionFlavors: [PasteboardFlavor] = []
 
         let allowCopyFallback = PasteboardCopySafety.evaluateExplicitCopyEligibility(
             access: pasteboardAccess,
@@ -458,15 +459,15 @@ public final class HotkeyManager {
         let coordinator = retriever ?? SelectionRetrievalCoordinator(detailedCopyCapture: copyCapture)
         let read = await coordinator.retrieveResponse(
             for: appIdentity,
-            policy: policy,
-            cursor: CursorClassifier.current.asCore,
+            policy: policy.selectionPolicy,
+            cursor: CursorClassifier.current,
             allowCopyFallback: allowCopyFallback,
             requireCopyEvidence: false,
             trigger: .keyboardShortcut
         )
         retrievalTraceID = read.traceID
         if let result = read.result {
-            retrievedText = result.text
+            retrievedText = result.formattedText
             selectionBounds = result.bounds
             selectionHTML = result.html
             selectionRTF = result.rtf
@@ -520,7 +521,7 @@ public final class HotkeyManager {
             flavors: selectionFlavors,
             selectionGeneration: generation,
             isEditable: read.isEditable,
-            usedKeyboardCopy: read.usedKeyboardCopy,
+            usedKeyboardCopy: read.result?.strategy == .keyboardCopy,
             traceID: read.traceID
         )
         let canPaste = await probeTask?.value
