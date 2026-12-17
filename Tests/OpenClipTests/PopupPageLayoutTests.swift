@@ -86,6 +86,19 @@ final class PopupPageLayoutTests: XCTestCase {
         XCTAssertEqual(scaledSymbol, PopupMetrics.actionButtonWidth * 1.2, accuracy: 0.001)
     }
 
+    func testEstimatedItemWidthForBothDisplayWithMultiCharacterTextIcon() {
+        struct BothPresenter: ActionPresenting, Sendable {
+            func displayTitle(for action: any Action) -> String { action.title }
+            func popupIcon(for action: any Action) -> ActionIcon { action.icon }
+            func tableIcon(for action: any Action) -> ActionIcon { action.icon }
+            func barDisplay(for action: any Action) -> ActionBarDisplay { .both }
+        }
+
+        let wideBoth = StubAction(id: "wide.both", title: "Long Action Title", icon: .text("Very Long Badge Text"))
+        let width = PopupPageLayout.estimatedItemWidth(for: wideBoth, presenter: BothPresenter())
+        XCTAssertGreaterThan(width, 164.0)
+    }
+
     func testComputePagesSinglePageFit() {
         let actions = (0..<4).map {
             StubAction(id: "act.\($0)", title: "Action \($0)", icon: .symbol("star"))

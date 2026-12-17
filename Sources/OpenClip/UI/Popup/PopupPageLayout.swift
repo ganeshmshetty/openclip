@@ -54,6 +54,14 @@ public enum PopupPageLayout {
             return max(PopupMetrics.actionButtonWidth * scale, min(144.0 * scale, estimated))
         case .both:
             let title = action.displayTitle(using: presenter)
+            if case .text(let iconText) = icon, !iconText.isEmpty, !ActionTextIconStyle.isCompactGlyph(iconText) {
+                let iconWidth = min(136.0 * scale, estimatedTextWidth(iconText, scale: scale))
+                if title.isEmpty {
+                    return max(PopupMetrics.actionButtonWidth * scale, iconWidth)
+                }
+                let titleWidth = min(120.0 * scale, estimatedTextWidth(title, scale: scale))
+                return max(PopupMetrics.actionButtonWidth * scale, iconWidth + (5.0 + 18.0) * scale + titleWidth)
+            }
             if title.isEmpty {
                 return PopupMetrics.actionButtonWidth * scale
             }
