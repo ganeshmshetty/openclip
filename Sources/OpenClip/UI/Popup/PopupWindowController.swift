@@ -1330,7 +1330,7 @@ public class PopupWindowController {
         let canMonitorGlobally = PermissionManager.shared.isAccessibilityGranted
         PopupHoverState.shared.usesGlobalMouseMonitoring = canMonitorGlobally
         SubBarHoverState.shared.usesGlobalMouseMonitoring = canMonitorGlobally
-        var globalMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .rightMouseUp, .mouseMoved, .scrollWheel, .keyDown, .flagsChanged]
+        var globalMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .rightMouseUp, .mouseMoved, .scrollWheel, .swipe, .keyDown, .flagsChanged]
         var localMask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .leftMouseUp, .rightMouseUp, .mouseMoved, .scrollWheel, .swipe, .keyDown, .flagsChanged]
         if #available(macOS 26.0, *) {
             globalMask.insert(.mouseCancelled)
@@ -1416,6 +1416,11 @@ public class PopupWindowController {
             return false
         }
 
+        // Global scroll events belong to other apps: never paginate, dismiss using main's scroll rule.
+        guard isLocal else {
+            return handleScrollDismissal(event)
+        }
+
         let timestamp = event.timestamp
         let phase = Self.gesturePhase(event.phase)
         let momentumPhase = Self.gesturePhase(event.momentumPhase)
@@ -1427,9 +1432,30 @@ public class PopupWindowController {
         }
 
         let claimAtStart: ActivePaginationClaim = activePaginationClaim
-            ?? (pagedBarSurface(for: event, at: pointerLocationProvider(), isLocal: isLocal).map(ActivePaginationClaim.surface) ?? .outside)
+            ?? (pagedBarSurface(for: event, at: pointerLocationProvider(), isLocal: true).map(ActivePaginationClaim.surface) ?? .outside)
         if phase == .began {
             activePaginationClaim = claimAtStart
+        }
+
+        // Gestures starting outside both bars keep `.outside` until ended and use normal scroll dismissal.
+        if claimAtStart == .outside {
+            let deltas = PopupPageSwipeRecognizer.normalizedScrollDeltas(
+                scrollingDeltaX: event.scrollingDeltaX,
+                scrollingDeltaY: event.scrollingDeltaY,
+                fallbackDeltaX: event.deltaX,
+                fallbackDeltaY: event.deltaY,
+                isPrecise: event.hasPreciseScrollingDeltas
+            )
+            let sample = PopupPageSwipeRecognizer.Event(
+                deltaX: deltas.x,
+                deltaY: deltas.y,
+                phase: phase,
+                momentumPhase: momentumPhase,
+                timestamp: timestamp
+            )
+            _ = pageSwipeRecognizer.handle(sample)
+            activePaginationClaim = pageSwipeRecognizer.hasActiveSession ? .outside : nil
+            return handleScrollDismissal(event)
         }
 
         let deltas = PopupPageSwipeRecognizer.normalizedScrollDeltas(
@@ -1466,8 +1492,7 @@ public class PopupWindowController {
                 activePaginationClaim = nil
             }
             guard case .surface(let target) = resolvedClaim else {
-                // Horizontal swipe outside both bars: leave it to the underlying app, never dismiss.
-                return false
+                return handleScrollDismissal(event)
             }
             accumulatedScrollDelta = 0
             if let step {
@@ -1479,6 +1504,10 @@ public class PopupWindowController {
             activePaginationClaim = pageSwipeRecognizer.hasActiveSession ? (activePaginationClaim ?? claimAtStart) : nil
         }
 
+        return handleScrollDismissal(event)
+    }
+
+    private func handleScrollDismissal(_ event: NSEvent) -> Bool {
         // Ignore the phantom scrollWheel a trackpad right-click emits before rightMouseDown, so it isn't dismissed.
         let dominated = event.phase == .mayBegin || event.phase == .cancelled
         let zeroScroll = event.scrollingDeltaX == 0 && event.scrollingDeltaY == 0
@@ -1656,15 +1685,10 @@ public class PopupWindowController {
         case .scrollWheel:
             return handleScrollWheelEvent(event, isLocal: isLocal)
         case .swipe:
-            guard isLocal else { return false }
-            if let step = PopupPageSwipeRecognizer.swipeStep(deltaX: event.deltaX, deltaY: event.deltaY) {
-                guard modeStore.mode == .actions else {
-                    if !cardIsModal { hide(reason: "swipe") }
-                    return false
-                }
-                guard let surface = pagedBarSurface(for: event, at: pointerLocationProvider(), isLocal: isLocal) else {
-                    return false
-                }
+            if isLocal,
+               modeStore.mode == .actions,
+               let step = PopupPageSwipeRecognizer.swipeStep(deltaX: event.deltaX, deltaY: event.deltaY),
+               let surface = pagedBarSurface(for: event, at: pointerLocationProvider(), isLocal: true) {
                 accumulatedScrollDelta = 0
                 modeStore.requestPageStep(step, on: surface)
                 return true

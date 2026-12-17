@@ -240,7 +240,7 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
     }
 
     @MainActor
-    func testControllerHorizontalScrollOutsideBarDoesNotDismissOrStep() {
+    func testControllerHorizontalScrollOutsideBarDismissesWithoutStepping() {
         let coordinator = ActionCoordinator.shared
         let originalActions = coordinator.actions
         defer { coordinator.replaceActions(matching: { _ in true }, with: originalActions) }
@@ -261,8 +261,7 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
 
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, phase: 1)))
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -30, phase: 2)))
-        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -30, phase: 2)))
-        XCTAssertTrue(controller.isVisible, "horizontal scrolling outside the bars must not dismiss")
+        XCTAssertFalse(controller.isVisible, "scrolling outside the bars must dismiss the popup")
         XCTAssertNil(controller.modeStore.pageStepRequest, "outside horizontal scrolls must not page a bar")
     }
 
@@ -385,7 +384,7 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
 
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, phase: 1), isLocal: false))
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -50, phase: 2), isLocal: false))
-        XCTAssertTrue(controller.isVisible, "horizontal global scroll must not dismiss")
+        XCTAssertFalse(controller.isVisible, "global scroll outside the popup must dismiss")
         XCTAssertNil(controller.modeStore.pageStepRequest, "global scroll events must never page popup bars")
     }
 
