@@ -15,6 +15,7 @@ internal struct SelectionCaptureOperation {
     var activateSource: @MainActor (pid_t) async -> Bool
     var pasteboard: NSPasteboard
     var postCopy: @MainActor () -> Void
+    var waitForModifiers: @MainActor () async -> Void
     var isOverlayPresent: @MainActor () -> Bool
     var pasteboardAccess: PasteboardAccessPolicy
     var diagnostics: (any DiagnosticSink)?
@@ -33,6 +34,7 @@ internal struct SelectionCaptureOperation {
         activateSource: @escaping @MainActor (pid_t) async -> Bool = SelectionCaptureOperation.defaultActivateSource,
         pasteboard: NSPasteboard? = nil,
         postCopy: (@MainActor () -> Void)? = nil,
+        waitForModifiers: (@MainActor () async -> Void)? = nil,
         isOverlayPresent: (@MainActor () -> Bool)? = nil,
         pasteboardAccess: PasteboardAccessPolicy = PasteboardAccessPolicy(),
         diagnostics: (any DiagnosticSink)? = nil
@@ -46,6 +48,9 @@ internal struct SelectionCaptureOperation {
         let copyKey = configuration.copyVirtualKey
         self.postCopy = postCopy ?? {
             KeyboardEventPoster.postKey(keyCode: copyKey, flags: .maskCommand)
+        }
+        self.waitForModifiers = waitForModifiers ?? {
+            await KeyboardEventPoster.waitForConflictingModifiersToRelease()
         }
         self.isOverlayPresent = isOverlayPresent ?? {
             CopyTriggerGate.isForeignOverlayPresent(
@@ -62,6 +67,7 @@ internal struct SelectionCaptureOperation {
         sourcePID: pid_t,
         bundleIdentifier: String?,
         useMenuCopy: Bool,
+        fallbackToKeyboardCopy: Bool = false,
         isSelectionCurrent: @escaping @MainActor () -> Bool = { true }
     ) async -> InternalReadResponse {
         guard sourcePID > 0,
@@ -95,6 +101,7 @@ internal struct SelectionCaptureOperation {
             diagnostics: diagnostics
         )
         var commandFailure: (any Error)?
+        var finalStrategy: InternalStrategy = useMenuCopy ? .menuCopy : .keyboardCopy
         let response = await engine.captureResponse(
             pasteboard: pasteboard,
             timeout: PasteboardCopyEngine.pollingTimeout(for: bundleIdentifier, configuration: configuration),
@@ -109,12 +116,18 @@ internal struct SelectionCaptureOperation {
                             menuProbe: menuProbe,
                             isAuthorized: authorized
                         )
+                        return
                     } catch {
-                        commandFailure = error
+                        guard fallbackToKeyboardCopy, !(error is CancellationError), authorized() else {
+                            commandFailure = error
+                            return
+                        }
+                        finalStrategy = .keyboardCopy
                     }
-                } else {
-                    postCopy()
                 }
+                await waitForModifiers()
+                guard authorized() else { return }
+                postCopy()
             }
         )
         if Task.isCancelled { return InternalReadResponse(status: .cancelled) }
@@ -123,7 +136,6 @@ internal struct SelectionCaptureOperation {
         guard let content = response.result else {
             return InternalReadResponse(status: response.status)
         }
-        let finalStrategy: InternalStrategy = useMenuCopy ? .menuCopy : .keyboardCopy
         let adjusted = CapturedSelection(
             text: content.text,
             bounds: content.bounds,

@@ -117,7 +117,6 @@ final class DiagnosticsPipelineTests: XCTestCase {
             "stage": .stage(.axText),
             "cursor": .cursor(.beam),
             "trigger": .trigger(.dragEnd),
-            "mode": .captureMode(.automatic),
             "source": .captureSource(.accessibility),
             "block": .blockReason(.copyBlocked),
             "failure": .failureReason(.timedOut),

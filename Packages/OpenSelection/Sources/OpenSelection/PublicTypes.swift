@@ -47,27 +47,6 @@ public struct ReplaceOptions: Sendable, Equatable {
     public static let `default` = ReplaceOptions()
 }
 
-public enum PasteboardPriority: Int, Comparable, Sendable {
-    case backgroundCapture = 0
-    case userAction = 1
-
-    public static func < (lhs: Self, rhs: Self) -> Bool {
-        lhs.rawValue < rhs.rawValue
-    }
-}
-
-public struct Target: Sendable, Equatable {
-    public let isEditable: Bool?
-    public let canPaste: Bool?
-    public let url: URL?
-
-    public init(isEditable: Bool? = nil, canPaste: Bool? = nil, url: URL? = nil) {
-        self.isEditable = isEditable
-        self.canPaste = canPaste
-        self.url = url
-    }
-}
-
 public enum PasteboardAccess: String, Sendable, Equatable {
     case allowed, ask, denied, unknown
 }

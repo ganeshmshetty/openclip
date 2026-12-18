@@ -16,7 +16,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
 
         let rules = RuleEngine.shared.selectionRules
         XCTAssertTrue(rules.rule(for: TargetApp(bundleID: "com.utmapp.UTM")).isDisabled)
-        XCTAssertEqual(rules.rule(for: TargetApp(bundleID: "com.apple.Terminal")).allowsPaste, false)
+        XCTAssertTrue(RuleEngine.shared.resolvePolicies(for: "com.apple.Terminal").denyPaste)
 
         RuleEngine.shared.addOrUpdateRule(
             UserAppRule(bundleIdentifiers: ["com.utmapp.UTM"], disabled: false),
@@ -54,7 +54,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             diagnostics: diagnosticsSink
         )
 
-        _ = await center.capture(in: NSRunningApplication.current, mode: .accessibilityOnly)
+        _ = await center.capture(in: NSRunningApplication.current, policy: .accessibilityOnly)
 
         XCTAssertFalse(ringBuffer.snapshot().isEmpty)
         let msgs = testSink.messages.withLock { $0 }

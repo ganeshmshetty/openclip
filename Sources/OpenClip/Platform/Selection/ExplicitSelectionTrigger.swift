@@ -43,12 +43,11 @@ internal enum ExplicitSelectionTrigger {
             !Task.isCancelled && request.isAuthorized(frontApp, requiredPID, generation)
         }
 
-        var retrievalTraceID: UInt64?
         func denied() -> SelectionTriggerResponse {
             let status: SelectionTriggerStatus = Task.isCancelled
                 ? .cancelled
                 : request.deniedStatus(frontApp)
-            return SelectionTriggerResponse(status: status, traceID: retrievalTraceID)
+            return SelectionTriggerResponse(status: status)
         }
 
         guard isTriggerAuthorized() else { return denied() }
@@ -107,7 +106,7 @@ internal enum ExplicitSelectionTrigger {
         let outcome: CaptureOutcome = if let captureSelection = request.captureSelection {
             await captureSelection(frontApp)
         } else {
-            await request.selectionCenter.capture(in: frontApp, mode: .explicit, formats: .text)
+            await request.selectionCenter.capture(in: frontApp, formats: .text, policy: policy.capture)
         }
 
         guard isTriggerAuthorized() else { return denied() }
@@ -123,7 +122,6 @@ internal enum ExplicitSelectionTrigger {
         let readStatus = SelectionTriggerStatus(outcome: outcome)
         switch outcome {
         case .selected(let selection):
-            retrievalTraceID = selection.traceID
             retrievedText = selection.text
             selectionBounds = selection.bounds
             selectionHTML = selection.rich?.html
@@ -163,11 +161,11 @@ internal enum ExplicitSelectionTrigger {
 
         if Task.isCancelled { return denied() }
         guard retrievedText.utf8.count <= Constants.maxTextLength else {
-            return SelectionTriggerResponse(status: .tooLarge, retrievalStatus: readStatus, traceID: retrievalTraceID)
+            return SelectionTriggerResponse(status: .tooLarge, retrievalStatus: readStatus)
         }
         if !Constants.isSubstantialText(retrievedText) {
             guard request.allowsEmptyText else {
-                return SelectionTriggerResponse(status: readStatus, retrievalStatus: readStatus, traceID: retrievalTraceID)
+                return SelectionTriggerResponse(status: readStatus, retrievalStatus: readStatus)
             }
             retrievedText = ""
             isClipboardFallback = false
@@ -189,8 +187,7 @@ internal enum ExplicitSelectionTrigger {
             flavors: selectionFlavors,
             selectionGeneration: generation,
             isEditable: isEditable,
-            usedKeyboardCopy: usedKeyboardCopy,
-            traceID: retrievalTraceID
+            usedKeyboardCopy: usedKeyboardCopy
         )
         let canPaste = await probeTask?.value
         context = context.with(pasteTargetAvailable: canPaste)
@@ -199,8 +196,7 @@ internal enum ExplicitSelectionTrigger {
             context: context,
             canPaste: canPaste,
             status: isClipboardFallback ? .clipboardFallback : (retrievedText.isEmpty ? .noSelection : .selection),
-            retrievalStatus: readStatus,
-            traceID: retrievalTraceID
+            retrievalStatus: readStatus
         )
     }
 

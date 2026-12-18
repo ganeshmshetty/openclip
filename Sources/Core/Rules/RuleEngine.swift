@@ -74,7 +74,18 @@ public final class RuleEngine: ObservableObject, Sendable {
         let lock = userRulesLock
         return AppRules.builtIn.overriding { app in
             let snapshot = lock.withLock { $0 }
-            return Self.resolveOverride(for: app, userRules: snapshot)?.selectionRule
+            guard let resolved = Self.resolveOverride(for: app, userRules: snapshot) else {
+                return nil
+            }
+            guard resolved.hotkeyOnly else {
+                return resolved.selectionRule
+            }
+            var passiveRule = resolved.selectionRule
+            passiveRule.capture = CapturePolicy(
+                allowed: resolved.selectionRule.capture.allowed.intersection(.nonIntrusive),
+                preferCopy: false
+            )
+            return passiveRule
         }
     }
 
@@ -249,6 +260,8 @@ public final class RuleEngine: ObservableObject, Sendable {
                 selectionRule: resolved.selectionRule,
                 hotkeyOnly: resolved.hotkeyOnly,
                 useMenuCopy: resolved.useMenuCopy,
+                denyPaste: resolved.denyPaste,
+                gate: resolved.gate,
                 websiteRules: websiteRules,
                 explicitWebArea: resolved.explicitWebArea
             )
@@ -257,8 +270,10 @@ public final class RuleEngine: ObservableObject, Sendable {
             selectionRule: AppRules.builtIn.rule(for: app),
             hotkeyOnly: false,
             useMenuCopy: false,
+            denyPaste: AppPolicyContext.isBuiltInPasteDenied(for: app),
+            gate: .default,
             websiteRules: websiteRules,
-            explicitWebArea: AppRules.isBrowser(bundleID: app.bundleID)
+            explicitWebArea: BrowserDetector.isBrowser(bundleIdentifier: app.bundleID)
         )
     }
 
@@ -266,6 +281,8 @@ public final class RuleEngine: ObservableObject, Sendable {
         let selectionRule: OpenSelectionCore.AppRule
         let hotkeyOnly: Bool
         let useMenuCopy: Bool
+        let denyPaste: Bool
+        let gate: SelectionGatePolicy
         let explicitWebArea: Bool
     }
 
@@ -278,6 +295,8 @@ public final class RuleEngine: ObservableObject, Sendable {
         var currentRule = builtIn
         var hotkeyOnly = false
         var useMenuCopy = false
+        var denyPaste = AppPolicyContext.isBuiltInPasteDenied(for: app)
+        var gate = SelectionGatePolicy.default
         var explicitMode: AppRetrievalMode?
         var matchedAny = false
 
@@ -293,14 +312,15 @@ public final class RuleEngine: ObservableObject, Sendable {
                 useMenuCopy = menuCopy
             }
             if let deny = rule.denyPaste {
-                currentRule.allowsPaste = deny ? false : nil
+                denyPaste = deny
             }
             if let mode = rule.retrievalMode {
                 explicitMode = mode
                 currentRule.capture = mode.capturePolicy
             }
-            if let gate = rule.gate {
-                currentRule.gate = gate
+            if let ruleGate = rule.gate {
+                gate = ruleGate
+                currentRule.gate = ruleGate.openSelectionGate
             }
         }
 
@@ -317,6 +337,8 @@ public final class RuleEngine: ObservableObject, Sendable {
             selectionRule: currentRule,
             hotkeyOnly: hotkeyOnly,
             useMenuCopy: useMenuCopy,
+            denyPaste: denyPaste,
+            gate: gate,
             explicitWebArea: explicitWebArea
         )
     }

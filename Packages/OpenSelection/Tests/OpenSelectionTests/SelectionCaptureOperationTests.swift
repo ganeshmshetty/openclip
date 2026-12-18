@@ -72,4 +72,38 @@ final class SelectionCaptureOperationTests: XCTestCase {
         let poster: any KeyboardEventPosting = KeyboardEventPoster.shared
         XCTAssertTrue(poster is KeyboardEventPoster)
     }
+
+    func testMenuCopyFallsBackToKeyboardCopyAfterWaitingForModifiers() async throws {
+        let board = makeBoard()
+        defer { board.releaseGlobally() }
+
+        var events: [String] = []
+        let operation = SelectionCaptureOperation(
+            frontmostPID: { 99999 },
+            activateSource: { _ in true },
+            pasteboard: board,
+            postCopy: {
+                events.append("postCopy")
+                board.clearContents()
+                board.setString("Fallback text", forType: .string)
+            },
+            waitForModifiers: {
+                events.append("waitForModifiers")
+            },
+            isOverlayPresent: { false },
+            pasteboardAccess: PasteboardAccessPolicy(read: { .allowed })
+        )
+
+        // pid 99999 has no AX Edit ▸ Copy menu, so NativeCopyOperation throws and fallback runs.
+        let response = await operation.capture(
+            sourcePID: 99999,
+            bundleIdentifier: "com.google.Chrome",
+            useMenuCopy: true,
+            fallbackToKeyboardCopy: true
+        )
+        let result = try XCTUnwrap(response.result)
+        XCTAssertEqual(events, ["waitForModifiers", "postCopy"])
+        XCTAssertEqual(result.text, "Fallback text")
+        XCTAssertEqual(result.strategy, .keyboardCopy)
+    }
 }

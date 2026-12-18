@@ -31,8 +31,9 @@ final class OpenSelectionMonitorTests: XCTestCase {
     private func makeMonitor(
         excludedBundleIDs: Set<String> = [],
         gestures: Set<GestureOption> = [.drag, .multiClick, .keyboard],
+        ignoreOwnProcess: Bool = true,
         ignoredWindowFrames: @escaping @MainActor () -> [CGRect] = { [] },
-        shouldProcess: @escaping @MainActor (TargetApp, CGPoint) -> Bool = { _, _ in true },
+        shouldCapture: @escaping @MainActor (TargetApp) -> Bool = { _ in true },
         rule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)? = nil
     ) -> OpenSelectionMonitor {
         let config = InternalConfiguration(excludedBundleIDs: excludedBundleIDs)
@@ -40,8 +41,9 @@ final class OpenSelectionMonitorTests: XCTestCase {
             configuration: config,
             rules: .none,
             gestures: gestures,
+            ignoreOwnProcess: ignoreOwnProcess,
             ignoredWindowFrames: ignoredWindowFrames,
-            shouldProcess: shouldProcess,
+            shouldCapture: shouldCapture,
             rule: rule
         )
     }
@@ -304,10 +306,10 @@ final class OpenSelectionMonitorTests: XCTestCase {
             menuBarVisible: false, dockFrames: dockOnLeftEdge))
     }
 
-    func testShouldProcessFalseSuppressesBeforeProbes() {
+    func testShouldCaptureFalseSuppressesBeforeProbes() {
         var cursorReads = 0
         var chromeChecks = 0
-        let monitor = makeMonitor(shouldProcess: { _, _ in false })
+        let monitor = makeMonitor(shouldCapture: { _ in false })
         monitor.frontmostAppProvider = { .current }
         monitor.isSystemChrome = { _ in chromeChecks += 1; return false }
         monitor.currentCursorProvider = { cursorReads += 1; return .beam }
@@ -317,6 +319,66 @@ final class OpenSelectionMonitorTests: XCTestCase {
         XCTAssertEqual(chromeChecks, 0)
         XCTAssertEqual(cursorReads, 0)
         XCTAssertNil(monitor.debounceTask)
+    }
+
+    func testIgnoreOwnProcessFiltersWindowAtPointAndOwnProcessFrames() async {
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let monitorByWindowPID = makeMonitor(ignoreOwnProcess: true)
+        monitorByWindowPID.frontmostAppProvider = { .current }
+        monitorByWindowPID.isSystemChrome = { _ in false }
+        monitorByWindowPID.windowAtPoint = { _ in
+            SelectionGestureWindow(id: 99, frame: CGRect(x: 0, y: 0, width: 400, height: 400), pid: ownPID)
+        }
+        monitorByWindowPID.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitorByWindowPID.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        XCTAssertNil(monitorByWindowPID.debounceTask)
+
+        let monitorByOwnFrame = makeMonitor(ignoreOwnProcess: true)
+        monitorByOwnFrame.frontmostAppProvider = { .current }
+        monitorByOwnFrame.isSystemChrome = { _ in false }
+        monitorByOwnFrame.ownProcessWindowFrames = { [CGRect(x: 50, y: 50, width: 200, height: 200)] }
+        monitorByOwnFrame.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitorByOwnFrame.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        XCTAssertNil(monitorByOwnFrame.debounceTask)
+
+        let monitorDisabled = makeMonitor(ignoreOwnProcess: false)
+        monitorDisabled.frontmostAppProvider = { .current }
+        monitorDisabled.isSystemChrome = { _ in false }
+        monitorDisabled.ownProcessWindowFrames = { [CGRect(x: 50, y: 50, width: 200, height: 200)] }
+        monitorDisabled.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "own window text")
+        })
+        var received: SelectionEvent?
+        monitorDisabled.onEvent = { received = $0 }
+        monitorDisabled.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitorDisabled.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitorDisabled.debounceTask?.value
+        if case .selected(let sel) = received?.outcome {
+            XCTAssertEqual(sel.text, "own window text")
+        } else {
+            XCTFail("Expected selected outcome when ignoreOwnProcess is false")
+        }
+    }
+
+    func testKeyboardTriggerEmitsGestureKeyboardWithoutPayload() async {
+        let monitor = makeMonitor(gestures: [.keyboard])
+        monitor.keyboardDebounceNanoseconds = 1_000_000
+        monitor.frontmostAppProvider = { .current }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "keyboard selected")
+        })
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+
+        monitor.handleKeyDown(keyCode: 0x00, flags: [.command])
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.gesture, .keyboard)
+        if case .selected(let sel) = received?.outcome {
+            XCTAssertEqual(sel.text, "keyboard selected")
+        } else {
+            XCTFail("Expected selected outcome for keyboard gesture")
+        }
     }
 
     func testIgnoredWindowFramesSkipChromeProbeAndEmitSelectionEvent() async {
@@ -473,6 +535,57 @@ final class OpenSelectionMonitorTests: XCTestCase {
 
         monitor.invalidateDeliveredSelection()
         XCTAssertEqual(events.count, 2)
+    }
+
+    func testFloatingOwnWindowFramesExcludesNormalLevelWindows() {
+        let normalWindow = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 300, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        normalWindow.level = .normal
+        normalWindow.orderFront(nil)
+        defer { normalWindow.orderOut(nil) }
+
+        let floatingWindow = NSPanel(
+            contentRect: NSRect(x: 500, y: 100, width: 200, height: 60),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        floatingWindow.level = .popUpMenu
+        floatingWindow.orderFront(nil)
+        defer { floatingWindow.orderOut(nil) }
+
+        let frames = OpenSelectionMonitor.floatingOwnWindowFrames(in: [normalWindow, floatingWindow])
+        XCTAssertEqual(frames, [floatingWindow.frame])
+    }
+
+    func testMonitorAppliesResolvedRuleGateBeforeRetrieval() async {
+        let monitor = makeMonitor(
+            rule: { _, _ in
+                AppRule(
+                    capture: CapturePolicy(allowed: [.accessibility], preferCopy: false),
+                    gate: SelectionGate(skipRoles: [], allowedCursors: [.beam])
+                )
+            }
+        )
+        monitor.frontmostAppProvider = { .current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.currentCursorProvider = { .arrow }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "arrow text")
+        })
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.outcome, .blocked(.copyBlocked))
     }
 
     private actor CopyCallTracker {

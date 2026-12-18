@@ -38,7 +38,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private var cachedMenuURL: (pid: pid_t, url: URL?)?
     private var menuURLRefreshTask: Task<Void, Never>?
     internal var asyncDocumentURLProvider: @MainActor (NSRunningApplication) async -> URL? = { app in
-        await AppSelectionCenter.shared.target(for: app).url
+        await BrowserDocumentURL.shared.focusedDocumentURL(for: app)
     }
     /// Page URL of the frontmost browser window. Injected so tests can drive the website item
     /// without a live browser.

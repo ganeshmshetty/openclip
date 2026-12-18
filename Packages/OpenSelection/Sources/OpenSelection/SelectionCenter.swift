@@ -2,7 +2,7 @@
 // OpenSelection
 //
 // Stateful, per-instance entry point for selection capture, live gesture streaming,
-// selection replacement, target probing, and serialized pasteboard leases.
+// selection replacement, and serialized pasteboard leases.
 public import AppKit
 internal import CoreGraphics
 public import Foundation
@@ -11,65 +11,30 @@ public import OpenSelectionCore
 @MainActor
 public final class SelectionCenter {
     public struct Configuration: @unchecked Sendable, Equatable {
-        public var axReadTimeout: TimeInterval = 0.5
-        public var axMaxConcurrentInspects: Int = 4
-        public var pasteboardCopyTimeout: TimeInterval = 0.25
-        public var multiProcessCopyTimeout: TimeInterval = 0.4
-        public var lateCopyGrace: TimeInterval = 0.25
-        public var pasteboard: NSPasteboard = .general
-        public var transientMarkers: Bool = true
-        public var restoreDelay: TimeInterval = 0.25
-        public var pasteProbeTimeout: TimeInterval = 0.4
-        public var pasteProbeMaxConcurrent: Int = 4
-        public var enrichRichContent: Bool = false
+        public var timeout: TimeInterval = 0.5
         public var maxTextLength: Int = 10_485_760
         public var excludedBundleIDs: Set<String> = AppRules.defaultExcludedBundleIDs
+        public var pasteboard: NSPasteboard = .general
 
         public init(
-            axReadTimeout: TimeInterval = 0.5,
-            axMaxConcurrentInspects: Int = 4,
-            pasteboardCopyTimeout: TimeInterval = 0.25,
-            multiProcessCopyTimeout: TimeInterval = 0.4,
-            lateCopyGrace: TimeInterval = 0.25,
-            pasteboard: NSPasteboard = .general,
-            transientMarkers: Bool = true,
-            restoreDelay: TimeInterval = 0.25,
-            pasteProbeTimeout: TimeInterval = 0.4,
-            pasteProbeMaxConcurrent: Int = 4,
-            enrichRichContent: Bool = false,
+            timeout: TimeInterval = 0.5,
             maxTextLength: Int = 10_485_760,
-            excludedBundleIDs: Set<String> = AppRules.defaultExcludedBundleIDs
+            excludedBundleIDs: Set<String> = AppRules.defaultExcludedBundleIDs,
+            pasteboard: NSPasteboard = .general
         ) {
-            self.axReadTimeout = axReadTimeout
-            self.axMaxConcurrentInspects = axMaxConcurrentInspects
-            self.pasteboardCopyTimeout = pasteboardCopyTimeout
-            self.multiProcessCopyTimeout = multiProcessCopyTimeout
-            self.lateCopyGrace = lateCopyGrace
-            self.pasteboard = pasteboard
-            self.transientMarkers = transientMarkers
-            self.restoreDelay = restoreDelay
-            self.pasteProbeTimeout = pasteProbeTimeout
-            self.pasteProbeMaxConcurrent = pasteProbeMaxConcurrent
-            self.enrichRichContent = enrichRichContent
+            self.timeout = timeout
             self.maxTextLength = maxTextLength
             self.excludedBundleIDs = excludedBundleIDs
+            self.pasteboard = pasteboard
         }
 
         public static let `default` = Configuration()
 
         internal var internalConfiguration: InternalConfiguration {
             InternalConfiguration(
-                axReadTimeout: axReadTimeout,
-                axMaxConcurrentInspects: axMaxConcurrentInspects,
-                pasteboardCopyTimeout: pasteboardCopyTimeout,
-                multiProcessCopyTimeout: multiProcessCopyTimeout,
-                lateCopyGrace: lateCopyGrace,
+                axReadTimeout: timeout,
                 pasteboard: pasteboard,
-                transientMarkers: transientMarkers,
-                restoreDelay: restoreDelay,
-                pasteProbeTimeout: pasteProbeTimeout,
-                pasteProbeMaxConcurrent: pasteProbeMaxConcurrent,
-                enrichRichContent: enrichRichContent,
+                pasteProbeTimeout: min(timeout, 0.4),
                 maxTextLength: maxTextLength,
                 excludedBundleIDs: excludedBundleIDs
             )
@@ -84,17 +49,17 @@ public final class SelectionCenter {
     private let pasteboardCoordinator: PasteboardCoordinator
     private let menuProbe: CopyMenuProbe
     private let electronEnabler: ElectronAccessibilityEnabler
-    private let browserURL: BrowserDocumentURL
-    private let editabilityProbe: EditabilityProbe
-    private let pasteProbe: PasteAvailabilityProbe
     private let pasteboardAccess: PasteboardAccessPolicy
     private let replacer: SelectionReplacer
 
     // Injectable test seams (internal)
     internal var frontmostAppProvider: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
+    internal var cursorProvider: @MainActor () -> SelectionCursor = { CursorClassifier.current }
     internal var inspectProvider: SelectionRetrievalCoordinator.TargetProvider?
     internal var scriptRunner: SelectionRetrievalCoordinator.ScriptRunner = SelectionRetrievalCoordinator.defaultScriptRunner
     internal var overlayChecker: (@MainActor (CopyTriggerGate.Intent) -> Bool)?
+    internal var waitForModifiersProvider: (@MainActor @Sendable () async -> Void)?
+    internal var postKeyProvider: (@MainActor @Sendable (CGKeyCode, CGEventFlags) -> Void)?
 
     public init(
         configuration: Configuration = .default,
@@ -109,20 +74,14 @@ public final class SelectionCenter {
         self.internalConfig = internalConfig
         let pbCoordinator = PasteboardCoordinator(
             diagnostics: diagnostics,
-            transientMarkers: configuration.transientMarkers
+            transientMarkers: internalConfig.transientMarkers
         )
         self.pasteboardCoordinator = pbCoordinator
-        self.menuProbe = CopyMenuProbe(maxConcurrent: configuration.axMaxConcurrentInspects)
+        self.menuProbe = CopyMenuProbe(maxConcurrent: internalConfig.axMaxConcurrentInspects)
         self.electronEnabler = ElectronAccessibilityEnabler(
-            axTimeout: configuration.axReadTimeout,
+            axTimeout: configuration.timeout,
             diagnostics: diagnostics
         )
-        self.browserURL = BrowserDocumentURL(
-            timeout: configuration.axReadTimeout,
-            maxConcurrent: configuration.axMaxConcurrentInspects
-        )
-        self.editabilityProbe = EditabilityProbe(configuration: internalConfig, diagnostics: diagnostics)
-        self.pasteProbe = PasteAvailabilityProbe(configuration: internalConfig, diagnostics: diagnostics)
         self.pasteboardAccess = PasteboardAccessPolicy()
         self.replacer = SelectionReplacer(
             configuration: internalConfig,
@@ -134,9 +93,9 @@ public final class SelectionCenter {
     // 1. Pull (90% convenience)
     public func current(
         in app: NSRunningApplication? = nil,
-        mode: CaptureMode = .automatic
+        policy: CapturePolicy? = nil
     ) async -> Selection? {
-        if case .selected(let selection) = await capture(in: app, mode: mode, formats: .text, isSelectAll: false) {
+        if case .selected(let selection) = await capture(in: app, formats: .text, policy: policy, passive: false) {
             return selection
         }
         return nil
@@ -145,28 +104,28 @@ public final class SelectionCenter {
     // 2. Pull (detailed typed outcome + optional rich formats)
     public func capture(
         in app: NSRunningApplication? = nil,
-        mode: CaptureMode = .automatic,
         formats: ContentFormats = .text,
-        isSelectAll: Bool = false
+        policy: CapturePolicy? = nil,
+        passive: Bool = false
     ) async -> CaptureOutcome {
-        await captureInternal(in: app, mode: mode, formats: formats, isSelectAll: isSelectAll, trace: nil)
+        await captureInternal(in: app, formats: formats, policy: policy, passive: passive, trace: nil)
     }
 
     package func captureWithTrace(
         in app: NSRunningApplication? = nil,
-        mode: CaptureMode = .automatic,
         formats: ContentFormats = .text,
-        isSelectAll: Bool = false,
+        policy: CapturePolicy? = nil,
+        passive: Bool = false,
         trace: SelectionTrace
     ) async -> CaptureOutcome {
-        await captureInternal(in: app, mode: mode, formats: formats, isSelectAll: isSelectAll, trace: trace)
+        await captureInternal(in: app, formats: formats, policy: policy, passive: passive, trace: trace)
     }
 
     private func captureInternal(
         in app: NSRunningApplication?,
-        mode: CaptureMode,
         formats: ContentFormats,
-        isSelectAll: Bool,
+        policy: CapturePolicy?,
+        passive: Bool,
         trace: SelectionTrace?
     ) async -> CaptureOutcome {
         if Task.isCancelled { return .failed(.cancelled) }
@@ -184,22 +143,18 @@ public final class SelectionCenter {
             return .blocked(.ruleDisabled)
         }
 
-        let effectiveFormats = configuration.enrichRichContent ? formats.union(.rich) : formats
-        let wantsRich = !effectiveFormats.isSubset(of: [.plainText])
+        let effectivePolicy = policy ?? appRule.capture
+        let effectiveRule = AppRule(capture: effectivePolicy, gate: appRule.gate, isDisabled: appRule.isDisabled)
+        let allowsCopy = !effectivePolicy.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
+        let wantsRich = !formats.isSubset(of: [.plainText])
 
         let response: InternalReadResponse
-        switch mode {
-        case .accessibilityOnly:
-            let nonIntrusiveAllowed = appRule.capture.allowed.intersection(.nonIntrusive)
-            guard !nonIntrusiveAllowed.isEmpty else {
-                return .blocked(.copyBlocked)
+        if !allowsCopy {
+            guard !effectivePolicy.allowed.isEmpty else {
+                let outcome = CaptureOutcome.blocked(.copyBlocked)
+                trace?.recordOutcome(outcome)
+                return outcome
             }
-            let nonIntrusiveRule = AppRule(
-                capture: CapturePolicy(allowed: nonIntrusiveAllowed, preferCopy: false),
-                gate: appRule.gate,
-                allowsPaste: appRule.allowsPaste,
-                isDisabled: false
-            )
             let coordinator = SelectionRetrievalCoordinator(
                 configuration: internalConfig,
                 pasteboardCoordinator: pasteboardCoordinator,
@@ -211,25 +166,26 @@ public final class SelectionCenter {
             )
             response = await coordinator.retrieveResponse(
                 for: targetApp,
-                rule: nonIntrusiveRule,
-                cursor: CursorClassifier.current,
+                rule: effectiveRule,
+                gate: effectiveRule.gate,
+                cursor: cursorProvider(),
                 options: InternalReadOptions(
-                    trigger: .programmatic,
-                    isSelectAll: isSelectAll,
+                    trigger: passive ? .programmatic : .explicit,
+                    isSelectAll: false,
                     copyFallback: .disabled,
-                    requireCopyEvidence: true
+                    requireCopyEvidence: passive
                 ),
                 trace: trace,
                 diagnostics: diagnostics
             )
-
-        case .automatic:
+        } else if passive {
             electronEnabler.enableIfNeeded(for: targetNSApp)
             let pbCoordinator = pasteboardCoordinator
             let probe = menuProbe
             let config = internalConfig
             let sink = diagnostics
             let overlayCheck = overlayChecker
+            let frontmostProvider = frontmostAppProvider
             let coordinator = SelectionRetrievalCoordinator(
                 configuration: config,
                 pasteboardCoordinator: pbCoordinator,
@@ -241,7 +197,7 @@ public final class SelectionCenter {
                         coordinator: pbCoordinator,
                         request: request,
                         pasteboard: config.pasteboard,
-                        frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+                        frontmostPID: { frontmostProvider()?.processIdentifier },
                         menuState: { await probe.settledState(for: $0, timeout: min(0.15, config.axReadTimeout)) },
                         overlayPresent: {
                             if let overlayCheck { return overlayCheck(.automaticCapture) }
@@ -259,24 +215,24 @@ public final class SelectionCenter {
             )
             response = await coordinator.retrieveResponse(
                 for: targetApp,
-                rule: appRule,
-                cursor: CursorClassifier.current,
+                rule: effectiveRule,
+                gate: effectiveRule.gate,
+                cursor: cursorProvider(),
                 options: InternalReadOptions(
                     trigger: .programmatic,
-                    isSelectAll: isSelectAll,
+                    isSelectAll: false,
                     copyFallback: .automatic,
                     requireCopyEvidence: true
                 ),
                 trace: trace,
                 diagnostics: sink
             )
-
-        case .explicit:
+        } else {
             electronEnabler.enableIfNeeded(for: targetNSApp)
-            let allowsCopy = !appRule.capture.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
-            let useMenuCopy = !appRule.capture.allowed.contains(.keyboardCopy) && appRule.capture.allowed.contains(.menuCopy)
+            let useMenuCopy = effectivePolicy.allowed.contains(.menuCopy)
+            let fallbackToKeyboardCopy = effectivePolicy.allowed.contains(.keyboardCopy)
 
-            if wantsRich && allowsCopy, let targetNSApp {
+            if wantsRich, let targetNSApp {
                 let sink = diagnostics
                 let overlayCheck = overlayChecker
                 let operation = SelectionCaptureOperation(
@@ -298,7 +254,8 @@ public final class SelectionCenter {
                 response = await operation.capture(
                     sourcePID: targetNSApp.processIdentifier,
                     bundleIdentifier: targetNSApp.bundleIdentifier,
-                    useMenuCopy: useMenuCopy
+                    useMenuCopy: useMenuCopy,
+                    fallbackToKeyboardCopy: fallbackToKeyboardCopy
                 )
             } else {
                 let pbCoordinator = pasteboardCoordinator
@@ -306,6 +263,22 @@ public final class SelectionCenter {
                 let access = pasteboardAccess
                 let sink = diagnostics
                 let overlayCheck = overlayChecker
+                let frontmostProvider = frontmostAppProvider
+                let requestedPID = targetNSApp?.processIdentifier
+                let isOverlayBlocked: @MainActor @Sendable () -> Bool = {
+                    overlayCheck?(.explicitUserCopy) ?? CopyTriggerGate.isForeignOverlayPresent(
+                        at: NSEvent.mouseLocation,
+                        intent: .explicitUserCopy,
+                        diagnostics: sink
+                    )
+                }
+                let isTargetActive: @MainActor @Sendable () -> Bool = {
+                    guard let requestedPID, requestedPID > 0 else { return true }
+                    return frontmostProvider()?.processIdentifier == requestedPID
+                }
+                let isAuthorized: @MainActor @Sendable () -> Bool = {
+                    !Task.isCancelled && isTargetActive() && !isOverlayBlocked()
+                }
                 let coordinator = SelectionRetrievalCoordinator(
                     configuration: config,
                     pasteboardCoordinator: pbCoordinator,
@@ -318,22 +291,10 @@ public final class SelectionCenter {
                                 coordinator: pbCoordinator,
                                 authorizationFailure: {
                                     if Task.isCancelled { return .cancelled }
-                                    let blocked = overlayCheck?(.explicitUserCopy) ?? CopyTriggerGate.isForeignOverlayPresent(
-                                        at: NSEvent.mouseLocation,
-                                        intent: .explicitUserCopy,
-                                        diagnostics: sink
-                                    )
-                                    return blocked ? .overlayActive : .copyBlocked
+                                    if !isTargetActive() { return .targetChanged }
+                                    return isOverlayBlocked() ? .overlayActive : nil
                                 },
-                                isCopyAuthorized: {
-                                    guard !Task.isCancelled else { return false }
-                                    let blocked = overlayCheck?(.explicitUserCopy) ?? CopyTriggerGate.isForeignOverlayPresent(
-                                        at: NSEvent.mouseLocation,
-                                        intent: .explicitUserCopy,
-                                        diagnostics: sink
-                                    )
-                                    return !blocked
-                                },
+                                isCopyAuthorized: isAuthorized,
                                 pasteboardAccess: access,
                                 safetyPolicy: .explicit,
                                 diagnostics: sink
@@ -341,20 +302,27 @@ public final class SelectionCenter {
                         }.captureResponse(
                             pasteboard: config.pasteboard,
                             priority: .userAction,
-                            trigger: request.trigger
+                            asyncTrigger: { await request.perform(isAuthorized: isAuthorized) }
                         )
                     },
                     scriptRunner: scriptRunner,
+                    frontmostPID: { frontmostProvider()?.processIdentifier },
+                    isOverlayPresent: { _ in isOverlayBlocked() },
+                    waitForModifiers: waitForModifiersProvider ?? {
+                        await KeyboardEventPoster.waitForConflictingModifiersToRelease()
+                    },
+                    postKey: postKeyProvider ?? { KeyboardEventPoster.postKey(keyCode: $0, flags: $1) },
                     diagnostics: sink
                 )
                 response = await coordinator.retrieveResponse(
                     for: targetApp,
-                    rule: appRule,
-                    cursor: CursorClassifier.current,
+                    rule: effectiveRule,
+                    gate: effectiveRule.gate,
+                    cursor: cursorProvider(),
                     options: InternalReadOptions(
                         trigger: .explicit,
-                        isSelectAll: isSelectAll,
-                        copyFallback: allowsCopy ? .explicit : .disabled,
+                        isSelectAll: false,
+                        copyFallback: .explicit,
                         requireCopyEvidence: false
                     ),
                     trace: trace,
@@ -367,9 +335,8 @@ public final class SelectionCenter {
         if let result = response.result {
             let selection = result.toSelection(
                 app: targetApp,
-                formats: effectiveFormats,
-                isEditable: response.isEditable,
-                traceID: response.traceID
+                formats: formats,
+                isEditable: response.isEditable
             )
             if !TextSanitizer.isSubstantial(selection.text) {
                 outcome = .empty
@@ -388,8 +355,8 @@ public final class SelectionCenter {
     // 3. Push (auto-starts & tears down on Task cancellation)
     public func events(
         on gestures: Set<GestureOption> = [.drag, .multiClick, .keyboard],
-        ignoredWindowFrames: @escaping @MainActor () -> [CGRect] = { [] },
-        shouldProcess: @escaping @MainActor (TargetApp, CGPoint) -> Bool = { _, _ in true },
+        ignoreOwnProcess: Bool = true,
+        shouldCapture: @escaping @MainActor (TargetApp) -> Bool = { _ in true },
         rule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)? = nil
     ) -> AsyncStream<SelectionEvent> {
         let monitor = OpenSelectionMonitor(
@@ -400,15 +367,11 @@ public final class SelectionCenter {
             electronEnabler: electronEnabler,
             pasteboardAccess: pasteboardAccess,
             gestures: gestures,
-            ignoredWindowFrames: ignoredWindowFrames,
-            shouldProcess: shouldProcess,
+            ignoreOwnProcess: ignoreOwnProcess,
+            shouldCapture: shouldCapture,
             rule: rule,
             diagnostics: diagnostics
         )
-        let urlCache = browserURL
-        monitor.onInvalidated = {
-            urlCache.clearCache()
-        }
         return AsyncStream { continuation in
             monitor.onEvent = { event in
                 continuation.yield(event)
@@ -431,48 +394,15 @@ public final class SelectionCenter {
         try await replacer.replace(with: replacement, in: app, options: options)
     }
 
-    // 5. Unified Target Probe (editability, Paste availability, browser URL)
-    public func target(
-        for app: NSRunningApplication,
-        at screenPoint: CGPoint? = nil
-    ) async -> Target {
-        let targetApp = TargetApp(app)
-        let appRule = rules.rule(for: targetApp)
-        let pid = app.processIdentifier
-        let isTerminated = app.isTerminated
-
-        async let editableTask: Bool? = {
-            guard pid > 0, !isTerminated else { return nil }
-            if let screenPoint {
-                let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
-                    ?? NSScreen.screens.first?.frame.height ?? 0
-                let axPoint = CGPoint(x: screenPoint.x, y: primaryHeight - screenPoint.y)
-                return await editabilityProbe.isEditable(at: axPoint, pid: pid)
-            }
-            return await editabilityProbe.probe(pid: pid)
-        }()
-
-        async let pasteTask: Bool? = pasteProbe.canPaste(in: app, allowsPaste: appRule.allowsPaste)
-        async let urlTask: URL? = browserURL.focusedDocumentURL(for: app, ignoreCache: true)
-
-        return await Target(
-            isEditable: editableTask,
-            canPaste: pasteTask,
-            url: urlTask
-        )
-    }
-
-    // 6. Serialized Clipboard Lease
+    // 5. Serialized Clipboard Lease
     public func withPasteboard<T>(
-        priority: PasteboardPriority = .userAction,
         concealed: Bool = false,
-        restoreOnError: Bool = true,
         _ body: @MainActor (NSPasteboard) async throws -> T
     ) async throws -> T {
         let pasteboard = configuration.pasteboard
         let session: PasteboardSession
         do {
-            session = try await pasteboardCoordinator.acquireSession(priority: priority, pasteboard: pasteboard)
+            session = try await pasteboardCoordinator.acquireSession(priority: .userAction, pasteboard: pasteboard)
         } catch is CancellationError {
             throw OpenSelectionError.cancelled
         }
@@ -483,12 +413,12 @@ public final class SelectionCenter {
         do {
             let result = try await body(pasteboard)
             if concealed, pasteboard.changeCount != initialChangeCount {
-                Self.attachConcealedMarkers(to: pasteboard, includeAutoGenerated: configuration.transientMarkers)
+                Self.attachConcealedMarkers(to: pasteboard, includeAutoGenerated: internalConfig.transientMarkers)
             }
             session.commitPermanent()
             return result
         } catch {
-            if restoreOnError && pasteboard.changeCount != initialChangeCount {
+            if pasteboard.changeCount != initialChangeCount {
                 pasteboardCoordinator.markDirty(for: session)
                 session.restoreImmediately()
             } else {

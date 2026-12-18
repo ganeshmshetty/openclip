@@ -147,6 +147,19 @@ final class DoubleTapModifierMonitorTests: XCTestCase {
         XCTAssertTrue(controller.modeStore.keyboardNavigation.isActive)
         XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
         XCTAssertEqual(controller.currentActionContext?.selection.text, "manual popup")
+        controller.hide()
+
+        // Unrelated selectionGeneration bump mid-Pull does not abort when Appear Automatically is off.
+        let cachedMonitor = MockSelectionMonitor()
+        monitor.selectionMonitor = cachedMonitor
+        monitor.captureSelection = { app in
+            await MainActor.run { cachedMonitor.clearSelection() }
+            return .selected(Selection(text: "survived gen bump", app: TargetApp(app)))
+        }
+        performDoubleTap(.option, on: monitor, startAt: 2.0)
+        await monitor.triggerTask?.value
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.currentActionContext?.selection.text, "survived gen bump")
     }
 
     func testDoubleTapGatingPausedExcludedDisabledCapturingModalSearchAndToggleDismiss() async {

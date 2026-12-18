@@ -8,19 +8,10 @@ import XCTest
 final class OpenSelectionFacadeTests: XCTestCase {
     func testSelectionCenterConfigurationDefaults() {
         let config = SelectionCenter.Configuration.default
-        XCTAssertEqual(config.axReadTimeout, 0.5)
-        XCTAssertEqual(config.axMaxConcurrentInspects, 4)
-        XCTAssertEqual(config.pasteboardCopyTimeout, 0.25)
-        XCTAssertEqual(config.multiProcessCopyTimeout, 0.4)
-        XCTAssertEqual(config.lateCopyGrace, 0.25)
-        XCTAssertEqual(config.pasteboard, .general)
-        XCTAssertTrue(config.transientMarkers)
-        XCTAssertEqual(config.restoreDelay, 0.25)
-        XCTAssertEqual(config.pasteProbeTimeout, 0.4)
-        XCTAssertEqual(config.pasteProbeMaxConcurrent, 4)
-        XCTAssertFalse(config.enrichRichContent)
+        XCTAssertEqual(config.timeout, 0.5)
         XCTAssertEqual(config.maxTextLength, 10_485_760)
         XCTAssertEqual(config.excludedBundleIDs, AppRules.defaultExcludedBundleIDs)
+        XCTAssertEqual(config.pasteboard, .general)
     }
 
     func testSelectionCenterExcludedBundleIDReturnsBlockedOutcome() async throws {
@@ -63,12 +54,12 @@ final class OpenSelectionFacadeTests: XCTestCase {
             isEditable: false
         )
 
-        let plainOnly = selection.toSelection(app: TargetApp(bundleID: "com.apple.Safari"), formats: .text, traceID: 1)
+        let plainOnly = selection.toSelection(app: TargetApp(bundleID: "com.apple.Safari"), formats: .text)
         XCTAssertTrue(plainOnly.text.contains("\n"))
         XCTAssertNil(plainOnly.rich)
         XCTAssertEqual(plainOnly.source, .accessibility)
 
-        let rich = selection.toSelection(app: TargetApp(bundleID: "com.apple.Safari"), formats: .rich, traceID: 2)
+        let rich = selection.toSelection(app: TargetApp(bundleID: "com.apple.Safari"), formats: .rich)
         XCTAssertEqual(rich.rich?.html, "<p>Line 1</p><p>Line 2</p>")
         XCTAssertEqual(rich.rich?.rtf, Data("{\\rtf1 Line 1\\par Line 2}".utf8))
         XCTAssertEqual(rich.rich?.flavors.count, 1)
@@ -98,7 +89,7 @@ final class OpenSelectionFacadeTests: XCTestCase {
         )
         centerB.inspectProvider = { _, _ in AXElementInspector.Target(role: "AXTextField", selectedText: "beta") }
 
-        let outcome = await centerA.capture(in: .current, mode: .accessibilityOnly)
+        let outcome = await centerA.capture(in: .current, policy: .accessibilityOnly)
         if case .selected(let sel) = outcome {
             XCTAssertEqual(sel.text, "alpha")
         } else {
@@ -115,7 +106,7 @@ final class OpenSelectionFacadeTests: XCTestCase {
         board.setString("baseline", forType: .string)
 
         let center = SelectionCenter(configuration: SelectionCenter.Configuration(pasteboard: board))
-        let result: String = try await center.withPasteboard(priority: .userAction, concealed: true) { pb in
+        let result: String = try await center.withPasteboard(concealed: true) { pb in
             pb.clearContents()
             pb.setString("secret-token", forType: .string)
             return "written"
@@ -164,7 +155,7 @@ final class OpenSelectionFacadeTests: XCTestCase {
     func testEventsStreamStartsAndCancelsCleanlyOnTaskCancellation() async {
         let center = SelectionCenter(configuration: SelectionCenter.Configuration(excludedBundleIDs: []))
         let task = Task {
-            for await _ in center.events(on: [.drag]) {
+            for await _ in center.events(on: [.drag], ignoreOwnProcess: true, shouldCapture: { _ in true }) {
                 break
             }
         }
@@ -173,54 +164,93 @@ final class OpenSelectionFacadeTests: XCTestCase {
         _ = await task.value
     }
 
-    func testSelectionCenterCaptureModesAccessibilityAutomaticExplicit() async {
-        let center = SelectionCenter(
-            configuration: SelectionCenter.Configuration(excludedBundleIDs: []),
-            rules: .none
-        )
-        center.inspectProvider = { _, _ in
-            AXElementInspector.Target(role: "AXTextField", selectedText: "selected text")
-        }
-
-        for mode: CaptureMode in [.accessibilityOnly, .automatic, .explicit] {
-            let outcome = await center.capture(in: .current, mode: mode, formats: .text)
-            if case .selected(let selection) = outcome {
-                XCTAssertEqual(selection.text, "selected text", "Expected text for mode \(mode)")
-                XCTAssertEqual(selection.source, .accessibility)
-            } else {
-                XCTFail("Expected selected outcome for mode \(mode), got \(outcome)")
-            }
-        }
+    func testCaptureAccessibilityOnlyOverrideNeverTouchesPasteboardEvenWhenRuleAllowsCopy() async {
+        let board = NSPasteboard(name: .init("com.openselection.tests.axonly.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("baseline", forType: .string)
+        let initialCount = board.changeCount
 
         let copyOnlyCenter = SelectionCenter(
-            configuration: SelectionCenter.Configuration(excludedBundleIDs: []),
+            configuration: SelectionCenter.Configuration(excludedBundleIDs: [], pasteboard: board),
             rules: AppRules.none.overriding { _ in
                 AppRule(capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
             }
         )
-        copyOnlyCenter.inspectProvider = { _, _ in
-            XCTFail("Copy-only rule under accessibilityOnly mode must block before AX inspection")
-            return AXElementInspector.Target()
+        copyOnlyCenter.overlayChecker = { _ in
+            XCTFail("accessibilityOnly policy must never enter copy/overlay path")
+            return false
         }
-        let blocked = await copyOnlyCenter.capture(in: .current, mode: .accessibilityOnly)
-        XCTAssertEqual(blocked, .blocked(.copyBlocked))
+        copyOnlyCenter.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXTextField", selectedText: "")
+        }
+        let outcome = await copyOnlyCenter.capture(in: .current, policy: .accessibilityOnly)
+        XCTAssertEqual(outcome, .empty)
+        XCTAssertEqual(board.changeCount, initialCount)
+        XCTAssertEqual(board.string(forType: .string), "baseline")
     }
 
-    func testSelectionCenterTargetProbeRespectsRuleAllowsPasteOverride() async {
+    func testCaptureDefaultsToUserInitiatedAndRespectsPolicyOverrideAndPassiveFlag() async {
+        let board = NSPasteboard(name: .init("com.openselection.tests.passive.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+
+        let rtfdItem = NSPasteboardItem()
+        rtfdItem.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("public.rtfd"))
+        board.writeObjects([rtfdItem])
+
         let center = SelectionCenter(
-            configuration: SelectionCenter.Configuration(
-                axReadTimeout: 0.05,
-                pasteProbeTimeout: 0.05,
-                excludedBundleIDs: []
-            ),
-            rules: AppRules.none.overriding { _ in AppRule(allowsPaste: false) }
+            configuration: SelectionCenter.Configuration(timeout: 0.05, excludedBundleIDs: [], pasteboard: board),
+            rules: AppRules.none.overriding { _ in AppRule(capture: .accessibilityOnly) }
         )
-        let target = await center.target(for: .current)
-        XCTAssertEqual(target.canPaste, false)
+        center.cursorProvider = { .arrow }
+        center.overlayChecker = { _ in false }
+        center.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXGroup", selectedText: "")
+        }
+
+        // Passive mode enforces copy-evidence gate (no text evidence on AXGroup -> copyEvidenceMissing).
+        let passiveOutcome = await center.capture(
+            in: .current,
+            policy: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true),
+            passive: true
+        )
+        XCTAssertEqual(passiveOutcome, .blocked(.copyEvidenceMissing))
+
+        // Passive mode with strong text-range evidence still blocks on slow pasteboard types.
+        center.inspectProvider = { _, _ in
+            var cfRange = CFRange(location: 0, length: 3)
+            let range = AXValueCreate(.cfRange, &cfRange)
+            return AXElementInspector.Target(role: "AXTextField", selectedText: "", selectedTextRange: range)
+        }
+        let passiveSlowOutcome = await center.capture(
+            in: .current,
+            policy: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true),
+            passive: true
+        )
+        XCTAssertEqual(passiveSlowOutcome, .blocked(.slowPasteboard))
+
+        // Default passive=false (user-initiated) bypasses copy-evidence gate and slow-type block,
+        // and respects the CapturePolicy override even though the app rule is .accessibilityOnly.
+        center.frontmostAppProvider = { .current }
+        var explicitOverlayChecked = false
+        center.overlayChecker = { intent in
+            if intent == .explicitUserCopy {
+                explicitOverlayChecked = true
+            }
+            return false
+        }
+        center.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXGroup", selectedText: "")
+        }
+        let userInitiatedOutcome = await center.capture(
+            in: .current,
+            policy: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)
+        )
+        XCTAssertTrue(explicitOverlayChecked)
+        XCTAssertEqual(userInitiatedOutcome, .failed(.timedOut))
     }
 
     func testConvenienceOpenSelectionEntryPointExecutesCleanly() async {
-        _ = await OpenSelection.selection(in: .current, mode: .accessibilityOnly)
+        _ = await OpenSelection.selection(in: .current, policy: .accessibilityOnly)
     }
 
     func testTriggerSourceDecodesLegacyV1ObjectAndV2String() throws {
@@ -237,10 +267,10 @@ final class OpenSelectionFacadeTests: XCTestCase {
         let captured = CapturedSelection(text: "hello", isEditable: true)
         let app = TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 100)
 
-        let overridden = captured.toSelection(app: app, formats: .text, isEditable: false, traceID: nil)
+        let overridden = captured.toSelection(app: app, formats: .text, isEditable: false)
         XCTAssertFalse(overridden.isEditable)
 
-        let fallback = captured.toSelection(app: app, formats: .text, isEditable: nil, traceID: nil)
+        let fallback = captured.toSelection(app: app, formats: .text, isEditable: nil)
         XCTAssertTrue(fallback.isEditable)
     }
 
@@ -257,7 +287,90 @@ final class OpenSelectionFacadeTests: XCTestCase {
             AXElementInspector.Target(role: "AXTextField", selectedText: "")
         }
 
-        let outcome = await center.capture(in: .current, mode: .explicit, formats: .rich)
+        let outcome = await center.capture(in: .current, formats: .rich)
         XCTAssertEqual(outcome, .empty)
+    }
+
+    func testCaptureAppliesCustomRuleGateFromAppRules() async {
+        let beamOnlyCenter = SelectionCenter(
+            configuration: SelectionCenter.Configuration(excludedBundleIDs: []),
+            rules: AppRules.none.overriding { _ in
+                AppRule(
+                    capture: .accessibilityOnly,
+                    gate: SelectionGate(skipRoles: [], allowedCursors: [.beam])
+                )
+            }
+        )
+        beamOnlyCenter.cursorProvider = { .arrow }
+        beamOnlyCenter.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXTextField", selectedText: "arrow text")
+        }
+        let gatedOutcome = await beamOnlyCenter.capture(in: .current)
+        XCTAssertEqual(gatedOutcome, .blocked(.copyBlocked))
+
+        let lenientCenter = SelectionCenter(
+            configuration: SelectionCenter.Configuration(excludedBundleIDs: []),
+            rules: AppRules.none.overriding { _ in
+                AppRule(capture: .accessibilityOnly, gate: .lenient)
+            }
+        )
+        lenientCenter.cursorProvider = { .arrow }
+        lenientCenter.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXButton", selectedText: "button text")
+        }
+        let lenientOutcome = await lenientCenter.capture(in: .current)
+        if case .selected(let sel) = lenientOutcome {
+            XCTAssertEqual(sel.text, "button text")
+        } else {
+            XCTFail("Expected lenient gate to allow AXButton, got \(lenientOutcome)")
+        }
+    }
+
+    func testExplicitPullSkipsDelayedCopyWhenTargetOrOverlayChangesDuringModifierWait() async {
+        final class OtherApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 88888 }
+            override var bundleIdentifier: String? { "com.example.Other" }
+        }
+
+        let board = NSPasteboard(name: .init("com.openselection.tests.delayed.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("baseline", forType: .string)
+
+        var frontmost: NSRunningApplication = NSRunningApplication.current
+        var posted = false
+        let switchedCenter = SelectionCenter(
+            configuration: SelectionCenter.Configuration(timeout: 0.2, excludedBundleIDs: [], pasteboard: board),
+            rules: AppRules.none.overriding { _ in
+                AppRule(capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
+            }
+        )
+        switchedCenter.frontmostAppProvider = { frontmost }
+        switchedCenter.cursorProvider = { .beam }
+        switchedCenter.overlayChecker = { _ in false }
+        switchedCenter.inspectProvider = { _, _ in AXElementInspector.Target(role: "AXGroup", selectedText: "") }
+        switchedCenter.waitForModifiersProvider = { frontmost = OtherApp() }
+        switchedCenter.postKeyProvider = { _, _ in posted = true }
+
+        let targetChangedOutcome = await switchedCenter.capture(in: .current)
+        XCTAssertFalse(posted)
+        XCTAssertEqual(targetChangedOutcome, .failed(.targetChanged))
+
+        var overlayActive = false
+        let overlayCenter = SelectionCenter(
+            configuration: SelectionCenter.Configuration(timeout: 0.2, excludedBundleIDs: [], pasteboard: board),
+            rules: AppRules.none.overriding { _ in
+                AppRule(capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
+            }
+        )
+        overlayCenter.frontmostAppProvider = { .current }
+        overlayCenter.cursorProvider = { .beam }
+        overlayCenter.overlayChecker = { _ in overlayActive }
+        overlayCenter.inspectProvider = { _, _ in AXElementInspector.Target(role: "AXGroup", selectedText: "") }
+        overlayCenter.waitForModifiersProvider = { overlayActive = true }
+        overlayCenter.postKeyProvider = { _, _ in posted = true }
+
+        let overlayOutcome = await overlayCenter.capture(in: .current)
+        XCTAssertFalse(posted)
+        XCTAssertEqual(overlayOutcome, .blocked(.overlayActive))
     }
 }

@@ -23,7 +23,7 @@ internal final class OpenSelectionMonitor {
             case .drag: .drag
             case .multiClick(_, let count): .multiClick(count: count)
             case .mouseHold: .hold
-            case .keyboard(let isSelectAll): .keyboard(isSelectAll: isSelectAll)
+            case .keyboard: .keyboard
             }
         }
 
@@ -46,9 +46,20 @@ internal final class OpenSelectionMonitor {
     var allowsMultiClick: Bool
     var allowsKeyboard: Bool
     var holdDurationSeconds: TimeInterval?
+    var ignoreOwnProcess: Bool
 
     var ignoredWindowFrames: @MainActor () -> [CGRect]
-    var shouldProcess: @MainActor (TargetApp, CGPoint) -> Bool
+    var ownProcessWindowFrames: @MainActor () -> [CGRect] = {
+        guard NSClassFromString("XCTestCase") == nil else { return [] }
+        return OpenSelectionMonitor.floatingOwnWindowFrames(in: NSApp?.windows ?? [])
+    }
+
+    static func floatingOwnWindowFrames(in windows: [NSWindow]) -> [CGRect] {
+        windows
+            .filter { $0.isVisible && $0.isOnActiveSpace && !$0.frame.isEmpty && $0.level > .normal }
+            .map(\.frame)
+    }
+    var shouldCapture: @MainActor (TargetApp) -> Bool
     var resolveAsyncRule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)?
     var onEvent: (@MainActor (SelectionEvent) -> Void)?
     var onInvalidated: (@MainActor () -> Void)?
@@ -57,7 +68,7 @@ internal final class OpenSelectionMonitor {
     var coordinator: SelectionRetrievalCoordinator
     var frontmostAppProvider: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
     var currentMouseLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
-    var currentCursorProvider: @MainActor () -> AppRule.Cursor = { CursorClassifier.current }
+    var currentCursorProvider: @MainActor () -> SelectionCursor = { CursorClassifier.current }
     var primaryButtonPressed: @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
     var isSystemChrome: @MainActor (CGPoint) -> Bool = { OpenSelectionMonitor.isSystemChromeLocation($0) }
     var windowAtPoint: @MainActor (CGPoint) -> SelectionGestureWindow? = { SelectionGestureWindow.at($0) }
@@ -78,7 +89,7 @@ internal final class OpenSelectionMonitor {
     var debounceTask: Task<Void, Never>?
     var mouseHoldTask: Task<Void, Never>?
     private(set) var mouseDownLocation: CGPoint?
-    private var mouseDownCursor: AppRule.Cursor?
+    private var mouseDownCursor: SelectionCursor?
     private var mouseDragSawBeam: Bool = false
     private var mouseDownWindow: SelectionGestureWindow?
     var mouseDownWasSystemChrome: Bool = false
@@ -113,8 +124,9 @@ internal final class OpenSelectionMonitor {
         electronEnabler: ElectronAccessibilityEnabler? = nil,
         pasteboardAccess: PasteboardAccessPolicy = PasteboardAccessPolicy(),
         gestures: Set<GestureOption> = [.drag, .multiClick, .keyboard],
+        ignoreOwnProcess: Bool = true,
         ignoredWindowFrames: @escaping @MainActor () -> [CGRect] = { [] },
-        shouldProcess: @escaping @MainActor (TargetApp, CGPoint) -> Bool = { _, _ in true },
+        shouldCapture: @escaping @MainActor (TargetApp) -> Bool = { _ in true },
         rule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)? = nil,
         diagnostics: (any DiagnosticSink)? = nil,
         onEvent: (@MainActor (SelectionEvent) -> Void)? = nil
@@ -132,8 +144,9 @@ internal final class OpenSelectionMonitor {
             if case .hold(let duration) = option, duration > 0 { return duration }
             return nil
         }.first
+        self.ignoreOwnProcess = ignoreOwnProcess
         self.ignoredWindowFrames = ignoredWindowFrames
-        self.shouldProcess = shouldProcess
+        self.shouldCapture = shouldCapture
         self.resolveAsyncRule = rule
         self.onEvent = onEvent
 
@@ -297,15 +310,25 @@ internal final class OpenSelectionMonitor {
     private func isSelectionSourceActive(_ app: NSRunningApplication, point: CGPoint) -> Bool {
         let targetApp = TargetApp(app)
         guard !Task.isCancelled,
-              shouldProcess(targetApp, point),
+              shouldCapture(targetApp),
+              !isOwnProcessPoint(point),
               let frontmost = frontmostAppProvider() else {
             return false
         }
         return frontmost.processIdentifier == app.processIdentifier
     }
 
+    private func isOwnProcessPoint(_ point: CGPoint) -> Bool {
+        guard ignoreOwnProcess else { return false }
+        if windowAtPoint(point)?.pid == ProcessInfo.processInfo.processIdentifier {
+            return true
+        }
+        return CocoaWindowFrameIndex(cocoaFrames: ownProcessWindowFrames()).contains(cocoaPoint: point)
+    }
+
     private func isPointInIgnoredWindows(_ point: CGPoint) -> Bool {
-        CocoaWindowFrameIndex(cocoaFrames: ignoredWindowFrames()).contains(cocoaPoint: point)
+        isOwnProcessPoint(point)
+            || CocoaWindowFrameIndex(cocoaFrames: ignoredWindowFrames()).contains(cocoaPoint: point)
     }
 
     // MARK: - System Chrome Gate
@@ -411,7 +434,7 @@ internal final class OpenSelectionMonitor {
 
         let frontmostApp = frontmostAppProvider()
         let targetApp = TargetApp(frontmostApp)
-        guard shouldProcess(targetApp, point), !isBundleExcluded(targetApp.bundleID) else { return }
+        guard shouldCapture(targetApp), !isOwnProcessPoint(point), !isBundleExcluded(targetApp.bundleID) else { return }
         if baseRules.rule(for: targetApp).isDisabled { return }
 
         guard !isSystemChrome(point) else {
@@ -464,7 +487,8 @@ internal final class OpenSelectionMonitor {
 
             guard let app = self.frontmostAppProvider() else { return }
             let holdTarget = TargetApp(app)
-            guard self.shouldProcess(holdTarget, currentPoint),
+            guard self.shouldCapture(holdTarget),
+                  !self.isOwnProcessPoint(currentPoint),
                   !self.isBundleExcluded(holdTarget.bundleID) else { return }
 
             let baseRule = self.baseRules.rule(for: holdTarget)
@@ -505,6 +529,7 @@ internal final class OpenSelectionMonitor {
             let response = await self.coordinator.retrieveResponse(
                 for: holdTarget,
                 rule: resolvedRule,
+                gate: resolvedRule.gate,
                 cursor: cursor,
                 options: options,
                 diagnostics: self.diagnostics
@@ -525,7 +550,7 @@ internal final class OpenSelectionMonitor {
     func handleMouseDragged(at point: CGPoint) {
         guard let downPoint = mouseDownLocation, !mouseDownWasSystemChrome else { return }
         let targetApp = TargetApp(selectionSourceApp)
-        guard shouldProcess(targetApp, point) else { return }
+        guard shouldCapture(targetApp), !isOwnProcessPoint(point) else { return }
 
         let dx = point.x - downPoint.x
         let dy = point.y - downPoint.y
@@ -581,7 +606,7 @@ internal final class OpenSelectionMonitor {
             return
         }
         let targetApp = TargetApp(app)
-        guard shouldProcess(targetApp, cursor) else { return }
+        guard shouldCapture(targetApp), !isOwnProcessPoint(cursor) else { return }
 
         let isDrag = downPoint.map { point in
             let dx = cursor.x - point.x
@@ -616,7 +641,7 @@ internal final class OpenSelectionMonitor {
         }
         let releaseCursor = currentCursorProvider()
         let sawDragBeam = isEnabledDrag && (pressCursor == .beam || dragSawBeam)
-        let retrievalCursor: AppRule.Cursor = sawDragBeam ? .beam : releaseCursor
+        let retrievalCursor: SelectionCursor = sawDragBeam ? .beam : releaseCursor
         let hasTextCue = pressCursor == .beam || dragSawBeam || releaseCursor == .beam
         let generation = pressGeneration
 
@@ -678,7 +703,7 @@ internal final class OpenSelectionMonitor {
             }
 
             let isCopyOnly = rule.capture.preferCopy && !rule.capture.allowed.contains(.accessibility)
-            let isBrowser = AppRules.isBrowser(bundleID: app.bundleIdentifier)
+            let isBrowser = AppCatalog.isBrowser(bundleID: app.bundleIdentifier)
             let copyFallbackAllowed = !rule.capture.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
             let overlayPresent = self.isOverlayPresent(cursor)
             let copyFallbackEligible = copyFallbackAllowed
@@ -699,6 +724,7 @@ internal final class OpenSelectionMonitor {
             let response = await self.coordinator.retrieveResponse(
                 for: targetApp,
                 rule: rule,
+                gate: rule.gate,
                 cursor: retrievalCursor,
                 options: options,
                 diagnostics: self.diagnostics
@@ -763,6 +789,7 @@ internal final class OpenSelectionMonitor {
             let targetApp = TargetApp(app)
             let gesture = InternalGesture.keyboard(isSelectAll: isSelectAll)
             let mousePoint = self.currentMouseLocation()
+            guard !self.isOwnProcessPoint(mousePoint) else { return }
             guard self.isSelectionSourceActive(app, point: mousePoint) else {
                 self.emitNonSelection(
                     Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
@@ -811,6 +838,7 @@ internal final class OpenSelectionMonitor {
             let response = await self.coordinator.retrieveResponse(
                 for: targetApp,
                 rule: rule,
+                gate: rule.gate,
                 cursor: cursorClass,
                 options: options,
                 diagnostics: self.diagnostics
@@ -890,12 +918,10 @@ internal final class OpenSelectionMonitor {
             emitNonSelection(response.status.toNonSelectionOutcome(), app: app, gesture: gesture, anchor: anchor)
             return false
         }
-        let formats: ContentFormats = configuration.enrichRichContent ? .rich : .text
         let selection = result.toSelection(
             app: app,
-            formats: formats,
-            isEditable: response.isEditable,
-            traceID: response.traceID
+            formats: .text,
+            isEditable: response.isEditable
         )
         guard TextSanitizer.isSubstantial(selection.text) else {
             emitNonSelection(.empty, app: app, gesture: gesture, anchor: anchor)

@@ -356,20 +356,24 @@ final class SelectionReplacerTests: XCTestCase {
             runner: runner,
             timeout: 0.02,
             maxConcurrent: 2
-        ) { _, beginWrite in
-            Thread.sleep(forTimeInterval: 0.06)
+        ) { deadline, beginWrite in
+            while ContinuousClock.now < deadline {
+                Thread.sleep(forTimeInterval: 0.005)
+            }
             XCTAssertFalse(beginWrite(), "Timed-out runner must abort before mutating AX attribute")
             return nil
         }
         XCTAssertEqual(beforeWrite, .notReplaced)
 
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
         let duringWrite = await SelectionReplacer.runBoundedDirectAXReplace(
             runner: runner,
-            timeout: 0.02,
+            timeout: 0.1,
             maxConcurrent: 2
         ) { _, beginWrite in
             guard beginWrite() else { return nil }
-            Thread.sleep(forTimeInterval: 0.06)
+            _ = release.wait(timeout: .now() + 2.0)
             return true
         }
         XCTAssertEqual(duringWrite, .unknownInFlight)
@@ -390,5 +394,64 @@ final class SelectionReplacerTests: XCTestCase {
         try await replacer.replace(with: .plain("replacement"), in: .current)
         XCTAssertFalse(posted, "Ambiguous in-flight AX write must not fall back to Cmd+V")
         XCTAssertEqual(testPasteboard.string(forType: .string), "original")
+    }
+
+    @MainActor
+    func testReplaceSucceedsWhenInitialPasteboardIsEmptyOrNonText() async throws {
+        testPasteboard.clearContents()
+        var pastedText: String?
+        let board = testPasteboard!
+        let replacer = SelectionReplacer(
+            configuration: InternalConfiguration(restoreDelay: 0.01),
+            pasteboard: board,
+            focusedElementProvider: { _ in nil },
+            directAXReplacer: { _, _, _ in false },
+            keyPoster: { _, _ in pastedText = board.string(forType: .string) },
+            appActivator: { _ in },
+            targetActiveChecker: { _ in true }
+        )
+
+        try await replacer.replace(with: .plain("generated text"), in: .current)
+        XCTAssertEqual(pastedText, "generated text")
+
+        let customType = NSPasteboard.PasteboardType("com.example.unsupported-blob")
+        board.clearContents()
+        board.setData(Data([0xDE, 0xAD, 0xBE, 0xEF]), forType: customType)
+        pastedText = nil
+
+        try await replacer.replace(with: .plain("second replacement"), in: .current)
+        XCTAssertEqual(pastedText, "second replacement")
+        XCTAssertEqual(board.data(forType: customType), Data([0xDE, 0xAD, 0xBE, 0xEF]))
+    }
+
+    @MainActor
+    func testReplaceDoesNotBlockTerminalAppWhenInvokedExplicitly() async throws {
+        final class TerminalApp: NSRunningApplication, @unchecked Sendable {
+            override var bundleIdentifier: String? { "com.apple.Terminal" }
+            override var processIdentifier: pid_t { 77777 }
+        }
+        testPasteboard.setString("original", forType: .string)
+        var pastedText: String?
+        let board = testPasteboard!
+        let replacer = SelectionReplacer(
+            configuration: InternalConfiguration(restoreDelay: 0.01),
+            pasteboard: board,
+            focusedElementProvider: { _ in nil },
+            directAXReplacer: { _, _, _ in false },
+            keyPoster: { _, _ in pastedText = board.string(forType: .string) },
+            appActivator: { _ in },
+            targetActiveChecker: { _ in true }
+        )
+
+        try await replacer.replace(with: .plain("override terminal paste"), in: TerminalApp())
+        XCTAssertEqual(pastedText, "override terminal paste")
+        XCTAssertEqual(board.string(forType: .string), "original")
+    }
+
+    func testDenyPasteCatalogAppsReportAllowsPasteFalse() {
+        XCTAssertEqual(AppCatalog.allowsPaste(for: TargetApp(bundleID: "com.apple.Terminal")), false)
+        XCTAssertEqual(AppCatalog.allowsPaste(for: TargetApp(bundleID: "com.googlecode.iterm2")), false)
+        XCTAssertEqual(AppCatalog.allowsPaste(for: TargetApp(bundleID: "com.mitchellh.ghostty")), false)
+        XCTAssertNil(AppCatalog.allowsPaste(for: TargetApp(bundleID: "com.apple.TextEdit")))
     }
 }

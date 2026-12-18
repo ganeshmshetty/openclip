@@ -78,14 +78,14 @@ package final class SelectionTrace: Sendable {
         package let pid: Int32
         package let bundleID: String?
         package let isRosettaTranslated: Bool
-        package let cursor: AppRule.Cursor?
+        package let cursor: SelectionCursor?
         package let windowBounds: CGRect?
 
         package init(
             pid: Int32,
             bundleID: String? = nil,
             isRosettaTranslated: Bool = false,
-            cursor: AppRule.Cursor? = nil,
+            cursor: SelectionCursor? = nil,
             windowBounds: CGRect? = nil
         ) {
             self.pid = pid

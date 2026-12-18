@@ -22,7 +22,7 @@ struct ActionSelectionCapture {
         let outcome = if let captureRich {
             await captureRich(app)
         } else {
-            await selectionCenter.capture(in: app, mode: .explicit, formats: .rich)
+            await selectionCenter.capture(in: app, formats: .rich)
         }
         guard isSelectionCurrent(selection) else {
             throw failure(for: .targetUnavailable)
