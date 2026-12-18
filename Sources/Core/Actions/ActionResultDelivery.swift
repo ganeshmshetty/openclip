@@ -14,6 +14,7 @@ public enum ResultDeliveryPreference: String, CaseIterable, Sendable, Equatable,
     case preview
     case paste
     case copy
+    case previewAndCopy
 }
 
 public enum ActionResultDelivery {
@@ -71,7 +72,7 @@ public enum ActionResultDelivery {
         let explicitMode: ActionResultDeliveryMode?
         if let preference {
             switch preference {
-            case .preview: explicitMode = .preview
+            case .preview, .previewAndCopy: explicitMode = .preview
             case .paste: explicitMode = .paste
             case .copy: explicitMode = .copy
             }
@@ -90,7 +91,7 @@ public enum ActionResultDelivery {
 
         // A user who chose "Show in card" wants the card on every click: text results stay previews on
         // secondary clicks instead of falling back to copy. Recommendations and output-kind defaults don't count.
-        let userChosePreview = preference == .preview
+        let userChosePreview = preference == .preview || preference == .previewAndCopy
         return selectItem(raw, clickIntent: clickIntent, explicitMode: explicitMode, previewOnSecondary: userChosePreview)
     }
 

@@ -2750,7 +2750,8 @@ public class PopupWindowController {
                 clickIntent: .primary,
                 delivery: ActionDelivery(secondary: nil, primaryToast: delivery?.secondaryToast, secondaryToast: nil),
                 application: application,
-                userOverride: userOverride,
+                // A declared secondary owns its effects, even when it returns preview text.
+                userOverride: userOverride == .previewAndCopy ? .preview : userOverride,
                 recommendedResult: recommendedResult,
                 outputKind: outputKind,
                 presentation: presentation,
@@ -2867,12 +2868,14 @@ public class PopupWindowController {
                 let resolved = await resolveDelivery(effect, delivery: delivery, suppressDeliveryToast: suppressDeliveryToast)
                 guard requiredPasteTargetIsActive(delivery) else { return }
                 if let content = resolved.result.textContent {
-                    // Preview: show the text in the card and deliver nothing; the popup stays open. Probe paste if it was skipped,
-                    // so the card gates Paste on a real answer (unknown normalizes to cannot-paste).
+                    // Probe if skipped so the card gates Paste on a real answer.
                     if modeStore.canPaste == nil {
                         modeStore.canPaste = await pasteProbe.canPaste(in: delivery?.application, policy: delivery?.policy ?? .default) ?? false
                     }
                     showResultCard(text: content.text, isError: false, title: delivery?.actionTitle ?? "Action", icon: delivery?.actionIcon, session: aiSessionID, canFollowUp: false, presentation: content.presentation ?? delivery?.presentation)
+                    if delivery?.userOverride == .previewAndCopy {
+                        try await resultHandler.handle(.copy(content.text), in: panel?.contentView)
+                    }
                     ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
                     return
                 }
@@ -3229,6 +3232,9 @@ public class PopupWindowController {
                         }
                         show(for: selection, pasteAvailable: canPaste)
                         showResultCard(text: content.text, isError: false, title: effectiveDelivery.actionTitle ?? "Action", icon: effectiveDelivery.actionIcon, session: aiSessionID, canFollowUp: false, presentation: content.presentation ?? effectiveDelivery.presentation)
+                        if effectiveDelivery.userOverride == .previewAndCopy {
+                            try await resultHandler.handle(.copy(content.text), in: panel?.contentView)
+                        }
                     }
                     ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
                     return
