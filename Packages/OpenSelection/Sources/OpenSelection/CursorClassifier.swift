@@ -1,16 +1,16 @@
 // CursorClassifier.swift
 // OpenSelection
 //
-// Fast, best-effort classification of macOS cursors into `AppRule.Cursor`.
+// Fast, best-effort classification of macOS cursors into `SelectionCursor`.
 package import AppKit
 internal import CoreGraphics
 package import OpenSelectionCore
 
 package struct CursorClassifier {
-    /// Maps the current system cursor to its `AppRule.Cursor`.
+    /// Maps the current system cursor to its `SelectionCursor`.
     /// Reads `NSCursor.currentSystem`, NOT `NSCursor.current`, because `current` is process-local.
     @MainActor
-    package static var current: AppRule.Cursor {
+    package static var current: SelectionCursor {
         let cursor = NSCursor.currentSystem ?? NSCursor.current
         if cursor == .iBeam || cursor == .iBeamCursorForVerticalLayout {
             return .beam
@@ -28,7 +28,7 @@ package struct CursorClassifier {
     }
 
     /// Classifies a cursor image based on its alpha silhouette.
-    package static func classify(_ image: NSImage) -> AppRule.Cursor {
+    package static func classify(_ image: NSImage) -> SelectionCursor {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               cgImage.bitsPerPixel == 32,
               cgImage.bitsPerComponent == 8,

@@ -3,13 +3,13 @@ import XCTest
 
 final class SelectionGatePolicyTests: XCTestCase {
     func testDefaultGateSkipsAXButtonAndAllowsUnknown() {
-        XCTAssertTrue(AppRule.Gate.default.skipRoles.contains("AXButton"))
-        XCTAssertTrue(AppRule.Gate.default.allowedCursors.contains(.unknown))
+        XCTAssertTrue(SelectionGatePolicy.default.skipRoles.contains("AXButton"))
+        XCTAssertTrue(SelectionGatePolicy.default.allowedCursors.contains(.unknown))
     }
 
     func testLenientGateHasNoSkippedRoles() {
-        XCTAssertTrue(AppRule.Gate.lenient.skipRoles.isEmpty)
-        XCTAssertEqual(AppRule.Gate.lenient.allowedCursors, [.beam, .arrow, .pointingHand, .unknown])
+        XCTAssertTrue(SelectionGatePolicy.lenient.skipRoles.isEmpty)
+        XCTAssertEqual(SelectionGatePolicy.lenient.allowedCursors, [.beam, .arrow, .pointingHand, .unknown])
     }
 
     func testAppRetrievalModeCodableRoundTripsAllCases() throws {
@@ -30,8 +30,8 @@ final class SelectionGatePolicyTests: XCTestCase {
     func testCursorCodableRoundTrips() throws {
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
-        for cursor in AppRule.Cursor.allCases {
-            let decoded = try decoder.decode(AppRule.Cursor.self, from: encoder.encode(cursor))
+        for cursor in SelectionGatePolicy.Cursor.allCases {
+            let decoded = try decoder.decode(SelectionGatePolicy.Cursor.self, from: encoder.encode(cursor))
             XCTAssertEqual(cursor, decoded)
         }
     }

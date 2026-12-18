@@ -41,7 +41,6 @@ public struct Selection: Sendable, Equatable {
     public let rich: RichText?
     public let source: CaptureSource
     public let isEditable: Bool
-    public let traceID: UInt64?
 
     public init(
         text: String,
@@ -49,8 +48,7 @@ public struct Selection: Sendable, Equatable {
         app: TargetApp = TargetApp(),
         rich: RichText? = nil,
         source: CaptureSource = .accessibility,
-        isEditable: Bool = false,
-        traceID: UInt64? = nil
+        isEditable: Bool = false
     ) {
         self.text = text
         self.bounds = bounds
@@ -58,7 +56,6 @@ public struct Selection: Sendable, Equatable {
         self.rich = rich
         self.source = source
         self.isEditable = isEditable
-        self.traceID = traceID
     }
 }
 

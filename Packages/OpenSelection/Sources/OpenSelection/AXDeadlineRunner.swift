@@ -46,7 +46,7 @@ internal final class AXDeadlineRunner: Sendable {
             let watchdog = TaskBox()
             watchdog.set(Task {
                 try? await Task.sleep(for: .seconds(timeout))
-                if resume.resume(continuation, with: fallback) {
+                resume.resume(continuation, with: fallback) {
                     onTimeout?()
                 }
             })
@@ -54,12 +54,19 @@ internal final class AXDeadlineRunner: Sendable {
             queue.async { [inFlight] in
                 defer { inFlight.withLock { $0 -= 1 } }
                 guard ContinuousClock.now < deadline else {
-                    if resume.resume(continuation, with: fallback) { watchdog.cancel() }
+                    if resume.resume(continuation, with: fallback, beforeResume: { onTimeout?() }) {
+                        watchdog.cancel()
+                    }
                     return
                 }
                 let value = work(deadline)
-                let settled = ContinuousClock.now < deadline ? value : fallback
-                if resume.resume(continuation, with: settled) { watchdog.cancel() }
+                let timedOut = ContinuousClock.now >= deadline
+                let settled = timedOut ? fallback : value
+                if resume.resume(continuation, with: settled, beforeResume: {
+                    if timedOut { onTimeout?() }
+                }) {
+                    watchdog.cancel()
+                }
             }
         }
         return Task.isCancelled ? fallback : result

@@ -115,7 +115,6 @@ package struct InternalConfiguration: @unchecked Sendable, Equatable {
     package var pasteVirtualKey: CGKeyCode
     package var pasteProbeTimeout: TimeInterval
     package var pasteProbeMaxConcurrent: Int
-    package var enrichRichContent: Bool
     package var maxTextLength: Int
     package var excludedBundleIDs: Set<String>
 
@@ -138,7 +137,6 @@ package struct InternalConfiguration: @unchecked Sendable, Equatable {
         pasteVirtualKey: CGKeyCode = 0x09,
         pasteProbeTimeout: TimeInterval = 0.4,
         pasteProbeMaxConcurrent: Int = 4,
-        enrichRichContent: Bool = false,
         maxTextLength: Int = 10_485_760,
         excludedBundleIDs: Set<String> = AppRules.defaultExcludedBundleIDs
     ) {
@@ -160,7 +158,6 @@ package struct InternalConfiguration: @unchecked Sendable, Equatable {
         self.pasteVirtualKey = pasteVirtualKey
         self.pasteProbeTimeout = pasteProbeTimeout
         self.pasteProbeMaxConcurrent = pasteProbeMaxConcurrent
-        self.enrichRichContent = enrichRichContent
         self.maxTextLength = maxTextLength
         self.excludedBundleIDs = excludedBundleIDs
     }
@@ -215,8 +212,7 @@ package struct CapturedSelection: Sendable, Equatable {
     func toSelection(
         app: TargetApp,
         formats: ContentFormats,
-        isEditable: Bool? = nil,
-        traceID: UInt64?
+        isEditable: Bool? = nil
     ) -> Selection {
         let finalText = normalizedText()
         let includeHTML = formats.contains(.html)
@@ -243,8 +239,7 @@ package struct CapturedSelection: Sendable, Equatable {
             app: app,
             rich: rich,
             source: strategy.captureSource,
-            isEditable: isEditable ?? self.isEditable,
-            traceID: traceID
+            isEditable: isEditable ?? self.isEditable
         )
     }
 
@@ -300,6 +295,15 @@ package enum CopyFallbackMode: Sendable, Equatable {
     case disabled
     case automatic
     case explicit
+}
+
+internal enum PasteboardPriority: Int, Comparable, Sendable {
+    case backgroundCapture = 0
+    case userAction = 1
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.rawValue < rhs.rawValue
+    }
 }
 
 package struct InternalReadOptions: Sendable, Equatable {

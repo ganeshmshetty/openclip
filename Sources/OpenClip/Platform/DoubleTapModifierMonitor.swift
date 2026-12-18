@@ -66,7 +66,7 @@ internal final class DoubleTapModifierMonitor {
         self.settingsStore = settingsStore
         self.selectionCenter = center
         self.documentURLProvider = { app in
-            await center.target(for: app).url
+            await BrowserDocumentURL.shared.focusedDocumentURL(for: app)
         }
     }
 
@@ -307,7 +307,9 @@ internal final class DoubleTapModifierMonitor {
                 let currentTarget = TargetApp(currentApp)
                 guard currentTarget.ruleIdentifier != nil else { return false }
                 guard !self.policyResolver(currentTarget).disabled else { return false }
-                guard self.selectionMonitor?.selectionGeneration == generation else { return false }
+                if self.settingsStore.get(.isAppEnabled) {
+                    guard self.selectionMonitor?.selectionGeneration == generation else { return false }
+                }
                 return true
             },
             deniedStatus: { _ in .targetChanged },

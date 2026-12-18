@@ -245,10 +245,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             self.selectionCenter = AppSelectionCenter.shared
         } else {
             self.selectionCenter = SelectionCenter(
-                configuration: SelectionCenter.Configuration(
-                    pasteboard: pasteboard,
-                    restoreDelay: pasteboardRestoreDelay
-                )
+                configuration: SelectionCenter.Configuration(pasteboard: pasteboard)
             )
         }
         self.keyboardPoster = keyboardPoster
@@ -298,7 +295,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     /// Capture can be superseded while waiting for the clipboard lease. Recheck before writing.
     @discardableResult
     func copyText(_ text: String, isCurrent: @MainActor () -> Bool = { true }) async throws -> Bool {
-        try await selectionCenter.withPasteboard(priority: .userAction) { pasteboard in
+        try await selectionCenter.withPasteboard { pasteboard in
             try Task.checkCancellation()
             guard isCurrent() else { return false }
             pasteboard.clearContents()
@@ -329,7 +326,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             try await copyText(text)
 
         case .copyContent(let payload):
-            try await selectionCenter.withPasteboard(priority: .userAction) { pasteboard in
+            try await selectionCenter.withPasteboard { pasteboard in
                 pasteboard.clearContents()
                 writePayload(payload, to: pasteboard)
             }
@@ -342,13 +339,13 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                     userInfo: [NSLocalizedDescriptionKey: "No dictionary definition found for “\(word)”."]
                 )
             }
-            try await selectionCenter.withPasteboard(priority: .userAction) { pasteboard in
+            try await selectionCenter.withPasteboard { pasteboard in
                 pasteboard.clearContents()
                 pasteboard.setString(definition, forType: .string)
             }
 
         case .cut(let text):
-            try await selectionCenter.withPasteboard(priority: .userAction) { _ in
+            try await selectionCenter.withPasteboard { _ in
                 if let targetApp {
                     appActivator(targetApp)
                     let isActive = await targetActiveChecker(targetApp)
@@ -425,7 +422,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             } else {
                 nil
             }
-            try await selectionCenter.withPasteboard(priority: .userAction) { pasteboard in
+            try await selectionCenter.withPasteboard { pasteboard in
                 pasteboard.clearContents()
                 var objects: [NSPasteboardWriting] = [url as NSURL]
                 if let data = imageData, !data.isEmpty {
@@ -464,7 +461,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             Log.resultHandler.info("Saved file \(url.lastPathComponent, privacy: .public) to \(finalURL.path, privacy: .public)")
 
         case .simulatePaste:
-            try await selectionCenter.withPasteboard(priority: .userAction) { _ in
+            try await selectionCenter.withPasteboard { _ in
                 try await activateTarget(targetApp)
                 // HTML inputs ignore the smart-paste marker, so pad a smart-cut word with spaces ourselves,
                 // then put the original word (and marker) back.
@@ -612,9 +609,9 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         }
         guard sourceIsCurrent() else { throw CopyFailure.targetChanged }
         let useMenuCopy = selection.appPolicy.useMenuCopy || selection.appPolicy.capture.allowed == [.menuCopy]
-        let timeout: TimeInterval = AppRules.isBrowser(bundleID: selection.sourceApp.bundleID) ? 0.4 : 0.25
+        let timeout: TimeInterval = BrowserDetector.isBrowser(bundleIdentifier: selection.sourceApp.bundleID) ? 0.4 : 0.25
 
-        try await selectionCenter.withPasteboard(priority: .userAction, restoreOnError: false) { board in
+        let postCopyFailure: CopyFailure? = try await selectionCenter.withPasteboard { board in
             try Task.checkCancellation()
             guard sourceIsCurrent() else { throw CopyFailure.targetChanged }
             let initialCount = board.changeCount
@@ -641,9 +638,14 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             while board.changeCount == initialCount, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(2))
             }
-            try Task.checkCancellation()
-            guard sourceIsCurrent() else { throw CopyFailure.targetChanged }
-            guard board.changeCount != initialCount else { throw CopyFailure.timedOut }
+            if Task.isCancelled { return nil }
+            guard sourceIsCurrent() else { return .targetChanged }
+            guard board.changeCount != initialCount else { return .timedOut }
+            return nil
+        }
+        try Task.checkCancellation()
+        if let postCopyFailure {
+            throw postCopyFailure
         }
     }
 

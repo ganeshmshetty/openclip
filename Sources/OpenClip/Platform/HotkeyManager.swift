@@ -36,9 +36,11 @@ public final class HotkeyManager {
     /// a unique named board so they never read or overwrite the user's real clipboard.
     internal var clipboardPasteboard: NSPasteboard = .general
     internal var didLogPasteboardDenied = false
-    internal var cachedDocumentURLProvider: @MainActor (NSRunningApplication) -> URL?? = { _ in .none }
+    internal var cachedDocumentURLProvider: @MainActor (NSRunningApplication) -> URL?? = { app in
+        BrowserDocumentURL.shared.cachedDocumentURL(for: app)
+    }
     internal var documentURLProvider: @MainActor (NSRunningApplication) async -> URL? = { app in
-        await AppSelectionCenter.shared.target(for: app).url
+        await BrowserDocumentURL.shared.focusedDocumentURL(for: app)
     } {
         didSet {
             cachedDocumentURLProvider = { _ in .none }
@@ -47,11 +49,12 @@ public final class HotkeyManager {
     internal private(set) var togglePopupTask: Task<Void, Never>?
 
     internal func resetDocumentURLProviders() {
-        documentURLProvider = { [weak self] app in
-            let center = self?.selectionCenter ?? AppSelectionCenter.shared
-            return await center.target(for: app).url
+        documentURLProvider = { app in
+            await BrowserDocumentURL.shared.focusedDocumentURL(for: app)
         }
-        cachedDocumentURLProvider = { _ in .none }
+        cachedDocumentURLProvider = { app in
+            BrowserDocumentURL.shared.cachedDocumentURL(for: app)
+        }
     }
     
     /// Does not consult `isAppEnabled` ("Appear Automatically" only gates the automatic popup).
@@ -364,10 +367,16 @@ public final class HotkeyManager {
 
     internal func collectTrigger(
         frontmostApp: NSRunningApplication? = NSWorkspace.shared.frontmostApplication,
-        allowsEmptyText: Bool = false, requestedPID: pid_t? = nil
+        allowsEmptyText: Bool = false,
+        requestedPID: pid_t? = nil,
+        settingsStore: SettingsStore = DefaultSettingsStore.shared
     ) async -> (context: SelectionContext, canPaste: Bool?)? {
-        let response = await collectTriggerResponse(frontmostApp: frontmostApp,
-            allowsEmptyText: allowsEmptyText, requestedPID: requestedPID)
+        let response = await collectTriggerResponse(
+            frontmostApp: frontmostApp,
+            allowsEmptyText: allowsEmptyText,
+            requestedPID: requestedPID,
+            settingsStore: settingsStore
+        )
         guard let context = response.context else { return nil }
         return (context, response.canPaste)
     }
@@ -375,7 +384,8 @@ public final class HotkeyManager {
     internal func collectTriggerResponse(
         frontmostApp: NSRunningApplication? = NSWorkspace.shared.frontmostApplication,
         allowsEmptyText: Bool = false,
-        requestedPID: pid_t? = nil
+        requestedPID: pid_t? = nil,
+        settingsStore: SettingsStore = DefaultSettingsStore.shared
     ) async -> SelectionTriggerResponse {
         func finish(_ response: SelectionTriggerResponse) -> SelectionTriggerResponse {
             lastTriggerResponse = response
@@ -386,7 +396,7 @@ public final class HotkeyManager {
             return response
         }
         guard !Task.isCancelled,
-              Self.triggerAllowed(frontmost: frontmostApp),
+              Self.triggerAllowed(frontmost: frontmostApp, settingsStore: settingsStore),
               let frontApp = frontmostApp else {
             return finish(.init(status: Task.isCancelled ? .cancelled : .policyBlocked))
         }
@@ -409,13 +419,15 @@ public final class HotkeyManager {
             currentMouseLocation: { NSEvent.mouseLocation },
             now: { Date() },
             isAuthorized: { [weak self] app, requiredPID, generation in
-                guard let self, Self.triggerAllowed(frontmost: app) else { return false }
+                guard let self, Self.triggerAllowed(frontmost: app, settingsStore: settingsStore) else { return false }
                 guard self.frontmostPIDProvider() == requiredPID else { return false }
-                guard self.selectionMonitor?.selectionGeneration == generation else { return false }
+                if settingsStore.get(.isAppEnabled) {
+                    guard self.selectionMonitor?.selectionGeneration == generation else { return false }
+                }
                 return true
             },
             deniedStatus: { app in
-                !Self.triggerAllowed(frontmost: app) ? .policyBlocked : .targetChanged
+                !Self.triggerAllowed(frontmost: app, settingsStore: settingsStore) ? .policyBlocked : .targetChanged
             },
             allowsCachedClipboardFallback: true,
             probePasteWhenCachedCanPasteMissing: false,

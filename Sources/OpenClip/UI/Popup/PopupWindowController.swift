@@ -188,7 +188,7 @@ public class PopupWindowController {
                  pasteProbe: PasteAvailabilityProbing = PasteAvailabilityProbe(),
                  editabilityProbe: @escaping @MainActor () async -> Bool? = {
                      guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
-                     return await AppSelectionCenter.shared.target(for: app).isEditable
+                     return await FocusedEditabilityProbe.shared.probe(pid: app.processIdentifier)
                  },
                  toastController: ToastPanelController = ToastPanelController(),
                  subBarController: SubBarPanelController = SubBarPanelController(),

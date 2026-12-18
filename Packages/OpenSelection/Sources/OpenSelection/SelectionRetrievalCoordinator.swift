@@ -32,15 +32,21 @@ internal struct CopyEvidence: Sendable, Equatable {
 
 internal struct CopyRequest: Sendable {
     let trigger: PasteboardCopyEngine.CopyTrigger
+    let asyncTrigger: (@MainActor @Sendable (_ isAuthorized: @MainActor () -> Bool) async -> Void)?
+    let isTargetActive: (@MainActor @Sendable () -> Bool)?
     let evidence: CopyEvidence
     let requiresEnabledCopyMenu: Bool
 
     init(
         trigger: @escaping PasteboardCopyEngine.CopyTrigger,
+        asyncTrigger: (@MainActor @Sendable (_ isAuthorized: @MainActor () -> Bool) async -> Void)? = nil,
+        isTargetActive: (@MainActor @Sendable () -> Bool)? = nil,
         evidence: CopyEvidence,
         requiresEnabledCopyMenu: Bool = false
     ) {
         self.trigger = trigger
+        self.asyncTrigger = asyncTrigger
+        self.isTargetActive = isTargetActive
         self.evidence = evidence
         self.requiresEnabledCopyMenu = requiresEnabledCopyMenu
     }
@@ -48,6 +54,15 @@ internal struct CopyRequest: Sendable {
     @MainActor
     func callAsFunction() {
         trigger()
+    }
+
+    @MainActor
+    func perform(isAuthorized: @escaping @MainActor () -> Bool = { true }) async {
+        if let asyncTrigger {
+            await asyncTrigger(isAuthorized)
+        } else {
+            trigger()
+        }
     }
 }
 
@@ -83,6 +98,11 @@ package struct SelectionRetrievalCoordinator: Sendable {
     private let menuPress: MenuPress
     private let scriptRunner: ScriptRunner
     private let menuProbe: CopyMenuProbe?
+    private let frontmostPID: @MainActor @Sendable () -> pid_t?
+    private let isOverlayPresent: @MainActor @Sendable (CGPoint) -> Bool
+    private let mouseLocation: @MainActor @Sendable () -> CGPoint
+    private let waitForModifiers: @MainActor @Sendable () async -> Void
+    private let postKey: @MainActor @Sendable (CGKeyCode, CGEventFlags) -> Void
 
     package init(
         configuration: InternalConfiguration = .default,
@@ -99,6 +119,13 @@ package struct SelectionRetrievalCoordinator: Sendable {
         self.menuPress = menuPress
         self.scriptRunner = scriptRunner
         self.menuProbe = nil
+        self.frontmostPID = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        self.isOverlayPresent = {
+            CopyTriggerGate.isForeignOverlayPresent(at: $0, intent: .explicitUserCopy)
+        }
+        self.mouseLocation = { NSEvent.mouseLocation }
+        self.waitForModifiers = { await KeyboardEventPoster.waitForConflictingModifiersToRelease() }
+        self.postKey = { KeyboardEventPoster.postKey(keyCode: $0, flags: $1) }
     }
 
     internal init(
@@ -110,6 +137,11 @@ package struct SelectionRetrievalCoordinator: Sendable {
         detailedCopyCapture: DetailedCopyCapture? = nil,
         menuPress: @escaping MenuPress = Self.pressEditCopyMenu,
         scriptRunner: @escaping ScriptRunner = Self.defaultScriptRunner,
+        frontmostPID: @escaping @MainActor @Sendable () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+        isOverlayPresent: (@MainActor @Sendable (CGPoint) -> Bool)? = nil,
+        mouseLocation: @escaping @MainActor @Sendable () -> CGPoint = { NSEvent.mouseLocation },
+        waitForModifiers: @escaping @MainActor @Sendable () async -> Void = { await KeyboardEventPoster.waitForConflictingModifiersToRelease() },
+        postKey: @escaping @MainActor @Sendable (CGKeyCode, CGEventFlags) -> Void = { KeyboardEventPoster.postKey(keyCode: $0, flags: $1) },
         diagnostics: (any DiagnosticSink)? = nil
     ) {
         let depth = configuration.ancestorWalkDepth
@@ -128,18 +160,39 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 )
             }
         } else {
+            let isOverlayClosure = isOverlayPresent ?? {
+                CopyTriggerGate.isForeignOverlayPresent(at: $0, intent: .explicitUserCopy, diagnostics: diagnostics)
+            }
+            let mouseLocationClosure = mouseLocation
             self.copyCapture = { request in
                 let coordinator = await MainActor.run { pasteboardCoordinator ?? PasteboardCoordinator() }
+                let targetActive: @MainActor @Sendable () -> Bool = request.isTargetActive ?? { true }
+                let isAuthorized: @MainActor @Sendable () -> Bool = {
+                    !Task.isCancelled && targetActive() && !isOverlayClosure(mouseLocationClosure())
+                }
                 return await PasteboardCopyEngine(
                     configuration: configuration,
                     coordinator: coordinator,
+                    authorizationFailure: {
+                        if Task.isCancelled { return .cancelled }
+                        if !targetActive() { return .targetChanged }
+                        return isOverlayClosure(mouseLocationClosure()) ? .overlayActive : nil
+                    },
+                    isCopyAuthorized: isAuthorized,
                     diagnostics: diagnostics
-                ).captureResponse(trigger: request.trigger)
+                ).captureResponse(asyncTrigger: { await request.perform(isAuthorized: isAuthorized) })
             }
         }
         self.menuPress = menuPress
         self.scriptRunner = scriptRunner
         self.menuProbe = menuProbe
+        self.frontmostPID = frontmostPID
+        self.isOverlayPresent = isOverlayPresent ?? {
+            CopyTriggerGate.isForeignOverlayPresent(at: $0, intent: .explicitUserCopy, diagnostics: diagnostics)
+        }
+        self.mouseLocation = mouseLocation
+        self.waitForModifiers = waitForModifiers
+        self.postKey = postKey
     }
 
     internal init(
@@ -151,6 +204,11 @@ package struct SelectionRetrievalCoordinator: Sendable {
         detailedCopyCapture: DetailedCopyCapture? = nil,
         menuPress: @escaping MenuPress = Self.pressEditCopyMenu,
         scriptRunner: @escaping ScriptRunner = Self.defaultScriptRunner,
+        frontmostPID: @escaping @MainActor @Sendable () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+        isOverlayPresent: (@MainActor @Sendable (CGPoint) -> Bool)? = nil,
+        mouseLocation: @escaping @MainActor @Sendable () -> CGPoint = { NSEvent.mouseLocation },
+        waitForModifiers: @escaping @MainActor @Sendable () async -> Void = { await KeyboardEventPoster.waitForConflictingModifiersToRelease() },
+        postKey: @escaping @MainActor @Sendable (CGKeyCode, CGEventFlags) -> Void = { KeyboardEventPoster.postKey(keyCode: $0, flags: $1) },
         diagnostics: (any DiagnosticSink)? = nil
     ) {
         self.init(
@@ -162,6 +220,11 @@ package struct SelectionRetrievalCoordinator: Sendable {
             detailedCopyCapture: detailedCopyCapture,
             menuPress: menuPress,
             scriptRunner: scriptRunner,
+            frontmostPID: frontmostPID,
+            isOverlayPresent: isOverlayPresent,
+            mouseLocation: mouseLocation,
+            waitForModifiers: waitForModifiers,
+            postKey: postKey,
             diagnostics: diagnostics
         )
     }
@@ -222,7 +285,8 @@ package struct SelectionRetrievalCoordinator: Sendable {
     package func retrieveResponse(
         for app: TargetApp = TargetApp(),
         rule: AppRule = .default,
-        cursor: AppRule.Cursor = .unknown,
+        gate: SelectionGate = .default,
+        cursor: SelectionCursor = .unknown,
         options: InternalReadOptions = .default,
         trace: SelectionTrace? = nil,
         diagnostics: (any DiagnosticSink)? = nil
@@ -232,6 +296,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
             await retrieveTraced(
                 for: app,
                 rule: rule,
+                gate: gate,
                 cursor: cursor,
                 options: options,
                 trace: activeTrace
@@ -242,7 +307,8 @@ package struct SelectionRetrievalCoordinator: Sendable {
     package func retrieveResponse(
         for app: NSRunningApplication?,
         rule: AppRule = .default,
-        cursor: AppRule.Cursor = .unknown,
+        gate: SelectionGate = .default,
+        cursor: SelectionCursor = .unknown,
         options: InternalReadOptions = .default,
         trace: SelectionTrace? = nil,
         diagnostics: (any DiagnosticSink)? = nil
@@ -250,6 +316,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         await retrieveResponse(
             for: TargetApp(app),
             rule: rule,
+            gate: gate,
             cursor: cursor,
             options: options,
             trace: trace,
@@ -260,7 +327,8 @@ package struct SelectionRetrievalCoordinator: Sendable {
     private func retrieveTraced(
         for app: TargetApp,
         rule: AppRule,
-        cursor: AppRule.Cursor,
+        gate: SelectionGate,
+        cursor: SelectionCursor,
         options: InternalReadOptions,
         trace activeTrace: SelectionTrace
     ) async -> InternalReadResponse {
@@ -292,7 +360,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
 
         activeTrace.log(.debug, .cascade, "retrieval started", fields: [
             "bundleID": bundleToken,
-            "cursor": .cursor(cursor)
+            "cursor": .cursor(cursor.fieldValue)
         ])
 
         let target = await inspectWithWatchdog(trace: activeTrace)
@@ -375,7 +443,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         activeTrace.recordTarget(targetRecord)
 
         let isWeb = target.webArea != nil || target.role == "AXWebArea" || target.containedInRoles.contains("AXWebArea")
-        if let role = target.role, rule.gate.skipRoles.contains(role) {
+        if let role = target.role, gate.skipRoles.contains(role) {
             if !(isWeb && role == "AXButton") {
                 activeTrace.log(.debug, .gate, "role is gated", fields: [
                     "bundleID": bundleToken,
@@ -385,10 +453,10 @@ package struct SelectionRetrievalCoordinator: Sendable {
             }
         }
 
-        if cursor != .unknown, !rule.gate.allowedCursors.contains(cursor) {
+        if cursor != .unknown, !gate.allowedCursors.contains(cursor) {
             activeTrace.log(.debug, .gate, "cursor not allowed", fields: [
                 "bundleID": bundleToken,
-                "cursor": .cursor(cursor)
+                "cursor": .cursor(cursor.fieldValue)
             ])
             return finish(nil, isEditable, .copyBlocked)
         }
@@ -405,6 +473,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
             ])
         }
 
+        let isExplicitPull = options.trigger == .explicit
         let readResult = Self.nonBlank(await read(
             for: app,
             target: target,
@@ -412,6 +481,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
             cursor: cursor,
             allowCopyFallback: options.allowCopyFallback,
             requireCopyEvidence: options.requireCopyEvidence,
+            isExplicitPull: isExplicitPull,
             trace: activeTrace
         ))
 
@@ -426,13 +496,19 @@ package struct SelectionRetrievalCoordinator: Sendable {
         for app: TargetApp,
         target: AXElementInspector.Target,
         rule: AppRule,
-        cursor: AppRule.Cursor,
+        cursor: SelectionCursor,
         allowCopyFallback: Bool = true,
         requireCopyEvidence: Bool = true,
+        isExplicitPull: Bool = false,
         trace: SelectionTrace
     ) async -> CapturedSelection? {
         let bundleToken: FieldValue = app.bundleID.map(FieldValue.privateToken) ?? .sentinel(.unknown)
-        var strategies = strategyCascade(for: rule, target: target, bundleIdentifier: app.bundleID)
+        var strategies = strategyCascade(
+            for: rule,
+            target: target,
+            bundleIdentifier: app.bundleID,
+            preferMenuCopy: isExplicitPull
+        )
         if !allowCopyFallback {
             if strategies.contains(.keyboardCopy) || strategies.contains(.menuCopy) {
                 trace.recordReadStatus(.copyBlocked)
@@ -496,7 +572,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
                         }
                         var fields: [String: FieldValue] = [
                             "bundleID": bundleToken,
-                            "cursor": .cursor(cursor),
+                            "cursor": .cursor(cursor.fieldValue),
                             "role": target.role.map(FieldValue.privateToken) ?? .sentinel(.none),
                             "ancestorRoles": .privateToken(target.containedInRoles.sorted().joined(separator: ","))
                         ]
@@ -524,6 +600,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 requiresEnabledCopyMenu: requireCopyEvidence,
                 settleWebArea: !(allowCopyFallback && requireCopyEvidence
                     && Self.canAvoidWebAreaSettle(target, cursor: cursor, trigger: trace.trigger)),
+                isExplicitPull: isExplicitPull,
                 trace: trace
             )
             if trace.readStatus == .targetChanged || trace.readStatus == .cancelled {
@@ -544,15 +621,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 } else {
                     trace.log(.debug, .cascade, "primary strategy succeeded", fields: fields)
                 }
-                return await enrichRichContent(
-                    result,
-                    strategy: strategy,
-                    app: app,
-                    rule: rule,
-                    target: target,
-                    allowCopyFallback: allowCopyFallback,
-                    trace: trace
-                )
+                return result
             } else {
                 if (strategy == .axTextControl || strategy == .axWebArea), case .empty = outcome {
                     ranAXAndFoundEmpty = true
@@ -576,57 +645,6 @@ package struct SelectionRetrievalCoordinator: Sendable {
         return nil
     }
 
-    private func enrichRichContent(
-        _ result: CapturedSelection,
-        strategy: InternalStrategy,
-        app: TargetApp,
-        rule: AppRule,
-        target: AXElementInspector.Target,
-        allowCopyFallback: Bool = true,
-        trace: SelectionTrace
-    ) async -> CapturedSelection {
-        guard configuration.enrichRichContent else { return result }
-        guard allowCopyFallback else { return result }
-        guard !rule.capture.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy]) else { return result }
-        guard result.html == nil && result.rtfData == nil else { return result }
-        guard strategy != .keyboardCopy && strategy != .menuCopy && strategy != .officeScript else { return result }
-        guard let bundleID = app.bundleID, !bundleID.isEmpty else { return result }
-
-        let bundleIsBrowser = AppRules.isBrowser(bundleID: bundleID)
-        let isMultiProcessApp = AppCatalog.isMultiProcess(bundleID)
-        let isRichDocumentApp = AppCatalog.isRichDocumentApp(bundleID)
-        let hasWebArea = target.webArea != nil || target.role == "AXWebArea" || target.containedInRoles.contains("AXWebArea")
-        guard bundleIsBrowser || isMultiProcessApp || isRichDocumentApp || hasWebArea else { return result }
-
-        trace.log(.debug, .enrichment, "enriching via pasteboard rich capture", fields: [
-            "bundleID": .privateToken(bundleID)
-        ])
-        let copyMechanism: InternalStrategy = (!rule.capture.allowed.contains(.keyboardCopy) && rule.capture.allowed.contains(.menuCopy))
-            ? .menuCopy
-            : .keyboardCopy
-        let (capturedRaw, _) = await run(
-            copyMechanism,
-            app: app,
-            target: target,
-            evidence: CopyEvidence(.richEnrichment, .strong),
-            requiresEnabledCopyMenu: false,
-            trace: trace
-        )
-        guard let captured = Self.nonBlank(capturedRaw),
-              captured.html != nil || captured.rtfData != nil || !captured.flavors.isEmpty || captured.text.contains("\n") else {
-            return result
-        }
-        return CapturedSelection(
-            text: captured.text,
-            bounds: result.bounds ?? captured.bounds,
-            html: captured.html,
-            rtfData: captured.rtfData,
-            flavors: captured.flavors,
-            strategy: strategy,
-            isEditable: result.isEditable
-        )
-    }
-
     private static func primaryStage(for rule: AppRule, bundleIdentifier: String?) -> CascadeStage? {
         if let bundleIdentifier, AppCatalog.isMicrosoftOffice(bundleIdentifier), rule.capture.allowed.contains(.script) {
             return .officeScript
@@ -645,7 +663,8 @@ package struct SelectionRetrievalCoordinator: Sendable {
     internal func strategyCascade(
         for rule: AppRule,
         target: AXElementInspector.Target,
-        bundleIdentifier: String?
+        bundleIdentifier: String?,
+        preferMenuCopy: Bool = false
     ) -> [InternalStrategy] {
         let allowed = rule.capture.allowed
         let isWeb = target.webArea != nil || target.role == "AXWebArea" || target.containedInRoles.contains("AXWebArea")
@@ -660,7 +679,10 @@ package struct SelectionRetrievalCoordinator: Sendable {
             if allowed.contains(.menuCopy) && !allowed.contains(.keyboardCopy) {
                 return [.menuCopy]
             }
-            if allowed.contains(.keyboardCopy) {
+            if preferMenuCopy && allowed.contains(.menuCopy) && allowed.contains(.keyboardCopy) {
+                result.append(.menuCopy)
+                result.append(.keyboardCopy)
+            } else if allowed.contains(.keyboardCopy) {
                 result.append(.keyboardCopy)
             } else if allowed.contains(.menuCopy) {
                 result.append(.menuCopy)
@@ -683,6 +705,9 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 // Strictly native apps (TextEdit, Finder, etc.) rely solely on AX.
                 return result
             }
+            if preferMenuCopy && allowed.contains(.menuCopy) {
+                result.append(.menuCopy)
+            }
             result.append(.keyboardCopy)
         } else if allowed.contains(.menuCopy) {
             result.append(.menuCopy)
@@ -693,7 +718,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
 
     internal static func canAvoidWebAreaSettle(
         _ target: AXElementInspector.Target,
-        cursor: AppRule.Cursor,
+        cursor: SelectionCursor,
         trigger: TriggerSource?
     ) -> Bool {
         guard target.role == "AXStaticText", target.containedInRoles.contains("AXList"),
@@ -712,6 +737,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         evidence: CopyEvidence? = nil,
         requiresEnabledCopyMenu: Bool,
         settleWebArea: Bool = true,
+        isExplicitPull: Bool = false,
         trace: SelectionTrace? = nil
     ) async -> (result: CapturedSelection?, outcome: SelectionTrace.AttemptOutcome) {
         if let stage = strategy.cascadeStage {
@@ -764,6 +790,8 @@ package struct SelectionRetrievalCoordinator: Sendable {
 
         case .menuCopy, .keyboardCopy:
             let trigger: CopyTrigger
+            let asyncTrigger: (@MainActor @Sendable (_ isAuthorized: @MainActor () -> Bool) async -> Void)?
+            let isTargetActive: (@MainActor @Sendable () -> Bool)?
             switch strategy {
             case .menuCopy:
                 let press = menuPress
@@ -782,14 +810,47 @@ package struct SelectionRetrievalCoordinator: Sendable {
                         }
                     }
                 }
+                asyncTrigger = nil
+                isTargetActive = nil
             case .keyboardCopy:
                 let copyKey = configuration.copyVirtualKey
-                trigger = { KeyboardEventPoster.postKey(keyCode: copyKey, flags: .maskCommand) }
+                let postKey = self.postKey
+                trigger = { postKey(copyKey, .maskCommand) }
+                if isExplicitPull {
+                    let waitForModifiers = self.waitForModifiers
+                    let frontmostPID = self.frontmostPID
+                    let isOverlayPresent = self.isOverlayPresent
+                    let mouseLocation = self.mouseLocation
+                    let initialFrontmost = await MainActor.run { frontmostPID() }
+                    let targetCheck: @MainActor @Sendable () -> Bool = {
+                        if let frontmost = frontmostPID() {
+                            if let pid = app.pid, pid > 0 {
+                                return frontmost == pid
+                            } else if let initialFrontmost {
+                                return frontmost == initialFrontmost
+                            }
+                            return true
+                        }
+                        return app.pid == nil && initialFrontmost == nil
+                    }
+                    isTargetActive = targetCheck
+                    asyncTrigger = { @MainActor isEngineAuthorized in
+                        await waitForModifiers()
+                        guard !Task.isCancelled, isEngineAuthorized(), targetCheck() else { return }
+                        guard !isOverlayPresent(mouseLocation()) else { return }
+                        postKey(copyKey, .maskCommand)
+                    }
+                } else {
+                    asyncTrigger = nil
+                    isTargetActive = nil
+                }
             default:
                 return (nil, .empty(.noSelection))
             }
             let request = CopyRequest(
                 trigger: trigger,
+                asyncTrigger: asyncTrigger,
+                isTargetActive: isTargetActive,
                 evidence: evidence ?? CopyEvidence(.unspecified, .weak),
                 requiresEnabledCopyMenu: requiresEnabledCopyMenu
             )
@@ -799,6 +860,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 switch response.status {
                 case .cancelled: return (nil, .cancelled)
                 case .timedOut: return (nil, .timedOut)
+                case .targetChanged: return (nil, .skipped(.blockedByPolicy))
                 case .overlayActive: return (nil, .skipped(.foreignOverlayPresent))
                 case .pasteboardDenied, .slowPasteboard, .copyBlocked: return (nil, .skipped(.blockedByPolicy))
                 default: return (nil, .empty(.noSelection))
@@ -997,7 +1059,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
     static func copyEvidence(
         _ strategy: InternalStrategy,
         target: AXElementInspector.Target,
-        cursor: AppRule.Cursor,
+        cursor: SelectionCursor,
         bundleID: String? = nil,
         isFallbackFromAX: Bool = false,
         trigger: TriggerSource? = nil
@@ -1023,7 +1085,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
             && target.containedInRoles.contains("AXWebArea")
             && cursor == .beam
             && trigger.map { selectionGestureTriggers.contains($0) } == true
-            && bundleID.map { AppRules.isBrowser(bundleID: $0) } == true
+            && bundleID.map { AppCatalog.isBrowser(bundleID: $0) } == true
         if Self.isNonTextSelectionContext(target),
            !isStaticTextListGesture, !isHostingViewListGesture, !isWebImageTextGesture { return nil }
 
@@ -1038,7 +1100,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         let exposesWebContent = target.webArea != nil || target.role == "AXWebArea"
             || target.containedInRoles.contains("AXWebArea")
 
-        if let bundleID, AppRules.isBrowser(bundleID: bundleID) {
+        if let bundleID, AppCatalog.isBrowser(bundleID: bundleID) {
             let isWebKitBrowser = AppCatalog.isWebKitBrowser(bundleID)
             if !(isWebKitBrowser && exposesWebContent) {
                 if isFallbackFromAX { return .init(.axEmptyBrowserFallback, .weak) }
@@ -1062,7 +1124,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
     private func settledCopyEvidence(
         _ evidence: CopyEvidence,
         strategy: InternalStrategy,
-        cursor: AppRule.Cursor,
+        cursor: SelectionCursor,
         bundleID: String?,
         isFallbackFromAX: Bool,
         trace: SelectionTrace

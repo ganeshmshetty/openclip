@@ -324,7 +324,7 @@ public final class ToastPanelController {
 
     private static func defaultCopyToPasteboard(_ text: String) {
         Task { @MainActor in
-            try? await AppSelectionCenter.shared.withPasteboard(priority: .userAction) { pasteboard in
+            try? await AppSelectionCenter.shared.withPasteboard { pasteboard in
                 pasteboard.clearContents()
                 pasteboard.setString(text, forType: .string)
             }

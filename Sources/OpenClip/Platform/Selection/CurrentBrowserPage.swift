@@ -7,7 +7,6 @@
 import AppKit
 import Combine
 import Core
-import OpenSelection
 
 @MainActor
 final class CurrentBrowserPage: NSObject, ObservableObject {
@@ -23,7 +22,7 @@ final class CurrentBrowserPage: NSObject, ObservableObject {
         documentURLProvider: (@MainActor (NSRunningApplication) async -> URL?)? = nil
     ) {
         self.documentURLProvider = documentURLProvider ?? { app in
-            await AppSelectionCenter.shared.target(for: app).url
+            await BrowserDocumentURL.shared.focusedDocumentURL(for: app)
         }
         super.init()
         if let front = NSWorkspace.shared.frontmostApplication,

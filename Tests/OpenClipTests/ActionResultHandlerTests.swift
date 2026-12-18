@@ -188,6 +188,38 @@ final class ActionResultHandlerTests: XCTestCase {
         XCTAssertEqual(board.string(forType: .string), "Original")
     }
 
+    func testLiveCopyPostWriteTargetChangedDoesNotRollBackClipboard() async throws {
+        let board = NSPasteboard(name: .init("OpenClipNativeCopy-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("Original", forType: .string)
+        let source = SourceApp()
+        let poster = RecordingPoster()
+        var frontmost: pid_t = 99999
+        poster.onPost = {
+            board.clearContents()
+            board.setString("Copied from app", forType: .string)
+            frontmost = 88888
+        }
+        let handler = DefaultActionResultHandler(
+            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
+            pasteboardRestoreDelay: 0.01, appActivator: { _ in },
+            targetActiveChecker: { _ in true }, frontmostPID: { frontmost },
+            copyOverlayPresent: { false }
+        )
+        do {
+            try await handler.handle(
+                .copySelection(SelectionContext(text: "Text", sourceApp: TargetApp(source))),
+                in: nil,
+                targetApp: source
+            )
+            XCTFail("Expected targetChanged error when foreground app changed after Copy")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "The source selection is no longer available.")
+        }
+        XCTAssertEqual(poster.keys, [KeyboardEventPoster.copyVirtualKey])
+        XCTAssertEqual(board.string(forType: .string), "Copied from app")
+    }
+
     private func makeHandler(
         settingsStore: SettingsStore = MemorySettingsStore(),
         pasteboard: NSPasteboard = .general,

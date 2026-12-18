@@ -79,15 +79,39 @@ final class HotkeyManagerTests: XCTestCase {
 
     func testFieldChangeDuringReadRejectsLateResult() async {
         let manager = HotkeyManager.shared
+        let store = MemorySettingsStore()
+        store.set(.isAppEnabled, value: true)
         let monitor = MockSelectionMonitor()
         manager.selectionMonitor = monitor
         manager.captureSelection = { app in
             await MainActor.run { monitor.clearSelection() }
             return .selected(Selection(text: "old field", app: TargetApp(app), source: .copy))
         }
-        let response = await manager.collectTriggerResponse(frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"))
+        let response = await manager.collectTriggerResponse(
+            frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"),
+            settingsStore: store
+        )
         XCTAssertEqual(response.status, .targetChanged)
         XCTAssertNil(response.context)
+    }
+
+    func testHotkeyPullIgnoresGenerationBumpWhenAppearAutomaticallyIsOff() async {
+        let manager = HotkeyManager.shared
+        let store = MemorySettingsStore()
+        store.set(.isAppEnabled, value: false)
+        let monitor = MockSelectionMonitor()
+        manager.selectionMonitor = monitor
+        manager.captureSelection = { app in
+            await MainActor.run { monitor.clearSelection() }
+            return .selected(Selection(text: "hotkey pull text", app: TargetApp(app), source: .copy))
+        }
+
+        let response = await manager.collectTriggerResponse(
+            frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"),
+            settingsStore: store
+        )
+        XCTAssertEqual(response.status, .selection)
+        XCTAssertEqual(response.context?.text, "hotkey pull text")
     }
 
     func testClipboardFallbackRetainsReadFailure() async {
