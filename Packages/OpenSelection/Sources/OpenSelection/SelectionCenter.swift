@@ -58,6 +58,8 @@ public final class SelectionCenter {
     internal var inspectProvider: SelectionRetrievalCoordinator.TargetProvider?
     internal var scriptRunner: SelectionRetrievalCoordinator.ScriptRunner = SelectionRetrievalCoordinator.defaultScriptRunner
     internal var overlayChecker: (@MainActor (CopyTriggerGate.Intent) -> Bool)?
+    internal var waitForModifiersProvider: (@MainActor @Sendable () async -> Void)?
+    internal var postKeyProvider: (@MainActor @Sendable (CGKeyCode, CGEventFlags) -> Void)?
 
     public init(
         configuration: Configuration = .default,
@@ -142,7 +144,7 @@ public final class SelectionCenter {
         }
 
         let effectivePolicy = policy ?? appRule.capture
-        let effectiveRule = AppRule(capture: effectivePolicy, isDisabled: appRule.isDisabled)
+        let effectiveRule = AppRule(capture: effectivePolicy, gate: appRule.gate, isDisabled: appRule.isDisabled)
         let allowsCopy = !effectivePolicy.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
         let wantsRich = !formats.isSubset(of: [.plainText])
 
@@ -165,7 +167,7 @@ public final class SelectionCenter {
             response = await coordinator.retrieveResponse(
                 for: targetApp,
                 rule: effectiveRule,
-                gate: .default,
+                gate: effectiveRule.gate,
                 cursor: cursorProvider(),
                 options: InternalReadOptions(
                     trigger: passive ? .programmatic : .explicit,
@@ -183,6 +185,7 @@ public final class SelectionCenter {
             let config = internalConfig
             let sink = diagnostics
             let overlayCheck = overlayChecker
+            let frontmostProvider = frontmostAppProvider
             let coordinator = SelectionRetrievalCoordinator(
                 configuration: config,
                 pasteboardCoordinator: pbCoordinator,
@@ -194,7 +197,7 @@ public final class SelectionCenter {
                         coordinator: pbCoordinator,
                         request: request,
                         pasteboard: config.pasteboard,
-                        frontmostPID: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+                        frontmostPID: { frontmostProvider()?.processIdentifier },
                         menuState: { await probe.settledState(for: $0, timeout: min(0.15, config.axReadTimeout)) },
                         overlayPresent: {
                             if let overlayCheck { return overlayCheck(.automaticCapture) }
@@ -213,7 +216,7 @@ public final class SelectionCenter {
             response = await coordinator.retrieveResponse(
                 for: targetApp,
                 rule: effectiveRule,
-                gate: .default,
+                gate: effectiveRule.gate,
                 cursor: cursorProvider(),
                 options: InternalReadOptions(
                     trigger: .programmatic,
@@ -260,6 +263,22 @@ public final class SelectionCenter {
                 let access = pasteboardAccess
                 let sink = diagnostics
                 let overlayCheck = overlayChecker
+                let frontmostProvider = frontmostAppProvider
+                let requestedPID = targetNSApp?.processIdentifier
+                let isOverlayBlocked: @MainActor @Sendable () -> Bool = {
+                    overlayCheck?(.explicitUserCopy) ?? CopyTriggerGate.isForeignOverlayPresent(
+                        at: NSEvent.mouseLocation,
+                        intent: .explicitUserCopy,
+                        diagnostics: sink
+                    )
+                }
+                let isTargetActive: @MainActor @Sendable () -> Bool = {
+                    guard let requestedPID, requestedPID > 0 else { return true }
+                    return frontmostProvider()?.processIdentifier == requestedPID
+                }
+                let isAuthorized: @MainActor @Sendable () -> Bool = {
+                    !Task.isCancelled && isTargetActive() && !isOverlayBlocked()
+                }
                 let coordinator = SelectionRetrievalCoordinator(
                     configuration: config,
                     pasteboardCoordinator: pbCoordinator,
@@ -272,22 +291,10 @@ public final class SelectionCenter {
                                 coordinator: pbCoordinator,
                                 authorizationFailure: {
                                     if Task.isCancelled { return .cancelled }
-                                    let blocked = overlayCheck?(.explicitUserCopy) ?? CopyTriggerGate.isForeignOverlayPresent(
-                                        at: NSEvent.mouseLocation,
-                                        intent: .explicitUserCopy,
-                                        diagnostics: sink
-                                    )
-                                    return blocked ? .overlayActive : nil
+                                    if !isTargetActive() { return .targetChanged }
+                                    return isOverlayBlocked() ? .overlayActive : nil
                                 },
-                                isCopyAuthorized: {
-                                    guard !Task.isCancelled else { return false }
-                                    let blocked = overlayCheck?(.explicitUserCopy) ?? CopyTriggerGate.isForeignOverlayPresent(
-                                        at: NSEvent.mouseLocation,
-                                        intent: .explicitUserCopy,
-                                        diagnostics: sink
-                                    )
-                                    return !blocked
-                                },
+                                isCopyAuthorized: isAuthorized,
                                 pasteboardAccess: access,
                                 safetyPolicy: .explicit,
                                 diagnostics: sink
@@ -295,16 +302,22 @@ public final class SelectionCenter {
                         }.captureResponse(
                             pasteboard: config.pasteboard,
                             priority: .userAction,
-                            asyncTrigger: { await request.perform() }
+                            asyncTrigger: { await request.perform(isAuthorized: isAuthorized) }
                         )
                     },
                     scriptRunner: scriptRunner,
+                    frontmostPID: { frontmostProvider()?.processIdentifier },
+                    isOverlayPresent: { _ in isOverlayBlocked() },
+                    waitForModifiers: waitForModifiersProvider ?? {
+                        await KeyboardEventPoster.waitForConflictingModifiersToRelease()
+                    },
+                    postKey: postKeyProvider ?? { KeyboardEventPoster.postKey(keyCode: $0, flags: $1) },
                     diagnostics: sink
                 )
                 response = await coordinator.retrieveResponse(
                     for: targetApp,
                     rule: effectiveRule,
-                    gate: .default,
+                    gate: effectiveRule.gate,
                     cursor: cursorProvider(),
                     options: InternalReadOptions(
                         trigger: .explicit,
@@ -343,7 +356,8 @@ public final class SelectionCenter {
     public func events(
         on gestures: Set<GestureOption> = [.drag, .multiClick, .keyboard],
         ignoreOwnProcess: Bool = true,
-        shouldCapture: @escaping @MainActor (TargetApp) -> Bool = { _ in true }
+        shouldCapture: @escaping @MainActor (TargetApp) -> Bool = { _ in true },
+        rule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)? = nil
     ) -> AsyncStream<SelectionEvent> {
         let monitor = OpenSelectionMonitor(
             configuration: internalConfig,
@@ -355,6 +369,7 @@ public final class SelectionCenter {
             gestures: gestures,
             ignoreOwnProcess: ignoreOwnProcess,
             shouldCapture: shouldCapture,
+            rule: rule,
             diagnostics: diagnostics
         )
         return AsyncStream { continuation in

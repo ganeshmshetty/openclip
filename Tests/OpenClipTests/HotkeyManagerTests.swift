@@ -138,7 +138,7 @@ final class HotkeyManagerTests: XCTestCase {
         monitor.policyResolver = { _ in .default }
 
         let (stream, continuation) = AsyncStream<SelectionEvent>.makeStream()
-        monitor.eventStreamFactory = { _, _, _ in stream }
+        monitor.eventStreamFactory = { _, _, _, _ in stream }
         monitor.start()
         defer { monitor.stop() }
 

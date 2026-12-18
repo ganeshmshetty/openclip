@@ -537,6 +537,57 @@ final class OpenSelectionMonitorTests: XCTestCase {
         XCTAssertEqual(events.count, 2)
     }
 
+    func testFloatingOwnWindowFramesExcludesNormalLevelWindows() {
+        let normalWindow = NSWindow(
+            contentRect: NSRect(x: 100, y: 100, width: 300, height: 300),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        normalWindow.level = .normal
+        normalWindow.orderFront(nil)
+        defer { normalWindow.orderOut(nil) }
+
+        let floatingWindow = NSPanel(
+            contentRect: NSRect(x: 500, y: 100, width: 200, height: 60),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        floatingWindow.level = .popUpMenu
+        floatingWindow.orderFront(nil)
+        defer { floatingWindow.orderOut(nil) }
+
+        let frames = OpenSelectionMonitor.floatingOwnWindowFrames(in: [normalWindow, floatingWindow])
+        XCTAssertEqual(frames, [floatingWindow.frame])
+    }
+
+    func testMonitorAppliesResolvedRuleGateBeforeRetrieval() async {
+        let monitor = makeMonitor(
+            rule: { _, _ in
+                AppRule(
+                    capture: CapturePolicy(allowed: [.accessibility], preferCopy: false),
+                    gate: SelectionGate(skipRoles: [], allowedCursors: [.beam])
+                )
+            }
+        )
+        monitor.frontmostAppProvider = { .current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.currentCursorProvider = { .arrow }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "arrow text")
+        })
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.outcome, .blocked(.copyBlocked))
+    }
+
     private actor CopyCallTracker {
         var calls = 0
         func record() { calls += 1 }

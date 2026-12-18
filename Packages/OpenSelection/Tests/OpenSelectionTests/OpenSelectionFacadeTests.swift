@@ -230,6 +230,7 @@ final class OpenSelectionFacadeTests: XCTestCase {
 
         // Default passive=false (user-initiated) bypasses copy-evidence gate and slow-type block,
         // and respects the CapturePolicy override even though the app rule is .accessibilityOnly.
+        center.frontmostAppProvider = { .current }
         var explicitOverlayChecked = false
         center.overlayChecker = { intent in
             if intent == .explicitUserCopy {
@@ -288,5 +289,88 @@ final class OpenSelectionFacadeTests: XCTestCase {
 
         let outcome = await center.capture(in: .current, formats: .rich)
         XCTAssertEqual(outcome, .empty)
+    }
+
+    func testCaptureAppliesCustomRuleGateFromAppRules() async {
+        let beamOnlyCenter = SelectionCenter(
+            configuration: SelectionCenter.Configuration(excludedBundleIDs: []),
+            rules: AppRules.none.overriding { _ in
+                AppRule(
+                    capture: .accessibilityOnly,
+                    gate: SelectionGate(skipRoles: [], allowedCursors: [.beam])
+                )
+            }
+        )
+        beamOnlyCenter.cursorProvider = { .arrow }
+        beamOnlyCenter.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXTextField", selectedText: "arrow text")
+        }
+        let gatedOutcome = await beamOnlyCenter.capture(in: .current)
+        XCTAssertEqual(gatedOutcome, .blocked(.copyBlocked))
+
+        let lenientCenter = SelectionCenter(
+            configuration: SelectionCenter.Configuration(excludedBundleIDs: []),
+            rules: AppRules.none.overriding { _ in
+                AppRule(capture: .accessibilityOnly, gate: .lenient)
+            }
+        )
+        lenientCenter.cursorProvider = { .arrow }
+        lenientCenter.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXButton", selectedText: "button text")
+        }
+        let lenientOutcome = await lenientCenter.capture(in: .current)
+        if case .selected(let sel) = lenientOutcome {
+            XCTAssertEqual(sel.text, "button text")
+        } else {
+            XCTFail("Expected lenient gate to allow AXButton, got \(lenientOutcome)")
+        }
+    }
+
+    func testExplicitPullSkipsDelayedCopyWhenTargetOrOverlayChangesDuringModifierWait() async {
+        final class OtherApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 88888 }
+            override var bundleIdentifier: String? { "com.example.Other" }
+        }
+
+        let board = NSPasteboard(name: .init("com.openselection.tests.delayed.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("baseline", forType: .string)
+
+        var frontmost: NSRunningApplication = NSRunningApplication.current
+        var posted = false
+        let switchedCenter = SelectionCenter(
+            configuration: SelectionCenter.Configuration(timeout: 0.2, excludedBundleIDs: [], pasteboard: board),
+            rules: AppRules.none.overriding { _ in
+                AppRule(capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
+            }
+        )
+        switchedCenter.frontmostAppProvider = { frontmost }
+        switchedCenter.cursorProvider = { .beam }
+        switchedCenter.overlayChecker = { _ in false }
+        switchedCenter.inspectProvider = { _, _ in AXElementInspector.Target(role: "AXGroup", selectedText: "") }
+        switchedCenter.waitForModifiersProvider = { frontmost = OtherApp() }
+        switchedCenter.postKeyProvider = { _, _ in posted = true }
+
+        let targetChangedOutcome = await switchedCenter.capture(in: .current)
+        XCTAssertFalse(posted)
+        XCTAssertEqual(targetChangedOutcome, .failed(.targetChanged))
+
+        var overlayActive = false
+        let overlayCenter = SelectionCenter(
+            configuration: SelectionCenter.Configuration(timeout: 0.2, excludedBundleIDs: [], pasteboard: board),
+            rules: AppRules.none.overriding { _ in
+                AppRule(capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
+            }
+        )
+        overlayCenter.frontmostAppProvider = { .current }
+        overlayCenter.cursorProvider = { .beam }
+        overlayCenter.overlayChecker = { _ in overlayActive }
+        overlayCenter.inspectProvider = { _, _ in AXElementInspector.Target(role: "AXGroup", selectedText: "") }
+        overlayCenter.waitForModifiersProvider = { overlayActive = true }
+        overlayCenter.postKeyProvider = { _, _ in posted = true }
+
+        let overlayOutcome = await overlayCenter.capture(in: .current)
+        XCTAssertFalse(posted)
+        XCTAssertEqual(overlayOutcome, .blocked(.overlayActive))
     }
 }

@@ -69,7 +69,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         @MainActor (
             Set<GestureOption>,
             Bool,
-            @escaping @MainActor (TargetApp) -> Bool
+            @escaping @MainActor (TargetApp) -> Bool,
+            (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)?
         ) -> AsyncStream<SelectionEvent>
     )?
 
@@ -194,12 +195,17 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         let shouldCapture: @MainActor (TargetApp) -> Bool = { [weak self] targetApp in
             self?.shouldCaptureTarget(targetApp) ?? false
         }
+        let ruleResolver: @MainActor (NSRunningApplication, TargetApp) async -> AppRule? = { [weak self] app, targetApp in
+            guard let self else { return nil }
+            return await self.resolveSelectionRule(for: app, targetApp: targetApp)
+        }
 
-        let stream = eventStreamFactory?(gestures, true, shouldCapture)
+        let stream = eventStreamFactory?(gestures, true, shouldCapture, ruleResolver)
             ?? selectionCenter.events(
                 on: gestures,
                 ignoreOwnProcess: true,
-                shouldCapture: shouldCapture
+                shouldCapture: shouldCapture,
+                rule: ruleResolver
             )
 
         streamTask = Task { @MainActor [weak self] in
@@ -305,6 +311,32 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     internal func websiteMode(for policy: AppPolicyContext, app: NSRunningApplication) async -> WebsiteRuleMode? {
         guard !policy.websiteRules.isEmpty, let url = await documentURLProvider(app) else { return nil }
         return policy.websiteMode(for: url)
+    }
+
+    internal func resolveSelectionRule(for app: NSRunningApplication, targetApp: TargetApp) async -> AppRule? {
+        let appPolicy = policyResolver(targetApp)
+        guard !appPolicy.disabled else {
+            activeGestureContext = (targetApp, appPolicy, nil)
+            return AppRule(isDisabled: true)
+        }
+        let siteMode = await websiteMode(for: appPolicy, app: app)
+        activeGestureContext = (targetApp, appPolicy, siteMode)
+        if siteMode == .disabled {
+            Log.selection.debug("monitor: website rule (disabled) blocked passive selection bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
+            return AppRule(isDisabled: true)
+        }
+        if siteMode == .hotkeyOnly || appPolicy.hotkeyOnly || !settingsStore.get(.isAppEnabled) {
+            if siteMode == .hotkeyOnly {
+                Log.selection.debug("monitor: website rule (hotkeyOnly) silenced automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
+            }
+            let nonIntrusive = appPolicy.capture.allowed.intersection(.nonIntrusive)
+            return AppRule(
+                capture: CapturePolicy(allowed: nonIntrusive, preferCopy: false),
+                gate: appPolicy.gate.openSelectionGate,
+                isDisabled: false
+            )
+        }
+        return appPolicy.selectionRule
     }
 
     // MARK: - Event Handling
@@ -629,8 +661,11 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         for targetApp: TargetApp,
         runningApp: NSRunningApplication?
     ) async -> (policy: AppPolicyContext, siteMode: WebsiteRuleMode?) {
-        if let cached = activeGestureContext, cached.app.isSameApp(as: targetApp) {
-            return (cached.policy, cached.siteMode)
+        if let cached = activeGestureContext {
+            activeGestureContext = nil
+            if cached.app.isSameApp(as: targetApp) {
+                return (cached.policy, cached.siteMode)
+            }
         }
         let policy = policyResolver(targetApp)
         let siteMode = if let runningApp {

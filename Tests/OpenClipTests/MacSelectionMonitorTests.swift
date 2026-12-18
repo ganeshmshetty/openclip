@@ -130,6 +130,56 @@ final class MacSelectionMonitorTests: XCTestCase {
         XCTAssertFalse(monitor.shouldCaptureTarget(safariTarget))
     }
 
+    func testResolveSelectionRuleBlocksDisabledAndSilencesHotkeyOnlyWebsitesOnCacheMiss() async throws {
+        let store = MemorySettingsStore()
+        store.set(.isAppEnabled, value: true)
+        let monitor = makeMonitor(settingsStore: store)
+        let safari = MockTestApp(bundleID: "com.apple.Safari", pid: 7009)
+        let safariTarget = TargetApp(safari)
+        BrowserDocumentURL.shared.clearCache()
+        defer { BrowserDocumentURL.shared.clearCache() }
+
+        monitor.policyResolver = { _ in
+            AppPolicyContext(
+                retrievalMode: .browserScript,
+                gate: SelectionGatePolicy(skipRoles: ["AXButton"], allowedCursors: [.beam]),
+                websiteRules: [
+                    WebsiteRule(pattern: "disabled.example.com", mode: .disabled),
+                    WebsiteRule(pattern: "hotkey.example.com", mode: .hotkeyOnly)
+                ]
+            )
+        }
+
+        // Cache miss returns true synchronously, then resolveSelectionRule fetches the URL before retrieval.
+        XCTAssertTrue(monitor.shouldCaptureTarget(safariTarget))
+
+        monitor.documentURLProvider = { _ in URL(string: "https://disabled.example.com/secret") }
+        let rawDisabled = await monitor.resolveSelectionRule(for: safari, targetApp: safariTarget)
+        let disabledRule = try XCTUnwrap(rawDisabled)
+        XCTAssertTrue(disabledRule.isDisabled)
+
+        monitor.documentURLProvider = { _ in URL(string: "https://hotkey.example.com/page") }
+        let rawHotkey = await monitor.resolveSelectionRule(for: safari, targetApp: safariTarget)
+        let hotkeyRule = try XCTUnwrap(rawHotkey)
+        XCTAssertFalse(hotkeyRule.isDisabled)
+        XCTAssertFalse(hotkeyRule.capture.preferCopy)
+        XCTAssertTrue(hotkeyRule.capture.allowed.isSubset(of: .nonIntrusive))
+        XCTAssertEqual(hotkeyRule.gate.allowedCursors, [.beam])
+    }
+
+    func testResolveSelectionRulePropagatesCustomUserGate() async throws {
+        let monitor = makeMonitor()
+        let app = MockTestApp(bundleID: "com.example.GatedApp", pid: 7010)
+        let customGate = SelectionGatePolicy(skipRoles: ["AXToolbar"], allowedCursors: [.beam])
+        monitor.policyResolver = { _ in
+            AppPolicyContext(capture: .automatic, gate: customGate)
+        }
+
+        let rawResolved = await monitor.resolveSelectionRule(for: app, targetApp: TargetApp(app))
+        let resolved = try XCTUnwrap(rawResolved)
+        XCTAssertEqual(resolved.gate, customGate.openSelectionGate)
+    }
+
     func testDisabledAppearAutomaticallyAndHoldSkipsEventsAndRestartsOnToggle() async throws {
         let store = MemorySettingsStore()
         store.set(.isAppEnabled, value: false)
@@ -141,7 +191,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         var streamCalls: [Set<GestureOption>] = []
         var continuations: [AsyncStream<SelectionEvent>.Continuation] = []
         let streamTerminations = OSAllocatedUnfairLock(initialState: 0)
-        monitor.eventStreamFactory = { gestures, _, _ in
+        monitor.eventStreamFactory = { gestures, _, _, _ in
             streamCalls.append(gestures)
             return AsyncStream { continuation in
                 continuations.append(continuation)
@@ -507,7 +557,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.frontmostAppProvider = { app }
 
         var continuationBox: AsyncStream<SelectionEvent>.Continuation?
-        monitor.eventStreamFactory = { _, _, _ in
+        monitor.eventStreamFactory = { _, _, _, _ in
             AsyncStream { continuation in
                 continuationBox = continuation
             }
@@ -532,7 +582,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.frontmostAppProvider = { app }
 
         var continuationBox: AsyncStream<SelectionEvent>.Continuation?
-        monitor.eventStreamFactory = { _, _, _ in
+        monitor.eventStreamFactory = { _, _, _, _ in
             AsyncStream { continuation in
                 continuationBox = continuation
             }

@@ -2010,6 +2010,56 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let explicitCopyCalled = await tracker.copyInvoked
         XCTAssertTrue(explicitCopyCalled)
     }
+
+    @MainActor
+    func testExplicitKeyboardCopyAbortsAfterModifierWaitWhenTargetOrOverlayChanges() async {
+        let board = NSPasteboard(name: .init("com.openselection.tests.coord-delayed.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("baseline", forType: .string)
+
+        var currentFrontPID: pid_t = 4242
+        var overlayPresent = false
+        var posted = false
+
+        let switchedCoordinator = SelectionRetrievalCoordinator(
+            configuration: InternalConfiguration(pasteboardCopyTimeout: 0.2, pasteboard: board),
+            inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: "") },
+            frontmostPID: { currentFrontPID },
+            isOverlayPresent: { _ in overlayPresent },
+            waitForModifiers: { currentFrontPID = 9999 },
+            postKey: { _, _ in posted = true }
+        )
+
+        let switchedResponse = await switchedCoordinator.retrieveResponse(
+            for: TargetApp(bundleID: "com.google.Chrome", pid: 4242),
+            rule: AppRule(capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)),
+            gate: .default,
+            cursor: .beam,
+            options: InternalReadOptions(trigger: .explicit, copyFallback: .explicit, requireCopyEvidence: false)
+        )
+        XCTAssertFalse(posted)
+        XCTAssertEqual(switchedResponse.status, .targetChanged)
+
+        currentFrontPID = 4242
+        let overlayCoordinator = SelectionRetrievalCoordinator(
+            configuration: InternalConfiguration(pasteboardCopyTimeout: 0.2, pasteboard: board),
+            inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: "") },
+            frontmostPID: { currentFrontPID },
+            isOverlayPresent: { _ in overlayPresent },
+            waitForModifiers: { overlayPresent = true },
+            postKey: { _, _ in posted = true }
+        )
+
+        let overlayResponse = await overlayCoordinator.retrieveResponse(
+            for: TargetApp(bundleID: "com.google.Chrome", pid: 4242),
+            rule: AppRule(capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)),
+            gate: .default,
+            cursor: .beam,
+            options: InternalReadOptions(trigger: .explicit, copyFallback: .explicit, requireCopyEvidence: false)
+        )
+        XCTAssertFalse(posted)
+        XCTAssertEqual(overlayResponse.status, .overlayActive)
+    }
 }
 
 private final class PressStartSignal: @unchecked Sendable {

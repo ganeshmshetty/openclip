@@ -32,18 +32,21 @@ internal struct CopyEvidence: Sendable, Equatable {
 
 internal struct CopyRequest: Sendable {
     let trigger: PasteboardCopyEngine.CopyTrigger
-    let asyncTrigger: (@MainActor @Sendable () async -> Void)?
+    let asyncTrigger: (@MainActor @Sendable (_ isAuthorized: @MainActor () -> Bool) async -> Void)?
+    let isTargetActive: (@MainActor @Sendable () -> Bool)?
     let evidence: CopyEvidence
     let requiresEnabledCopyMenu: Bool
 
     init(
         trigger: @escaping PasteboardCopyEngine.CopyTrigger,
-        asyncTrigger: (@MainActor @Sendable () async -> Void)? = nil,
+        asyncTrigger: (@MainActor @Sendable (_ isAuthorized: @MainActor () -> Bool) async -> Void)? = nil,
+        isTargetActive: (@MainActor @Sendable () -> Bool)? = nil,
         evidence: CopyEvidence,
         requiresEnabledCopyMenu: Bool = false
     ) {
         self.trigger = trigger
         self.asyncTrigger = asyncTrigger
+        self.isTargetActive = isTargetActive
         self.evidence = evidence
         self.requiresEnabledCopyMenu = requiresEnabledCopyMenu
     }
@@ -54,9 +57,9 @@ internal struct CopyRequest: Sendable {
     }
 
     @MainActor
-    func perform() async {
+    func perform(isAuthorized: @escaping @MainActor () -> Bool = { true }) async {
         if let asyncTrigger {
-            await asyncTrigger()
+            await asyncTrigger(isAuthorized)
         } else {
             trigger()
         }
@@ -95,6 +98,11 @@ package struct SelectionRetrievalCoordinator: Sendable {
     private let menuPress: MenuPress
     private let scriptRunner: ScriptRunner
     private let menuProbe: CopyMenuProbe?
+    private let frontmostPID: @MainActor @Sendable () -> pid_t?
+    private let isOverlayPresent: @MainActor @Sendable (CGPoint) -> Bool
+    private let mouseLocation: @MainActor @Sendable () -> CGPoint
+    private let waitForModifiers: @MainActor @Sendable () async -> Void
+    private let postKey: @MainActor @Sendable (CGKeyCode, CGEventFlags) -> Void
 
     package init(
         configuration: InternalConfiguration = .default,
@@ -111,6 +119,13 @@ package struct SelectionRetrievalCoordinator: Sendable {
         self.menuPress = menuPress
         self.scriptRunner = scriptRunner
         self.menuProbe = nil
+        self.frontmostPID = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        self.isOverlayPresent = {
+            CopyTriggerGate.isForeignOverlayPresent(at: $0, intent: .explicitUserCopy)
+        }
+        self.mouseLocation = { NSEvent.mouseLocation }
+        self.waitForModifiers = { await KeyboardEventPoster.waitForConflictingModifiersToRelease() }
+        self.postKey = { KeyboardEventPoster.postKey(keyCode: $0, flags: $1) }
     }
 
     internal init(
@@ -122,6 +137,11 @@ package struct SelectionRetrievalCoordinator: Sendable {
         detailedCopyCapture: DetailedCopyCapture? = nil,
         menuPress: @escaping MenuPress = Self.pressEditCopyMenu,
         scriptRunner: @escaping ScriptRunner = Self.defaultScriptRunner,
+        frontmostPID: @escaping @MainActor @Sendable () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+        isOverlayPresent: (@MainActor @Sendable (CGPoint) -> Bool)? = nil,
+        mouseLocation: @escaping @MainActor @Sendable () -> CGPoint = { NSEvent.mouseLocation },
+        waitForModifiers: @escaping @MainActor @Sendable () async -> Void = { await KeyboardEventPoster.waitForConflictingModifiersToRelease() },
+        postKey: @escaping @MainActor @Sendable (CGKeyCode, CGEventFlags) -> Void = { KeyboardEventPoster.postKey(keyCode: $0, flags: $1) },
         diagnostics: (any DiagnosticSink)? = nil
     ) {
         let depth = configuration.ancestorWalkDepth
@@ -140,18 +160,39 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 )
             }
         } else {
+            let isOverlayClosure = isOverlayPresent ?? {
+                CopyTriggerGate.isForeignOverlayPresent(at: $0, intent: .explicitUserCopy, diagnostics: diagnostics)
+            }
+            let mouseLocationClosure = mouseLocation
             self.copyCapture = { request in
                 let coordinator = await MainActor.run { pasteboardCoordinator ?? PasteboardCoordinator() }
+                let targetActive: @MainActor @Sendable () -> Bool = request.isTargetActive ?? { true }
+                let isAuthorized: @MainActor @Sendable () -> Bool = {
+                    !Task.isCancelled && targetActive() && !isOverlayClosure(mouseLocationClosure())
+                }
                 return await PasteboardCopyEngine(
                     configuration: configuration,
                     coordinator: coordinator,
+                    authorizationFailure: {
+                        if Task.isCancelled { return .cancelled }
+                        if !targetActive() { return .targetChanged }
+                        return isOverlayClosure(mouseLocationClosure()) ? .overlayActive : nil
+                    },
+                    isCopyAuthorized: isAuthorized,
                     diagnostics: diagnostics
-                ).captureResponse(asyncTrigger: { await request.perform() })
+                ).captureResponse(asyncTrigger: { await request.perform(isAuthorized: isAuthorized) })
             }
         }
         self.menuPress = menuPress
         self.scriptRunner = scriptRunner
         self.menuProbe = menuProbe
+        self.frontmostPID = frontmostPID
+        self.isOverlayPresent = isOverlayPresent ?? {
+            CopyTriggerGate.isForeignOverlayPresent(at: $0, intent: .explicitUserCopy, diagnostics: diagnostics)
+        }
+        self.mouseLocation = mouseLocation
+        self.waitForModifiers = waitForModifiers
+        self.postKey = postKey
     }
 
     internal init(
@@ -163,6 +204,11 @@ package struct SelectionRetrievalCoordinator: Sendable {
         detailedCopyCapture: DetailedCopyCapture? = nil,
         menuPress: @escaping MenuPress = Self.pressEditCopyMenu,
         scriptRunner: @escaping ScriptRunner = Self.defaultScriptRunner,
+        frontmostPID: @escaping @MainActor @Sendable () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+        isOverlayPresent: (@MainActor @Sendable (CGPoint) -> Bool)? = nil,
+        mouseLocation: @escaping @MainActor @Sendable () -> CGPoint = { NSEvent.mouseLocation },
+        waitForModifiers: @escaping @MainActor @Sendable () async -> Void = { await KeyboardEventPoster.waitForConflictingModifiersToRelease() },
+        postKey: @escaping @MainActor @Sendable (CGKeyCode, CGEventFlags) -> Void = { KeyboardEventPoster.postKey(keyCode: $0, flags: $1) },
         diagnostics: (any DiagnosticSink)? = nil
     ) {
         self.init(
@@ -174,6 +220,11 @@ package struct SelectionRetrievalCoordinator: Sendable {
             detailedCopyCapture: detailedCopyCapture,
             menuPress: menuPress,
             scriptRunner: scriptRunner,
+            frontmostPID: frontmostPID,
+            isOverlayPresent: isOverlayPresent,
+            mouseLocation: mouseLocation,
+            waitForModifiers: waitForModifiers,
+            postKey: postKey,
             diagnostics: diagnostics
         )
     }
@@ -739,7 +790,8 @@ package struct SelectionRetrievalCoordinator: Sendable {
 
         case .menuCopy, .keyboardCopy:
             let trigger: CopyTrigger
-            let asyncTrigger: (@MainActor @Sendable () async -> Void)?
+            let asyncTrigger: (@MainActor @Sendable (_ isAuthorized: @MainActor () -> Bool) async -> Void)?
+            let isTargetActive: (@MainActor @Sendable () -> Bool)?
             switch strategy {
             case .menuCopy:
                 let press = menuPress
@@ -759,17 +811,38 @@ package struct SelectionRetrievalCoordinator: Sendable {
                     }
                 }
                 asyncTrigger = nil
+                isTargetActive = nil
             case .keyboardCopy:
                 let copyKey = configuration.copyVirtualKey
-                trigger = { KeyboardEventPoster.postKey(keyCode: copyKey, flags: .maskCommand) }
+                let postKey = self.postKey
+                trigger = { postKey(copyKey, .maskCommand) }
                 if isExplicitPull {
-                    asyncTrigger = { @MainActor in
-                        await KeyboardEventPoster.waitForConflictingModifiersToRelease()
-                        guard !Task.isCancelled else { return }
-                        KeyboardEventPoster.postKey(keyCode: copyKey, flags: .maskCommand)
+                    let waitForModifiers = self.waitForModifiers
+                    let frontmostPID = self.frontmostPID
+                    let isOverlayPresent = self.isOverlayPresent
+                    let mouseLocation = self.mouseLocation
+                    let initialFrontmost = await MainActor.run { frontmostPID() }
+                    let targetCheck: @MainActor @Sendable () -> Bool = {
+                        if let frontmost = frontmostPID() {
+                            if let pid = app.pid, pid > 0 {
+                                return frontmost == pid
+                            } else if let initialFrontmost {
+                                return frontmost == initialFrontmost
+                            }
+                            return true
+                        }
+                        return app.pid == nil && initialFrontmost == nil
+                    }
+                    isTargetActive = targetCheck
+                    asyncTrigger = { @MainActor isEngineAuthorized in
+                        await waitForModifiers()
+                        guard !Task.isCancelled, isEngineAuthorized(), targetCheck() else { return }
+                        guard !isOverlayPresent(mouseLocation()) else { return }
+                        postKey(copyKey, .maskCommand)
                     }
                 } else {
                     asyncTrigger = nil
+                    isTargetActive = nil
                 }
             default:
                 return (nil, .empty(.noSelection))
@@ -777,6 +850,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
             let request = CopyRequest(
                 trigger: trigger,
                 asyncTrigger: asyncTrigger,
+                isTargetActive: isTargetActive,
                 evidence: evidence ?? CopyEvidence(.unspecified, .weak),
                 requiresEnabledCopyMenu: requiresEnabledCopyMenu
             )
@@ -786,6 +860,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 switch response.status {
                 case .cancelled: return (nil, .cancelled)
                 case .timedOut: return (nil, .timedOut)
+                case .targetChanged: return (nil, .skipped(.blockedByPolicy))
                 case .overlayActive: return (nil, .skipped(.foreignOverlayPresent))
                 case .pasteboardDenied, .slowPasteboard, .copyBlocked: return (nil, .skipped(.blockedByPolicy))
                 default: return (nil, .empty(.noSelection))

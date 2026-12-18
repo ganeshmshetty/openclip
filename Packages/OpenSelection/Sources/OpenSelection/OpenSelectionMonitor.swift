@@ -51,9 +51,13 @@ internal final class OpenSelectionMonitor {
     var ignoredWindowFrames: @MainActor () -> [CGRect]
     var ownProcessWindowFrames: @MainActor () -> [CGRect] = {
         guard NSClassFromString("XCTestCase") == nil else { return [] }
-        return NSApp?.windows
-            .filter(\.isVisible)
-            .map(\.frame) ?? []
+        return OpenSelectionMonitor.floatingOwnWindowFrames(in: NSApp?.windows ?? [])
+    }
+
+    static func floatingOwnWindowFrames(in windows: [NSWindow]) -> [CGRect] {
+        windows
+            .filter { $0.isVisible && $0.isOnActiveSpace && !$0.frame.isEmpty && $0.level > .normal }
+            .map(\.frame)
     }
     var shouldCapture: @MainActor (TargetApp) -> Bool
     var resolveAsyncRule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)?
@@ -525,7 +529,7 @@ internal final class OpenSelectionMonitor {
             let response = await self.coordinator.retrieveResponse(
                 for: holdTarget,
                 rule: resolvedRule,
-                gate: .default,
+                gate: resolvedRule.gate,
                 cursor: cursor,
                 options: options,
                 diagnostics: self.diagnostics
@@ -720,7 +724,7 @@ internal final class OpenSelectionMonitor {
             let response = await self.coordinator.retrieveResponse(
                 for: targetApp,
                 rule: rule,
-                gate: .default,
+                gate: rule.gate,
                 cursor: retrievalCursor,
                 options: options,
                 diagnostics: self.diagnostics
@@ -834,7 +838,7 @@ internal final class OpenSelectionMonitor {
             let response = await self.coordinator.retrieveResponse(
                 for: targetApp,
                 rule: rule,
-                gate: .default,
+                gate: rule.gate,
                 cursor: cursorClass,
                 options: options,
                 diagnostics: self.diagnostics

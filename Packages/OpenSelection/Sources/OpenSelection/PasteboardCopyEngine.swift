@@ -159,6 +159,10 @@ internal struct PasteboardCopyEngine {
         trace?.recordClipboardRestored(false)
         coordinator.markCopyPosted(for: session)
         await asyncTrigger()
+        if (Task.isCancelled || !isCopyAuthorized()), board.changeCount == initialChangeCount {
+            session.commitPermanent()
+            return InternalReadResponse(status: Task.isCancelled ? .cancelled : (authorizationFailure?() ?? .copyBlocked))
+        }
 
         let resolvedTimeout = timeout ?? Self.pollingTimeout(
             for: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,

@@ -37,10 +37,27 @@ public enum AppRetrievalMode: String, Codable, Sendable, Equatable, CaseIterable
 public struct SelectionGatePolicy: Sendable, Equatable, Codable {
     public enum Cursor: String, Sendable, Codable, CaseIterable {
         case beam, arrow, pointingHand, other, unknown
+
+        public var openSelectionCursor: SelectionCursor {
+            switch self {
+            case .beam: .beam
+            case .arrow: .arrow
+            case .pointingHand: .pointingHand
+            case .other: .other
+            case .unknown: .unknown
+            }
+        }
     }
 
     public var skipRoles: Set<String>
     public var allowedCursors: Set<Cursor>
+
+    public var openSelectionGate: SelectionGate {
+        SelectionGate(
+            skipRoles: skipRoles,
+            allowedCursors: Set(allowedCursors.map(\.openSelectionCursor))
+        )
+    }
 
     public init(
         skipRoles: Set<String> = [],
@@ -158,6 +175,7 @@ public struct AppPolicyContext: Sendable {
         self.init(
             selectionRule: OpenSelectionCore.AppRule(
                 capture: resolvedCapture,
+                gate: gate.openSelectionGate,
                 isDisabled: disabled
             ),
             hotkeyOnly: hotkeyOnly,
@@ -180,6 +198,7 @@ public struct AppPolicyContext: Sendable {
         self.init(
             selectionRule: OpenSelectionCore.AppRule(
                 capture: retrievalMode.capturePolicy,
+                gate: gate.openSelectionGate,
                 isDisabled: disabled
             ),
             hotkeyOnly: hotkeyOnly,

@@ -465,6 +465,11 @@ final class RuleEngineTests: XCTestCase {
         
         let lenientContext = RuleEngine.shared.resolvePolicies(for: "com.lenient.app")
         XCTAssertEqual(lenientContext.gate, .lenient, "Explicit lenient gate should resolve for a matching bundle")
+        XCTAssertEqual(
+            RuleEngine.shared.selectionRules.rule(for: TargetApp(bundleID: "com.lenient.app")).gate,
+            .lenient,
+            "selectionRules passed to SelectionCenter must propagate custom user gates"
+        )
         
         let defaultContext = RuleEngine.shared.resolvePolicies(for: "com.random.app")
         XCTAssertEqual(defaultContext.gate, .default, "Apps with no gate rule keep the default gate")

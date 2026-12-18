@@ -71,8 +71,7 @@ final class SelectionReplacerTests: XCTestCase {
                 box.postedFlags = flags
             },
             appActivator: { _ in box.activated = true },
-            targetActiveChecker: { _ in true },
-            canPasteProvider: { _ in true }
+            targetActiveChecker: { _ in true }
         )
 
         try await replacer.replace(with: .plain("transient text"), in: dummyApp, options: ReplaceOptions(restorePasteboard: true))
@@ -99,8 +98,7 @@ final class SelectionReplacerTests: XCTestCase {
             directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in },
             appActivator: { _ in },
-            targetActiveChecker: { _ in true },
-            canPasteProvider: { _ in true }
+            targetActiveChecker: { _ in true }
         )
 
         try await replacer.replace(with: .plain("permanent text"), in: dummyApp, options: ReplaceOptions(restorePasteboard: false))
@@ -130,8 +128,7 @@ final class SelectionReplacerTests: XCTestCase {
                 box.pasteboard?.setString("user copied this mid-flight", forType: .string)
             },
             appActivator: { _ in },
-            targetActiveChecker: { _ in true },
-            canPasteProvider: { _ in true }
+            targetActiveChecker: { _ in true }
         )
 
         try await replacer.replace(with: .plain("transient text"), in: dummyApp, options: ReplaceOptions(restorePasteboard: true))
@@ -147,8 +144,7 @@ final class SelectionReplacerTests: XCTestCase {
             directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in },
             appActivator: { _ in },
-            targetActiveChecker: { _ in true },
-            canPasteProvider: { _ in true }
+            targetActiveChecker: { _ in true }
         )
 
         try await replacer.replace(with: .plain("no app text"), in: nil, options: ReplaceOptions(restorePasteboard: false))
@@ -167,8 +163,7 @@ final class SelectionReplacerTests: XCTestCase {
                 box.postedFlags = flags
             },
             appActivator: { _ in },
-            targetActiveChecker: { _ in true },
-            canPasteProvider: { _ in true }
+            targetActiveChecker: { _ in true }
         )
 
         let content = RichText(
@@ -197,8 +192,7 @@ final class SelectionReplacerTests: XCTestCase {
             directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in },
             appActivator: { _ in },
-            targetActiveChecker: { _ in true },
-            canPasteProvider: { _ in true }
+            targetActiveChecker: { _ in true }
         )
 
         let rawBytes = Data([0x7B, 0x5C, 0x72, 0x74, 0x66, 0x31, 0x20, 0x63, 0x61, 0x66, 0xE9, 0x7D])
@@ -220,8 +214,7 @@ final class SelectionReplacerTests: XCTestCase {
             directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in },
             appActivator: { _ in },
-            targetActiveChecker: { _ in true },
-            canPasteProvider: { _ in true }
+            targetActiveChecker: { _ in true }
         )
         let proprietaryType = NSPasteboard.PasteboardType("com.apple.notes.richtext")
         let proprietaryData = Data([0x00, 0x01, 0xFE, 0xFF])
@@ -284,8 +277,7 @@ final class SelectionReplacerTests: XCTestCase {
                 }
             },
             appActivator: { _ in },
-            targetActiveChecker: { _ in true },
-            canPasteProvider: { _ in true }
+            targetActiveChecker: { _ in true }
         )
         let first = Task { try await replacer.replace(with: .plain("one"), in: .current) }
         await fulfillment(of: [firstPosted], timeout: 1)
@@ -308,8 +300,7 @@ final class SelectionReplacerTests: XCTestCase {
             directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in posted = true },
             appActivator: { _ in },
-            targetActiveChecker: { _ in false },
-            canPasteProvider: { _ in true }
+            targetActiveChecker: { _ in false }
         )
         do {
             try await replacer.replace(with: .plain("payload"), in: .current)
@@ -348,8 +339,7 @@ final class SelectionReplacerTests: XCTestCase {
             directAXReplacer: { _, _, _ in false },
             keyPoster: { _, _ in pasted = board.string(forType: .string) },
             appActivator: { _ in },
-            targetActiveChecker: { _ in true },
-            canPasteProvider: { _ in true }
+            targetActiveChecker: { _ in true }
         )
         try await replacer.replace(with: .plain("paste payload"), in: .current)
         let captured = await capture.value
@@ -403,61 +393,55 @@ final class SelectionReplacerTests: XCTestCase {
     }
 
     @MainActor
-    func testReplaceThrowsCommandUnavailableWhenPasteabilityIsFalseWithoutTouchingPasteboard() async {
-        testPasteboard.setString("original", forType: .string)
-        let baselineCount = testPasteboard.changeCount
-        var posted = false
-        var activated = false
+    func testReplaceSucceedsWhenInitialPasteboardIsEmptyOrNonText() async throws {
+        testPasteboard.clearContents()
+        var pastedText: String?
+        let board = testPasteboard!
         let replacer = SelectionReplacer(
-            pasteboard: testPasteboard,
+            configuration: InternalConfiguration(restoreDelay: 0.01),
+            pasteboard: board,
             focusedElementProvider: { _ in nil },
             directAXReplacer: { _, _, _ in false },
-            keyPoster: { _, _ in posted = true },
-            appActivator: { _ in activated = true },
-            targetActiveChecker: { _ in true },
-            canPasteProvider: { _ in false }
+            keyPoster: { _, _ in pastedText = board.string(forType: .string) },
+            appActivator: { _ in },
+            targetActiveChecker: { _ in true }
         )
 
-        do {
-            try await replacer.replace(with: .plain("replacement"), in: .current)
-            XCTFail("Expected OpenSelectionError.commandUnavailable")
-        } catch OpenSelectionError.commandUnavailable {
-        } catch {
-            XCTFail("Unexpected error: \(error)")
-        }
+        try await replacer.replace(with: .plain("generated text"), in: .current)
+        XCTAssertEqual(pastedText, "generated text")
 
-        XCTAssertFalse(posted)
-        XCTAssertFalse(activated)
-        XCTAssertEqual(testPasteboard.changeCount, baselineCount)
-        XCTAssertEqual(testPasteboard.string(forType: .string), "original")
+        let customType = NSPasteboard.PasteboardType("com.example.unsupported-blob")
+        board.clearContents()
+        board.setData(Data([0xDE, 0xAD, 0xBE, 0xEF]), forType: customType)
+        pastedText = nil
+
+        try await replacer.replace(with: .plain("second replacement"), in: .current)
+        XCTAssertEqual(pastedText, "second replacement")
+        XCTAssertEqual(board.data(forType: customType), Data([0xDE, 0xAD, 0xBE, 0xEF]))
     }
 
     @MainActor
-    func testReplaceThrowsCommandUnavailableWhenPasteProbeReturnsFalse() async {
+    func testReplaceDoesNotBlockTerminalAppWhenInvokedExplicitly() async throws {
+        final class TerminalApp: NSRunningApplication, @unchecked Sendable {
+            override var bundleIdentifier: String? { "com.apple.Terminal" }
+            override var processIdentifier: pid_t { 77777 }
+        }
         testPasteboard.setString("original", forType: .string)
-        let baselineCount = testPasteboard.changeCount
-        var posted = false
+        var pastedText: String?
+        let board = testPasteboard!
         let replacer = SelectionReplacer(
-            pasteboard: testPasteboard,
+            configuration: InternalConfiguration(restoreDelay: 0.01),
+            pasteboard: board,
             focusedElementProvider: { _ in nil },
             directAXReplacer: { _, _, _ in false },
-            keyPoster: { _, _ in posted = true },
+            keyPoster: { _, _ in pastedText = board.string(forType: .string) },
             appActivator: { _ in },
-            targetActiveChecker: { _ in true },
-            pasteProbe: PasteAvailabilityProbe(lookup: { _ in false })
+            targetActiveChecker: { _ in true }
         )
 
-        do {
-            try await replacer.replace(with: .plain("replacement"), in: .current)
-            XCTFail("Expected OpenSelectionError.commandUnavailable")
-        } catch OpenSelectionError.commandUnavailable {
-        } catch {
-            XCTFail("Unexpected error: \(error)")
-        }
-
-        XCTAssertFalse(posted)
-        XCTAssertEqual(testPasteboard.changeCount, baselineCount)
-        XCTAssertEqual(testPasteboard.string(forType: .string), "original")
+        try await replacer.replace(with: .plain("override terminal paste"), in: TerminalApp())
+        XCTAssertEqual(pastedText, "override terminal paste")
+        XCTAssertEqual(board.string(forType: .string), "original")
     }
 
     func testDenyPasteCatalogAppsReportAllowsPasteFalse() {

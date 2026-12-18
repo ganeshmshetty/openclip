@@ -320,6 +320,7 @@ public final class RuleEngine: ObservableObject, Sendable {
             }
             if let ruleGate = rule.gate {
                 gate = ruleGate
+                currentRule.gate = ruleGate.openSelectionGate
             }
         }
 
