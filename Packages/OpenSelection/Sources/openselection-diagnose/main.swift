@@ -4,7 +4,7 @@
 // Standalone diagnostic CLI for OpenSelection.
 import ApplicationServices
 import Foundation
-import OpenSelection
+import OpenSelectionDiagnostics
 
 struct DiagnoseCLI {
     static func main() async {
@@ -90,7 +90,7 @@ struct DiagnoseCLI {
             case .frontmost:
                 target = .focusedAfter(delay: delay)
             case .pid, .bundleID, .focusedAfter:
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                try? await Task.sleep(for: .seconds(delay))
             }
         }
 
@@ -101,7 +101,7 @@ struct DiagnoseCLI {
             allowIntrusiveProbes: allowIntrusive
         )
 
-        let diagnostics = await OpenSelectionInspector.diagnose(target: target, options: options)
+        let diagnostics = await SelectionInspector.diagnose(target: target, options: options)
 
         if isJSON {
             let data = diagnostics.renderJSON(pretty: true)

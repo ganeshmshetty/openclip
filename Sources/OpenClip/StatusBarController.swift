@@ -35,11 +35,14 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     internal var updateMenuItem: NSMenuItem?
     internal var actionsSubmenu: NSMenu?
     internal var targetAppOverride: NSRunningApplication?
+    private var cachedMenuURL: (pid: pid_t, url: URL?)?
+    private var menuURLRefreshTask: Task<Void, Never>?
+    internal var asyncDocumentURLProvider: @MainActor (NSRunningApplication) async -> URL? = { app in
+        await AppSelectionCenter.shared.target(for: app).url
+    }
     /// Page URL of the frontmost browser window. Injected so tests can drive the website item
     /// without a live browser.
-    internal var documentURLProvider: @MainActor (NSRunningApplication) -> URL? = { app in
-        BrowserDocumentURL.focusedDocumentURL(for: app)
-    }
+    internal var documentURLProvider: (@MainActor (NSRunningApplication) -> URL?)? = nil
     var onCaptureText: ((NSRunningApplication?) -> Void)?
     private var lastActiveApp: NSRunningApplication?
     internal var currentTargetApp: NSRunningApplication? {
@@ -318,13 +321,27 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     func menuWillOpen(_ menu: NSMenu) {
         if menu === rootMenu {
             KeyboardShortcuts.disable(.captureText)
-            BrowserDocumentURL.clearCache()
+            cachedMenuURL = nil
             updateRootMenuDynamicItems()
+            if documentURLProvider == nil, let app = currentTargetApp,
+               BrowserDetector.isBrowser(bundleIdentifier: app.bundleIdentifier) {
+                menuURLRefreshTask?.cancel()
+                let pid = app.processIdentifier
+                menuURLRefreshTask = Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let url = await self.asyncDocumentURLProvider(app)
+                    guard !Task.isCancelled else { return }
+                    self.cachedMenuURL = (pid, url)
+                    self.updateSiteRulesItems(for: app)
+                }
+            }
         }
     }
 
     func menuDidClose(_ menu: NSMenu) {
         if menu === rootMenu {
+            menuURLRefreshTask?.cancel()
+            menuURLRefreshTask = nil
             KeyboardShortcuts.enable(.captureText)
         }
     }
@@ -417,7 +434,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         }
 
         let frontApp = currentTargetApp
-        let frontIdentity = frontApp.map { AppIdentity($0) }
+        let frontIdentity = frontApp.map(TargetApp.init)
         if let frontApp, let identity = frontIdentity, identity.ruleIdentifier != nil {
             let appName = frontApp.localizedName ?? identity.processName ?? String(localized: "Current App")
             let policy = RuleEngine.shared.resolvePolicies(for: identity)
@@ -440,8 +457,18 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     }
 
     private func updateSiteRulesItems(for app: NSRunningApplication?) {
-        guard let app,
-              let url = documentURLProvider(app),
+        let resolvedURL: URL? = if let app {
+            if let documentURLProvider {
+                documentURLProvider(app)
+            } else if let cached = cachedMenuURL, cached.pid == app.processIdentifier {
+                cached.url
+            } else {
+                nil
+            }
+        } else {
+            nil
+        }
+        guard let url = resolvedURL,
               let site = WebsitePattern.site(for: url),
               let suggestion = WebsitePattern.suggestion(for: url) else {
             siteRulesItem?.isHidden = true
@@ -551,7 +578,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         }
         // Bundle-less processes (CLI tools such as scrcpy) are targetable via name/path.
         return app.bundleIdentifier.map { !AppFilter.isExcluded(bundleID: $0) }
-            ?? (AppIdentity(app).ruleIdentifier != nil)
+            ?? (TargetApp(app).ruleIdentifier != nil)
     }
 
     private func resolveFrontmostApp() -> NSRunningApplication? {
@@ -612,14 +639,14 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
 
     @objc internal func toggleCurrentAppDisabled() {
         guard let app = currentTargetApp else { return }
-        let identity = AppIdentity(app)
+        let identity = TargetApp(app)
         guard let identifier = identity.ruleIdentifier else { return }
         let policy = RuleEngine.shared.resolvePolicies(for: identity)
         if policy.disabled {
             if let existingRule = RuleEngine.shared.userRules.first(where: { $0.bundleIdentifiers.contains(identifier) }) {
                 if existingRule.bundleIdentifiers.count > 1 {
                     let remainingIDs = existingRule.bundleIdentifiers.filter { $0 != identifier }
-                    let updatedRule = AppRule(
+                    let updatedRule = UserAppRule(
                         bundleIdentifiers: remainingIDs,
                         disabled: existingRule.disabled,
                         hotkeyOnly: existingRule.hotkeyOnly,
@@ -631,7 +658,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
                     RuleEngine.shared.removeRule(id: existingRule.id, saveURL: rulesSaveURL)
                     RuleEngine.shared.addOrUpdateRule(updatedRule, saveURL: rulesSaveURL)
                 } else if existingRule.hotkeyOnly != nil || existingRule.useMenuCopy != nil || existingRule.denyPaste != nil || existingRule.retrievalMode != nil || existingRule.gate != nil {
-                    let updatedRule = AppRule(
+                    let updatedRule = UserAppRule(
                         bundleIdentifiers: [identifier],
                         disabled: false,
                         hotkeyOnly: existingRule.hotkeyOnly,
@@ -645,13 +672,13 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
                     RuleEngine.shared.removeRule(id: existingRule.id, saveURL: rulesSaveURL)
                 }
             } else {
-                let overrideRule = AppRule(bundleIdentifiers: [identifier], disabled: false)
+                let overrideRule = UserAppRule(bundleIdentifiers: [identifier], disabled: false)
                 RuleEngine.shared.addOrUpdateRule(overrideRule, saveURL: rulesSaveURL)
             }
         } else {
             if let existingRule = RuleEngine.shared.userRules.first(where: { $0.bundleIdentifiers.contains(identifier) }) {
                 if existingRule.bundleIdentifiers == [identifier] {
-                    let updatedRule = AppRule(
+                    let updatedRule = UserAppRule(
                         bundleIdentifiers: [identifier],
                         disabled: true,
                         hotkeyOnly: existingRule.hotkeyOnly,
@@ -663,7 +690,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
                     RuleEngine.shared.addOrUpdateRule(updatedRule, saveURL: rulesSaveURL)
                 } else {
                     let remainingIDs = existingRule.bundleIdentifiers.filter { $0 != identifier }
-                    let updatedRule = AppRule(
+                    let updatedRule = UserAppRule(
                         bundleIdentifiers: remainingIDs,
                         disabled: existingRule.disabled,
                         hotkeyOnly: existingRule.hotkeyOnly,
@@ -675,11 +702,11 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
                     RuleEngine.shared.removeRule(id: existingRule.id, saveURL: rulesSaveURL)
                     RuleEngine.shared.addOrUpdateRule(updatedRule, saveURL: rulesSaveURL)
 
-                    let rule = AppRule(bundleIdentifiers: [identifier], disabled: true)
+                    let rule = UserAppRule(bundleIdentifiers: [identifier], disabled: true)
                     RuleEngine.shared.addOrUpdateRule(rule, saveURL: rulesSaveURL)
                 }
             } else {
-                let rule = AppRule(bundleIdentifiers: [identifier], disabled: true)
+                let rule = UserAppRule(bundleIdentifiers: [identifier], disabled: true)
                 RuleEngine.shared.addOrUpdateRule(rule, saveURL: rulesSaveURL)
             }
         }

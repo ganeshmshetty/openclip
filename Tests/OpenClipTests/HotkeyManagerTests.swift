@@ -11,6 +11,7 @@ import OpenSelection
 final class HotkeyManagerTests: XCTestCase {
     /// Rules saved by these tests go here, never to the user's real `~/.openclip/rules.json` (#139).
     private var tempRulesURL: URL!
+    private var testBoard: NSPasteboard!
 
     override func setUp() async throws {
         try await super.setUp()
@@ -18,16 +19,16 @@ final class HotkeyManagerTests: XCTestCase {
             .appendingPathComponent("rules-\(UUID().uuidString).json")
         await MainActor.run {
             TestIsolation.reset()
-            BrowserDocumentURL.clearCache()
-            HotkeyManager.shared.selectionMonitor = nil
-            HotkeyManager.shared.retriever = nil
-            HotkeyManager.shared.frontmostPIDProvider = { 1001 }
-            HotkeyManager.shared.clipboardPasteboard = NSPasteboard(
+            let board = NSPasteboard(
                 name: NSPasteboard.Name("OpenClipTests-Hotkey-\(UUID().uuidString)")
             )
-            HotkeyManager.shared.pasteboardAccess = PasteboardAccessPolicy()
+            testBoard = board
+            HotkeyManager.shared.selectionMonitor = nil
+            HotkeyManager.shared.captureSelection = nil
+            HotkeyManager.shared.frontmostPIDProvider = { 1001 }
+            HotkeyManager.shared.clipboardPasteboard = board
+            HotkeyManager.shared.pasteboardAccessProvider = { .allowed }
             HotkeyManager.shared.didLogPasteboardDenied = false
-            HotkeyManager.shared.didLogSlowPasteboard = false
             HotkeyManager.shared.togglePopupTask?.cancel()
             HotkeyManager.shared.resetDocumentURLProviders()
         }
@@ -36,13 +37,13 @@ final class HotkeyManagerTests: XCTestCase {
     override func tearDown() async throws {
         HotkeyManager.shared.clipboardPasteboard = .general
         HotkeyManager.shared.frontmostPIDProvider = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
-        HotkeyManager.shared.retriever = nil
-        HotkeyManager.shared.pasteboardAccess = PasteboardAccessPolicy()
+        HotkeyManager.shared.captureSelection = nil
+        HotkeyManager.shared.pasteboardAccessProvider = { Permissions.current.pasteboard }
         HotkeyManager.shared.didLogPasteboardDenied = false
-        HotkeyManager.shared.didLogSlowPasteboard = false
         HotkeyManager.shared.togglePopupTask?.cancel()
         HotkeyManager.shared.resetDocumentURLProviders()
-        BrowserDocumentURL.clearCache()
+        testBoard?.releaseGlobally()
+        testBoard = nil
         try? FileManager.default.removeItem(at: tempRulesURL)
         try await super.tearDown()
     }
@@ -57,25 +58,20 @@ final class HotkeyManagerTests: XCTestCase {
     func testPerActionRetrievalRejectsSwitchDuringFreshRetrieval() async {
         let manager = HotkeyManager.shared
         manager.selectionMonitor = nil
-        manager.retriever = SelectionRetrievalCoordinator(
-            inspect: { _ in AXElementInspector.Target() },
-            copyCapture: { _ in
-                await MainActor.run { manager.frontmostPIDProvider = { 2002 } }
-                return SelectionResult(text: "stale text", strategy: .keyboardCopy)
-            }
-        )
+        manager.captureSelection = { app in
+            await MainActor.run { manager.frontmostPIDProvider = { 2002 } }
+            return .selected(Selection(text: "stale text", app: TargetApp(app), source: .copy))
+        }
         let result = await manager.collectTrigger(frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"))
         XCTAssertNil(result)
     }
 
     func testStructuredOutcomeExplainsTargetSwitchDuringRetrieval() async {
         let manager = HotkeyManager.shared
-        manager.retriever = SelectionRetrievalCoordinator(
-            inspect: { _ in AXElementInspector.Target() },
-            copyCapture: { _ in
-                await MainActor.run { manager.frontmostPIDProvider = { 2002 } }
-                return SelectionResult(text: "old selection", strategy: .keyboardCopy)
-            })
+        manager.captureSelection = { app in
+            await MainActor.run { manager.frontmostPIDProvider = { 2002 } }
+            return .selected(Selection(text: "old selection", app: TargetApp(app), source: .copy))
+        }
         let response = await manager.collectTriggerResponse(frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"))
         XCTAssertEqual(response.status, .targetChanged)
         XCTAssertNil(response.context)
@@ -85,12 +81,10 @@ final class HotkeyManagerTests: XCTestCase {
         let manager = HotkeyManager.shared
         let monitor = MockSelectionMonitor()
         manager.selectionMonitor = monitor
-        manager.retriever = SelectionRetrievalCoordinator(
-            inspect: { _ in AXElementInspector.Target() },
-            copyCapture: { _ in
-                await MainActor.run { monitor.clearSelection() }
-                return SelectionResult(text: "old field", strategy: .keyboardCopy)
-            })
+        manager.captureSelection = { app in
+            await MainActor.run { monitor.clearSelection() }
+            return .selected(Selection(text: "old field", app: TargetApp(app), source: .copy))
+        }
         let response = await manager.collectTriggerResponse(frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"))
         XCTAssertEqual(response.status, .targetChanged)
         XCTAssertNil(response.context)
@@ -98,44 +92,61 @@ final class HotkeyManagerTests: XCTestCase {
 
     func testClipboardFallbackRetainsReadFailure() async {
         let manager = HotkeyManager.shared
-        let board = HotkeyManager.shared.clipboardPasteboard
-        let snapshot = PasteboardSnapshot.capture(board)
-        defer { snapshot.restore(to: board) }
+        let board = testBoard!
         board.clearContents()
         board.setString("fallback text", forType: .string)
-        manager.retriever = SelectionRetrievalCoordinator(
-            inspect: { _ in AXElementInspector.Target() },
-            detailedCopyCapture: { _ in SelectionReadResponse(status: .copyBlocked) })
+        manager.captureSelection = { _ in .blocked(.copyBlocked) }
         let response = await manager.collectTriggerResponse(frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"))
         XCTAssertEqual(response.status, .clipboardFallback)
         XCTAssertEqual(response.retrievalStatus, .copyBlocked)
         XCTAssertEqual(response.context?.text, "fallback text")
     }
 
-    func testHotkeyWaitsForPendingDragReadAndReusesIt() async {
+    func testHotkeyWaitsForPendingEventDeliveryAndReusesIt() async {
         let manager = HotkeyManager.shared
         let app = MockFrontmostApp(bundleID: "com.apple.TextEdit")
         let store = MemorySettingsStore()
         store.set(.isMouseHoldEnabled, value: false)
-        store.set(.isAppEnabled, value: false)
+        store.set(.isAppEnabled, value: true)
         let monitor = MacSelectionMonitor(settingsStore: store)
         monitor.frontmostAppProvider = { app }
         monitor.isExcludedBundle = { _ in false }
-        monitor.isSystemChromeAt = { _ in false }
-        monitor.windowAtPoint = { _ in nil }
-        monitor.currentCursorProvider = { .unknown }
         monitor.policyResolver = { _ in .default }
-        monitor.retriever = SelectionRetrievalCoordinator(inspect: { _ in
-            Thread.sleep(forTimeInterval: 0.01)
-            return AXElementInspector.Target(role: "AXTextField", selectedText: "drag selection")
-        }, copyCapture: { _ in XCTFail("AX drag must not post copy"); return nil })
+
+        let (stream, continuation) = AsyncStream<SelectionEvent>.makeStream()
+        monitor.eventStreamFactory = { _, _, _, _ in stream }
+        monitor.start()
+        defer { monitor.stop() }
+
+        let probeStarted = expectation(description: "paste probe started")
+        let gate = AsyncStream<Void>.makeStream()
+        monitor.preparePasteProbe = { _, _ in
+            Task { @MainActor in
+                probeStarted.fulfill()
+                for await _ in gate.stream { break }
+                return true
+            }
+        }
         manager.selectionMonitor = monitor
-        manager.retriever = SelectionRetrievalCoordinator(inspect: { _ in
-            XCTFail("Pending drag result must be reused"); return AXElementInspector.Target()
-        })
-        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
-        monitor.handleMouseUp(app: app, cursor: CGPoint(x: 200, y: 150), clickCount: 1)
-        let response = await manager.collectTriggerResponse(frontmostApp: app)
+        manager.captureSelection = { _ in
+            XCTFail("Pending drag result must be reused")
+            return .empty
+        }
+
+        continuation.yield(SelectionEvent(
+            outcome: .selected(Selection(text: "drag selection", app: TargetApp(app), source: .accessibility)),
+            gesture: .drag,
+            anchor: CGPoint(x: 200, y: 150),
+            app: TargetApp(app)
+        ))
+        await fulfillment(of: [probeStarted], timeout: 2.0)
+
+        let triggerTask = Task { @MainActor in
+            await manager.collectTriggerResponse(frontmostApp: app)
+        }
+        gate.continuation.finish()
+        let response = await triggerTask.value
+
         XCTAssertEqual(response.status, .selection)
         XCTAssertEqual(response.context?.text, "drag selection")
         XCTAssertEqual(response.context?.selectionGeneration, monitor.selectionGeneration)
@@ -147,12 +158,12 @@ final class HotkeyManagerTests: XCTestCase {
         manager.setup(popupController: controller)
         let monitor = MockSelectionMonitor()
         let app = MockFrontmostApp(bundleID: "com.apple.TextEdit")
-        monitor.latestSelection = (SelectionContext(text: "cached selection", sourceApp: AppIdentity(app)), true)
+        monitor.latestSelection = (SelectionContext(text: "cached selection", sourceApp: TargetApp(app)), true)
         manager.selectionMonitor = monitor
-        manager.retriever = SelectionRetrievalCoordinator(inspect: { _ in
+        manager.captureSelection = { _ in
             XCTFail("A valid cached selection must not trigger a new read")
-            return AXElementInspector.Target()
-        })
+            return .empty
+        }
         defer { controller.hide() }
 
         manager.handleTogglePopup(frontmostApp: app)
@@ -167,13 +178,12 @@ final class HotkeyManagerTests: XCTestCase {
         let controller = PopupWindowController(pasteProbe: ImmediateSearchPasteProbe())
         manager.setup(popupController: controller)
         manager.selectionMonitor = MockSelectionMonitor()
-        manager.retriever = SelectionRetrievalCoordinator(inspect: { _ in
+        manager.captureSelection = { _ in
             XCTFail("A focused palette must not inspect itself or wait for AX")
-            return AXElementInspector.Target()
-        }, copyCapture: { _ in XCTFail("A focused palette must not post copy"); return nil })
-        let board = HotkeyManager.shared.clipboardPasteboard
-        let snapshot = PasteboardSnapshot.capture(board)
-        defer { controller.hide(); snapshot.restore(to: board) }
+            return .empty
+        }
+        let board = testBoard!
+        defer { controller.hide() }
         board.clearContents()
         board.setString("clipboard at invocation", forType: .string)
 
@@ -192,24 +202,16 @@ final class HotkeyManagerTests: XCTestCase {
         let manager = HotkeyManager.shared
         let controller = PopupWindowController(pasteProbe: ImmediateSearchPasteProbe())
         manager.setup(popupController: controller)
-        let monitor = MacSelectionMonitor(settingsStore: MemorySettingsStore())
-        let pending = Task<Void, Never> { @MainActor in try? await Task.sleep(for: .seconds(10)) }
-        monitor.debounceTask = pending
-        let generation = monitor.selectionGeneration
+        let monitor = MockSelectionMonitor()
         manager.selectionMonitor = monitor
-        manager.retriever = SelectionRetrievalCoordinator(inspect: { _ in AXElementInspector.Target() })
-        // Clipboard text so the palette opens instead of the empty-clipboard toast (CI starts empty).
-        let board = HotkeyManager.shared.clipboardPasteboard
-        let snapshot = PasteboardSnapshot.capture(board)
-        defer { controller.hide(); snapshot.restore(to: board) }
+        let board = testBoard!
+        defer { controller.hide() }
         board.clearContents()
         board.setString("clipboard at invocation", forType: .string)
 
         manager.handleTogglePopup(frontmostApp: MockFrontmostApp(bundleID: "com.apple.TextEdit"))
 
-        XCTAssertTrue(pending.isCancelled)
-        XCTAssertNil(monitor.debounceTask)
-        XCTAssertNotEqual(monitor.selectionGeneration, generation)
+        XCTAssertTrue(monitor.cancelPendingCalled)
         XCTAssertTrue(controller.isVisible)
     }
 
@@ -222,25 +224,23 @@ final class HotkeyManagerTests: XCTestCase {
     }
 
     func testNoIdentifiableTargetNeverTriggers() {
-        // Covers a nil app and a nil bundle ID; neither may fall back to OpenClip itself.
         XCTAssertFalse(HotkeyManager.triggerAllowed(frontmost: nil))
         XCTAssertFalse(HotkeyManager.triggerAllowed(frontmost: MockFrontmostApp(bundleID: nil)))
     }
 
     func testExcludedAppsNeverTrigger() {
-        // A bundle from AppFilter's exclusion list must be rejected even when enabled.
         let excluded = MockFrontmostApp(bundleID: "com.adobe.photoshop")
         XCTAssertFalse(HotkeyManager.triggerAllowed(frontmost: excluded))
     }
 
     func testAppWithDisabledRuleNeverTriggers() {
-        RuleEngine.shared.addOrUpdateRule(AppRule(bundleIdentifiers: ["com.test.disabled"], disabled: true), saveURL: tempRulesURL)
+        RuleEngine.shared.addOrUpdateRule(UserAppRule(bundleIdentifiers: ["com.test.disabled"], disabled: true), saveURL: tempRulesURL)
         let app = MockFrontmostApp(bundleID: "com.test.disabled")
         XCTAssertFalse(HotkeyManager.triggerAllowed(frontmost: app))
     }
 
     func testAppWithHotkeyOnlyRuleTriggers() {
-        RuleEngine.shared.addOrUpdateRule(AppRule(bundleIdentifiers: ["com.test.hotkeyonly"], hotkeyOnly: true), saveURL: tempRulesURL)
+        RuleEngine.shared.addOrUpdateRule(UserAppRule(bundleIdentifiers: ["com.test.hotkeyonly"], hotkeyOnly: true), saveURL: tempRulesURL)
         let app = MockFrontmostApp(bundleID: "com.test.hotkeyonly")
         XCTAssertTrue(HotkeyManager.triggerAllowed(frontmost: app))
     }
@@ -254,15 +254,12 @@ final class HotkeyManagerTests: XCTestCase {
         let store = MemorySettingsStore()
         let app = MockFrontmostApp(bundleID: "com.apple.TextEdit")
 
-        // Unpaused: allowed
         store.set(.pauseUntilTimestamp, value: 0.0)
         XCTAssertTrue(HotkeyManager.triggerAllowed(frontmost: app, settingsStore: store))
 
-        // Paused in future: blocked
         store.set(.pauseUntilTimestamp, value: Date().timeIntervalSince1970 + 1800)
         XCTAssertFalse(HotkeyManager.triggerAllowed(frontmost: app, settingsStore: store))
 
-        // Expired pause in past: allowed
         store.set(.pauseUntilTimestamp, value: Date().timeIntervalSince1970 - 10)
         XCTAssertTrue(HotkeyManager.triggerAllowed(frontmost: app, settingsStore: store))
     }
@@ -281,7 +278,7 @@ final class HotkeyManagerTests: XCTestCase {
         let action = BoundTestAction(id: "test.bound") {
             performedExpectation.fulfill()
         }
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let selection = SelectionContext(
             text: "sample text",
             sourceApp: app,
@@ -298,7 +295,7 @@ final class HotkeyManagerTests: XCTestCase {
     func testCollectTriggerReusesMonitoredSelection() async throws {
         let manager = HotkeyManager.shared
         let monitor = MockSelectionMonitor()
-        let app = AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit")
+        let app = TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit")
         let selection = SelectionContext(
             text: "monitored text",
             sourceApp: app,
@@ -322,7 +319,7 @@ final class HotkeyManagerTests: XCTestCase {
     func testCollectTriggerIgnoresMismatchedMonitoredSelection() async throws {
         let manager = HotkeyManager.shared
         let monitor = MockSelectionMonitor()
-        let app = AppIdentity(bundleIdentifier: "com.apple.Safari", localizedName: "Safari")
+        let app = TargetApp(bundleID: "com.apple.Safari", name: "Safari")
         let selection = SelectionContext(
             text: "safari text",
             sourceApp: app,
@@ -333,9 +330,9 @@ final class HotkeyManagerTests: XCTestCase {
         )
         monitor.latestSelection = (context: selection, canPaste: false)
         manager.selectionMonitor = monitor
+        manager.captureSelection = { _ in .empty }
 
         let frontmost = MockFrontmostApp(bundleID: "com.apple.TextEdit")
-        // Mismatched bundle IDs yield no monitored selection.
         let trigger = await manager.collectTrigger(frontmostApp: frontmost)
         XCTAssertNotEqual(trigger?.context.text, "safari text")
     }
@@ -343,7 +340,7 @@ final class HotkeyManagerTests: XCTestCase {
     func testResolveSynchronousTriggerReusesMonitoredSelection() {
         let manager = HotkeyManager.shared
         let monitor = MockSelectionMonitor()
-        let app = AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit")
+        let app = TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit")
         let selection = SelectionContext(
             text: "monitored sync text",
             sourceApp: app,
@@ -368,7 +365,7 @@ final class HotkeyManagerTests: XCTestCase {
         let monitor = MockSelectionMonitor()
         manager.selectionMonitor = monitor
 
-        let pasteboard = HotkeyManager.shared.clipboardPasteboard
+        let pasteboard = testBoard!
         pasteboard.clearContents()
         pasteboard.setString("fallback clipboard text", forType: .string)
 
@@ -385,7 +382,7 @@ final class HotkeyManagerTests: XCTestCase {
         let monitor = MockSelectionMonitor()
         manager.selectionMonitor = monitor
 
-        let pasteboard = HotkeyManager.shared.clipboardPasteboard
+        let pasteboard = testBoard!
         pasteboard.clearContents()
 
         let frontmost = MockFrontmostApp(bundleID: "com.apple.TextEdit")
@@ -402,7 +399,7 @@ final class HotkeyManagerTests: XCTestCase {
         let monitor = MockSelectionMonitor()
         manager.selectionMonitor = monitor
 
-        let pasteboard = HotkeyManager.shared.clipboardPasteboard
+        let pasteboard = testBoard!
         pasteboard.clearContents()
         pasteboard.setString("clipboard from Paste app", forType: .string)
 
@@ -411,8 +408,7 @@ final class HotkeyManagerTests: XCTestCase {
         let result = try? XCTUnwrap(trigger)
         XCTAssertEqual(result?.context.text, "clipboard from Paste app")
         XCTAssertEqual(result?.context.isClipboardFallback, true)
-        // No identifiable app → sourceApp has nil bundle ID
-        XCTAssertNil(result?.context.sourceApp.bundleIdentifier)
+        XCTAssertNil(result?.context.sourceApp.bundleID)
     }
 
     func testResolveSynchronousTriggerFallsBackToEmptyWhenFrontmostAppNilAndClipboardEmpty() {
@@ -420,7 +416,7 @@ final class HotkeyManagerTests: XCTestCase {
         let monitor = MockSelectionMonitor()
         manager.selectionMonitor = monitor
 
-        let pasteboard = HotkeyManager.shared.clipboardPasteboard
+        let pasteboard = testBoard!
         pasteboard.clearContents()
 
         let trigger = manager.resolveSynchronousTrigger(frontmostApp: nil)
@@ -435,7 +431,7 @@ final class HotkeyManagerTests: XCTestCase {
         let store = MemorySettingsStore()
         store.set(.pauseUntilTimestamp, value: Date().timeIntervalSince1970 + 1800)
 
-        let pasteboard = HotkeyManager.shared.clipboardPasteboard
+        let pasteboard = testBoard!
         pasteboard.clearContents()
         pasteboard.setString("should not appear", forType: .string)
 
@@ -446,7 +442,7 @@ final class HotkeyManagerTests: XCTestCase {
     func testCollectTriggerRejectsMismatchedRequestedPID() async throws {
         let manager = HotkeyManager.shared
         let monitor = MockSelectionMonitor()
-        let app = AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit")
+        let app = TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit")
         let selection = SelectionContext(
             text: "monitored text",
             sourceApp: app,
@@ -459,7 +455,6 @@ final class HotkeyManagerTests: XCTestCase {
         manager.selectionMonitor = monitor
 
         let frontmost = MockFrontmostApp(bundleID: "com.apple.TextEdit", pid: 99999)
-        // With a requestedPID that does not match the actual frontmost app, trigger is refused
         let trigger = await manager.collectTrigger(frontmostApp: frontmost, requestedPID: 99999)
         XCTAssertNil(trigger)
     }
@@ -475,7 +470,7 @@ final class HotkeyManagerTests: XCTestCase {
         }
         ActionCoordinator.shared.register(action: action)
 
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let selection = SelectionContext(
             text: "sample text",
             sourceApp: app,
@@ -502,7 +497,7 @@ final class HotkeyManagerTests: XCTestCase {
         }
         ActionCoordinator.shared.register(action: action)
 
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let selection = SelectionContext(
             text: "sample text",
             sourceApp: app,
@@ -535,7 +530,7 @@ final class HotkeyManagerTests: XCTestCase {
         }
         ActionCoordinator.shared.register(action: action)
 
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let selection = SelectionContext(
             text: "sample text",
             sourceApp: app,
@@ -573,7 +568,7 @@ final class HotkeyManagerTests: XCTestCase {
         ActionCoordinator.shared.register(action: parentGroup)
         ActionCoordinator.shared.register(action: childAction)
 
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let selection = SelectionContext(
             text: "sample text",
             sourceApp: app,
@@ -608,7 +603,7 @@ final class HotkeyManagerTests: XCTestCase {
         ActionCoordinator.shared.register(action: parent)
         ActionCoordinator.shared.register(action: child)
         controller.startTestSession(for: SelectionContext(
-            text: "sample text", sourceApp: AppIdentity(NSRunningApplication.current)
+            text: "sample text", sourceApp: TargetApp(NSRunningApplication.current)
         ))
         let store = MemorySettingsStore()
         store.set(.disabledActionIDs, value: [parent.id])
@@ -629,7 +624,7 @@ final class HotkeyManagerTests: XCTestCase {
         manager.selectionMonitor = mockMonitor
 
         let app = MockFrontmostApp(bundleID: "com.apple.TextEdit")
-        let sourceApp = AppIdentity(app)
+        let sourceApp = TargetApp(app)
         let sampleFlavors = [PasteboardFlavor(type: "public.utf8-plain-text", data: Data("Cached sample text".utf8))]
         let context = SelectionContext(
             text: "Cached sample text",
@@ -660,7 +655,7 @@ final class HotkeyManagerTests: XCTestCase {
         manager.selectionMonitor = mockMonitor
 
         let app = MockFrontmostApp(bundleID: "com.apple.TextEdit")
-        let sourceApp = AppIdentity(app)
+        let sourceApp = TargetApp(app)
         let sampleFlavors = [PasteboardFlavor(type: "public.utf8-plain-text", data: Data("Sync sample text".utf8))]
         let context = SelectionContext(
             text: "Sync sample text",
@@ -695,21 +690,19 @@ final class HotkeyManagerTests: XCTestCase {
             PasteboardFlavor(type: "com.apple.custom", data: Data([10, 20, 30]))
         ]
 
-        manager.retriever = SelectionRetrievalCoordinator(
-            inspect: { _ in
-                AXElementInspector.Target()
-            },
-            copyCapture: { _ in
-                SelectionResult(
-                    text: "Fresh text",
-                    bounds: CGRect(x: 10, y: 20, width: 30, height: 40),
+        manager.captureSelection = { runningApp in
+            .selected(Selection(
+                text: "Fresh text",
+                bounds: CGRect(x: 10, y: 20, width: 30, height: 40),
+                app: TargetApp(runningApp),
+                rich: RichText(
                     html: "<p>Fresh text</p>",
-                    rtf: "{\\rtf1 Fresh text}",
-                    flavors: sampleFlavors,
-                    strategy: .keyboardCopy
-                )
-            }
-        )
+                    rtf: Data("{\\rtf1 Fresh text}".utf8),
+                    flavors: sampleFlavors
+                ),
+                source: .copy
+            ))
+        }
 
         let trigger = await manager.collectTrigger(frontmostApp: app)
         let resolved = try XCTUnwrap(trigger)
@@ -725,15 +718,15 @@ final class HotkeyManagerTests: XCTestCase {
         let safari = MockFrontmostApp(bundleID: "com.apple.Safari")
         let monitor = MockSelectionMonitor()
         monitor.latestSelection = (
-            SelectionContext(text: "cached text", sourceApp: AppIdentity(safari)),
+            SelectionContext(text: "cached text", sourceApp: TargetApp(safari)),
             true
         )
         manager.selectionMonitor = monitor
         manager.documentURLProvider = { _ in URL(string: "https://claude.ai/chat/1") }
-        manager.retriever = SelectionRetrievalCoordinator(inspect: {
+        manager.captureSelection = { _ in
             XCTFail("Disabled website must block action hotkey before retrieval")
-            return AXElementInspector.Target()
-        })
+            return .empty
+        }
 
         let response = await manager.collectTriggerResponse(frontmostApp: safari)
         XCTAssertEqual(response.status, .policyBlocked)
@@ -750,10 +743,9 @@ final class HotkeyManagerTests: XCTestCase {
             XCTFail("URL lookup is skipped when no disabled website rule exists")
             return nil
         }
-        manager.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXTextArea", selectedText: "site hotkey text") },
-            copyCapture: { _ in nil }
-        )
+        manager.captureSelection = { app in
+            .selected(Selection(text: "site hotkey text", app: TargetApp(app)))
+        }
         let first = await manager.collectTriggerResponse(frontmostApp: safari)
         XCTAssertEqual(first.status, .selection)
         XCTAssertEqual(first.context?.text, "site hotkey text")
@@ -772,9 +764,8 @@ final class HotkeyManagerTests: XCTestCase {
         let manager = HotkeyManager.shared
         let controller = PopupWindowController(pasteProbe: ImmediateSearchPasteProbe())
         manager.setup(popupController: controller)
-        let board = HotkeyManager.shared.clipboardPasteboard
-        let snapshot = PasteboardSnapshot.capture(board)
-        defer { controller.hide(); snapshot.restore(to: board) }
+        let board = testBoard!
+        defer { controller.hide() }
         board.clearContents()
         board.setString("clipboard text", forType: .string)
 
@@ -800,9 +791,8 @@ final class HotkeyManagerTests: XCTestCase {
         let manager = HotkeyManager.shared
         let controller = PopupWindowController(pasteProbe: ImmediateSearchPasteProbe())
         manager.setup(popupController: controller)
-        let board = HotkeyManager.shared.clipboardPasteboard
-        let snapshot = PasteboardSnapshot.capture(board)
-        defer { controller.hide(); snapshot.restore(to: board) }
+        let board = testBoard!
+        defer { controller.hide() }
         board.clearContents()
         board.setString("clipboard text", forType: .string)
         let store = MemorySettingsStore()
@@ -839,10 +829,9 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertEqual(controller.modeStore.mode, .search)
     }
 
-    func testExplicitCopyCaptureReachesRealPasteboardEngineDespiteSlowTypes() async {
+    func testExplicitCopyCaptureProceedsDespiteSlowTypesOnClipboard() async {
         let manager = HotkeyManager.shared
         let board = manager.clipboardPasteboard
-        let boardName = board.name
         defer { board.releaseGlobally() }
 
         let rtfdItem = NSPasteboardItem()
@@ -850,28 +839,18 @@ final class HotkeyManagerTests: XCTestCase {
         board.clearContents()
         board.writeObjects([rtfdItem])
 
-        let copyCapture = ExplicitSelectionTrigger.makeCopyCapture(
-            allowCopyFallback: true,
-            pasteboardAccess: PasteboardAccessPolicy(read: { .allowed }),
-            pasteboard: board,
-            isTriggerAuthorized: { true },
-            copyTriggerOverride: {
-                let targetBoard = NSPasteboard(name: boardName)
-                targetBoard.clearContents()
-                targetBoard.setString("copied despite rtfd", forType: .string)
-            }
-        )
-        manager.retriever = SelectionRetrievalCoordinator(
-            inspect: { AXElementInspector.Target(role: "AXGroup", selectedText: nil) },
-            detailedCopyCapture: copyCapture
-        )
+        var capturedApp: NSRunningApplication?
+        manager.captureSelection = { app in
+            capturedApp = app
+            return .selected(Selection(text: "copied despite rtfd", app: TargetApp(app), source: .copy))
+        }
 
         let response = await manager.collectTriggerResponse(frontmostApp: MockFrontmostApp(bundleID: "com.sublimetext.4"))
+        XCTAssertEqual(capturedApp?.bundleIdentifier, "com.sublimetext.4")
         XCTAssertEqual(response.status, .selection)
         XCTAssertEqual(response.context?.text, "copied despite rtfd")
     }
 }
-
 
 @MainActor
 private final class MockSelectionMonitor: SelectionMonitoring {
@@ -879,13 +858,14 @@ private final class MockSelectionMonitor: SelectionMonitoring {
     var latestSelection: (context: SelectionContext, canPaste: Bool?)?
     var selectionGeneration: UInt64? = 0
     var clearSelectionCalled = false
+    var cancelPendingCalled = false
 
     init() {}
 
     func currentSelection(for bundleID: String?) async -> (context: SelectionContext, canPaste: Bool?)? {
         guard let latest = latestSelection,
               let target = bundleID,
-              latest.context.sourceApp.bundleIdentifier == target else {
+              latest.context.sourceApp.bundleID == target else {
             return nil
         }
         return latest
@@ -895,6 +875,10 @@ private final class MockSelectionMonitor: SelectionMonitoring {
         selectionGeneration = (selectionGeneration ?? 0) &+ 1
         clearSelectionCalled = true
         latestSelection = nil
+    }
+
+    func cancelPendingSelection() {
+        cancelPendingCalled = true
     }
 
     func start() {}

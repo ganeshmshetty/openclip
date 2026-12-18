@@ -14,11 +14,11 @@ final class ActionEligibilityTests: XCTestCase {
         editable: Bool? = true,
         paste: Bool? = true,
         usedKeyboardCopy: Bool = false,
-        retrievalMode: SelectionStrategy = .axTextControl
+        retrievalMode: AppRetrievalMode = .axTextControl
     ) -> SelectionContext {
         SelectionContext(
             text: text,
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             appPolicy: AppPolicyContext(retrievalMode: retrievalMode),
             source: source,
             isEditable: editable,

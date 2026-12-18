@@ -1,157 +1,177 @@
 // OpenSelectionMonitor.swift
 // OpenSelection
 //
-// Push-based selection monitor owning the macOS mouse/keyboard gesture pipeline:
+// Internal push-based selection monitor owning the macOS mouse/keyboard gesture pipeline:
 // mouse down/drag/up/cancel, optional hold-to-trigger with two-stage stationarity,
 // multi-click window-settle guard, window move/resize guard, drag-beam cue,
 // foreign-overlay gating, keyboard selection debounce, and app-switch cancellation.
-import AppKit
-import ApplicationServices
-import Foundation
+internal import AppKit
+internal import ApplicationServices
+internal import Foundation
+internal import OpenSelectionCore
 
-/// An abstract source of selection-change intent signals (e.g. event taps, AX notifications, custom shortcuts).
 @MainActor
-public protocol SelectionTrigger: AnyObject {
-    func start(onTrigger: @escaping @MainActor (SelectionTriggerSignal) -> Void)
-    func stop()
-}
+internal final class OpenSelectionMonitor {
+    internal enum InternalGesture: Sendable, Equatable {
+        case drag(from: CGPoint, to: CGPoint)
+        case multiClick(at: CGPoint, clickCount: Int)
+        case mouseHold(at: CGPoint, downPoint: CGPoint?)
+        case keyboard(isSelectAll: Bool)
 
-/// A signal emitted by a `SelectionTrigger` indicating that a selection event occurred.
-public struct SelectionTriggerSignal: Sendable {
-    public let app: NSRunningApplication?
-    public let isSelectAll: Bool
-    public let cursor: CGPoint?
-    public let trigger: TriggerSource?
+        var publicGesture: Gesture {
+            switch self {
+            case .drag: .drag
+            case .multiClick(_, let count): .multiClick(count: count)
+            case .mouseHold: .hold
+            case .keyboard(let isSelectAll): .keyboard(isSelectAll: isSelectAll)
+            }
+        }
 
-    public init(
-        app: NSRunningApplication? = nil,
-        isSelectAll: Bool = false,
-        cursor: CGPoint? = nil,
-        trigger: TriggerSource? = nil
-    ) {
-        self.app = app
-        self.isSelectAll = isSelectAll
-        self.cursor = cursor
-        self.trigger = trigger
+        var origin: CGPoint? {
+            switch self {
+            case .drag(let from, _): from
+            case .mouseHold(_, let downPoint): downPoint
+            case .multiClick, .keyboard: nil
+            }
+        }
     }
-}
 
-/// The user gesture that initiated a monitored selection read.
-public enum SelectionGesture: Sendable, Equatable {
-    case drag(from: CGPoint, to: CGPoint)
-    case multiClick(at: CGPoint, clickCount: Int)
-    case mouseHold(at: CGPoint)
-    case keyboard(isSelectAll: Bool)
-    case customTrigger(isSelectAll: Bool)
-}
+    let configuration: InternalConfiguration
+    let baseRules: AppRules
+    let diagnostics: (any DiagnosticSink)?
+    let electronEnabler: ElectronAccessibilityEnabler
+    let pasteboardAccess: PasteboardAccessPolicy
 
-/// Rich selection outcome emitted by `OpenSelectionMonitor`.
-public struct SelectionEvent: Sendable {
-    public let response: SelectionReadResponse
-    public let sourceApp: NSRunningApplication
-    public let gesture: SelectionGesture
-    public let anchor: CGPoint
-    public let mouseDownPoint: CGPoint?
-    public let cursor: CursorClass
-    public let shouldPresent: Bool
-    public let pressGeneration: UInt64
+    var allowsDrag: Bool
+    var allowsMultiClick: Bool
+    var allowsKeyboard: Bool
+    var holdDurationSeconds: TimeInterval?
 
-    public init(
-        response: SelectionReadResponse,
-        sourceApp: NSRunningApplication,
-        gesture: SelectionGesture,
-        anchor: CGPoint,
-        mouseDownPoint: CGPoint? = nil,
-        cursor: CursorClass = .unknown,
-        shouldPresent: Bool = true,
-        pressGeneration: UInt64 = 0
-    ) {
-        self.response = response
-        self.sourceApp = sourceApp
-        self.gesture = gesture
-        self.anchor = anchor
-        self.mouseDownPoint = mouseDownPoint
-        self.cursor = cursor
-        self.shouldPresent = shouldPresent
-        self.pressGeneration = pressGeneration
-    }
-}
+    var ignoredWindowFrames: @MainActor () -> [CGRect]
+    var shouldProcess: @MainActor (TargetApp, CGPoint) -> Bool
+    var resolveAsyncRule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)?
+    var onEvent: (@MainActor (SelectionEvent) -> Void)?
+    var onInvalidated: (@MainActor () -> Void)?
 
-/// Host-injected policy, suppression, and probe hooks for `OpenSelectionMonitor`.
-@MainActor
-public struct SelectionMonitorHooks {
-    /// Early gesture gate (e.g. global pause or modal suppression). `bundleID` is nil before
-    /// the frontmost app is resolved so global gates can short-circuit without app queries.
-    public var shouldProcessGesture: @MainActor (_ bundleID: String?) -> Bool
+    // Injectable seams for internal and unit tests
+    var coordinator: SelectionRetrievalCoordinator
+    var frontmostAppProvider: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
+    var currentMouseLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
+    var currentCursorProvider: @MainActor () -> AppRule.Cursor = { CursorClassifier.current }
+    var primaryButtonPressed: @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
+    var isSystemChrome: @MainActor (CGPoint) -> Bool = { OpenSelectionMonitor.isSystemChromeLocation($0) }
+    var windowAtPoint: @MainActor (CGPoint) -> SelectionGestureWindow? = { SelectionGestureWindow.at($0) }
+    var windowFrame: @MainActor (CGWindowID) -> CGRect? = { SelectionGestureWindow.currentFrame(for: $0) }
+    var isWindowChrome: @MainActor (_ cocoaPoint: CGPoint, _ pid: pid_t) async -> Bool
+    var admitsLocality: @MainActor (_ axBounds: CGRect?, _ gesture: InternalGesture) -> Bool
+    var captureSafetyDecision: @MainActor () -> PasteboardCopySafety.CaptureDecision
+    var canSnapshotPasteboard: @MainActor () -> Bool
+    var isOverlayPresent: @MainActor (_ cocoaPoint: CGPoint) -> Bool
+    var enableAccessibility: @MainActor (_ app: NSRunningApplication?) -> Void
 
-    /// Synchronous per-app policy resolution. Returning `nil` (or `.disabled == true`) suppresses
-    /// the gesture completely before expensive probes run.
-    public var resolvePolicy: @MainActor (_ app: AppIdentity) -> SelectionPolicy?
+    private var monitor: Any?
+    private var mouseDownMonitor: Any?
+    private var mouseDragMonitor: Any?
+    private var keyDownMonitor: Any?
+    private var appActivationObserver: NSObjectProtocol?
 
-    /// Asynchronous policy refinement (e.g. browser website rules) run after debounce/settle.
-    /// Returning `nil` (or `.disabled == true`) suppresses the read.
-    public var resolveAsyncPolicy: @MainActor (_ app: NSRunningApplication, _ basePolicy: SelectionPolicy, _ gesture: SelectionGesture) async -> SelectionPolicy?
+    var debounceTask: Task<Void, Never>?
+    var mouseHoldTask: Task<Void, Never>?
+    private(set) var mouseDownLocation: CGPoint?
+    private var mouseDownCursor: AppRule.Cursor?
+    private var mouseDragSawBeam: Bool = false
+    private var mouseDownWindow: SelectionGestureWindow?
+    var mouseDownWasSystemChrome: Bool = false
+    var triggeredByHold: Bool = false
+    private var mayHaveSelection: Bool = false
+    private(set) var pressGeneration: UInt64 = 0
+    private(set) var selectionSourceApp: NSRunningApplication?
 
-    /// Whether copy fallback may be attempted for `policy` and `gesture` (before overlay and
-    /// pasteboard safety checks).
-    public var allowCopyFallback: @MainActor (_ policy: SelectionPolicy, _ gesture: SelectionGesture) -> Bool
+    var holdStationaryConfirmDelayNanoseconds: UInt64 = 90_000_000
+    var multiClickWindowSettleNanoseconds: UInt64 = defaultMultiClickWindowSettleNanoseconds
+    var keyboardDebounceNanoseconds: UInt64 = defaultKeyboardDebounceNanoseconds
 
-    /// Screen frames (Cocoa coordinates) owned by the host app (e.g. floating popups) that must
-    /// never be AX hit-tested as window chrome or editable fields.
-    public var ignoredWindowFrames: @MainActor () -> [CGRect]
+    static let selectAllKeyCode: UInt16 = 0x00       // kVK_ANSI_A
+    static let selectLocationKeyCode: UInt16 = 0x25  // kVK_ANSI_L
+    static let extendKeyCodes: Set<UInt16> = [
+        0x7B, 0x7C, 0x7D, 0x7E,
+        0x73, 0x77,
+        0x74, 0x79
+    ]
 
-    /// Duration in seconds before a stationary press fires `.mouseHold`, or `nil` / `<= 0` when disabled.
-    public var holdDuration: @MainActor () -> TimeInterval?
+    static let dragThresholdSquared: CGFloat = 9.0
+    static let holdDragDisarmSquared: CGFloat = 25.0
+    static let holdFireDriftSquared: CGFloat = 4.0
+    static let defaultMultiClickWindowSettleNanoseconds: UInt64 = 50_000_000
+    static let defaultKeyboardDebounceNanoseconds: UInt64 = 150_000_000
 
-    /// Whether `cocoaPoint` in `pid` lies on window chrome (titlebar/toolbar).
-    public var isWindowChrome: @MainActor (_ cocoaPoint: CGPoint, _ pid: pid_t) async -> Bool
-
-    /// Enables accessibility on apps requiring manual AX activation (e.g. Electron).
-    public var enableAccessibility: @MainActor (_ app: NSRunningApplication?) -> Void
-
-    /// Whether retrieved `axBounds` are local to `gesture`.
-    public var admitsLocality: @MainActor (_ axBounds: CGRect?, _ gesture: SelectionGesture) -> Bool
-
-    /// Whether `cocoaPoint` in `pid` is over an editable text surface.
-    public var isEditableAtPoint: @MainActor (_ cocoaPoint: CGPoint, _ pid: pid_t) async -> Bool
-
-    /// Whether the pasteboard is safe and readable for automatic copy fallback.
-    public var canSnapshotPasteboard: @MainActor () -> Bool
-
-    /// Whether a foreign overlay window sits above the target at `cocoaPoint`.
-    public var isOverlayPresent: @MainActor (_ cocoaPoint: CGPoint) -> Bool
-
-    /// Called right before `coordinator.retrieveResponse` starts for a gesture.
-    public var onWillRetrieve: @MainActor (_ app: NSRunningApplication, _ policy: SelectionPolicy, _ gesture: SelectionGesture) -> Void
-
-    /// Called when an in-flight gesture or press cycle is invalidated (new press, app switch, cancel).
-    public var onGestureInvalidated: @MainActor () -> Void
-
-    /// Called when a user interaction clears any cached selection (plain click, clearing key, blocked site).
-    public var onSelectionCleared: @MainActor () -> Void
-
-    /// Called for key-down events that are not selection triggers (allows hosts to invalidate caches on shortcuts).
-    public var onNonTriggerKeyDown: @MainActor (_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> Void
-
-    public init(
-        shouldProcessGesture: @escaping @MainActor (_ bundleID: String?) -> Bool = { _ in true },
-        resolvePolicy: @escaping @MainActor (_ app: AppIdentity) -> SelectionPolicy? = { _ in .default },
-        resolveAsyncPolicy: @escaping @MainActor (_ app: NSRunningApplication, _ basePolicy: SelectionPolicy, _ gesture: SelectionGesture) async -> SelectionPolicy? = { _, policy, _ in policy },
-        allowCopyFallback: @escaping @MainActor (_ policy: SelectionPolicy, _ gesture: SelectionGesture) -> Bool = { policy, _ in !policy.hotkeyOnly },
+    init(
+        configuration: InternalConfiguration = .default,
+        rules: AppRules = .builtIn,
+        pasteboardCoordinator: PasteboardCoordinator = PasteboardCoordinator(),
+        menuProbe: CopyMenuProbe = CopyMenuProbe(),
+        electronEnabler: ElectronAccessibilityEnabler? = nil,
+        pasteboardAccess: PasteboardAccessPolicy = PasteboardAccessPolicy(),
+        gestures: Set<GestureOption> = [.drag, .multiClick, .keyboard],
         ignoredWindowFrames: @escaping @MainActor () -> [CGRect] = { [] },
-        holdDuration: @escaping @MainActor () -> TimeInterval? = { nil },
-        isWindowChrome: @escaping @MainActor (_ cocoaPoint: CGPoint, _ pid: pid_t) async -> Bool = { point, pid in
+        shouldProcess: @escaping @MainActor (TargetApp, CGPoint) -> Bool = { _, _ in true },
+        rule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)? = nil,
+        diagnostics: (any DiagnosticSink)? = nil,
+        onEvent: (@MainActor (SelectionEvent) -> Void)? = nil
+    ) {
+        self.configuration = configuration
+        self.baseRules = rules
+        self.diagnostics = diagnostics
+        let enabler = electronEnabler ?? ElectronAccessibilityEnabler(axTimeout: configuration.axReadTimeout, diagnostics: diagnostics)
+        self.electronEnabler = enabler
+        self.pasteboardAccess = pasteboardAccess
+        self.allowsDrag = gestures.contains(.drag)
+        self.allowsMultiClick = gestures.contains(.multiClick)
+        self.allowsKeyboard = gestures.contains(.keyboard)
+        self.holdDurationSeconds = gestures.compactMap { option -> TimeInterval? in
+            if case .hold(let duration) = option, duration > 0 { return duration }
+            return nil
+        }.first
+        self.ignoredWindowFrames = ignoredWindowFrames
+        self.shouldProcess = shouldProcess
+        self.resolveAsyncRule = rule
+        self.onEvent = onEvent
+
+        let config = configuration
+        self.coordinator = SelectionRetrievalCoordinator(
+            configuration: config,
+            pasteboardCoordinator: pasteboardCoordinator,
+            menuProbe: menuProbe,
+            detailedCopyCapture: { request in
+                await AutomaticCopyCapture.captureResponse(
+                    configuration: config,
+                    coordinator: pasteboardCoordinator,
+                    menuProbe: menuProbe,
+                    request: request,
+                    diagnostics: diagnostics
+                )
+            },
+            diagnostics: diagnostics
+        )
+
+        self.enableAccessibility = { app in
+            guard NSClassFromString("XCTestCase") == nil else { return }
+            enabler.enableIfNeeded(for: app)
+        }
+        let targetProbe = SelectionGestureTargetProbe(
+            timeout: config.axReadTimeout,
+            maxConcurrent: config.axMaxConcurrentInspects
+        )
+        self.isWindowChrome = { point, pid in
             guard NSClassFromString("XCTestCase") == nil else { return false }
             let screenTop = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.maxY
                 ?? NSScreen.screens.first?.frame.maxY ?? 0
-            return await SelectionGestureTargetProbe.default.isWindowChrome(
-                at: CGPoint(x: point.x, y: screenTop - point.y), pid: pid)
-        },
-        enableAccessibility: @escaping @MainActor (_ app: NSRunningApplication?) -> Void = { app in
-            guard NSClassFromString("XCTestCase") == nil else { return }
-            ElectronAccessibilityEnabler.shared.enableIfNeeded(for: app)
-        },
-        admitsLocality: @escaping @MainActor (_ axBounds: CGRect?, _ gesture: SelectionGesture) -> Bool = { axBounds, gesture in
+            return await targetProbe.isWindowChrome(
+                at: CGPoint(x: point.x, y: screenTop - point.y),
+                pid: pid
+            )
+        }
+        self.admitsLocality = { axBounds, gesture in
             guard NSClassFromString("XCTestCase") == nil else { return true }
             let screens = SelectionGestureLocality.ScreenLayout.current
             switch gesture {
@@ -162,153 +182,37 @@ public struct SelectionMonitorHooks {
             default:
                 return true
             }
-        },
-        isEditableAtPoint: @escaping @MainActor (_ cocoaPoint: CGPoint, _ pid: pid_t) async -> Bool = { point, pid in
-            guard NSClassFromString("XCTestCase") == nil else { return false }
-            let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
-                ?? NSScreen.screens.first?.frame.height ?? 0
-            let axPoint = CGPoint(x: point.x, y: primaryHeight - point.y)
-            return await EditabilityProbe.default.isEditable(at: axPoint, pid: pid)
-        },
-        canSnapshotPasteboard: @escaping @MainActor () -> Bool = {
-            PasteboardCopySafety.evaluateCaptureSafety(mode: .automatic).allowsCapture
-        },
-        isOverlayPresent: @escaping @MainActor (_ cocoaPoint: CGPoint) -> Bool = { CopyTriggerGate.isForeignOverlayPresent(at: $0) },
-        onWillRetrieve: @escaping @MainActor (_ app: NSRunningApplication, _ policy: SelectionPolicy, _ gesture: SelectionGesture) -> Void = { _, _, _ in },
-        onGestureInvalidated: @escaping @MainActor () -> Void = {},
-        onSelectionCleared: @escaping @MainActor () -> Void = {},
-        onNonTriggerKeyDown: @escaping @MainActor (_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> Void = { _, _ in }
-    ) {
-        self.shouldProcessGesture = shouldProcessGesture
-        self.resolvePolicy = resolvePolicy
-        self.resolveAsyncPolicy = resolveAsyncPolicy
-        self.allowCopyFallback = allowCopyFallback
-        self.ignoredWindowFrames = ignoredWindowFrames
-        self.holdDuration = holdDuration
-        self.isWindowChrome = isWindowChrome
-        self.enableAccessibility = enableAccessibility
-        self.admitsLocality = admitsLocality
-        self.isEditableAtPoint = isEditableAtPoint
-        self.canSnapshotPasteboard = canSnapshotPasteboard
-        self.isOverlayPresent = isOverlayPresent
-        self.onWillRetrieve = onWillRetrieve
-        self.onGestureInvalidated = onGestureInvalidated
-        self.onSelectionCleared = onSelectionCleared
-        self.onNonTriggerKeyDown = onNonTriggerKeyDown
-    }
-}
-
-@MainActor
-public final class OpenSelectionMonitor {
-    public let configuration: SelectionConfiguration
-    public var excludedBundleIDs: Set<String>
-    public var hooks: SelectionMonitorHooks
-    public var onSelection: (@Sendable (SelectionResult) -> Void)?
-    /// Rich async event handler. Returns `true` when the host delivered the event (relevant for
-    /// keeping `triggeredByHold` latched until release).
-    public var onEvent: (@MainActor (SelectionEvent) async -> Bool)?
-
-    private var customTriggers: [any SelectionTrigger] = []
-
-    private var streamContinuation: AsyncStream<SelectionResult>.Continuation?
-    public private(set) lazy var selections: AsyncStream<SelectionResult> = {
-        AsyncStream<SelectionResult> { continuation in
-            self.streamContinuation = continuation
         }
-    }()
-
-    private var monitor: Any?
-    private var mouseDownMonitor: Any?
-    private var mouseDragMonitor: Any?
-    private var keyDownMonitor: Any?
-    private var appActivationObserver: NSObjectProtocol?
-
-    public var debounceTask: Task<Void, Never>?
-    public var mouseHoldTask: Task<Void, Never>?
-    public private(set) var mouseDownLocation: CGPoint?
-    private var mouseDownCursor: CursorClass?
-    private var mouseDragSawBeam: Bool = false
-    private var mouseDownWindow: SelectionGestureWindow?
-    /// Whether the press that started the current gesture landed on system chrome. Gate on this
-    /// (the press), not on where the pointer is released: a drag that begins in a window and
-    /// overshoots onto the menu bar or Dock is still a selection, while one that begins on chrome is not.
-    public var mouseDownWasSystemChrome: Bool = false
-    public var triggeredByHold: Bool = false
-    public private(set) var pressGeneration: UInt64 = 0
-    public private(set) var selectionSourceApp: NSRunningApplication?
-
-    // Timing configuration (mutable for tests)
-    public var holdStationaryConfirmDelayNanoseconds: UInt64 = 90_000_000
-    public var multiClickWindowSettleNanoseconds: UInt64 = defaultMultiClickWindowSettleNanoseconds
-    public var keyboardDebounceNanoseconds: UInt64 = defaultKeyboardDebounceNanoseconds
-
-    // Injectable seams for tests and headless verification
-    public var frontmostAppProvider: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
-    public var currentMouseLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
-    public var currentCursorProvider: @MainActor () -> CursorClass = { CursorClassifier.current }
-    public var primaryButtonPressed: @MainActor () -> Bool = { NSEvent.pressedMouseButtons & 1 != 0 }
-    public var now: @MainActor () -> Date = { Date() }
-    public var isExcludedBundle: (@MainActor (String?) -> Bool)?
-    public var isSuppressed: @MainActor () -> Bool = { false }
-    public var isSuppressedForApp: @MainActor (String?) -> Bool = { _ in false }
-    /// Whether `point` sits on on-screen system chrome (the menu bar or Dock). Injectable so the
-    /// gesture logic can be exercised headlessly against a fixed geometry.
-    public var isSystemChrome: @MainActor (CGPoint) -> Bool = { OpenSelectionMonitor.isSystemChromeLocation($0) }
-    public var windowAtPoint: @MainActor (CGPoint) -> SelectionGestureWindow? = { SelectionGestureWindow.at($0) }
-    public var windowFrame: @MainActor (CGWindowID) -> CGRect? = { SelectionGestureWindow.currentFrame(for: $0) }
-
-    public var coordinator: SelectionRetrievalCoordinator
-
-    // MARK: - Constants & Key Codes
-
-    public static let selectAllKeyCode: UInt16 = 0x00       // kVK_ANSI_A
-    public static let selectLocationKeyCode: UInt16 = 0x25  // kVK_ANSI_L
-    public static let extendKeyCodes: Set<UInt16> = [
-        0x7B, 0x7C, 0x7D, 0x7E,   // left / right / down / up
-        0x73, 0x77,               // home / end
-        0x74, 0x79                // page up / page down
-    ]
-
-    /// Squared drag threshold (>3pt movement)
-    public static let dragThresholdSquared: CGFloat = 9.0
-    public static let holdDragDisarmSquared: CGFloat = 25.0
-    public static let holdFireDriftSquared: CGFloat = 4.0
-    public static let defaultMultiClickWindowSettleNanoseconds: UInt64 = 50_000_000
-    public static let defaultKeyboardDebounceNanoseconds: UInt64 = 150_000_000
-
-    public init(
-        configuration: SelectionConfiguration = .default,
-        excludedBundleIDs: Set<String> = [],
-        hooks: SelectionMonitorHooks = SelectionMonitorHooks(),
-        onSelection: (@Sendable (SelectionResult) -> Void)? = nil
-    ) {
-        self.configuration = configuration
-        self.excludedBundleIDs = excludedBundleIDs
-        self.hooks = hooks
-        self.onSelection = onSelection
-        self.coordinator = SelectionRetrievalCoordinator(configuration: configuration, copyCapture: { request in
-            await AutomaticCopyCapture.capture(configuration: configuration, request: request)
-        })
+        let safetyCheck: @MainActor () -> PasteboardCopySafety.CaptureDecision = {
+            PasteboardCopySafety.evaluateCaptureSafety(
+                mode: .automatic,
+                access: pasteboardAccess,
+                pasteboard: config.pasteboard
+            )
+        }
+        self.captureSafetyDecision = safetyCheck
+        self.canSnapshotPasteboard = {
+            safetyCheck().allowsCapture
+        }
+        self.isOverlayPresent = { point in
+            CopyTriggerGate.isForeignOverlayPresent(at: point, diagnostics: diagnostics)
+        }
     }
 
     deinit {
         MainActor.assumeIsolated {
             stop()
-            streamContinuation?.finish()
         }
     }
 
-    /// Registers a custom `SelectionTrigger` to provide selection signals to this monitor.
-    public func addTrigger(_ trigger: any SelectionTrigger) {
-        customTriggers.append(trigger)
-    }
-
-    public func start() {
+    func start() {
         guard monitor == nil else { return }
-        hooks.enableAccessibility(frontmostAppProvider())
+        enableAccessibility(frontmostAppProvider())
 
         appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
         ) { [weak self] notification in
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             MainActor.assumeIsolated {
@@ -318,8 +222,6 @@ public final class OpenSelectionMonitor {
 
         mouseDownMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
             let point = NSEvent.mouseLocation
-            // Global monitors run on the main thread. MainActor.assumeIsolated avoids creating a
-            // detached Task whose executor check can crash after long uptime under Swift 6.
             MainActor.assumeIsolated {
                 self?.handleMouseDown(at: point)
             }
@@ -356,15 +258,9 @@ public final class OpenSelectionMonitor {
                 self?.handleKeyDown(keyCode: event.keyCode, flags: event.modifierFlags)
             }
         }
-
-        for trigger in customTriggers {
-            trigger.start { [weak self] signal in
-                self?.handleTriggerSignal(signal)
-            }
-        }
     }
 
-    public func stop() {
+    func stop() {
         cancelPendingSelection()
         mouseDownLocation = nil
         mouseDownWindow = nil
@@ -389,29 +285,19 @@ public final class OpenSelectionMonitor {
             NSEvent.removeMonitor(keyDownMonitor)
             self.keyDownMonitor = nil
         }
-        for trigger in customTriggers {
-            trigger.stop()
-        }
     }
 
-    // MARK: - Suppression & Exclusion Helpers
+    // MARK: - Exclusion & Gate Helpers
 
     private func isBundleExcluded(_ bundleID: String?) -> Bool {
-        if let isExcludedBundle {
-            return isExcludedBundle(bundleID)
-        }
         guard let bundleID else { return false }
-        return excludedBundleIDs.contains(bundleID)
+        return configuration.excludedBundleIDs.contains(bundleID)
     }
 
-    private func shouldAllowGesture(bundleID: String?) -> Bool {
-        guard !isSuppressed(), !isSuppressedForApp(bundleID) else { return false }
-        return hooks.shouldProcessGesture(bundleID)
-    }
-
-    private func isSelectionSourceActive(_ app: NSRunningApplication) -> Bool {
+    private func isSelectionSourceActive(_ app: NSRunningApplication, point: CGPoint) -> Bool {
+        let targetApp = TargetApp(app)
         guard !Task.isCancelled,
-              shouldAllowGesture(bundleID: app.bundleIdentifier),
+              shouldProcess(targetApp, point),
               let frontmost = frontmostAppProvider() else {
             return false
         }
@@ -419,13 +305,12 @@ public final class OpenSelectionMonitor {
     }
 
     private func isPointInIgnoredWindows(_ point: CGPoint) -> Bool {
-        CocoaWindowFrameIndex(cocoaFrames: hooks.ignoredWindowFrames()).contains(cocoaPoint: point)
+        CocoaWindowFrameIndex(cocoaFrames: ignoredWindowFrames()).contains(cocoaPoint: point)
     }
 
     // MARK: - System Chrome Gate
 
-    /// Whether `point` is on macOS system chrome (the menu bar or Dock) that is actually shown.
-    public static func isSystemChromeLocation(_ point: CGPoint) -> Bool {
+    static func isSystemChromeLocation(_ point: CGPoint) -> Bool {
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else { return false }
         return isSystemChrome(
             point,
@@ -435,7 +320,7 @@ public final class OpenSelectionMonitor {
         )
     }
 
-    public static func isSystemChrome(
+    static func isSystemChrome(
         _ point: CGPoint,
         visibleFrame: CGRect,
         menuBarVisible: Bool,
@@ -446,10 +331,6 @@ public final class OpenSelectionMonitor {
             return menuBarVisible
         }
         return isDockAt(point, dockFrames: dockFrames)
-    }
-
-    static func isDockAt(_ point: CGPoint) -> Bool {
-        isDockAt(point, dockFrames: dockBarFrames())
     }
 
     static func isDockAt(_ point: CGPoint, dockFrames: [CGRect]) -> Bool {
@@ -480,7 +361,7 @@ public final class OpenSelectionMonitor {
 
     // MARK: - Event Handlers
 
-    public func cancelPendingSelection() {
+    func cancelPendingSelection() {
         pressGeneration &+= 1
         debounceTask?.cancel()
         debounceTask = nil
@@ -490,36 +371,48 @@ public final class OpenSelectionMonitor {
         selectionSourceApp = nil
         mouseDownCursor = nil
         mouseDragSawBeam = false
-        hooks.onGestureInvalidated()
+        onInvalidated?()
     }
 
-    public func handleApplicationActivation(_ app: NSRunningApplication?) {
+    func invalidateDeliveredSelection(anchor: CGPoint? = nil, app: TargetApp? = nil) {
+        onInvalidated?()
+        guard mayHaveSelection else { return }
+        mayHaveSelection = false
+        onEvent?(SelectionEvent(
+            outcome: .empty,
+            gesture: .programmatic,
+            anchor: anchor ?? currentMouseLocation(),
+            origin: nil,
+            app: app ?? TargetApp(frontmostAppProvider())
+        ))
+    }
+
+    func handleApplicationActivation(_ app: NSRunningApplication?) {
         guard let frontmost = frontmostAppProvider() else {
             cancelPendingSelection()
+            invalidateDeliveredSelection()
             return
         }
         let activated = app ?? frontmost
-        hooks.enableAccessibility(activated)
+        enableAccessibility(activated)
         guard activated.processIdentifier == frontmost.processIdentifier else { return }
         guard activated.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
         guard activated.processIdentifier != selectionSourceApp?.processIdentifier else { return }
         cancelPendingSelection()
+        invalidateDeliveredSelection(app: TargetApp(activated))
     }
 
-    public func handleMouseDown(at point: CGPoint) {
+    func handleMouseDown(at point: CGPoint) {
         cancelPendingSelection()
+        invalidateDeliveredSelection(anchor: point)
         mouseDownLocation = nil
         mouseDownWindow = nil
         mouseDownWasSystemChrome = false
 
-        guard shouldAllowGesture(bundleID: nil) else { return }
-
         let frontmostApp = frontmostAppProvider()
-        let bundleID = frontmostApp?.bundleIdentifier
-        guard shouldAllowGesture(bundleID: bundleID), !isBundleExcluded(bundleID) else { return }
-        if let frontmostApp {
-            guard let syncPolicy = hooks.resolvePolicy(AppIdentity(frontmostApp)), !syncPolicy.disabled else { return }
-        }
+        let targetApp = TargetApp(frontmostApp)
+        guard shouldProcess(targetApp, point), !isBundleExcluded(targetApp.bundleID) else { return }
+        if baseRules.rule(for: targetApp).isDisabled { return }
 
         guard !isSystemChrome(point) else {
             mouseDownWasSystemChrome = true
@@ -527,7 +420,7 @@ public final class OpenSelectionMonitor {
         }
 
         selectionSourceApp = frontmostApp
-        hooks.enableAccessibility(frontmostApp)
+        enableAccessibility(frontmostApp)
         mouseDownLocation = point
         mouseDownCursor = currentCursorProvider()
         mouseDragSawBeam = false
@@ -535,7 +428,7 @@ public final class OpenSelectionMonitor {
         triggeredByHold = false
         mouseHoldTask?.cancel()
 
-        guard let holdDuration = hooks.holdDuration(), holdDuration > 0 else { return }
+        guard let holdDuration = holdDurationSeconds, holdDuration > 0 else { return }
 
         let holdGeneration = pressGeneration
         let confirmDelay = holdStationaryConfirmDelayNanoseconds
@@ -548,7 +441,6 @@ public final class OpenSelectionMonitor {
             }
             guard !Task.isCancelled else { return }
 
-            // Stationarity gate #1: reject slow drag starts before they fire over unfinished selections.
             var currentPoint = self.currentMouseLocation()
             guard Self.holdStationary(
                 downPoint: self.mouseDownLocation,
@@ -556,7 +448,6 @@ public final class OpenSelectionMonitor {
                 buttonPressed: self.primaryButtonPressed()
             ) else { return }
 
-            // Stationarity gate #2: confirm the pointer stayed parked after a brief settle.
             do {
                 try await Task.sleep(nanoseconds: confirmDelay)
             } catch {
@@ -572,111 +463,69 @@ public final class OpenSelectionMonitor {
             if let window = self.mouseDownWindow, self.windowFrame(window.id) != window.frame { return }
 
             guard let app = self.frontmostAppProvider() else { return }
-            guard self.shouldAllowGesture(bundleID: app.bundleIdentifier),
-                  !self.isBundleExcluded(app.bundleIdentifier) else { return }
+            let holdTarget = TargetApp(app)
+            guard self.shouldProcess(holdTarget, currentPoint),
+                  !self.isBundleExcluded(holdTarget.bundleID) else { return }
 
-            let appIdentity = AppIdentity(app)
-            guard let basePolicy = self.hooks.resolvePolicy(appIdentity), !basePolicy.disabled else { return }
+            let baseRule = self.baseRules.rule(for: holdTarget)
+            guard !baseRule.isDisabled else { return }
 
             self.triggeredByHold = true
-            var delivered = false
-            defer { if !delivered { self.triggeredByHold = false } }
-
-            if basePolicy.hotkeyOnly {
-                await self.emitStatus(
-                    .policyBlocked,
-                    app: app,
-                    gesture: .mouseHold(at: currentPoint),
-                    anchor: currentPoint,
-                    mouseDownPoint: self.mouseDownLocation,
-                    pressGeneration: holdGeneration
-                )
-                return
+            var deliveredSelection = false
+            defer {
+                if !deliveredSelection {
+                    self.triggeredByHold = false
+                }
             }
+            let gesture = InternalGesture.mouseHold(at: currentPoint, downPoint: self.mouseDownLocation)
 
-            let gesture: SelectionGesture = .mouseHold(at: currentPoint)
-            let resolvedHoldPolicy = await self.hooks.resolveAsyncPolicy(app, basePolicy, gesture)
+            let resolvedRule = await self.resolveRule(for: app, targetApp: holdTarget, fallback: baseRule)
             guard !Task.isCancelled, self.pressGeneration == holdGeneration else { return }
-            guard let policy = resolvedHoldPolicy, !policy.disabled, !policy.hotkeyOnly else {
-                await self.emitStatus(
-                    .policyBlocked,
-                    app: app,
-                    gesture: gesture,
-                    anchor: currentPoint,
-                    mouseDownPoint: self.mouseDownLocation,
-                    pressGeneration: holdGeneration
-                )
+            guard !resolvedRule.isDisabled else {
+                self.emitNonSelection(.blocked(.ruleDisabled), app: holdTarget, gesture: gesture, anchor: currentPoint)
                 return
             }
-
-            guard self.isSelectionSourceActive(app) else {
-                await self.emitStatus(
-                    Task.isCancelled ? .cancelled : .targetChanged,
-                    app: app,
+            guard self.isSelectionSourceActive(app, point: currentPoint) else {
+                self.emitNonSelection(
+                    Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
+                    app: holdTarget,
                     gesture: gesture,
-                    anchor: currentPoint,
-                    mouseDownPoint: self.mouseDownLocation,
-                    pressGeneration: holdGeneration
+                    anchor: currentPoint
                 )
                 return
             }
 
             let cursor = self.currentCursorProvider()
-            self.hooks.onWillRetrieve(app, policy, gesture)
-            let options = SelectionReadOptions(
+            let options = InternalReadOptions(
                 trigger: .mouseHold,
                 isSelectAll: false,
                 copyFallback: .disabled,
                 requireCopyEvidence: true
             )
             let response = await self.coordinator.retrieveResponse(
-                for: appIdentity,
-                policy: policy,
+                for: holdTarget,
+                rule: resolvedRule,
                 cursor: cursor,
-                options: options
+                options: options,
+                diagnostics: self.diagnostics
             )
             guard !Task.isCancelled, self.pressGeneration == holdGeneration else {
-                await self.emitStatus(
-                    .cancelled,
-                    app: app,
-                    gesture: gesture,
-                    anchor: currentPoint,
-                    mouseDownPoint: self.mouseDownLocation,
-                    traceID: response.traceID,
-                    pressGeneration: holdGeneration
-                )
+                self.emitNonSelection(.failed(.cancelled), app: holdTarget, gesture: gesture, anchor: currentPoint)
                 return
             }
-            guard self.isSelectionSourceActive(app) else {
-                await self.emitStatus(
-                    .targetChanged,
-                    app: app,
-                    gesture: gesture,
-                    anchor: currentPoint,
-                    mouseDownPoint: self.mouseDownLocation,
-                    traceID: response.traceID,
-                    pressGeneration: holdGeneration
-                )
+            guard self.isSelectionSourceActive(app, point: currentPoint) else {
+                self.emitNonSelection(.failed(.targetChanged), app: holdTarget, gesture: gesture, anchor: currentPoint)
                 return
             }
 
-            let event = SelectionEvent(
-                response: response,
-                sourceApp: app,
-                gesture: gesture,
-                anchor: currentPoint,
-                mouseDownPoint: self.mouseDownLocation,
-                cursor: cursor,
-                shouldPresent: true,
-                pressGeneration: holdGeneration
-            )
-            delivered = await self.dispatchEvent(event)
+            deliveredSelection = self.deliverResponse(response, app: holdTarget, gesture: gesture, anchor: currentPoint)
         }
     }
 
-    public func handleMouseDragged(at point: CGPoint) {
+    func handleMouseDragged(at point: CGPoint) {
         guard let downPoint = mouseDownLocation, !mouseDownWasSystemChrome else { return }
-        guard shouldAllowGesture(bundleID: selectionSourceApp?.bundleIdentifier) else { return }
+        let targetApp = TargetApp(selectionSourceApp)
+        guard shouldProcess(targetApp, point) else { return }
 
         let dx = point.x - downPoint.x
         let dy = point.y - downPoint.y
@@ -696,22 +545,20 @@ public final class OpenSelectionMonitor {
         }
     }
 
-    /// A system-cancelled press (e.g. a Mission Control gesture) never gets a mouse-up.
-    public func handleMouseCancelled() {
+    func handleMouseCancelled() {
         mouseDownLocation = nil
         mouseDownWindow = nil
         mouseDownWasSystemChrome = false
         cancelPendingSelection()
     }
 
-    public func handleMouseUp(app: NSRunningApplication, cursor: CGPoint, clickCount: Int) {
+    func handleMouseUp(app: NSRunningApplication, cursor: CGPoint, clickCount: Int) {
         let pressCursor = mouseDownCursor
         mouseDownCursor = nil
         let dragSawBeam = mouseDragSawBeam
         mouseDragSawBeam = false
         let gestureWindow = mouseDownWindow
         mouseDownWindow = nil
-        // Once the hold timer has fired, its delivery task outlasts a normal-speed release.
         let wasHold = triggeredByHold
         triggeredByHold = false
 
@@ -729,75 +576,69 @@ public final class OpenSelectionMonitor {
         debounceTask?.cancel()
         debounceTask = nil
 
-        // Gate on where the press landed, not where the pointer came up: a drag that begins in a
-        // window and overshoots onto the menu bar or Dock is still a legitimate selection.
         guard !wasSystemChrome else {
-            hooks.onSelectionCleared()
+            invalidateDeliveredSelection(anchor: cursor, app: TargetApp(app))
             return
         }
-
-        guard shouldAllowGesture(bundleID: app.bundleIdentifier) else { return }
+        let targetApp = TargetApp(app)
+        guard shouldProcess(targetApp, cursor) else { return }
 
         let isDrag = downPoint.map { point in
             let dx = cursor.x - point.x
             let dy = cursor.y - point.y
             return (dx * dx + dy * dy) > Self.dragThresholdSquared
         } ?? false
-        guard isDrag || clickCount >= 2 else {
-            hooks.onSelectionCleared()
+
+        let isEnabledDrag = isDrag && allowsDrag
+        let isEnabledMultiClick = clickCount >= 2 && allowsMultiClick
+        guard isEnabledDrag || isEnabledMultiClick else {
+            if !isDrag && clickCount < 2 {
+                invalidateDeliveredSelection(anchor: cursor, app: targetApp)
+            }
             return
         }
 
         guard !isBundleExcluded(app.bundleIdentifier) else { return }
-        let appIdentity = AppIdentity(app)
-        guard let basePolicy = hooks.resolvePolicy(appIdentity), !basePolicy.disabled else { return }
+        let baseRule = baseRules.rule(for: targetApp)
+        guard !baseRule.isDisabled else { return }
 
         if let gestureWindow, windowFrame(gestureWindow.id) != gestureWindow.frame {
             cancelPendingSelection()
-            DiagnosticsHub.shared.log(.debug, .monitor, "monitor skipped window move or resize")
+            SelectionTrace.emit(to: diagnostics, .debug, .monitor, "monitor skipped window move or resize")
             return
         }
 
         selectionSourceApp = app
-        let gesture: SelectionGesture = if isDrag, let downPoint {
+        let gesture: InternalGesture = if isEnabledDrag, let downPoint {
             .drag(from: downPoint, to: cursor)
         } else {
             .multiClick(at: cursor, clickCount: clickCount)
         }
         let releaseCursor = currentCursorProvider()
-        let sawDragBeam = isDrag && (pressCursor == .beam || dragSawBeam)
-        let retrievalCursor: CursorClass = sawDragBeam ? .beam : releaseCursor
+        let sawDragBeam = isEnabledDrag && (pressCursor == .beam || dragSawBeam)
+        let retrievalCursor: AppRule.Cursor = sawDragBeam ? .beam : releaseCursor
         let hasTextCue = pressCursor == .beam || dragSawBeam || releaseCursor == .beam
         let generation = pressGeneration
 
         debounceTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            guard self.isSelectionSourceActive(app) else {
-                await self.emitStatus(
-                    Task.isCancelled ? .cancelled : .targetChanged,
-                    app: app,
+            guard self.isSelectionSourceActive(app, point: cursor) else {
+                self.emitNonSelection(
+                    Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
+                    app: targetApp,
                     gesture: gesture,
-                    anchor: cursor,
-                    mouseDownPoint: downPoint,
-                    pressGeneration: generation
+                    anchor: cursor
                 )
                 return
             }
 
             if let downPoint, !self.isPointInIgnoredWindows(downPoint),
-               await self.hooks.isWindowChrome(downPoint, app.processIdentifier) {
-                guard self.isSelectionSourceActive(app) else { return }
-                await self.emitStatus(
-                    .copyBlocked,
-                    app: app,
-                    gesture: gesture,
-                    anchor: cursor,
-                    mouseDownPoint: downPoint,
-                    pressGeneration: generation
-                )
+               await self.isWindowChrome(downPoint, app.processIdentifier) {
+                guard self.isSelectionSourceActive(app, point: cursor) else { return }
+                self.emitNonSelection(.blocked(.copyBlocked), app: targetApp, gesture: gesture, anchor: cursor)
                 return
             }
-            guard self.isSelectionSourceActive(app) else { return }
+            guard self.isSelectionSourceActive(app, point: cursor) else { return }
 
             if clickCount >= 2 {
                 do {
@@ -805,154 +646,107 @@ public final class OpenSelectionMonitor {
                 } catch {
                     return
                 }
-                guard !Task.isCancelled, self.isSelectionSourceActive(app) else {
-                    await self.emitStatus(
-                        Task.isCancelled ? .cancelled : .targetChanged,
-                        app: app,
+                guard !Task.isCancelled, self.isSelectionSourceActive(app, point: cursor) else {
+                    self.emitNonSelection(
+                        Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
+                        app: targetApp,
                         gesture: gesture,
-                        anchor: cursor,
-                        mouseDownPoint: downPoint,
-                        pressGeneration: generation
+                        anchor: cursor
                     )
                     return
                 }
                 if let gestureWindow, self.windowFrame(gestureWindow.id) != gestureWindow.frame {
-                    await self.emitStatus(
-                        .copyBlocked,
-                        app: app,
-                        gesture: gesture,
-                        anchor: cursor,
-                        mouseDownPoint: downPoint,
-                        pressGeneration: generation
-                    )
+                    self.emitNonSelection(.blocked(.copyBlocked), app: targetApp, gesture: gesture, anchor: cursor)
                     return
                 }
             }
 
-            let resolvedMouseUpPolicy = await self.hooks.resolveAsyncPolicy(app, basePolicy, gesture)
+            let rule = await self.resolveRule(for: app, targetApp: targetApp, fallback: baseRule)
             guard !Task.isCancelled, self.pressGeneration == generation else { return }
-            guard let policy = resolvedMouseUpPolicy, !policy.disabled else {
-                self.hooks.onSelectionCleared()
-                await self.emitStatus(
-                    .policyBlocked,
-                    app: app,
-                    gesture: gesture,
-                    anchor: cursor,
-                    mouseDownPoint: downPoint,
-                    pressGeneration: generation
-                )
+            guard !rule.isDisabled else {
+                self.emitNonSelection(.blocked(.ruleDisabled), app: targetApp, gesture: gesture, anchor: cursor)
                 return
             }
-            guard self.isSelectionSourceActive(app) else {
-                await self.emitStatus(
-                    Task.isCancelled ? .cancelled : .targetChanged,
-                    app: app,
+            guard self.isSelectionSourceActive(app, point: cursor) else {
+                self.emitNonSelection(
+                    Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
+                    app: targetApp,
                     gesture: gesture,
-                    anchor: cursor,
-                    mouseDownPoint: downPoint,
-                    pressGeneration: generation
+                    anchor: cursor
                 )
                 return
             }
 
-            let presents = !policy.hotkeyOnly
-            let isCopyOnlyPolicy = policy.retrievalMode == .keyboardCopy
-            let isWebPolicy = policy.retrievalMode == .axWebArea
-            let copyFallbackEligible = presents
-                && self.hooks.allowCopyFallback(policy, gesture)
-                && !self.hooks.isOverlayPresent(cursor)
-                && (hasTextCue || isCopyOnlyPolicy || isWebPolicy)
-            let copyFallback: CopyFallbackMode = (copyFallbackEligible && self.hooks.canSnapshotPasteboard())
+            let isCopyOnly = rule.capture.preferCopy && !rule.capture.allowed.contains(.accessibility)
+            let isBrowser = AppRules.isBrowser(bundleID: app.bundleIdentifier)
+            let copyFallbackAllowed = !rule.capture.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
+            let overlayPresent = self.isOverlayPresent(cursor)
+            let copyFallbackEligible = copyFallbackAllowed
+                && !overlayPresent
+                && (hasTextCue || isCopyOnly || isBrowser)
+            let copySafety = copyFallbackEligible ? self.captureSafetyDecision() : nil
+            let copyAllowedBySafety = (copySafety?.allowsCapture ?? false) && self.canSnapshotPasteboard()
+            let copyFallback: CopyFallbackMode = (copyFallbackEligible && copyAllowedBySafety)
                 ? .automatic
                 : .disabled
 
-            self.hooks.onWillRetrieve(app, policy, gesture)
-            let options = SelectionReadOptions(
+            let options = InternalReadOptions(
                 trigger: clickCount >= 2 ? .doubleClick : .dragEnd,
                 isSelectAll: false,
                 copyFallback: copyFallback,
                 requireCopyEvidence: true
             )
             let response = await self.coordinator.retrieveResponse(
-                for: appIdentity,
-                policy: policy,
+                for: targetApp,
+                rule: rule,
                 cursor: retrievalCursor,
-                options: options
+                options: options,
+                diagnostics: self.diagnostics
             )
-            if Task.isCancelled {
-                await self.emitStatus(
-                    .cancelled,
-                    app: app,
-                    gesture: gesture,
-                    anchor: cursor,
-                    mouseDownPoint: downPoint,
-                    traceID: response.traceID,
-                    pressGeneration: generation
-                )
+            if Task.isCancelled || self.pressGeneration != generation {
+                self.emitNonSelection(.failed(.cancelled), app: targetApp, gesture: gesture, anchor: cursor)
                 return
             }
-            guard self.isSelectionSourceActive(app) else {
-                await self.emitStatus(
-                    .targetChanged,
-                    app: app,
-                    gesture: gesture,
-                    anchor: cursor,
-                    mouseDownPoint: downPoint,
-                    traceID: response.traceID,
-                    pressGeneration: generation
-                )
+            guard self.isSelectionSourceActive(app, point: cursor) else {
+                self.emitNonSelection(.failed(.targetChanged), app: targetApp, gesture: gesture, anchor: cursor)
                 return
             }
 
             if let result = response.result,
                Self.shouldCheckLocality(for: gesture),
-               !self.hooks.admitsLocality(result.bounds, gesture) {
-                await self.emitStatus(
-                    .noSelection,
-                    app: app,
-                    gesture: gesture,
-                    anchor: cursor,
-                    mouseDownPoint: downPoint,
-                    traceID: response.traceID,
-                    pressGeneration: generation
-                )
+               !self.admitsLocality(result.bounds, gesture) {
+                self.emitNonSelection(.empty, app: targetApp, gesture: gesture, anchor: cursor)
                 return
             }
 
-            let event = SelectionEvent(
-                response: response,
-                sourceApp: app,
-                gesture: gesture,
-                anchor: cursor,
-                mouseDownPoint: downPoint,
-                cursor: retrievalCursor,
-                shouldPresent: presents,
-                pressGeneration: generation
+            let adjusted = Self.preservingCopyBlockReason(
+                response,
+                overlayPresent: copyFallbackAllowed && overlayPresent,
+                copySafety: copySafety
             )
-            _ = await self.dispatchEvent(event)
+            _ = self.deliverResponse(adjusted, app: targetApp, gesture: gesture, anchor: cursor)
         }
     }
 
-    public func handleKeyDown(keyCode: UInt16, flags: NSEvent.ModifierFlags) {
+    func handleKeyDown(keyCode: UInt16, flags: NSEvent.ModifierFlags) {
         if Self.isSelectionTrigger(keyCode: keyCode, flags: flags) {
+            guard allowsKeyboard else { return }
             let isSelectAll = Self.isSelectAllKey(keyCode: keyCode, flags: flags)
             handleSelectionTrigger(isSelectAll: isSelectAll)
-        } else {
-            hooks.onNonTriggerKeyDown(keyCode, flags)
-            if Self.isSelectionClearingKey(keyCode: keyCode, flags: flags) {
-                debounceTask?.cancel()
-                debounceTask = nil
-                hooks.onSelectionCleared()
-            }
+        } else if Self.isSelectionClearingKey(keyCode: keyCode, flags: flags) {
+            debounceTask?.cancel()
+            debounceTask = nil
+            invalidateDeliveredSelection()
+        } else if !flags.intersection([.command, .control]).isEmpty {
+            onInvalidated?()
         }
     }
 
-    public func handleSelectionTrigger(isSelectAll: Bool) {
-        hooks.onSelectionCleared()
+    func handleSelectionTrigger(isSelectAll: Bool) {
+        guard allowsKeyboard else { return }
         selectionSourceApp = frontmostAppProvider()
         debounceTask?.cancel()
         debounceTask = nil
-        guard shouldAllowGesture(bundleID: nil) else { return }
 
         let generation = pressGeneration
         debounceTask = Task { @MainActor [weak self] in
@@ -966,88 +760,67 @@ public final class OpenSelectionMonitor {
 
             guard let app = self.frontmostAppProvider() else { return }
             self.selectionSourceApp = app
-            let gesture: SelectionGesture = .keyboard(isSelectAll: isSelectAll)
+            let targetApp = TargetApp(app)
+            let gesture = InternalGesture.keyboard(isSelectAll: isSelectAll)
             let mousePoint = self.currentMouseLocation()
-            guard self.isSelectionSourceActive(app) else {
-                await self.emitStatus(
-                    Task.isCancelled ? .cancelled : .targetChanged,
-                    app: app,
+            guard self.isSelectionSourceActive(app, point: mousePoint) else {
+                self.emitNonSelection(
+                    Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
+                    app: targetApp,
                     gesture: gesture,
-                    anchor: mousePoint,
-                    pressGeneration: generation
+                    anchor: mousePoint
                 )
                 return
             }
             guard !self.isBundleExcluded(app.bundleIdentifier) else { return }
 
-            let appIdentity = AppIdentity(app)
-            guard let basePolicy = self.hooks.resolvePolicy(appIdentity), !basePolicy.disabled else { return }
-            let resolvedTriggerPolicy = await self.hooks.resolveAsyncPolicy(app, basePolicy, gesture)
+            let baseRule = self.baseRules.rule(for: targetApp)
+            guard !baseRule.isDisabled else { return }
+            let rule = await self.resolveRule(for: app, targetApp: targetApp, fallback: baseRule)
             guard !Task.isCancelled, self.pressGeneration == generation else { return }
-            guard let policy = resolvedTriggerPolicy, !policy.disabled else {
-                self.hooks.onSelectionCleared()
-                await self.emitStatus(
-                    .policyBlocked,
-                    app: app,
-                    gesture: gesture,
-                    anchor: mousePoint,
-                    pressGeneration: generation
-                )
+            guard !rule.isDisabled else {
+                self.emitNonSelection(.blocked(.ruleDisabled), app: targetApp, gesture: gesture, anchor: mousePoint)
                 return
             }
-            guard self.isSelectionSourceActive(app) else {
-                await self.emitStatus(
-                    Task.isCancelled ? .cancelled : .targetChanged,
-                    app: app,
+            guard self.isSelectionSourceActive(app, point: mousePoint) else {
+                self.emitNonSelection(
+                    Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
+                    app: targetApp,
                     gesture: gesture,
-                    anchor: mousePoint,
-                    pressGeneration: generation
+                    anchor: mousePoint
                 )
                 return
             }
 
-            let presents = !policy.hotkeyOnly
-            let copyFallbackEligible = presents
-                && self.hooks.allowCopyFallback(policy, gesture)
-                && !self.hooks.isOverlayPresent(mousePoint)
-            let copyFallback: CopyFallbackMode = (copyFallbackEligible && self.hooks.canSnapshotPasteboard())
+            let copyFallbackAllowed = !rule.capture.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
+            let overlayPresent = self.isOverlayPresent(mousePoint)
+            let copyFallbackEligible = copyFallbackAllowed && !overlayPresent
+            let copySafety = copyFallbackEligible ? self.captureSafetyDecision() : nil
+            let copyAllowedBySafety = (copySafety?.allowsCapture ?? false) && self.canSnapshotPasteboard()
+            let copyFallback: CopyFallbackMode = (copyFallbackEligible && copyAllowedBySafety)
                 ? .automatic
                 : .disabled
 
             let cursorClass = self.currentCursorProvider()
-            self.hooks.onWillRetrieve(app, policy, gesture)
-            let options = SelectionReadOptions(
+            let options = InternalReadOptions(
                 trigger: .keyboardShortcut,
                 isSelectAll: isSelectAll,
                 copyFallback: copyFallback,
                 requireCopyEvidence: false
             )
             let response = await self.coordinator.retrieveResponse(
-                for: appIdentity,
-                policy: policy,
+                for: targetApp,
+                rule: rule,
                 cursor: cursorClass,
-                options: options
+                options: options,
+                diagnostics: self.diagnostics
             )
-            if Task.isCancelled {
-                await self.emitStatus(
-                    .cancelled,
-                    app: app,
-                    gesture: gesture,
-                    anchor: mousePoint,
-                    traceID: response.traceID,
-                    pressGeneration: generation
-                )
+            if Task.isCancelled || self.pressGeneration != generation {
+                self.emitNonSelection(.failed(.cancelled), app: targetApp, gesture: gesture, anchor: mousePoint)
                 return
             }
-            guard self.isSelectionSourceActive(app) else {
-                await self.emitStatus(
-                    .targetChanged,
-                    app: app,
-                    gesture: gesture,
-                    anchor: mousePoint,
-                    traceID: response.traceID,
-                    pressGeneration: generation
-                )
+            guard self.isSelectionSourceActive(app, point: mousePoint) else {
+                self.emitNonSelection(.failed(.targetChanged), app: targetApp, gesture: gesture, anchor: mousePoint)
                 return
             }
 
@@ -1056,133 +829,123 @@ public final class OpenSelectionMonitor {
                 isSelectAll: isSelectAll,
                 mouseLocation: self.currentMouseLocation()
             )
-            let event = SelectionEvent(
-                response: response,
-                sourceApp: app,
-                gesture: gesture,
-                anchor: anchor,
-                mouseDownPoint: nil,
-                cursor: cursorClass,
-                shouldPresent: presents,
-                pressGeneration: generation
+            let adjusted = Self.preservingCopyBlockReason(
+                response,
+                overlayPresent: copyFallbackAllowed && overlayPresent,
+                copySafety: copySafety
             )
-            _ = await self.dispatchEvent(event)
+            _ = self.deliverResponse(adjusted, app: targetApp, gesture: gesture, anchor: anchor)
         }
     }
 
-    public func handleTriggerSignal(_ signal: SelectionTriggerSignal) {
-        debounceTask?.cancel()
-        debounceTask = nil
-        guard shouldAllowGesture(bundleID: nil) else { return }
+    // MARK: - Event Emission & Rule Resolution
 
-        let generation = pressGeneration
-        debounceTask = Task { @MainActor [weak self] in
-            guard let self, !Task.isCancelled else { return }
-            let targetApp = signal.app ?? self.frontmostAppProvider()
-            guard let targetApp else { return }
-            guard self.shouldAllowGesture(bundleID: targetApp.bundleIdentifier),
-                  !self.isBundleExcluded(targetApp.bundleIdentifier) else { return }
-
-            let appIdentity = AppIdentity(targetApp)
-            let gesture: SelectionGesture = .customTrigger(isSelectAll: signal.isSelectAll)
-            guard let basePolicy = self.hooks.resolvePolicy(appIdentity), !basePolicy.disabled else { return }
-            let resolvedCustomPolicy = await self.hooks.resolveAsyncPolicy(targetApp, basePolicy, gesture)
-            guard !Task.isCancelled, self.pressGeneration == generation else { return }
-            guard let policy = resolvedCustomPolicy, !policy.disabled else {
-                return
-            }
-
-            let cursorClass = self.currentCursorProvider()
-            let anchor = signal.cursor ?? self.currentMouseLocation()
-            let presents = !policy.hotkeyOnly
-            let copyFallbackEligible = presents
-                && self.hooks.allowCopyFallback(policy, gesture)
-                && !self.hooks.isOverlayPresent(anchor)
-            let copyFallback: CopyFallbackMode = (copyFallbackEligible && self.hooks.canSnapshotPasteboard())
-                ? .automatic
-                : .disabled
-            let trigger = signal.trigger ?? (signal.isSelectAll ? .keyboardShortcut : .programmatic)
-
-            self.hooks.onWillRetrieve(targetApp, policy, gesture)
-            let options = SelectionReadOptions(
-                trigger: trigger,
-                isSelectAll: signal.isSelectAll,
-                copyFallback: copyFallback,
-                requireCopyEvidence: true
-            )
-            let response = await self.coordinator.retrieveResponse(
-                for: appIdentity,
-                policy: policy,
-                cursor: cursorClass,
-                options: options
-            )
-            guard !Task.isCancelled else { return }
-
-            let event = SelectionEvent(
-                response: response,
-                sourceApp: targetApp,
-                gesture: gesture,
-                anchor: anchor,
-                mouseDownPoint: nil,
-                cursor: cursorClass,
-                shouldPresent: presents,
-                pressGeneration: generation
-            )
-            _ = await self.dispatchEvent(event)
+    static func preservingCopyBlockReason(
+        _ response: InternalReadResponse,
+        overlayPresent: Bool,
+        copySafety: PasteboardCopySafety.CaptureDecision?
+    ) -> InternalReadResponse {
+        guard response.result == nil,
+              response.status == .copyBlocked || response.status == .noSelection else {
+            return response
         }
-    }
-
-    private func emitStatus(
-        _ status: SelectionReadStatus,
-        app: NSRunningApplication,
-        gesture: SelectionGesture,
-        anchor: CGPoint,
-        mouseDownPoint: CGPoint? = nil,
-        traceID: UInt64? = nil,
-        pressGeneration: UInt64
-    ) async {
-        guard let onEvent else { return }
-        let event = SelectionEvent(
-            response: SelectionReadResponse(status: status, traceID: traceID),
-            sourceApp: app,
-            gesture: gesture,
-            anchor: anchor,
-            mouseDownPoint: mouseDownPoint,
-            shouldPresent: false,
-            pressGeneration: pressGeneration
+        let preservedStatus: InternalReadStatus?
+        if overlayPresent {
+            preservedStatus = .overlayActive
+        } else if case .deniedByAccessPolicy = copySafety {
+            preservedStatus = .pasteboardDenied
+        } else if case .blockedBySlowTypes = copySafety {
+            preservedStatus = .slowPasteboard
+        } else {
+            preservedStatus = nil
+        }
+        guard let preservedStatus else { return response }
+        return InternalReadResponse(
+            result: nil,
+            isEditable: response.isEditable,
+            status: preservedStatus,
+            traceID: response.traceID
         )
-        _ = await onEvent(event)
+    }
+
+    private func resolveRule(
+        for app: NSRunningApplication,
+        targetApp: TargetApp,
+        fallback: AppRule
+    ) async -> AppRule {
+        if let resolveAsyncRule {
+            return await resolveAsyncRule(app, targetApp) ?? fallback
+        }
+        return fallback
     }
 
     @discardableResult
-    private func dispatchEvent(_ event: SelectionEvent) async -> Bool {
-        if let onEvent {
-            return await onEvent(event)
-        }
-        guard event.shouldPresent,
-              let result = event.response.result,
-              TextSanitizer.isSubstantial(result.text) else {
+    func deliverResponse(
+        _ response: InternalReadResponse,
+        app: TargetApp,
+        gesture: InternalGesture,
+        anchor: CGPoint
+    ) -> Bool {
+        guard let result = response.result else {
+            emitNonSelection(response.status.toNonSelectionOutcome(), app: app, gesture: gesture, anchor: anchor)
             return false
         }
-        streamContinuation?.yield(result)
-        onSelection?(result)
+        let formats: ContentFormats = configuration.enrichRichContent ? .rich : .text
+        let selection = result.toSelection(
+            app: app,
+            formats: formats,
+            isEditable: response.isEditable,
+            traceID: response.traceID
+        )
+        guard TextSanitizer.isSubstantial(selection.text) else {
+            emitNonSelection(.empty, app: app, gesture: gesture, anchor: anchor)
+            return false
+        }
+        guard selection.text.utf8.count <= configuration.maxTextLength else {
+            emitNonSelection(.failed(.tooLarge), app: app, gesture: gesture, anchor: anchor)
+            return false
+        }
+        mayHaveSelection = true
+        onEvent?(SelectionEvent(
+            outcome: .selected(selection),
+            gesture: gesture.publicGesture,
+            anchor: anchor,
+            origin: gesture.origin,
+            app: app
+        ))
         return true
+    }
+
+    private func emitNonSelection(
+        _ outcome: CaptureOutcome,
+        app: TargetApp,
+        gesture: InternalGesture,
+        anchor: CGPoint
+    ) {
+        mayHaveSelection = false
+        onEvent?(SelectionEvent(
+            outcome: outcome,
+            gesture: gesture.publicGesture,
+            anchor: anchor,
+            origin: gesture.origin,
+            app: app
+        ))
     }
 
     // MARK: - Static Gesture Classification & Anchoring
 
-    private static func shouldCheckLocality(for gesture: SelectionGesture) -> Bool {
+    private static func shouldCheckLocality(for gesture: InternalGesture) -> Bool {
         switch gesture {
         case .drag:
             return true
         case .multiClick(_, let clickCount):
             return clickCount == 2
-        case .mouseHold, .keyboard, .customTrigger:
+        case .mouseHold, .keyboard:
             return false
         }
     }
 
-    public static func isSelectionTrigger(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+    static func isSelectionTrigger(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
         let gestureFlags = normalizedGestureFlags(flags)
         if gestureFlags == .command {
             return keyCode == selectAllKeyCode || keyCode == selectLocationKeyCode
@@ -1193,13 +956,13 @@ public final class OpenSelectionMonitor {
         return false
     }
 
-    public static func isSelectAllKey(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+    static func isSelectAllKey(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
         let gestureFlags = normalizedGestureFlags(flags)
         guard gestureFlags == .command else { return false }
         return keyCode == selectAllKeyCode || keyCode == selectLocationKeyCode
     }
 
-    public static func isSelectionClearingKey(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
+    static func isSelectionClearingKey(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Bool {
         if isSelectionTrigger(keyCode: keyCode, flags: flags) {
             return false
         }
@@ -1225,7 +988,7 @@ public final class OpenSelectionMonitor {
         return gestureFlags.isSubset(of: [.shift, .option])
     }
 
-    public static func holdStationary(downPoint: CGPoint?, pointer: CGPoint, buttonPressed: Bool) -> Bool {
+    static func holdStationary(downPoint: CGPoint?, pointer: CGPoint, buttonPressed: Bool) -> Bool {
         guard buttonPressed else { return false }
         guard let downPoint else { return true }
         let dx = pointer.x - downPoint.x
@@ -1233,7 +996,7 @@ public final class OpenSelectionMonitor {
         return dx * dx + dy * dy <= holdFireDriftSquared
     }
 
-    public static func keyboardAnchor(bounds: CGRect?, isSelectAll: Bool, mouseLocation: CGPoint) -> CGPoint {
+    static func keyboardAnchor(bounds: CGRect?, isSelectAll: Bool, mouseLocation: CGPoint) -> CGPoint {
         if !isSelectAll, let bounds {
             let anchor = cocoaPoint(fromAXPoint: CGPoint(x: bounds.minX, y: bounds.minY))
             if NSScreen.screens.contains(where: { $0.frame.contains(anchor) }) {

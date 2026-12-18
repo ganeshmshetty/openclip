@@ -25,7 +25,7 @@ private extension ActionContext {
         let policy = AppPolicyContext()
         let selection = SelectionContext(
             text: selectedText,
-            sourceApp: AppIdentity(bundleIdentifier: "com.golden.testapp", localizedName: "GoldenTestApp"),
+            sourceApp: TargetApp(bundleID: "com.golden.testapp", name: "GoldenTestApp"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: policy

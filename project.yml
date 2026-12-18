@@ -114,6 +114,9 @@ targets:
     dependencies:
       - target: Core
       - package: OpenSelection
+        product: OpenSelection
+      - package: OpenSelection
+        product: OpenSelectionDiagnostics
       - package: KeyboardShortcuts
       - package: SDWebImageSwiftUI
       - package: SDWebImageSVGCoder
@@ -132,6 +135,9 @@ targets:
     dependencies:
       - target: OpenClip
       - package: OpenSelection
+        product: OpenSelection
+      - package: OpenSelection
+        product: OpenSelectionDiagnostics
 packages:
   OpenSelection:
     path: Packages/OpenSelection

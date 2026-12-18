@@ -6,7 +6,6 @@
 import SwiftUI
 import AppKit
 import Core
-import OpenSelection
 
 @MainActor
 public struct AddApplicationPage: View {
@@ -29,10 +28,10 @@ public struct AddApplicationPage: View {
 
         for app in NSWorkspace.shared.runningApplications {
             guard app.activationPolicy == .regular,
-                  let identifier = AppIdentity(app).ruleIdentifier,
+                  let identifier = TargetApp(app).ruleIdentifier,
                   !identifier.hasPrefix("com.openclip."),
                   map[identifier] == nil else { continue }
-            let name = app.localizedName ?? AppIdentity(app).processName ?? identifier
+            let name = app.localizedName ?? TargetApp(app).processName ?? identifier
             map[identifier] = InstalledAppInfo(
                 name: name,
                 bundleIdentifier: identifier,
@@ -49,7 +48,7 @@ public struct AddApplicationPage: View {
     }
 
     private func add(_ identifier: String) {
-        RuleEngine.shared.addOrUpdateRule(AppRule(bundleIdentifiers: [identifier]))
+        RuleEngine.shared.addOrUpdateRule(UserAppRule(bundleIdentifiers: [identifier]))
         router.pop()
     }
 

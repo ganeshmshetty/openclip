@@ -8,10 +8,11 @@ final class PasteboardCopyEngineTests: XCTestCase {
         let board = NSPasteboard(name: .init("com.openselection.explicit-capture.\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
         board.setString("Original", forType: .string)
-        let occupied = try await PasteboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: board)
+        let pbCoordinator = PasteboardCoordinator()
+        let occupied = try await pbCoordinator.acquireSession(priority: .userAction, pasteboard: board)
         var checked = false
         var posted = false
-        let engine = PasteboardCopyEngine(isCopyAuthorized: { checked = true; return true })
+        let engine = PasteboardCopyEngine(coordinator: pbCoordinator, isCopyAuthorized: { checked = true; return true })
         let task = Task {
             await engine.captureResponse(pasteboard: board, priority: .userAction, asyncTrigger: {
                 await Task.yield()
@@ -26,7 +27,7 @@ final class PasteboardCopyEngineTests: XCTestCase {
         occupied.commitPermanent()
         let response = await task.value
         XCTAssertEqual(response.status, .selection)
-        XCTAssertNotNil(response.result?.rtf)
+        XCTAssertNotNil(response.result?.rtfData)
         XCTAssertEqual(board.string(forType: .string), "Original")
     }
 
@@ -35,10 +36,11 @@ final class PasteboardCopyEngineTests: XCTestCase {
         let board = NSPasteboard(name: .init("com.openselection.explicit-capture.\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
         board.setString("Original", forType: .string)
-        let occupied = try await PasteboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: board)
+        let pbCoordinator = PasteboardCoordinator()
+        let occupied = try await pbCoordinator.acquireSession(priority: .userAction, pasteboard: board)
         var checked = false
         var posted = false
-        let engine = PasteboardCopyEngine(isCopyAuthorized: { checked = true; return true })
+        let engine = PasteboardCopyEngine(coordinator: pbCoordinator, isCopyAuthorized: { checked = true; return true })
         let task = Task {
             await engine.captureResponse(pasteboard: board, priority: .userAction, trigger: { posted = true })
         }
@@ -101,7 +103,7 @@ final class PasteboardCopyEngineTests: XCTestCase {
         let pasteboard = makePasteboard()
         pasteboard.setString("Original", forType: .string)
 
-        let engine = PasteboardCopyEngine(configuration: SelectionConfiguration(lateCopyGrace: 0.3))
+        let engine = PasteboardCopyEngine(configuration: InternalConfiguration(lateCopyGrace: 0.3))
         let captured = await engine.capture(pasteboard: pasteboard, timeout: 0.05) {
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 100_000_000)
@@ -289,7 +291,7 @@ final class PasteboardCopyEngineTests: XCTestCase {
 
         XCTAssertEqual(captured?.text, "Rich selection")
         XCTAssertEqual(captured?.html, "<b>Rich selection</b>")
-        XCTAssertEqual(captured?.rtf, "{\\rtf1 Rich selection}")
+        XCTAssertEqual(captured?.rtfData, Data("{\\rtf1 Rich selection}".utf8))
         XCTAssertEqual(pasteboard.string(forType: .string), "Original")
     }
 
@@ -331,11 +333,11 @@ final class PasteboardCopyEngineTests: XCTestCase {
 
     @MainActor
     func testBrowserPollingTimeout() {
-        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "com.apple.Safari"), SelectionConfiguration.default.safariPasteboardCopyTimeout)
-        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "com.google.Chrome"), SelectionConfiguration.default.safariPasteboardCopyTimeout)
-        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "org.mozilla.firefox"), SelectionConfiguration.default.safariPasteboardCopyTimeout)
-        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "company.thebrowser.Browser"), SelectionConfiguration.default.safariPasteboardCopyTimeout)
-        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "com.apple.TextEdit"), SelectionConfiguration.default.pasteboardCopyTimeout)
+        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "com.apple.Safari"), InternalConfiguration.default.multiProcessCopyTimeout)
+        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "com.google.Chrome"), InternalConfiguration.default.multiProcessCopyTimeout)
+        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "org.mozilla.firefox"), InternalConfiguration.default.multiProcessCopyTimeout)
+        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "company.thebrowser.Browser"), InternalConfiguration.default.multiProcessCopyTimeout)
+        XCTAssertEqual(PasteboardCopyEngine.pollingTimeout(for: "com.apple.TextEdit"), InternalConfiguration.default.pasteboardCopyTimeout)
     }
 
     /// Regression (macshot / CleanShot): when a foreign overlay owns the key window, the copy must
@@ -472,7 +474,7 @@ final class PasteboardCopyEngineTests: XCTestCase {
 
         XCTAssertEqual(captured?.text, "Copied")
         XCTAssertNotNil(captured?.html)
-        XCTAssertNotNil(captured?.rtf, "an HTML-only copy must still yield an RTF representation")
+        XCTAssertNotNil(captured?.rtfData, "an HTML-only copy must still yield an RTF representation")
     }
 }
 

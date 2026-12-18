@@ -5,7 +5,7 @@ import XCTest
 final class ContextualFilteringTests: XCTestCase {
     
     func createMockContext(with text: String) -> ActionContext {
-        let selection = SelectionContext(text: text, sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let selection = SelectionContext(text: text, sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         return ActionContext(selection: selection, modifiers: [])
     }
     

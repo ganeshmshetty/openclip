@@ -6,7 +6,7 @@ import XCTest
 @testable import OpenClip
 
 @MainActor
-final class HotkeyPasteboardDenialTests: XCTestCase {
+final class PasteboardAccessPolicyTests: XCTestCase {
     private final class SelectionLogSink: LogSink, @unchecked Sendable {
         let messages = OSAllocatedUnfairLock<[String]>(initialState: [])
         func record(date: Date, category: String, level: Core.LogLevel, message: String) {
@@ -15,34 +15,38 @@ final class HotkeyPasteboardDenialTests: XCTestCase {
         }
     }
 
+    private var testBoard: NSPasteboard!
+
     override func setUp() async throws {
         try await super.setUp()
         await MainActor.run {
             TestIsolation.reset()
-            HotkeyManager.shared.selectionMonitor = nil
-            HotkeyManager.shared.pasteboardAccess = PasteboardAccessPolicy()
-            HotkeyManager.shared.didLogPasteboardDenied = false
-            HotkeyManager.shared.didLogSlowPasteboard = false
-            HotkeyManager.shared.clipboardPasteboard = NSPasteboard(
+            let board = NSPasteboard(
                 name: NSPasteboard.Name("OpenClipTests-PasteboardAccess-\(UUID().uuidString)")
             )
+            testBoard = board
+            HotkeyManager.shared.selectionMonitor = nil
+            HotkeyManager.shared.captureSelection = nil
+            HotkeyManager.shared.pasteboardAccessProvider = { .allowed }
+            HotkeyManager.shared.didLogPasteboardDenied = false
+            HotkeyManager.shared.clipboardPasteboard = board
         }
     }
 
     override func tearDown() async throws {
-        HotkeyManager.shared.pasteboardAccess = PasteboardAccessPolicy()
+        HotkeyManager.shared.pasteboardAccessProvider = { Permissions.current.pasteboard }
+        HotkeyManager.shared.captureSelection = nil
         HotkeyManager.shared.didLogPasteboardDenied = false
-        HotkeyManager.shared.didLogSlowPasteboard = false
         HotkeyManager.shared.clipboardPasteboard = .general
+        testBoard?.releaseGlobally()
+        testBoard = nil
         try await super.tearDown()
     }
 
     func testDeniedPasteboardReadBehavesLikeEmptyClipboardAndLogsOnce() throws {
         let manager = HotkeyManager.shared
-        manager.pasteboardAccess = PasteboardAccessPolicy(read: { .denied })
-        let board = HotkeyManager.shared.clipboardPasteboard
-        let snapshot = PasteboardSnapshot.capture(board)
-        defer { snapshot.restore(to: board) }
+        manager.pasteboardAccessProvider = { .denied }
+        let board = testBoard!
         board.clearContents()
         board.setString("clipboard text that must stay unread", forType: .string)
 
@@ -66,16 +70,13 @@ final class HotkeyPasteboardDenialTests: XCTestCase {
         XCTAssertEqual(denialLogs.count, 1, "A denied read must be reported once, not on every hotkey press")
     }
 
-    func testDeniedPasteboardDoesNotInspectSlowTypesInCollectTriggerResponse() async {
+    func testDeniedPasteboardDoesNotReadClipboardInCollectTriggerResponse() async {
         let manager = HotkeyManager.shared
-        manager.pasteboardAccess = PasteboardAccessPolicy(read: { .denied })
-        let board = HotkeyManager.shared.clipboardPasteboard
-        let snapshot = PasteboardSnapshot.capture(board)
-        defer { snapshot.restore(to: board) }
+        manager.pasteboardAccessProvider = { .denied }
+        manager.captureSelection = { _ in .blocked(.pasteboardDenied) }
+        let board = testBoard!
         board.clearContents()
-        let item = NSPasteboardItem()
-        item.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("public.rtfd"))
-        board.writeObjects([item])
+        board.setString("must stay unread", forType: .string)
 
         let sink = SelectionLogSink()
         let previous = Log.currentSinks()
@@ -86,20 +87,20 @@ final class HotkeyPasteboardDenialTests: XCTestCase {
         manager.frontmostPIDProvider = { app.processIdentifier }
         defer { manager.frontmostPIDProvider = { NSWorkspace.shared.frontmostApplication?.processIdentifier } }
 
-        _ = await manager.collectTriggerResponse(frontmostApp: app)
+        let response = await manager.collectTriggerResponse(frontmostApp: app)
 
-        let slowLogs = sink.messages.withLock { messages in
-            messages.filter { $0.contains("slow or lazy") }
+        XCTAssertNil(response.context)
+        XCTAssertEqual(response.status, .copyBlocked)
+        let denialLogs = sink.messages.withLock { messages in
+            messages.filter { $0.contains("system pasteboard access policy") }
         }
-        XCTAssertTrue(slowLogs.isEmpty, "must not inspect pasteboardItems when pasteboard reads are denied")
+        XCTAssertEqual(denialLogs.count, 1)
     }
 
     func testAllowedPasteboardStillReadsClipboardText() throws {
         let manager = HotkeyManager.shared
-        manager.pasteboardAccess = PasteboardAccessPolicy(read: { .allowed })
-        let board = HotkeyManager.shared.clipboardPasteboard
-        let snapshot = PasteboardSnapshot.capture(board)
-        defer { snapshot.restore(to: board) }
+        manager.pasteboardAccessProvider = { .allowed }
+        let board = testBoard!
         board.clearContents()
         board.setString("allowed clipboard text", forType: .string)
 

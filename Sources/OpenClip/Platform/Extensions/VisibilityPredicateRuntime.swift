@@ -231,7 +231,7 @@ public final class VisibilityPredicateRuntime: VisibilityPredicateEvaluating, @u
             : selection.text.trimmingCharacters(in: .whitespacesAndNewlines)
         var input: [String: Any] = [
             "text": selection.text,
-            "app": selection.sourceApp.bundleIdentifier ?? NSNull(),
+            "app": selection.sourceApp.bundleID ?? NSNull(),
             "source": source,
             "editable": selection.isEditable.map { $0 as Any } ?? NSNull(),
             "pasteTarget": request.context.pasteTargetAvailable.map { $0 as Any } ?? NSNull(),

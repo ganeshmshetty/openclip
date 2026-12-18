@@ -23,7 +23,7 @@ final class MenuLessCopyTests: XCTestCase {
                 board.clearContents()
                 board.setString("Selected text", forType: .string)
             },
-            evidence: CopyEvidence("beam-cursor+text-control", .weak),
+            evidence: CopyEvidence(.beamCursorTextControl, .weak),
             requiresEnabledCopyMenu: true
         )
         let result = await AutomaticCopyCapture.capture(
@@ -45,7 +45,7 @@ final class MenuLessCopyTests: XCTestCase {
             var triggers = 0
             let request = CopyRequest(
                 trigger: { triggers += 1 },
-                evidence: CopyEvidence("beam-cursor+text-control", .weak),
+                evidence: CopyEvidence(.beamCursorTextControl, .weak),
                 requiresEnabledCopyMenu: true
             )
             let result = await AutomaticCopyCapture.capture(

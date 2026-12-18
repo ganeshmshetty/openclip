@@ -426,7 +426,7 @@ private enum SwipeTestSupport {
     static func selection(text: String) -> SelectionContext {
         SelectionContext(
             text: text,
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9100),
+            sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 9100),
             cursorPosition: CGPoint(x: 400, y: 300)
         )
     }

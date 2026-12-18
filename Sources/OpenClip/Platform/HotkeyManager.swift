@@ -26,21 +26,19 @@ public final class HotkeyManager {
     private weak var popupController: PopupWindowController?
     private weak var captureTextController: CaptureTextController?
     public weak var selectionMonitor: (any SelectionMonitoring)?
-    internal var retriever: SelectionRetrievalCoordinator?
+    internal var selectionCenter: SelectionCenter = AppSelectionCenter.shared
+    internal var captureSelection: (@MainActor (NSRunningApplication) async -> CaptureOutcome)?
     internal var frontmostPIDProvider: @MainActor @Sendable () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     private var cancellables = Set<AnyCancellable>()
     private var registeredHotkeyIDs: Set<String> = []
-    internal var pasteboardAccess = PasteboardAccessPolicy()
+    internal var pasteboardAccessProvider: @MainActor () -> PasteboardAccess = { Permissions.current.pasteboard }
     /// Clipboard used by the hotkey fast path. Production uses the general pasteboard; tests inject
     /// a unique named board so they never read or overwrite the user's real clipboard.
     internal var clipboardPasteboard: NSPasteboard = .general
     internal var didLogPasteboardDenied = false
-    internal var didLogSlowPasteboard = false
-    internal var cachedDocumentURLProvider: @MainActor (NSRunningApplication) -> URL?? = { app in
-        BrowserDocumentURL.cachedDocumentURL(for: app)
-    }
+    internal var cachedDocumentURLProvider: @MainActor (NSRunningApplication) -> URL?? = { _ in .none }
     internal var documentURLProvider: @MainActor (NSRunningApplication) async -> URL? = { app in
-        await BrowserDocumentURL.focusedDocumentURL(for: app, ignoreCache: true)
+        await AppSelectionCenter.shared.target(for: app).url
     } {
         didSet {
             cachedDocumentURLProvider = { _ in .none }
@@ -49,12 +47,11 @@ public final class HotkeyManager {
     internal private(set) var togglePopupTask: Task<Void, Never>?
 
     internal func resetDocumentURLProviders() {
-        documentURLProvider = { app in
-            await BrowserDocumentURL.focusedDocumentURL(for: app, ignoreCache: true)
+        documentURLProvider = { [weak self] app in
+            let center = self?.selectionCenter ?? AppSelectionCenter.shared
+            return await center.target(for: app).url
         }
-        cachedDocumentURLProvider = { app in
-            BrowserDocumentURL.cachedDocumentURL(for: app)
-        }
+        cachedDocumentURLProvider = { _ in .none }
     }
     
     /// Does not consult `isAppEnabled` ("Appear Automatically" only gates the automatic popup).
@@ -71,9 +68,9 @@ public final class HotkeyManager {
             return false
         }
         // Bundle-less transient helpers cannot be configured, so never trigger.
-        let identity = AppIdentity(frontmost)
-        guard identity.ruleIdentifier != nil else { return false }
-        return !RuleEngine.shared.resolvePolicies(for: identity).disabled
+        let targetApp = TargetApp(frontmost)
+        guard targetApp.ruleIdentifier != nil else { return false }
+        return !RuleEngine.shared.resolvePolicies(for: targetApp).disabled
     }
 
     public func setup(
@@ -141,15 +138,15 @@ public final class HotkeyManager {
         }
 
         if let frontmostApp {
-            let identity = AppIdentity(frontmostApp)
-            if identity.ruleIdentifier != nil {
-                if let bundleID = identity.bundleIdentifier, AppFilter.isExcluded(bundleID: bundleID) {
+            let targetApp = TargetApp(frontmostApp)
+            if targetApp.ruleIdentifier != nil {
+                if let bundleID = targetApp.bundleID, AppFilter.isExcluded(bundleID: bundleID) {
                     return
                 }
-                let policy = RuleEngine.shared.resolvePolicies(for: identity)
+                let policy = RuleEngine.shared.resolvePolicies(for: targetApp)
                 guard !policy.disabled else { return }
                 guard settingsStore.get(.pauseUntilTimestamp) <= Date().timeIntervalSince1970 else { return }
-                if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: identity.bundleIdentifier, policy: policy) {
+                if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: targetApp.bundleID, policy: policy) {
                     let initialPID = frontmostPIDProvider()
                     togglePopupTask = Task { @MainActor [weak self] in
                         guard let self else { return }
@@ -158,7 +155,7 @@ public final class HotkeyManager {
                               KeyboardShortcuts.isEnabled,
                               self.popupController?.isVisible != true,
                               self.frontmostPIDProvider() == initialPID else { return }
-                        let latestPolicy = RuleEngine.shared.resolvePolicies(for: identity)
+                        let latestPolicy = RuleEngine.shared.resolvePolicies(for: targetApp)
                         guard !latestPolicy.disabled,
                               !WebsitePolicyGate.isDisabled(url: url, policy: latestPolicy) else { return }
                         guard let trigger = self.resolveSynchronousTrigger(
@@ -217,36 +214,36 @@ public final class HotkeyManager {
         }
 
         // A nil frontmost app (clipboard-manager handoff) skips per-app checks.
-        let appIdentity: AppIdentity
+        let targetApp: TargetApp
         let policy: AppPolicyContext
         let canUseMonitoredSelection: Bool
 
-        if let identity = frontmostApp.map(AppIdentity.init), identity.ruleIdentifier != nil {
-            if let bundleID = identity.bundleIdentifier, AppFilter.isExcluded(bundleID: bundleID) { return nil }
-            let resolved = RuleEngine.shared.resolvePolicies(for: identity)
+        if let resolvedTarget = frontmostApp.map(TargetApp.init), resolvedTarget.ruleIdentifier != nil {
+            if let bundleID = resolvedTarget.bundleID, AppFilter.isExcluded(bundleID: bundleID) { return nil }
+            let resolved = RuleEngine.shared.resolvePolicies(for: resolvedTarget)
             if resolved.disabled { return nil }
             if !skipWebsiteCheck,
                let frontmostApp,
-               WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: identity.bundleIdentifier, policy: resolved),
+               WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: resolvedTarget.bundleID, policy: resolved),
                case .some(let cachedURL) = cachedDocumentURLProvider(frontmostApp),
                WebsitePolicyGate.isDisabled(url: cachedURL, policy: resolved) {
                 return nil
             }
-            appIdentity = identity
+            targetApp = resolvedTarget
             policy = resolved
             canUseMonitoredSelection = true
         } else {
             // No identifiable app: per-app rules cannot apply; only the global pause does.
-            appIdentity = AppIdentity(bundleIdentifier: nil, localizedName: nil)
+            targetApp = TargetApp(bundleID: nil, name: nil)
             policy = .default
             canUseMonitoredSelection = false
         }
 
         // 1. Fast path: reuse active monitored selection if fresh (requires a known app)
         if canUseMonitoredSelection,
-           let monitored = selectionMonitor?.synchronousSelection(for: appIdentity) {
+           let monitored = selectionMonitor?.synchronousSelection(for: targetApp) {
             let text = monitored.context.text
-            if TextSanitizer.isSubstantial(text),
+            if Constants.isSubstantialText(text),
                text.utf8.count <= Constants.maxTextLength {
                 let context = monitored.context.with(cursorPosition: NSEvent.mouseLocation)
                 return (context, monitored.canPaste)
@@ -265,11 +262,11 @@ public final class HotkeyManager {
             lastFallbackClipboard = (currentChangeCount, clipboard)
         }
 
-        if TextSanitizer.isSubstantial(retrievedText),
+        if Constants.isSubstantialText(retrievedText),
            retrievedText.utf8.count <= Constants.maxTextLength {
             let context = SelectionContext(
                 text: retrievedText,
-                sourceApp: appIdentity,
+                sourceApp: targetApp,
                 cursorPosition: NSEvent.mouseLocation,
                 selectionBounds: nil,
                 timestamp: Date(),
@@ -285,7 +282,7 @@ public final class HotkeyManager {
         // 3. Fallback to empty context so search palette still opens for standalone actions
         let emptyContext = SelectionContext(
             text: "",
-            sourceApp: appIdentity,
+            sourceApp: targetApp,
             cursorPosition: NSEvent.mouseLocation,
             selectionBounds: nil,
             timestamp: Date(),
@@ -297,7 +294,7 @@ public final class HotkeyManager {
     }
 
     private func clipboardString(from pasteboard: NSPasteboard) -> String? {
-        guard !pasteboardAccess.deniesReads else {
+        guard pasteboardAccessProvider() != .denied else {
             if !didLogPasteboardDenied {
                 didLogPasteboardDenied = true
                 Log.selection.notice("clipboard reads are denied by the system pasteboard access policy")
@@ -399,18 +396,16 @@ public final class HotkeyManager {
             requestedPID: requestedPID,
             selectionMonitor: selectionMonitor,
             popupController: popupController,
-            retriever: retriever,
-            pasteboardAccess: pasteboardAccess,
+            selectionCenter: selectionCenter,
+            captureSelection: captureSelection,
+            pasteboardAccessProvider: pasteboardAccessProvider,
             clipboardPasteboard: clipboardPasteboard,
             didLogPasteboardDenied: didLogPasteboardDenied,
-            didLogSlowPasteboard: didLogSlowPasteboard,
-            updatePasteboardLogFlags: { [weak self] denied, slow in
+            updatePasteboardDeniedFlag: { [weak self] denied in
                 self?.didLogPasteboardDenied = denied
-                self?.didLogSlowPasteboard = slow
             },
             policyResolver: { RuleEngine.shared.resolvePolicies(for: $0) },
             documentURLProvider: documentURLProvider,
-            currentCursorProvider: { CursorClassifier.current },
             currentMouseLocation: { NSEvent.mouseLocation },
             now: { Date() },
             isAuthorized: { [weak self] app, requiredPID, generation in

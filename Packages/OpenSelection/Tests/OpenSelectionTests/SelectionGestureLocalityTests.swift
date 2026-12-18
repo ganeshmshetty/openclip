@@ -1,5 +1,5 @@
 import XCTest
-@testable import OpenSelectionCore
+import OpenSelectionCore
 
 final class SelectionGestureLocalityTests: XCTestCase {
     private let screens = SelectionGestureLocality.ScreenLayout(

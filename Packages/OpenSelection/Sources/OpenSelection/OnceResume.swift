@@ -2,8 +2,8 @@
 // OpenSelection
 //
 // Thread-safe once-resume guard and cancellable task box used by watchdog patterns.
-import Foundation
-import os
+internal import Foundation
+internal import os
 
 /// Guarantees a `CheckedContinuation` is resumed exactly once when two or more racing producers
 /// (a worker and a deadline watchdog) may both try to settle it.

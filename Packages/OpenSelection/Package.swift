@@ -2,6 +2,10 @@
 
 import PackageDescription
 
+let swiftSettings: [SwiftSetting] = [
+    .enableUpcomingFeature("InternalImportsByDefault")
+]
+
 let package = Package(
     name: "OpenSelection",
     platforms: [
@@ -16,6 +20,10 @@ let package = Package(
             name: "OpenSelection",
             targets: ["OpenSelection"]
         ),
+        .library(
+            name: "OpenSelectionDiagnostics",
+            targets: ["OpenSelectionDiagnostics"]
+        ),
         .executable(
             name: "openselection-diagnose",
             targets: ["openselection-diagnose"]
@@ -25,19 +33,28 @@ let package = Package(
     targets: [
         .target(
             name: "OpenSelectionCore",
-            dependencies: []
+            dependencies: [],
+            swiftSettings: swiftSettings
         ),
         .target(
             name: "OpenSelection",
-            dependencies: ["OpenSelectionCore"]
+            dependencies: ["OpenSelectionCore"],
+            swiftSettings: swiftSettings
+        ),
+        .target(
+            name: "OpenSelectionDiagnostics",
+            dependencies: ["OpenSelection", "OpenSelectionCore"],
+            swiftSettings: swiftSettings
         ),
         .executableTarget(
             name: "openselection-diagnose",
-            dependencies: ["OpenSelection"]
+            dependencies: ["OpenSelectionDiagnostics"],
+            swiftSettings: swiftSettings
         ),
         .testTarget(
             name: "OpenSelectionTests",
-            dependencies: ["OpenSelection", "OpenSelectionCore"]
+            dependencies: ["OpenSelection", "OpenSelectionCore", "OpenSelectionDiagnostics"],
+            swiftSettings: swiftSettings
         ),
     ],
     swiftLanguageModes: [.v6]

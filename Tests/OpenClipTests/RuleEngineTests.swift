@@ -321,17 +321,17 @@ final class RuleEngineTests: XCTestCase {
     @MainActor
     func testMenuCopyAppsMacroResolvesUseMenuCopy() async throws {
         let vsCodeContext = RuleEngine.shared.resolvePolicies(for: "com.microsoft.VSCode")
-        XCTAssertEqual(vsCodeContext.retrievalMode, .keyboardCopy, "VS Code should resolve keyboard-copy retrieval mode")
+        XCTAssertEqual(vsCodeContext.capture, CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false))
         XCTAssertFalse(vsCodeContext.useMenuCopy, "VS Code should not use menu copy")
         
         let zedContext = RuleEngine.shared.resolvePolicies(for: "dev.zed.Zed")
-        XCTAssertEqual(zedContext.retrievalMode, .keyboardCopy, "Zed should resolve keyboard-copy retrieval mode")
+        XCTAssertEqual(zedContext.capture, CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
         
         let alacrittyContext = RuleEngine.shared.resolvePolicies(for: "org.alacritty")
-        XCTAssertEqual(alacrittyContext.retrievalMode, .menuCopy, "Alacritty should resolve menu-copy retrieval mode")
+        XCTAssertEqual(alacrittyContext.capture, CapturePolicy(allowed: [.menuCopy], preferCopy: true))
         
         let randomContext = RuleEngine.shared.resolvePolicies(for: "com.random.app")
-        XCTAssertEqual(randomContext.retrievalMode, .axTextControl, "Random app should stay on the default retrieval mode")
+        XCTAssertEqual(randomContext.capture, .automatic, "Random app should stay on the default capture policy")
         XCTAssertFalse(randomContext.useMenuCopy, "Random app should resolve useMenuCopy policy to false")
     }
 
@@ -356,7 +356,7 @@ final class RuleEngineTests: XCTestCase {
         
         let context = RuleEngine.shared.resolvePolicies(for: "com.legacy.app")
         XCTAssertTrue(context.useMenuCopy)
-        XCTAssertEqual(context.retrievalMode, .menuCopy, "Legacy use-menu-copy: true should alias to .menuCopy")
+        XCTAssertEqual(context.capture, CapturePolicy(allowed: [.menuCopy], preferCopy: true), "Legacy use-menu-copy: true should alias to menu copy")
     }
 
     @MainActor
@@ -381,7 +381,7 @@ final class RuleEngineTests: XCTestCase {
 
         let context = RuleEngine.shared.resolvePolicies(for: "com.legacy.explicit")
         XCTAssertTrue(context.useMenuCopy)
-        XCTAssertEqual(context.retrievalMode, .axTextControl, "explicit ax-text-control must opt out of the legacy menu-copy alias")
+        XCTAssertEqual(context.capture, .automatic, "explicit ax-text-control must opt out of the legacy menu-copy alias")
     }
 
     @MainActor
@@ -404,25 +404,25 @@ final class RuleEngineTests: XCTestCase {
         await RuleEngine.shared.loadRules(from: tempURL)
         
         let context = RuleEngine.shared.resolvePolicies(for: "com.test.browser")
-        XCTAssertEqual(context.retrievalMode, .browserScript, "retrieval-mode: browser-script should resolve for a matching bundle")
+        XCTAssertEqual(context.capture, AppRetrievalMode.browserScript.capturePolicy, "retrieval-mode: browser-script should resolve for a matching bundle")
     }
 
     @MainActor
     func testBrowserScriptModeResolvesForBrowserGroups() async throws {
         let safariContext = RuleEngine.shared.resolvePolicies(for: "com.apple.Safari")
-        XCTAssertEqual(safariContext.retrievalMode, .axWebArea)
+        XCTAssertEqual(safariContext.capture, CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false))
         
         let firefoxContext = RuleEngine.shared.resolvePolicies(for: "org.mozilla.firefox")
-        XCTAssertEqual(firefoxContext.retrievalMode, .axWebArea)
+        XCTAssertEqual(firefoxContext.capture, CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false))
         
         let arcContext = RuleEngine.shared.resolvePolicies(for: "company.thebrowser.Browser")
-        XCTAssertEqual(arcContext.retrievalMode, .axWebArea)
+        XCTAssertEqual(arcContext.capture, CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false))
     }
 
     @MainActor
     func testKeyboardCopyModeResolvesForCodeEditorApps() async throws {
         let vsCodeContext = RuleEngine.shared.resolvePolicies(for: "com.microsoft.VSCode")
-        XCTAssertEqual(vsCodeContext.retrievalMode, .keyboardCopy)
+        XCTAssertEqual(vsCodeContext.capture, CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false))
         XCTAssertFalse(vsCodeContext.denyPaste)
     }
 
@@ -430,15 +430,15 @@ final class RuleEngineTests: XCTestCase {
     func testDenyPasteModeResolvesForTerminalAndGhostty() async throws {
         let terminalContext = RuleEngine.shared.resolvePolicies(for: "com.apple.Terminal")
         XCTAssertTrue(terminalContext.denyPaste)
-        XCTAssertEqual(terminalContext.retrievalMode, .keyboardCopy)
+        XCTAssertEqual(terminalContext.capture, CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
 
         let itermContext = RuleEngine.shared.resolvePolicies(for: "com.googlecode.iterm2")
         XCTAssertTrue(itermContext.denyPaste)
-        XCTAssertEqual(itermContext.retrievalMode, .keyboardCopy)
+        XCTAssertEqual(itermContext.capture, CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
 
         let ghosttyContext = RuleEngine.shared.resolvePolicies(for: "com.mitchellh.ghostty")
         XCTAssertTrue(ghosttyContext.denyPaste)
-        XCTAssertEqual(ghosttyContext.retrievalMode, .menuCopy)
+        XCTAssertEqual(ghosttyContext.capture, CapturePolicy(allowed: [.menuCopy], preferCopy: true))
     }
 
     @MainActor
@@ -534,7 +534,7 @@ final class RuleEngineTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: tempURL) }
 
         RuleEngine.shared.addOrUpdateRule(
-            AppRule(bundleIdentifiers: ["com.utmapp.UTM"], disabled: false),
+            UserAppRule(bundleIdentifiers: ["com.utmapp.UTM"], disabled: false),
             saveURL: tempURL
         )
 
@@ -544,8 +544,8 @@ final class RuleEngineTests: XCTestCase {
     @MainActor
     func testPagesUsesKeyboardCopyForItsAXOpaqueTextEngine() {
         XCTAssertEqual(
-            RuleEngine.shared.resolvePolicies(for: "com.apple.iWork.Pages").retrievalMode,
-            .keyboardCopy
+            RuleEngine.shared.resolvePolicies(for: "com.apple.iWork.Pages").capture,
+            CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)
         )
     }
 
@@ -554,5 +554,36 @@ final class RuleEngineTests: XCTestCase {
         XCTAssertFalse(AppFilter.isExcluded(bundleID: "com.utmapp.UTM"))
         XCTAssertFalse(AppFilter.isExcluded(bundleID: "com.parallels.desktop.console"))
         XCTAssertFalse(AppFilter.isExcluded(bundleID: "com.adobe.Photoshop"))
+    }
+
+    func testAXTextControlModePreservesCopyFallback() {
+        XCTAssertEqual(AppRetrievalMode.axTextControl.capturePolicy, .automatic)
+    }
+
+    func testMenuCopyAppsTokenExcludesMixedModeEditors() async throws {
+        let json = """
+        {
+            "rules": [
+                {
+                    "bundle-identifiers": [":menu-copy-apps:"],
+                    "hotkey-only": true
+                }
+            ]
+        }
+        """.data(using: .utf8)!
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("menu_copy_token_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        try json.write(to: tempURL)
+
+        await RuleEngine.shared.loadRules(from: tempURL)
+
+        let ghosttyPolicy = await RuleEngine.shared.resolvePolicies(for: "com.mitchellh.ghostty")
+        let pagesPolicy = await RuleEngine.shared.resolvePolicies(for: "com.apple.iWork.Pages")
+        let zedPolicy = await RuleEngine.shared.resolvePolicies(for: "dev.zed.Zed")
+        let textEditPolicy = await RuleEngine.shared.resolvePolicies(for: "com.apple.TextEdit")
+        XCTAssertTrue(ghosttyPolicy.hotkeyOnly)
+        XCTAssertFalse(pagesPolicy.hotkeyOnly)
+        XCTAssertFalse(zedPolicy.hotkeyOnly)
+        XCTAssertFalse(textEditPolicy.hotkeyOnly)
     }
 }

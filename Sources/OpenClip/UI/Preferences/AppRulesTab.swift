@@ -269,8 +269,8 @@ private struct WebsiteRowView: View {
 
 @MainActor
 private struct AppRuleRowView: View {
-    let rule: AppRule
-    let onUpdate: (AppRule) -> Void
+    let rule: UserAppRule
+    let onUpdate: (UserAppRule) -> Void
     let onDelete: () -> Void
 
     private var identifier: String {
@@ -340,7 +340,7 @@ private struct AppRuleRowView: View {
             Toggle("", isOn: Binding(
                 get: { !isDisabled },
                 set: { isEnabled in
-                    let updated = AppRule(
+                    let updated = UserAppRule(
                         bundleIdentifiers: rule.bundleIdentifiers,
                         disabled: !isEnabled,
                         hotkeyOnly: rule.hotkeyOnly,
@@ -359,7 +359,7 @@ private struct AppRuleRowView: View {
             // Three-Dots (...) Actions Menu
             Menu {
                 Button {
-                    let updated = AppRule(
+                    let updated = UserAppRule(
                         bundleIdentifiers: rule.bundleIdentifiers,
                         disabled: rule.disabled,
                         hotkeyOnly: isHotkeyOnly ? nil : true,
@@ -379,7 +379,7 @@ private struct AppRuleRowView: View {
                 }
 
                 Button {
-                    let updated = AppRule(
+                    let updated = UserAppRule(
                         bundleIdentifiers: rule.bundleIdentifiers,
                         disabled: rule.disabled,
                         hotkeyOnly: rule.hotkeyOnly,

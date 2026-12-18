@@ -119,4 +119,24 @@ public enum Constants {
     
     // Preferences Keys
     public static let disabledActionIDsKey: String = "disabledActionIDs"
+
+    private static let nonSubstantialScalars: CharacterSet = {
+        var set = CharacterSet()
+        set.formUnion(.controlCharacters)
+        set.formUnion(.whitespacesAndNewlines)
+        let invisible: [Unicode.Scalar] = [
+            "\u{0000}", "\u{00A0}", "\u{200B}", "\u{200C}", "\u{200D}",
+            "\u{200E}", "\u{200F}", "\u{202A}", "\u{202B}", "\u{202C}",
+            "\u{202D}", "\u{202E}", "\u{2060}", "\u{FEFF}", "\u{FFFC}",
+            "\u{FFF9}", "\u{FFFA}", "\u{FFFB}"
+        ]
+        for scalar in invisible { set.insert(scalar) }
+        return set
+    }()
+
+    /// True when `text` contains at least one visible, non-control character.
+    public static func isSubstantialText(_ text: String?) -> Bool {
+        guard let text, !text.isEmpty else { return false }
+        return text.unicodeScalars.contains { !nonSubstantialScalars.contains($0) }
+    }
 }

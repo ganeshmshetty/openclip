@@ -5,48 +5,67 @@ import OpenSelection
 /// Explicit action-time enrichment; discovery remains free of extra clipboard operations.
 @MainActor
 struct ActionSelectionCapture {
+    var selectionCenter: SelectionCenter = AppSelectionCenter.shared
     var isSelectionCurrent: @MainActor @Sendable (SelectionContext) -> Bool = { _ in true }
-    var frontmostPID: @MainActor () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
-    var activateSource: @MainActor (pid_t) async -> Bool = SelectionCaptureOperation.defaultActivateSource
-    var pasteboard: NSPasteboard = .general
-    var postCopy: @MainActor () -> Void = {
-        KeyboardEventPoster.postKey(keyCode: SelectionConfiguration.default.copyVirtualKey, flags: .maskCommand)
+    var runningAppProvider: @MainActor @Sendable (pid_t) -> NSRunningApplication? = { pid in
+        NSRunningApplication(processIdentifier: pid)
     }
+    var captureRich: (@MainActor @Sendable (NSRunningApplication) async -> CaptureOutcome)? = nil
 
     func capture(_ selection: SelectionContext) async throws -> SelectionContext {
         guard selection.source == .selection else { return selection }
-        guard let pid = selection.sourceApp.processIdentifier, pid > 0 else {
-            throw failure(for: .sourceUnavailable)
+        guard isSelectionCurrent(selection),
+              let pid = selection.sourceApp.pid, pid > 0,
+              let app = runningAppProvider(pid) else {
+            throw failure(for: .targetUnavailable)
         }
-        let operation = SelectionCaptureOperation(
-            frontmostPID: frontmostPID,
-            activateSource: activateSource,
-            pasteboard: pasteboard,
-            postCopy: postCopy
-        )
-        do {
-            let content = try await operation.capture(
-                sourcePID: pid,
-                bundleIdentifier: selection.sourceApp.bundleIdentifier,
-                useMenuCopy: selection.appPolicy.useMenuCopy || selection.appPolicy.retrievalMode == .menuCopy,
-                isSelectionCurrent: { isSelectionCurrent(selection) }
+        let outcome = if let captureRich {
+            await captureRich(app)
+        } else {
+            await selectionCenter.capture(in: app, mode: .explicit, formats: .rich)
+        }
+        guard isSelectionCurrent(selection) else {
+            throw failure(for: .targetUnavailable)
+        }
+        switch outcome {
+        case .selected(let captured):
+            let rtfString = captured.rich?.rtf.flatMap(RichTextCoding.string(from:))
+            return selection.withRichContent(
+                html: captured.rich?.html,
+                rtf: rtfString,
+                flavors: captured.rich?.flavors ?? []
             )
-            return selection.withRichContent(html: content.html, rtf: content.rtf, flavors: content.flavors)
-        } catch let error as SelectionCaptureError {
-            throw failure(for: error)
+        case .empty:
+            throw failure(for: .targetUnavailable)
+        case .blocked(let reason):
+            switch reason {
+            case .overlayActive:
+                throw failure(for: .copyBlocked)
+            case .pasteboardDenied, .slowPasteboard, .copyEvidenceMissing, .copyBlocked:
+                throw failure(for: .commandUnavailable)
+            case .ruleDisabled, .excludedApp:
+                throw failure(for: .targetUnavailable)
+            }
+        case .failed(let reason):
+            switch reason {
+            case .timedOut:
+                throw failure(for: .timedOut)
+            case .targetChanged, .busy, .cancelled, .tooLarge, .internalError:
+                throw failure(for: .targetUnavailable)
+            }
         }
     }
 
-    private func failure(for error: SelectionCaptureError) -> NSError {
+    private func failure(for error: OpenSelectionError) -> NSError {
         let message: String
         switch error {
-        case .sourceUnavailable:
+        case .targetUnavailable, .cancelled:
             message = String(localized: "The source selection is no longer available.")
-        case .copyOverlayPresent:
+        case .copyBlocked:
             message = String(localized: "Finish the screen capture before copying.")
-        case .copyCommandUnavailable:
+        case .commandUnavailable, .pasteboardDenied:
             message = String(localized: "The application's Copy command is unavailable.")
-        case .copyTimedOut:
+        case .timedOut:
             message = String(localized: "The application did not confirm Copy in time.")
         }
         return NSError(

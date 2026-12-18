@@ -82,7 +82,7 @@ public final class PermissionManager: ObservableObject {
     /// behavior is still `.default`, do a programmatic read first so macOS files OpenClip under the
     /// pane and shows its access prompt.
     public func requestPasteboardAccess() {
-        if PasteboardAccessPolicy().isUnconfigured {
+        if Permissions.current.pasteboard == .ask {
             _ = NSPasteboard.general.string(forType: .string)
         }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard") {
@@ -154,6 +154,6 @@ public final class PermissionManager: ObservableObject {
     }
 
     private static func queryPasteboardAccessDenied() -> Bool {
-        PasteboardAccessPolicy().deniesReads
+        Permissions.current.pasteboard == .denied
     }
 }

@@ -1,18 +1,21 @@
-import AppKit
+// SelectionGestureWindow.swift
+// OpenSelection
+//
+// Window-server geometry letting the monitor reject moves/resizes even when an old text
+// selection remains focused.
+internal import AppKit
 
-/// Window-server geometry lets the monitor reject moves/resizes even when an old text
-/// selection remains focused. No window titles or contents are read.
-public struct SelectionGestureWindow: Sendable {
-    public let id: CGWindowID
-    public let frame: CGRect
+internal struct SelectionGestureWindow: Sendable {
+    let id: CGWindowID
+    let frame: CGRect
 
-    public init(id: CGWindowID, frame: CGRect) {
+    init(id: CGWindowID, frame: CGRect) {
         self.id = id
         self.frame = frame
     }
 
     @MainActor
-    public static func at(_ point: CGPoint) -> SelectionGestureWindow? {
+    static func at(_ point: CGPoint) -> SelectionGestureWindow? {
         guard NSClassFromString("XCTestCase") == nil,
               let screenTop = NSScreen.screens.first?.frame.maxY,
               let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
@@ -29,7 +32,7 @@ public struct SelectionGestureWindow: Sendable {
         return nil
     }
 
-    public static func currentFrame(for id: CGWindowID) -> CGRect? {
+    static func currentFrame(for id: CGWindowID) -> CGRect? {
         guard let windows = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]],
               let window = windows.first else { return nil }
         return bounds(of: window)
