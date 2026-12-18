@@ -268,10 +268,11 @@ internal struct SelectionReplacer {
         diagnostics: (any DiagnosticSink)? = nil,
         operation: @escaping @Sendable (_ deadline: ContinuousClock.Instant, _ beginWrite: @Sendable () -> Bool) -> Bool?
     ) async -> DirectAXReplaceOutcome {
+        let deadline = AXDeadlineRunner.deadline(after: timeout)
         let stateLock = OSAllocatedUnfairLock(initialState: DirectAXWriteState())
         let beginWrite: @Sendable () -> Bool = {
             stateLock.withLock { state in
-                guard !state.timedOut else { return false }
+                guard !state.timedOut, ContinuousClock.now < deadline else { return false }
                 state.phase = .attempted
                 return true
             }
@@ -284,10 +285,10 @@ internal struct SelectionReplacer {
             onTimeout: {
                 stateLock.withLock { $0.timedOut = true }
             }
-        ) { deadline in
-            guard let wrote = operation(deadline, beginWrite) else { return false }
+        ) { workerDeadline in
+            guard let wrote = operation(workerDeadline, beginWrite) else { return false }
             stateLock.withLock { state in
-                if state.phase == .attempted {
+                if state.phase == .attempted && !state.timedOut && ContinuousClock.now < workerDeadline {
                     state.phase = wrote ? .succeeded : .rejected
                 }
             }

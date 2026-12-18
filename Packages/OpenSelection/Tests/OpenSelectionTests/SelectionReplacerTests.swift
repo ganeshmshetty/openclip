@@ -356,20 +356,24 @@ final class SelectionReplacerTests: XCTestCase {
             runner: runner,
             timeout: 0.02,
             maxConcurrent: 2
-        ) { _, beginWrite in
-            Thread.sleep(forTimeInterval: 0.06)
+        ) { deadline, beginWrite in
+            while ContinuousClock.now < deadline {
+                Thread.sleep(forTimeInterval: 0.005)
+            }
             XCTAssertFalse(beginWrite(), "Timed-out runner must abort before mutating AX attribute")
             return nil
         }
         XCTAssertEqual(beforeWrite, .notReplaced)
 
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
         let duringWrite = await SelectionReplacer.runBoundedDirectAXReplace(
             runner: runner,
-            timeout: 0.02,
+            timeout: 0.1,
             maxConcurrent: 2
         ) { _, beginWrite in
             guard beginWrite() else { return nil }
-            Thread.sleep(forTimeInterval: 0.06)
+            _ = release.wait(timeout: .now() + 2.0)
             return true
         }
         XCTAssertEqual(duringWrite, .unknownInFlight)
