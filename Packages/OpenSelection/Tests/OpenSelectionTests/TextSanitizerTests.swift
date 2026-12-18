@@ -1,5 +1,5 @@
 import XCTest
-@testable import OpenSelection
+import OpenSelectionCore
 
 final class TextSanitizerTests: XCTestCase {
 

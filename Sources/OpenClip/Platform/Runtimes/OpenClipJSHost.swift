@@ -1074,7 +1074,7 @@ public final class OpenClipJSHost: @unchecked Sendable {
 
         // Resolution order: configuration > toast > effects > string return > success.
         let effects = evaluation.effects
-        let sourceID = request.context.selection.sourceApp.bundleIdentifier
+        let sourceID = request.context.selection.sourceApp.bundleID
         let browserID = BrowserDetector.isBrowser(bundleIdentifier: sourceID) ? sourceID : nil
         let raw: ActionResult
         if let configuration = collected.configuration {
@@ -1200,7 +1200,7 @@ public final class OpenClipJSHost: @unchecked Sendable {
         matchedText: String,
         captures: [String],
         detected: DetectedContent,
-        sourceApp: AppIdentity,
+        sourceApp: TargetApp,
         isSecondaryClick: Bool,
         options: [String: Any],
         pasteboardContent: PasteboardContent,
@@ -1233,8 +1233,8 @@ public final class OpenClipJSHost: @unchecked Sendable {
         ]
         input.setObject(detectedValues, forKeyedSubscript: "detected")
 
-        app.setObject(sourceApp.bundleIdentifier ?? "", forKeyedSubscript: "bundleID")
-        app.setObject(sourceApp.localizedName ?? "", forKeyedSubscript: "name")
+        app.setObject(sourceApp.bundleID ?? "", forKeyedSubscript: "bundleID")
+        app.setObject(sourceApp.name ?? "", forKeyedSubscript: "name")
         input.setObject(app, forKeyedSubscript: "app")
         let activeTag = AppLocale.primaryLocaleIdentifier(preferredTags: preferredTags)
         let fullLangTag = AppLocale.primaryLanguageTag(preferredTags: preferredTags)

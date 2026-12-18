@@ -324,13 +324,10 @@ public final class ToastPanelController {
 
     private static func defaultCopyToPasteboard(_ text: String) {
         Task { @MainActor in
-            let session = try? await PasteboardCoordinator.shared.acquireSession(
-                priority: .userAction,
-                pasteboard: .general
-            )
-            defer { session?.commitPermanent() }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            try? await AppSelectionCenter.shared.withPasteboard(priority: .userAction) { pasteboard in
+                pasteboard.clearContents()
+                pasteboard.setString(text, forType: .string)
+            }
         }
     }
 

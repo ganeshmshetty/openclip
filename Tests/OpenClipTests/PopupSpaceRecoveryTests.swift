@@ -29,7 +29,7 @@ final class PopupSpaceRecoveryTests: XCTestCase {
         let panel = SpaceTestPanel()
         controller.panel = panel
         controller.startTestSession(for: SelectionContext(text: "private selection",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test.source", processIdentifier: 99999), traceID: 42))
+            sourceApp: TargetApp(bundleID: "com.test.source", pid: 99999), traceID: 42))
         return (controller, panel)
     }
 
@@ -102,7 +102,7 @@ final class PopupSpaceRecoveryTests: XCTestCase {
         let (controller, panel) = fixture()
         let oldAttempt = controller.presentationAttemptID
         controller.startTestSession(for: SelectionContext(text: "replacement",
-            sourceApp: AppIdentity(processIdentifier: 99999)))
+            sourceApp: TargetApp(pid: 99999)))
         XCTAssertFalse(controller.recoverPopupSpaceIfNeeded(for: oldAttempt, frontmostPID: 99999))
         XCTAssertTrue(panel.ordering.isEmpty)
         let currentAttempt = controller.presentationAttemptID
@@ -359,7 +359,7 @@ final class PopupSpaceRecoveryTests: XCTestCase {
         controller.pinCard()
         controller.startTestSession(for: SelectionContext(
             text: "next selection",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test.other", processIdentifier: 88888),
+            sourceApp: TargetApp(bundleID: "com.test.other", pid: 88888),
             traceID: 43
         ))
         XCTAssertFalse(controller.modeStore.isCardPinned)

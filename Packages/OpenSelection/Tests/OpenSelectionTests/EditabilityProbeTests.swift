@@ -5,20 +5,20 @@ import XCTest
 
 final class EditabilityProbeTests: XCTestCase {
     func testProbeReturnsLookupResult() async {
-        let probe = EditabilityProbe(lookup: { _ in true })
+        let probe = EditabilityProbe(lookup: { _, _ in true })
         let result = await probe.probe()
         XCTAssertEqual(result, true)
     }
 
     func testProbeReturnsNilWhenFocusedElementIsUnavailable() async {
-        let probe = EditabilityProbe(lookup: { _ in nil })
+        let probe = EditabilityProbe(lookup: { _, _ in nil })
         let result = await probe.probe()
         XCTAssertNil(result)
     }
 
     func testProbeRespectsDeadlineWatchdog() async {
         let probe = EditabilityProbe(
-            lookup: { _ in
+            lookup: { _, _ in
                 Thread.sleep(forTimeInterval: 0.1)
                 return true
             },
@@ -60,7 +60,7 @@ final class EditabilityProbeTests: XCTestCase {
             XCTAssertFalse(Thread.isMainThread)
             XCTAssertEqual(pid, 99991)
             XCTAssertEqual(axPoint, point)
-            XCTAssertGreaterThan(deadline.timeIntervalSinceNow, 0)
+            XCTAssertGreaterThan(deadline, ContinuousClock.now)
             started.fulfill()
             _ = unblock.wait(timeout: .now() + 2)
             finished.fulfill()

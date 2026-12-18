@@ -71,7 +71,7 @@ final class ActionRegistryGroupTests: XCTestCase {
 
         let selection = SelectionContext(
             text: "hello",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default
@@ -94,7 +94,7 @@ final class ActionRegistryGroupTests: XCTestCase {
 
         let selection = SelectionContext(
             text: "hello",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default
@@ -122,7 +122,7 @@ final class ActionRegistryGroupTests: XCTestCase {
 
         let selection = SelectionContext(
             text: "hello",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default

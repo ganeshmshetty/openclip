@@ -27,7 +27,7 @@ public struct OpenURLAction: ConfigurableAction {
             .filter { seen.insert($0).inserted }
             .compactMap { URL(string: $0) }
         if !urls.isEmpty {
-            let sourceBundleID = context.selection.sourceApp.bundleIdentifier
+            let sourceBundleID = context.selection.sourceApp.bundleID
             let results: [ActionResult] = urls.map { url in
                 if let browserID = BrowserDetector.browserToOpen(url, sourceBundleIdentifier: sourceBundleID) {
                     return .openURLInApp(url: url, appBundleIdentifier: browserID)

@@ -37,15 +37,14 @@ final class PasteAvailabilityProbeTests: XCTestCase {
     @MainActor
     func testCanPasteHonorsPolicyDenyPaste() async {
         let probe = PasteAvailabilityProbe(lookup: { _ in true })
-        let policy = SelectionPolicy(denyPaste: true)
-        let canPaste = await probe.canPaste(in: NSRunningApplication.current, policy: policy)
+        let canPaste = await probe.canPaste(in: NSRunningApplication.current, allowsPaste: false)
         XCTAssertEqual(canPaste, false)
     }
 
     @MainActor
     func testCanPasteReturnsLookupResult() async {
         let probe = PasteAvailabilityProbe(lookup: { _ in true })
-        let canPaste = await probe.canPaste(in: NSRunningApplication.current, policy: .default)
+        let canPaste = await probe.canPaste(in: NSRunningApplication.current, allowsPaste: nil)
         XCTAssertEqual(canPaste, true)
     }
 
@@ -73,7 +72,7 @@ final class PasteAvailabilityProbeTests: XCTestCase {
                 XCTAssertEqual(pid, 42)
                 XCTAssertNotNil(deadline)
                 if let deadline {
-                    XCTAssertGreaterThan(deadline, Date())
+                    XCTAssertGreaterThan(deadline, ContinuousClock.now)
                 }
                 deadlineReceived.fulfill()
                 return true
@@ -127,7 +126,7 @@ final class PasteAvailabilityProbeGateTests: XCTestCase {
     }
 
     func testSaturatedGateRecoversOnlyAfterWorkersExit() async {
-        let limit = SelectionConfiguration.default.pasteProbeMaxConcurrent
+        let limit = SelectionCenter.Configuration.default.pasteProbeMaxConcurrent
         let started = expectation(description: "cap-filling lookups started")
         started.expectedFulfillmentCount = limit
         started.assertForOverFulfill = true
@@ -185,7 +184,7 @@ final class PasteAvailabilityProbeGateTests: XCTestCase {
 
     func testCompletedLookupsReleasePermitsAndPropagateResults() async {
         let answers: [Bool?] = [true, false, nil, true, false, nil]
-        XCTAssertGreaterThan(answers.count, SelectionConfiguration.default.pasteProbeMaxConcurrent)
+        XCTAssertGreaterThan(answers.count, SelectionCenter.Configuration.default.pasteProbeMaxConcurrent)
         for expected in answers {
             let probe = PasteAvailabilityProbe(lookup: { _ in expected }, timeout: 1.0)
             let start = Date()

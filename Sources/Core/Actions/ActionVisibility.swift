@@ -46,7 +46,7 @@ public enum ActionVisibility {
     ) -> (enabled: Bool, match: ActionMatchInfo) {
         let text = context.selection.text
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sourceBundleID = context.selection.sourceApp.bundleIdentifier
+        let sourceBundleID = context.selection.sourceApp.bundleID
         let noMatch = ActionMatchInfo(text: text, matchedText: text, captures: [], sourceBundleID: sourceBundleID)
 
         // Declared requirements fail closed: unknown evidence does not satisfy them.

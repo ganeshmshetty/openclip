@@ -2,7 +2,7 @@
 // OpenSelectionCore
 //
 // Rejects mouse-gesture results whose selection is not where the gesture happened.
-import CoreGraphics
+package import CoreGraphics
 
 /// Rejects mouse-gesture results whose selection is not where the gesture happened.
 ///
@@ -10,35 +10,35 @@ import CoreGraphics
 /// word *closest* to the hit point even over a video, so a player whose controls are faded to
 /// `opacity: 0` yields a real but invisible selection far from the click (issue #162). A stale
 /// selection elsewhere in the document has the same shape. Missing or unusable bounds fail open.
-public enum SelectionGestureLocality: Sendable {
-    public enum Gesture: Equatable, Sendable {
+package enum SelectionGestureLocality: Sendable {
+    package enum Gesture: Equatable, Sendable {
         case multiClick(at: CGPoint)
         case drag(from: CGPoint, to: CGPoint)
     }
 
     /// Cocoa screen frames plus the primary display's top edge, used to flip AX bounds.
-    public struct ScreenLayout: Sendable {
-        public let primaryMaxY: CGFloat
-        public let frames: [CGRect]
+    package struct ScreenLayout: Sendable {
+        package let primaryMaxY: CGFloat
+        package let frames: [CGRect]
 
-        public init(primaryMaxY: CGFloat, frames: [CGRect]) {
+        package init(primaryMaxY: CGFloat, frames: [CGRect]) {
             self.primaryMaxY = primaryMaxY
             self.frames = frames
         }
     }
 
     /// Slack for word-boundary snapping and AX line-box rounding around the pointer.
-    public static let tolerance: CGFloat = 12
+    package static let tolerance: CGFloat = 12
     /// Vertical slack for drags. A press can land in the padding below the first selected line, so
     /// AX's line box sits outside the drag rectangle by roughly a paragraph gap. Kept far below the
     /// distance at which a stale selection elsewhere is rejected.
-    public static let dragVerticalTolerance: CGFloat = 48
-    public static let minimumMeaningfulSide: CGFloat = 2
+    package static let dragVerticalTolerance: CGFloat = 48
+    package static let minimumMeaningfulSide: CGFloat = 2
 
     /// - Parameters:
     ///   - axBounds: selection bounds in AX (top-left global) coordinates.
     ///   - gesture: pointer locations in Cocoa screen coordinates.
-    public static func admits(axBounds: CGRect?, gesture: Gesture, screens: ScreenLayout) -> Bool {
+    package static func admits(axBounds: CGRect?, gesture: Gesture, screens: ScreenLayout) -> Bool {
         // Chromium answers some ranges (a paragraph ending in a line break) with a 1×1 rect at
         // an unrelated position; a rect too small to hold a glyph says nothing about location.
         guard let axBounds, !axBounds.isNull, !axBounds.isInfinite,
@@ -55,7 +55,7 @@ public enum SelectionGestureLocality: Sendable {
         return bounds.intersects(zone(for: gesture))
     }
 
-    public static func zone(for gesture: Gesture) -> CGRect {
+    package static func zone(for gesture: Gesture) -> CGRect {
         let rect: CGRect
         switch gesture {
         case .multiClick(let point):

@@ -1,47 +1,51 @@
 // OpenClipDiagnosticsSink.swift
 // OpenClip
 //
-// Routes OpenSelection diagnostics into OpenClip's logging pipeline.
+// Routes OpenSelection diagnostics into OpenClip's logging pipeline and an optional ring buffer.
 import Foundation
-import Core
+import enum Core.Log
+import struct Core.LogMessage
 import OpenSelection
+import OpenSelectionDiagnostics
 
 /// Routes OpenSelection diagnostics into OpenClip's logging.
-public struct OpenClipDiagnosticsSink: OpenSelectionDiagnosticsSink {
-    public let minimumLevel: OpenSelection.LogLevel
+public struct OpenClipDiagnosticsSink: DiagnosticSink {
+    public let minimumLevel: LogLevel
+    public let ringBuffer: RingBufferSink?
 
-    public init(minimumLevel: OpenSelection.LogLevel = .debug) {
+    public init(minimumLevel: LogLevel = .debug, ringBuffer: RingBufferSink? = nil) {
         self.minimumLevel = minimumLevel
+        self.ringBuffer = ringBuffer
     }
 
     public func record(_ event: DiagnosticEvent) {
-        let coreLevel: Core.LogLevel
-        switch event.level {
-        case .trace, .debug:
-            coreLevel = .debug
-        case .info:
-            coreLevel = .info
-        case .warning:
-            coreLevel = .warning
-        case .error:
-            coreLevel = .error
-        case .fault:
-            coreLevel = .fault
-        }
+        ringBuffer?.record(event)
+        guard event.level >= minimumLevel else { return }
 
-        let formattedFields = event.fields.map { "\($0.key)=\(Self.format($0.value))" }.sorted().joined(separator: " ")
+        let formattedFields = event.fields
+            .map { "\($0.key)=\(Self.format($0.value))" }
+            .sorted()
+            .joined(separator: " ")
         let line = formattedFields.isEmpty
             ? "[\(event.traceID)] [\(event.category.rawValue)] \(event.message)"
             : "[\(event.traceID)] [\(event.category.rawValue)] \(event.message) [\(formattedFields)]"
+        let logMessage = Core.LogMessage(stringValue: line)
 
-        Log.selection.log(level: coreLevel, Core.LogMessage(stringValue: line))
+        switch event.level {
+        case .debug:
+            Core.Log.selection.log(level: .debug, logMessage)
+        case .info:
+            Core.Log.selection.log(level: .info, logMessage)
+        case .warning:
+            Core.Log.selection.log(level: .warning, logMessage)
+        case .error:
+            Core.Log.selection.log(level: .error, logMessage)
+        case .fault:
+            Core.Log.selection.log(level: .fault, logMessage)
+        }
     }
 
-    public func finish(_ report: CascadeReport) {
-        // Only the correlated completion event logs at normal level.
-    }
-
-    private static func format(_ value: OpenSelection.FieldValue) -> String {
+    private static func format(_ value: FieldValue) -> String {
         switch value {
         case .int(let v):
             return "\(v)"
@@ -53,8 +57,32 @@ public struct OpenClipDiagnosticsSink: OpenSelectionDiagnosticsSink {
             return v.rawValue
         case .ax(let v):
             return v.rawValue
-        case .token(let v):
-            return v
+        case .stage(let v):
+            return v.rawValue
+        case .cursor(let v):
+            return v.rawValue
+        case .trigger(let v):
+            return v.rawValue
+        case .captureMode(let v):
+            return v.rawValue
+        case .captureSource(let v):
+            return v.rawValue
+        case .blockReason(let v):
+            return v.rawValue
+        case .failureReason(let v):
+            return v.rawValue
+        case .menuState(let v):
+            return v.rawValue
+        case .evidence(let v):
+            return v.rawValue
+        case .fallback(let v):
+            return v.rawValue
+        case .sentinel(let v):
+            return v.rawValue
+        case .staticToken(let v):
+            return v.description
+        case .privateToken:
+            return "<private>"
         }
     }
 }

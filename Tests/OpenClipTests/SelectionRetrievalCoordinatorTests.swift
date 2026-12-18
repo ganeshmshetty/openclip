@@ -1,66 +1,34 @@
-import XCTest
-import ApplicationServices
-import CoreGraphics
-import OpenSelection
 import os
+import XCTest
+import OpenSelection
+import OpenSelectionDiagnostics
 @testable import Core
 @testable import OpenClip
 
+@MainActor
 final class SelectionRetrievalCoordinatorTests: XCTestCase {
 
-    private static func textFieldTarget(
-        selectedText: String? = nil,
-        role: String = "AXTextField",
-        bounds: CGRect? = nil
-    ) -> AXElementInspector.Target {
-        AXElementInspector.Target(
-            focusedApp: nil,
-            focusedElement: nil,
-            role: role,
-            subRole: nil,
-            parentRoles: [],
-            containedInRoles: [],
-            webArea: nil,
-            selectedText: selectedText,
-            selectedTextMarkerRange: nil,
-            value: nil,
-            selectedTextRange: nil,
-            bounds: bounds
+    func testRuleEngineSelectionRulesLayerUserOverridesOntoBuiltInCatalog() {
+        TestIsolation.reset()
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rules_layer_\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let rules = RuleEngine.shared.selectionRules
+        XCTAssertTrue(rules.rule(for: TargetApp(bundleID: "com.utmapp.UTM")).isDisabled)
+        XCTAssertEqual(rules.rule(for: TargetApp(bundleID: "com.apple.Terminal")).allowsPaste, false)
+
+        RuleEngine.shared.addOrUpdateRule(
+            UserAppRule(bundleIdentifiers: ["com.utmapp.UTM"], disabled: false),
+            saveURL: url
         )
+
+        let updated = RuleEngine.shared.selectionRules
+        XCTAssertFalse(updated.rule(for: TargetApp(bundleID: "com.utmapp.UTM")).isDisabled)
     }
 
-    func testCopyEvidencePolicyReachesDetailedCaptureThroughOpenClipBridge() async {
-        final class RequestRecorder: @unchecked Sendable {
-            var request: CopyRequest?
-        }
-
-        let recorder = RequestRecorder()
-        let coordinator = SelectionRetrievalCoordinator(
-            configuration: SelectionConfiguration(evidenceSettleMaxRetries: 0),
-            inspect: { _ in Self.textFieldTarget(selectedText: nil, role: "AXTextField") },
-            detailedCopyCapture: { request in
-                recorder.request = request
-                return SelectionReadResponse(
-                    result: SelectionResult(text: "captured text"),
-                    status: .selection
-                )
-            }
-        )
-
-        let response = await coordinator.retrieveResponse(
-            for: AppIdentity(bundleIdentifier: "com.sublimetext.3"),
-            policy: AppPolicyContext(retrievalMode: .keyboardCopy).selectionPolicy,
-            cursor: .unknown
-        )
-
-        XCTAssertEqual(response.result?.text, "captured text")
-        XCTAssertEqual(recorder.request?.evidence.reason, "ax-text-control")
-        XCTAssertEqual(recorder.request?.evidence.strength, .weak)
-        XCTAssertTrue(recorder.request?.requiresEnabledCopyMenu == true,
-                      "Evidence-required retrieval must ask the detailed capture to validate weak evidence against the enabled Copy menu")
-    }
-
-    func testOpenClipDiagnosticsSinkRecordsCompletionWithoutDuplicatingReports() async {
+    @MainActor
+    func testOpenClipDiagnosticsSinkRoutesSelectionCenterEventsToLogAndRingBuffer() async throws {
         final class TestLogSink: LogSink, @unchecked Sendable {
             let messages = OSAllocatedUnfairLock<[String]>(initialState: [])
             func record(date: Date, category: String, level: Core.LogLevel, message: String) {
@@ -73,31 +41,23 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let previousSinks = Log.currentSinks()
         let testSink = TestLogSink()
         Log.addSink(testSink)
-        defer {
-            Log.restoreSinks(previousSinks)
-            DiagnosticsHub.shared.reset()
-        }
+        defer { Log.restoreSinks(previousSinks) }
 
-        let diagnosticsSink = OpenClipDiagnosticsSink(minimumLevel: .trace)
-        DiagnosticsHub.shared.reset()
-        DiagnosticsHub.shared.install(diagnosticsSink)
-        DiagnosticsHub.shared.setReportMode(.always)
+        let ringBuffer = RingBufferSink(capacity: 32, minimumLevel: .debug)
+        let diagnosticsSink = OpenClipDiagnosticsSink(minimumLevel: .debug, ringBuffer: ringBuffer)
+        let board = NSPasteboard(name: .init("OpenClipDiagTest-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
 
-        let trace = SelectionTrace.create(trigger: .mouseUp)
-        trace.log(.info, .cascade, "Testing diagnostic event", fields: ["testKey": .token("testValue")])
+        let center = SelectionCenter(
+            configuration: SelectionCenter.Configuration(pasteboard: board),
+            rules: .none,
+            diagnostics: diagnosticsSink
+        )
 
-        trace.complete(status: .selection, configured: .axTextControl, winner: .axTextControl)
-        let report = trace.buildReport(outcome: .selection(strategy: .axTextControl, presence: .nonEmpty))
-        DiagnosticsHub.shared.emitReport(report)
+        _ = await center.capture(in: NSRunningApplication.current, mode: .accessibilityOnly)
 
-        await DiagnosticsHub.shared.flush()
-
-        let msgs = testSink.messages.withLock { $0 }.filter { $0.contains("[\(trace.id)]") }
-
-        XCTAssertTrue(msgs.contains { $0.contains("Testing diagnostic event") && $0.contains("testKey=testValue") })
-        XCTAssertEqual(msgs.filter { $0.contains("selection completed") }.count, 1)
-        XCTAssertTrue(msgs.contains { $0.contains("outcome=selection") && $0.contains("winningStrategy=ax-text-control") })
-        XCTAssertFalse(msgs.contains { $0.contains("[CascadeReport]") })
-        XCTAssertEqual(msgs.count, 2)
+        XCTAssertFalse(ringBuffer.snapshot().isEmpty)
+        let msgs = testSink.messages.withLock { $0 }
+        XCTAssertFalse(msgs.isEmpty)
     }
 }

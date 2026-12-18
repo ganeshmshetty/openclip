@@ -75,7 +75,7 @@ public struct ScriptAction: ConfigurableAction, ActionWithRules {
         }
         env[Constants.envVarMatched] = match?.matchedText ?? text
         env[Constants.envVarActionID] = id
-        if let bundleID = match?.sourceBundleID ?? context.selection.sourceApp.bundleIdentifier {
+        if let bundleID = match?.sourceBundleID ?? context.selection.sourceApp.bundleID {
             env[Constants.envVarBundleID] = bundleID
         }
         if let captures = match?.captures {

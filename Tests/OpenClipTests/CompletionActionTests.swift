@@ -8,7 +8,7 @@ final class CompletionActionTests: XCTestCase {
     @MainActor
     func testCompletionActionSmartTrigger() async throws {
         let action = CompletionAction()
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         
         // Single incomplete word (e.g. "comple") -> Should have completions
         let partialContext = ActionContext(

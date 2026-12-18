@@ -7,7 +7,7 @@ final class MenuActionTests: XCTestCase {
     private func makeContext(text: String) -> ActionContext {
         let selection = SelectionContext(
             text: text,
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default

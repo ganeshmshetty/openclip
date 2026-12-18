@@ -2,12 +2,12 @@
 // OpenSelection
 //
 // Live NSScreen screen-layout lookup kept outside OpenSelectionCore to preserve purity.
-import AppKit
-import OpenSelectionCore
+internal import AppKit
+package import OpenSelectionCore
 
 extension SelectionGestureLocality.ScreenLayout {
     @MainActor
-    public static var current: SelectionGestureLocality.ScreenLayout {
+    package static var current: SelectionGestureLocality.ScreenLayout {
         let screens = NSScreen.screens
         let primary = screens.first(where: { $0.frame.origin == .zero }) ?? screens.first
         return SelectionGestureLocality.ScreenLayout(

@@ -18,7 +18,7 @@ final class PopupMultiClickTests: XCTestCase {
     private func context(text: String) -> SelectionContext {
         SelectionContext(
             text: text,
-            sourceApp: AppIdentity(bundleIdentifier: "com.test.source", processIdentifier: 99999),
+            sourceApp: TargetApp(bundleID: "com.test.source", pid: 99999),
             cursorPosition: CGPoint(x: 400, y: 300)
         )
     }

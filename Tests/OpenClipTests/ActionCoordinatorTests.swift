@@ -33,7 +33,7 @@ final class ActionCoordinatorTests: XCTestCase {
             rulesURL: tempRulesURL
         )
         
-        let app = AppIdentity(bundleIdentifier: "com.apple.Safari", localizedName: "Safari")
+        let app = TargetApp(bundleID: "com.apple.Safari", name: "Safari")
         let selection = SelectionContext(
             text: "Hello World",
             sourceApp: app,

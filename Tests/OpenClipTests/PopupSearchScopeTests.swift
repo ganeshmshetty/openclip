@@ -39,7 +39,7 @@ final class PopupSearchScopeTests: XCTestCase {
     func testScopedViewHostsWithoutCrash() throws {
         let group = GroupAction(id: "com.pkg.g", title: "G", icon: .symbol("folder"), chrome: ActionChrome(popupBehavior: .showSubActions))
         let children = [GroupScopeAction(id: "com.pkg.g.a")]
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let context = ActionContext(
             selection: SelectionContext(text: "hi", sourceApp: app, cursorPosition: .zero, selectionBounds: nil, timestamp: Date(), appPolicy: .default)
         )
@@ -69,7 +69,7 @@ final class PopupSearchScopeTests: XCTestCase {
             memberActionIDs: ["builtin.copy", "builtin.paste"]
         )
         let catalog: [any Action] = [customGroup, copyAction, pasteAction]
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let context = ActionContext(
             selection: SelectionContext(text: "hi", sourceApp: app, cursorPosition: .zero, selectionBounds: nil, timestamp: Date(), appPolicy: .default)
         )
@@ -103,7 +103,7 @@ final class PopupSearchScopeTests: XCTestCase {
         let registry = ActionRegistry(settingsStore: store)
         registry.register(builtIns: [CopyAction(), CalculateAction()])
         let context = ActionContext(selection: SelectionContext(
-            text: "2 + 2", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test")
+            text: "2 + 2", sourceApp: TargetApp(bundleID: "com.test", name: "Test")
         ))
         let index = PopupSearchView.buildIndex(
             catalog: registry.searchCatalog(for: context),
@@ -135,7 +135,7 @@ final class PopupSearchScopeTests: XCTestCase {
             chrome: ActionChrome(popupBehavior: .showSubActions)
         )
         let context = ActionContext(selection: SelectionContext(
-            text: "2 + 2", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test")
+            text: "2 + 2", sourceApp: TargetApp(bundleID: "com.test", name: "Test")
         ))
         let index = PopupSearchView.buildIndex(
             catalog: registry.searchCatalog(for: context),
@@ -164,7 +164,7 @@ final class PopupSearchScopeTests: XCTestCase {
         // Prewarm index
         PopupSearchView.prewarmIndex(catalog: catalog)
 
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let context = ActionContext(
             selection: SelectionContext(text: "hi", sourceApp: app, cursorPosition: .zero, selectionBounds: nil, timestamp: Date(), appPolicy: .default)
         )

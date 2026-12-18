@@ -26,7 +26,7 @@ private extension ActionContext {
         let policy = AppPolicyContext()
         let selection = SelectionContext(
             text: selectedText,
-            sourceApp: AppIdentity(bundleIdentifier: "com.openclip.tests", localizedName: "OpenClipTests"),
+            sourceApp: TargetApp(bundleID: "com.openclip.tests", name: "OpenClipTests"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: policy

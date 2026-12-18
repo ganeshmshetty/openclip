@@ -1,35 +1,43 @@
 // SignpostSinkTests.swift
 // OpenSelectionTests
 //
-import XCTest
 import Foundation
 @testable import OpenSelection
+import OpenSelectionCore
+@testable import OpenSelectionDiagnostics
+import XCTest
 
 final class SignpostSinkTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        DiagnosticsHub.shared.reset()
+    func testSignpostSinkHandlesStageIntervalsAndPointEventsWithoutLeakingState() {
+        let sink = SignpostSink(minimumLevel: .debug)
+        let trace = SelectionTrace.create(trigger: .keyboardShortcut, sink: sink)
+
+        for stage in CascadeStage.allCases {
+            trace.beginStage(stage)
+            trace.log(.info, .cascade, "Testing signpost event", fields: ["stage": .stage(stage)])
+            trace.endStage(stage)
+        }
+
+        XCTAssertEqual(sink.activeIntervalCount, 0)
     }
 
-    override func tearDown() {
-        DiagnosticsHub.shared.reset()
-        super.tearDown()
+    func testSignpostSinkHandlesUnmatchedEndSafely() {
+        let sink = SignpostSink(minimumLevel: .debug)
+        let trace = SelectionTrace.create(trigger: .programmatic, sink: sink)
+
+        trace.endStage(.pasteProbe)
+        trace.log(.debug, .pasteboard, "Unmatched end handled safely")
+
+        XCTAssertEqual(sink.activeIntervalCount, 0)
     }
 
-    func testSignpostSinkHandlesEventsAndReportsWithoutThrowing() async {
-        let sink = SignpostSink(minimumLevel: .trace)
-        DiagnosticsHub.shared.install(sink)
-        DiagnosticsHub.shared.setReportMode(.always)
-
-        let trace = SelectionTrace.create(trigger: .keyboardShortcut)
-        trace.log(.info, .cascade, "Testing signpost event", fields: ["phase": .token("ax")])
-
-        let report = trace.buildReport(outcome: .selection(strategy: .axTextControl, presence: .nonEmpty))
-        DiagnosticsHub.shared.emitReport(report)
-
-        await DiagnosticsHub.shared.flush()
-        // If execution finishes without crashing or failing preconditions, signposts were emitted cleanly.
-        XCTAssertTrue(true)
+    func testCascadeStagesMatchExpectedNames() {
+        XCTAssertEqual(CascadeStage.axText.rawValue, "ax-text")
+        XCTAssertEqual(CascadeStage.axWeb.rawValue, "ax-web")
+        XCTAssertEqual(CascadeStage.menuCopy.rawValue, "menu-copy")
+        XCTAssertEqual(CascadeStage.keyboardCopy.rawValue, "keyboard-copy")
+        XCTAssertEqual(CascadeStage.pasteboardRestore.rawValue, "pasteboard-restore")
+        XCTAssertEqual(CascadeStage.pasteProbe.rawValue, "paste-probe")
     }
 }

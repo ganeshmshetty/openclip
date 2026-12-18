@@ -1,14 +1,16 @@
-// OpenSelectionInspector.swift
-// OpenSelection
+// SelectionInspector.swift
+// OpenSelectionDiagnostics
 //
-// Diagnostic inspector inspecting active macOS targets, testing accessibility trees,
-// and preflighting retrieval strategies.
-import AppKit
-import ApplicationServices
-import Foundation
+// Diagnostic inspector analyzing active macOS targets, probing accessibility trees,
+// and preflighting retrieval strategies using monotonic deadlines.
+internal import AppKit
+internal import ApplicationServices
+internal import Foundation
+internal import OpenSelection
+internal import OpenSelectionCore
 
 /// Primary diagnostic entry point for analyzing selection retrieval conditions.
-public enum OpenSelectionInspector {
+public enum SelectionInspector {
 
     private static let allowlistedAttributes: Set<String> = [
         "AXRole", "AXSubrole", "AXRoleDescription",
@@ -31,10 +33,10 @@ public enum OpenSelectionInspector {
         options: InspectionOptions = .init()
     ) async -> TargetDiagnostics {
         if case .focusedAfter(let delay) = target, delay > 0 {
-            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            try? await Task.sleep(for: .seconds(delay))
         }
 
-        let deadline = Date().addingTimeInterval(options.deadlineSeconds)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(max(0, options.deadlineSeconds)))
 
         let targetApp = resolveRunningApplication(target: target)
         let pid = targetApp?.processIdentifier ?? 0
@@ -70,9 +72,7 @@ public enum OpenSelectionInspector {
             bundleID: bundleID,
             architecture: targetArch,
             isRosettaTranslated: isRosetta,
-            framework: AppMatching.isBrowser(bundleID)
-                ? (bundleID == "com.apple.Safari" ? .webkit : .chromium)
-                : (AppMatching.isMultiProcess(bundleID) ? .electron : (AppMatching.isMicrosoftOffice(bundleID) ? .office : (AppMatching.isTerminal(bundleID) ? .terminal : .native))),
+            framework: frameworkFingerprint(for: bundleID),
             cursor: cursorKind(from: liveCursor),
             windowBounds: nil
         )
@@ -92,7 +92,7 @@ public enum OpenSelectionInspector {
         }
 
         let appElement = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(appElement, Float(min(options.deadlineSeconds, 1.0)))
+        AXUIElementSetMessagingTimeout(appElement, Float(min(max(0.01, options.deadlineSeconds), 1.0)))
 
         let capabilities = probeAXCapabilities(appElement)
         let focusChain = probeFocusChain(appElement: appElement, maxDepth: options.depth, deadline: deadline)
@@ -108,27 +108,15 @@ public enum OpenSelectionInspector {
 
         var liveRun: CascadeReport? = nil
         if options.allowIntrusiveProbes {
-            // Activate targetApp if not already frontmost to prevent capturing another app
             if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
-                if #available(macOS 14.0, *) {
-                    _ = targetApp.activate()
-                } else {
-                    _ = targetApp.activate(options: [.activateIgnoringOtherApps])
-                }
+                _ = targetApp.activate()
                 for _ in 0..<10 {
                     if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { break }
-                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    try? await Task.sleep(for: .milliseconds(50))
                 }
             }
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
-                let trace = SelectionTrace.create(trigger: .programmatic)
-                let coordinator = SelectionRetrievalCoordinator()
-                let (res, _) = await coordinator.retrieveDetails(
-                    for: AppIdentity(targetApp),
-                    cursor: liveCursor,
-                    trace: trace
-                )
-                liveRun = res?.diagnostics ?? trace.buildReport(outcome: .none)
+                liveRun = await runLiveCascade(for: targetApp)
             }
         }
 
@@ -145,6 +133,21 @@ public enum OpenSelectionInspector {
     }
 
     // MARK: - Internal Probing
+
+    @MainActor
+    private static func runLiveCascade(for runningApp: NSRunningApplication) async -> CascadeReport {
+        let trace = SelectionTrace.create(trigger: .programmatic)
+        let center = SelectionCenter()
+        _ = await center.captureWithTrace(in: runningApp, mode: .automatic, trace: trace)
+        return trace.buildReport()
+    }
+
+    private static func remainingSeconds(until deadline: ContinuousClock.Instant) -> TimeInterval {
+        let remaining = deadline - ContinuousClock.now
+        let seconds = Double(remaining.components.seconds)
+            + Double(remaining.components.attoseconds) / 1_000_000_000_000_000_000
+        return max(0, seconds)
+    }
 
     private static func resolveRunningApplication(target: InspectionTarget) -> NSRunningApplication? {
         switch target {
@@ -167,7 +170,24 @@ public enum OpenSelectionInspector {
         #endif
     }
 
-    private static func cursorKind(from cursor: CursorClass) -> CursorKind {
+    internal static func frameworkFingerprint(for bundleID: String?) -> FrameworkFingerprint {
+        guard let bundleID else { return .unknown }
+        if AppRules.isBrowser(bundleID: bundleID) {
+            return AppCatalog.isWebKitBrowser(bundleID) ? .webkit : .chromium
+        }
+        if AppCatalog.isMultiProcess(bundleID) {
+            return .electron
+        }
+        if AppCatalog.isMicrosoftOffice(bundleID) {
+            return .office
+        }
+        if AppCatalog.isTerminal(bundleID) {
+            return .terminal
+        }
+        return .native
+    }
+
+    internal static func cursorKind(from cursor: AppRule.Cursor) -> CursorKind {
         switch cursor {
         case .beam: return .iBeam
         case .arrow: return .arrow
@@ -198,9 +218,9 @@ public enum OpenSelectionInspector {
     private static func probeFocusChain(
         appElement: AXUIElement,
         maxDepth: Int,
-        deadline: Date
+        deadline: ContinuousClock.Instant
     ) -> [ElementSnapshot] {
-        guard Date() < deadline else { return [] }
+        guard ContinuousClock.now < deadline else { return [] }
 
         var currentElementRef: AnyObject?
         let focusErr = AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &currentElementRef)
@@ -212,7 +232,7 @@ public enum OpenSelectionInspector {
         var nextElem: AXUIElement? = (currentElement as! AXUIElement)
         var depth = 0
 
-        while let elem = nextElem, depth < maxDepth, Date() < deadline {
+        while let elem = nextElem, depth < maxDepth, ContinuousClock.now < deadline {
             let snapshot = snapshotElement(elem, deadline: deadline)
             chain.append(snapshot)
             depth += 1
@@ -233,14 +253,14 @@ public enum OpenSelectionInspector {
         appElement: AXUIElement,
         maxDepth: Int,
         budget: Int,
-        deadline: Date
+        deadline: ContinuousClock.Instant
     ) -> [ElementSnapshot] {
-        guard budget > 0, maxDepth > 0, Date() < deadline else { return [] }
+        guard budget > 0, maxDepth > 0, ContinuousClock.now < deadline else { return [] }
 
         var results: [ElementSnapshot] = []
         var queue: [(element: AXUIElement, depth: Int)] = []
 
-        let remaining = deadline.timeIntervalSinceNow
+        let remaining = remainingSeconds(until: deadline)
         guard remaining > 0.02 else { return [] }
         AXUIElementSetMessagingTimeout(appElement, Float(min(0.2, remaining)))
 
@@ -258,15 +278,15 @@ public enum OpenSelectionInspector {
         }
 
         var head = 0
-        while head < queue.count && results.count < budget && Date() < deadline {
+        while head < queue.count && results.count < budget && ContinuousClock.now < deadline {
             let (elem, depth) = queue[head]
             head += 1
 
             let snap = snapshotElement(elem, deadline: deadline)
             results.append(snap)
 
-            if depth < maxDepth && results.count + (queue.count - head) < budget && Date() < deadline {
-                let rem = deadline.timeIntervalSinceNow
+            if depth < maxDepth && results.count + (queue.count - head) < budget && ContinuousClock.now < deadline {
+                let rem = remainingSeconds(until: deadline)
                 if rem > 0.02 {
                     AXUIElementSetMessagingTimeout(elem, Float(min(0.2, rem)))
                     var kidRef: AnyObject?
@@ -284,8 +304,8 @@ public enum OpenSelectionInspector {
         return results
     }
 
-    private static func snapshotElement(_ elem: AXUIElement, deadline: Date) -> ElementSnapshot {
-        guard Date() < deadline else {
+    private static func snapshotElement(_ elem: AXUIElement, deadline: ContinuousClock.Instant) -> ElementSnapshot {
+        guard ContinuousClock.now < deadline else {
             return ElementSnapshot(
                 selectedText: .error(.cannotComplete),
                 selectedRange: .error(.cannotComplete),
@@ -293,7 +313,7 @@ public enum OpenSelectionInspector {
             )
         }
 
-        let remaining = deadline.timeIntervalSinceNow
+        let remaining = remainingSeconds(until: deadline)
         if remaining > 0.01 {
             AXUIElementSetMessagingTimeout(elem, Float(min(0.2, remaining)))
         }
@@ -316,7 +336,7 @@ public enum OpenSelectionInspector {
 
         var attrNamesRef: CFArray?
         var sanitizedAttrs: [String] = []
-        if Date() < deadline, AXUIElementCopyAttributeNames(elem, &attrNamesRef) == .success, let names = attrNamesRef as? [String] {
+        if ContinuousClock.now < deadline, AXUIElementCopyAttributeNames(elem, &attrNamesRef) == .success, let names = attrNamesRef as? [String] {
             var customCount = 0
             for name in names {
                 if allowlistedAttributes.contains(name) {
@@ -332,19 +352,18 @@ public enum OpenSelectionInspector {
 
         var paramNamesRef: CFArray?
         var sanitizedParams: [String] = []
-        if Date() < deadline, AXUIElementCopyParameterizedAttributeNames(elem, &paramNamesRef) == .success, let pNames = paramNamesRef as? [String] {
+        if ContinuousClock.now < deadline, AXUIElementCopyParameterizedAttributeNames(elem, &paramNamesRef) == .success, let pNames = paramNamesRef as? [String] {
             sanitizedParams = pNames
         }
 
         var actionsRef: CFArray?
         var actions: [String] = []
-        if Date() < deadline, AXUIElementCopyActionNames(elem, &actionsRef) == .success, let aNames = actionsRef as? [String] {
+        if ContinuousClock.now < deadline, AXUIElementCopyActionNames(elem, &actionsRef) == .success, let aNames = actionsRef as? [String] {
             actions = aNames
         }
 
-        // Selected Text Probe
         let textProbe: ProbeResult
-        if Date() < deadline {
+        if ContinuousClock.now < deadline {
             var textVal: AnyObject?
             let textErr = AXUIElementCopyAttributeValue(elem, kAXSelectedTextAttribute as CFString, &textVal)
             if textErr == .success {
@@ -357,9 +376,8 @@ public enum OpenSelectionInspector {
             textProbe = .error(.cannotComplete)
         }
 
-        // Selected Range Probe
         let rangeProbe: ProbeResult
-        if Date() < deadline {
+        if ContinuousClock.now < deadline {
             var rangeVal: AnyObject?
             let rangeErr = AXUIElementCopyAttributeValue(elem, kAXSelectedTextRangeAttribute as CFString, &rangeVal)
             if rangeErr == .success {
@@ -380,9 +398,8 @@ public enum OpenSelectionInspector {
             rangeProbe = .error(.cannotComplete)
         }
 
-        // Marker Range Support Probe
         let markerProbe: ProbeResult?
-        if Date() < deadline {
+        if ContinuousClock.now < deadline {
             var markerVal: AnyObject?
             let markerErr = AXUIElementCopyAttributeValue(elem, "AXSelectedTextMarkerRange" as CFString, &markerVal)
             if markerErr == .success {
@@ -397,7 +414,7 @@ public enum OpenSelectionInspector {
         }
 
         var childrenCount: CFIndex = 0
-        let countErr = (Date() < deadline) ? AXUIElementGetAttributeValueCount(elem, kAXChildrenAttribute as CFString, &childrenCount) : .cannotComplete
+        let countErr = (ContinuousClock.now < deadline) ? AXUIElementGetAttributeValueCount(elem, kAXChildrenAttribute as CFString, &childrenCount) : .cannotComplete
 
         return ElementSnapshot(
             role: role,
@@ -415,7 +432,7 @@ public enum OpenSelectionInspector {
         )
     }
 
-    private static func probeMenuCopy(appElement: AXUIElement, deadline: Date) -> MenuCopyProbe? {
+    private static func probeMenuCopy(appElement: AXUIElement, deadline: ContinuousClock.Instant) -> MenuCopyProbe? {
         let outcome = AXMenuNavigator.probeMenuItem(
             .copy,
             in: appElement,
@@ -486,7 +503,7 @@ public enum OpenSelectionInspector {
         bundleID: String?,
         focusChain: [ElementSnapshot],
         menuProbe: MenuCopyProbe?,
-        cursor: CursorClass
+        cursor: AppRule.Cursor
     ) -> [StrategyPreflight] {
         var results: [StrategyPreflight] = []
 
@@ -532,7 +549,7 @@ public enum OpenSelectionInspector {
         }
 
         // 3. Office Script
-        if AppMatching.isMicrosoftOffice(bundleID) {
+        if AppCatalog.isMicrosoftOffice(bundleID) {
             results.append(StrategyPreflight(
                 strategy: .officeScript,
                 viable: true,
@@ -568,14 +585,14 @@ public enum OpenSelectionInspector {
         }
 
         // 5. Keyboard Copy
-        let isBrowser = AppMatching.isBrowser(bundleID)
+        let isBrowser = AppRules.isBrowser(bundleID: bundleID)
         let hasTextEvidence = textControlRoles.contains(role)
             || (focusedElem?.selectedText == .presence(.nonEmpty))
             || (focusedElem?.selectedRange == .presence(.nonEmpty))
             || (cursor == .beam)
-            || AppMatching.isCopyFallbackApp(bundleID)
+            || AppCatalog.isCopyFallbackApp(bundleID)
             || (isBrowser && (cursor == .unknown || cursor == .pointingHand || cursor == .beam))
-            || !AppMatching.isStrictlyNative(bundleID ?? "")
+            || !AppCatalog.isStrictlyNative(bundleID)
 
         if hasTextEvidence {
             results.append(StrategyPreflight(

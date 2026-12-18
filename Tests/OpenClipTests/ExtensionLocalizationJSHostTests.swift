@@ -33,7 +33,7 @@ final class ExtensionLocalizationJSHostTests: XCTestCase {
     private func makeContext() -> ActionContext {
         let selection = SelectionContext(
             text: "hello",
-            sourceApp: AppIdentity(bundleIdentifier: "com.host.test", localizedName: "HostTestApp"),
+            sourceApp: TargetApp(bundleID: "com.host.test", name: "HostTestApp"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default

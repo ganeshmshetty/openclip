@@ -88,7 +88,7 @@ final class OpenClipJSHostTests: XCTestCase {
     private func makeContext(selectedText: String = "hello", match: ActionMatchInfo? = nil, isSecondaryClick: Bool = false) -> ActionContext {
         let selection = SelectionContext(
             text: selectedText,
-            sourceApp: AppIdentity(bundleIdentifier: "com.host.test", localizedName: "HostTestApp"),
+            sourceApp: TargetApp(bundleID: "com.host.test", name: "HostTestApp"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default
@@ -1504,7 +1504,7 @@ final class OpenClipJSHostTests: XCTestCase {
     func testInputHtmlAndRtf() async throws {
         let selection = SelectionContext(
             text: "Hello",
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.Safari", localizedName: "Safari"),
+            sourceApp: TargetApp(bundleID: "com.apple.Safari", name: "Safari"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default,
@@ -1762,7 +1762,7 @@ final class OpenClipJSHostTests: XCTestCase {
 
     func testDetectedURLsPreserveSourceBrowserRouting() async throws {
         let selection = SelectionContext(text: "Read https://example.com then https://github.com",
-                                         sourceApp: AppIdentity(bundleIdentifier: "com.apple.Safari", localizedName: "Safari"),
+                                         sourceApp: TargetApp(bundleID: "com.apple.Safari", name: "Safari"),
                                          cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let result = try await host.run(makeRequest(
             script: "function action(){ for (const url of openclip.input.detected.urls) openclip.openURL(url); }",
@@ -1780,7 +1780,7 @@ final class OpenClipJSHostTests: XCTestCase {
         for sourceID in ["com.apple.Safari", "com.google.Chrome", "com.example.Editor", "com.example.UnknownBrowser"] {
             for isAsync in [false, true] {
                 let selection = SelectionContext(text: "anything",
-                    sourceApp: AppIdentity(bundleIdentifier: sourceID, localizedName: "Source"),
+                    sourceApp: TargetApp(bundleID: sourceID, name: "Source"),
                     cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
                 let result = try await host.run(makeRequest(script: """
                     function action() {

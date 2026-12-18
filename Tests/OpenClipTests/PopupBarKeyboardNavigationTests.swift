@@ -167,7 +167,7 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
 
         let selection = SelectionContext(
             text: "hello",
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9001)
+            sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 9001)
         )
         controller.show(for: selection, pasteAvailable: true)
 
@@ -251,7 +251,7 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
 
         let selection = SelectionContext(
             text: "world",
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9002)
+            sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 9002)
         )
         controller.show(for: selection, pasteAvailable: true)
         XCTAssertTrue(controller.enterBarKeyboardNavigation())
@@ -344,7 +344,7 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
 
         let selection = SelectionContext(
             text: "digits",
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9003)
+            sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 9003)
         )
 
         // 1. Enter keyboard navigation -> no hints until Command held -> bare "2" and Cmd+"2" without hints do not run.
@@ -451,7 +451,7 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
 
         let selection = SelectionContext(
             text: "paginate",
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9004)
+            sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 9004)
         )
         controller.show(for: selection, pasteAvailable: true)
 
@@ -502,7 +502,7 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
 
         let selection = SelectionContext(
             text: "subresize",
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9005)
+            sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 9005)
         )
         controller.show(for: selection, pasteAvailable: true)
         XCTAssertTrue(controller.enterBarKeyboardNavigation())
@@ -586,7 +586,7 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
 
         let selection = SelectionContext(
             text: "subcursor",
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.TextEdit", localizedName: "TextEdit", processIdentifier: 9006)
+            sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 9006)
         )
         controller.show(for: selection, pasteAvailable: true)
         XCTAssertTrue(controller.enterBarKeyboardNavigation())

@@ -476,7 +476,7 @@ public struct ResultCardView: View {
     }
 
     /// A small threshold keeps a plain click (which re-keys the panel) from reading as a drag.
-    private var headerDragGesture: some Gesture {
+    private var headerDragGesture: some SwiftUI.Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { _ in
                 if !isDraggingCard {

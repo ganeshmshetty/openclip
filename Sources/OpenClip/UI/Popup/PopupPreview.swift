@@ -29,7 +29,7 @@ struct PopupPreview: View {
         let app = NSRunningApplication.current
         let context = SelectionContext(
             text: "OpenClip Preview",
-            sourceApp: AppIdentity(app),
+            sourceApp: TargetApp(app),
             cursorPosition: .zero,
             selectionBounds: nil,
             timestamp: Date(),

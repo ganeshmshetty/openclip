@@ -8,7 +8,7 @@ final class CalculateActionTests: XCTestCase {
     @MainActor
     func testCalculateActionEnabledForMath() async throws {
         let action = CalculateAction()
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         
         let validMathContext = ActionContext(
             selection: SelectionContext(text: "12 + 4.5", sourceApp: app, cursorPosition: .zero, selectionBounds: nil, timestamp: Date(), appPolicy: .default),
@@ -26,7 +26,7 @@ final class CalculateActionTests: XCTestCase {
     @MainActor
     func testCalculateActionExecution() async throws {
         let action = CalculateAction()
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let context = ActionContext(
             selection: SelectionContext(text: "100 * 2.5", sourceApp: app, cursorPosition: .zero, selectionBounds: nil, timestamp: Date(), appPolicy: .default),
             modifiers: []
@@ -46,7 +46,7 @@ final class CalculateActionTests: XCTestCase {
     @MainActor
     func testMalformedExpressionsAreDisabledAndDoNotCrash() {
         let action = CalculateAction()
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         for bad in ["+", "-", "*", "/", "%", "1+", "(1+", "1+2)", "2..5", "1 1", "(", "1+*2", "1 % 0", "5/0"] {
             let context = ActionContext(
                 selection: SelectionContext(text: bad, sourceApp: app, cursorPosition: .zero, selectionBounds: nil, timestamp: Date(), appPolicy: .default),
@@ -60,7 +60,7 @@ final class CalculateActionTests: XCTestCase {
     @MainActor
     func testModuloExpressionEvaluates() async throws {
         let action = CalculateAction()
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let context = ActionContext(
             selection: SelectionContext(text: "5 % 2", sourceApp: app, cursorPosition: .zero, selectionBounds: nil, timestamp: Date(), appPolicy: .default),
             modifiers: []
@@ -77,7 +77,7 @@ final class CalculateActionTests: XCTestCase {
     @MainActor
     func testUnaryMinusAndParenthesesEvaluate() async throws {
         let action = CalculateAction()
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let cases: [(input: String, expected: String)] = [
             ("-5", "-5"),
             ("(-5)", "-5"),
@@ -102,7 +102,7 @@ final class CalculateActionTests: XCTestCase {
     @MainActor
     func testExtendedMathExpressionsAndSanitization() async throws {
         let action = CalculateAction()
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         let cases: [(input: String, expected: String)] = [
             ("10 × 5", "50"),
             ("100 ÷ 4", "25"),
@@ -262,7 +262,7 @@ final class CalculateActionTests: XCTestCase {
     @MainActor
     func testCalculateActionRejectsOverflowInsteadOfReturningEmptyText() async throws {
         let action = CalculateAction()
-        let app = AppIdentity(NSRunningApplication.current)
+        let app = TargetApp(NSRunningApplication.current)
         // Short enough to pass the 200-character gate, so the overflow path (not the length gate) disables it.
         for input in ["10^200 * 10^200", "10^308 + 10^308", "10^308 * 10"] {
             let context = ActionContext(

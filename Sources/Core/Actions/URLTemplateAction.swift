@@ -66,13 +66,13 @@ public struct URLTemplateAction: ConfigurableAction, ActionWithRules, Sendable {
             performContext = ActionContext(
                 selection: context.selection,
                 modifiers: context.modifiers,
-                match: ActionMatchInfo(text: trimmed, matchedText: trimmed, captures: [], sourceBundleID: context.selection.sourceApp.bundleIdentifier)
+                match: ActionMatchInfo(text: trimmed, matchedText: trimmed, captures: [], sourceBundleID: context.selection.sourceApp.bundleID)
             )
         }
         let urlString = TextPlaceholderEngine.replacePlaceholders(in: urlTemplate, context: performContext, urlEncode: true)
         
         if let url = URL(string: urlString), Constants.isAllowedOpenURL(url) {
-            let sourceBundleID = context.selection.sourceApp.bundleIdentifier
+            let sourceBundleID = context.selection.sourceApp.bundleID
             if let browserID = BrowserDetector.browserToOpen(url, sourceBundleIdentifier: sourceBundleID) {
                 return .openURLInApp(url: url, appBundleIdentifier: browserID)
             }

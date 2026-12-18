@@ -1,4 +1,5 @@
 import XCTest
+import OpenSelection
 @testable import Core
 @testable import OpenClip
 
@@ -12,6 +13,7 @@ enum TestIsolation {
         ActionCustomizationManager.shared.reset()
         ActionBindingStore.shared.reset()
         RuleEngine.shared.reset()
+        AppSelectionCenter.shared = SelectionCenter(rules: RuleEngine.shared.selectionRules)
         ExtensionManager.shared.reset()
         RemoteExtensionInstaller.shared.promptHandler = { $0.runModal() }
         VisibilityPredicateRuntime.shared.invalidate()

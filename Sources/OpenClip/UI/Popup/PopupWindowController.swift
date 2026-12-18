@@ -24,7 +24,7 @@ public class PopupWindowController {
     private var globalEventMonitor: Any?
     private var localEventMonitor: Any?
     private var currentContext: SelectionContext?
-    public var sourceAppBundleID: String? { currentContext?.sourceApp.bundleIdentifier }
+    public var sourceAppBundleID: String? { currentContext?.sourceApp.bundleID }
     var currentActionContext: ActionContext?
     private var cardAbove = false
     /// Popup display mode (actions bar ↔ search palette ↔ result card), observed by PopupView.
@@ -187,7 +187,8 @@ public class PopupWindowController {
     public init(resultHandler: ActionResultHandler = DefaultActionResultHandler(),
                  pasteProbe: PasteAvailabilityProbing = PasteAvailabilityProbe(),
                  editabilityProbe: @escaping @MainActor () async -> Bool? = {
-                     await EditabilityProbe().probe()
+                     guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
+                     return await AppSelectionCenter.shared.target(for: app).isEditable
                  },
                  toastController: ToastPanelController = ToastPanelController(),
                  subBarController: SubBarPanelController = SubBarPanelController(),
@@ -570,7 +571,7 @@ public class PopupWindowController {
               spaceRecoveryAttempts < Self.maxSpaceRecoveryAttempts,
               let context = currentContext, let panel,
               Self.needsSpaceRecovery(panel), !panel.isKeyWindow, modeStore.mode == .actions,
-              let sourcePID = context.sourceApp.processIdentifier,
+              let sourcePID = context.sourceApp.pid,
               frontmostPID == sourcePID else { return false }
         didAttemptSpaceRecovery = true
         spaceRecoveryAttempts += 1
@@ -614,7 +615,7 @@ public class PopupWindowController {
         let frontmost = NSWorkspace.shared.frontmostApplication
         let frame = panel.map { NSStringFromRect($0.frame) } ?? "none"
         let ageMS = sessionShowTime > 0 ? Int((ProcessInfo.processInfo.systemUptime - sessionShowTime) * 1000) : 0
-        let metadata = "event=\(event) pid=\(ProcessInfo.processInfo.processIdentifier) source=\(context.sourceApp.bundleIdentifier ?? "unknown") frontmost=\(frontmost?.bundleIdentifier ?? "unknown") session=\(aiSessionID) ageMS=\(ageMS) visible=\(panel?.isVisible ?? false) activeSpace=\(panel?.isOnActiveSpace ?? false) unoccluded=\(panel?.occlusionState.contains(.visible) ?? false) appActive=\(NSApp.isActive) appHidden=\(NSApp.isHidden) window=\(panel?.windowNumber ?? -1) level=\(panel?.level.rawValue ?? 0) alpha=\(panel?.alphaValue ?? 0) key=\(panel?.isKeyWindow ?? false) hidesOnDeactivate=\(panel?.hidesOnDeactivate ?? false) frame=\(frame) mode=\(modeStore.mode)"
+        let metadata = "event=\(event) pid=\(ProcessInfo.processInfo.processIdentifier) source=\(context.sourceApp.bundleID ?? "unknown") frontmost=\(frontmost?.bundleIdentifier ?? "unknown") session=\(aiSessionID) ageMS=\(ageMS) visible=\(panel?.isVisible ?? false) activeSpace=\(panel?.isOnActiveSpace ?? false) unoccluded=\(panel?.occlusionState.contains(.visible) ?? false) appActive=\(NSApp.isActive) appHidden=\(NSApp.isHidden) window=\(panel?.windowNumber ?? -1) level=\(panel?.level.rawValue ?? 0) alpha=\(panel?.alphaValue ?? 0) key=\(panel?.isKeyWindow ?? false) hidesOnDeactivate=\(panel?.hidesOnDeactivate ?? false) frame=\(frame) mode=\(modeStore.mode)"
         let message: Core.LogMessage = "[Trace#\(context.traceID ?? 0, privacy: .public)] popup \(metadata, privacy: .public)"
         if event == "space-recovery-unresolved" {
             Log.presentation.warning(message)
@@ -1940,7 +1941,7 @@ public class PopupWindowController {
         // In actions mode, the source app stays active without dismissing. In search/content,
         // switching back to the source app (when unpinned) should dismiss just like any other app switch.
         if modeStore.mode == .actions,
-           let sourceBundleID = currentContext?.sourceApp.bundleIdentifier,
+           let sourceBundleID = currentContext?.sourceApp.bundleID,
            app.bundleIdentifier == sourceBundleID {
             return
         }
@@ -2335,7 +2336,7 @@ public class PopupWindowController {
         let selectionText = inputText ?? selection.text
         let anchorFrame = panel?.frame ?? lastPopupFrame
         let targetCanPaste = PasteAvailability.effective(policy: selection.appPolicy, probe: modeStore.canPaste)
-        let sourceBundleID = selection.sourceApp.bundleIdentifier
+        let sourceBundleID = selection.sourceApp.bundleID
 
         captureToastFocusXIfPointerTriggered()
         let focusX = lastToastFocusX
@@ -2949,7 +2950,7 @@ public class PopupWindowController {
     /// Text insertion uses the captured editability; the paste probe runs only for payloads that
     /// need a paste destination, since only those consult the app's Paste command.
     internal var selectionIsCurrent: @MainActor (SelectionContext) -> Bool = { _ in true }
-    internal private(set) var lastDeliveryStatus: SelectionReadStatus?
+    internal private(set) var lastDeliveryStatus: SelectionTriggerStatus?
 
     private func resolveDelivery(_ result: ActionResult, delivery: DeliveryContext?, suppressDeliveryToast: Bool = false) async -> (result: ActionResult, toast: StatusFeedback?) {
         guard let delivery else { return (result, nil) }

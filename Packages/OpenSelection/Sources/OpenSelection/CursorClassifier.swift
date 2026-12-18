@@ -1,19 +1,16 @@
 // CursorClassifier.swift
 // OpenSelection
 //
-// Fast, best-effort classification of macOS cursors into `CursorClass`.
-import AppKit
-import CoreGraphics
+// Fast, best-effort classification of macOS cursors into `AppRule.Cursor`.
+package import AppKit
+internal import CoreGraphics
+package import OpenSelectionCore
 
-public struct CursorClassifier {
-    /// Maps the current system cursor to its `CursorClass`. Resolves known system cursor singletons
-    /// in O(1) without bitmap decoding, falling back to lightweight silhouette analysis for custom cursors.
-    ///
-    /// Reads `NSCursor.currentSystem`, NOT `NSCursor.current`: `current` is process-local
-    /// AppKit state — the cursor *this application* last set — so for a background agent or utility
-    /// it reports the default arrow even when the frontmost app shows an I-beam over a text field.
+package struct CursorClassifier {
+    /// Maps the current system cursor to its `AppRule.Cursor`.
+    /// Reads `NSCursor.currentSystem`, NOT `NSCursor.current`, because `current` is process-local.
     @MainActor
-    public static var current: CursorClass {
+    package static var current: AppRule.Cursor {
         let cursor = NSCursor.currentSystem ?? NSCursor.current
         if cursor == .iBeam || cursor == .iBeamCursorForVerticalLayout {
             return .beam
@@ -31,7 +28,7 @@ public struct CursorClassifier {
     }
 
     /// Classifies a cursor image based on its alpha silhouette.
-    public static func classify(_ image: NSImage) -> CursorClass {
+    package static func classify(_ image: NSImage) -> AppRule.Cursor {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
               cgImage.bitsPerPixel == 32,
               cgImage.bitsPerComponent == 8,
@@ -42,7 +39,6 @@ public struct CursorClassifier {
             return .unknown
         }
 
-        // Retain the backing bytes through all pixel reads (also present in 2.15.1).
         defer { withExtendedLifetime(data) {} }
         let width = cgImage.width
         let height = cgImage.height
@@ -77,7 +73,6 @@ public struct CursorClassifier {
         let stemRows = Array(activeRows[(activeRows.count / 4)...(3 * activeRows.count / 4)])
         let avgStemWidth = Double(stemRows.reduce(0, +)) / Double(stemRows.count)
 
-        // I-beam: tall, thin vertical silhouette with a narrow central stem and horizontal serifs at top/bottom.
         if aspect >= 1.4,
            Double(maxRowWidth) <= 0.65 * Double(bboxHeight),
            avgStemWidth <= 0.5 * Double(maxRowWidth) {
@@ -89,7 +84,6 @@ public struct CursorClassifier {
         let topAvg = Double(activeRows.prefix(edgeCount).reduce(0, +)) / Double(edgeCount)
         let bottomAvg = Double(activeRows.suffix(edgeCount).reduce(0, +)) / Double(edgeCount)
 
-        // Arrow: diagonal wedge wider at the bottom
         if aspect >= 0.7, aspect <= 1.3,
            maxRowIndex >= 0.65,
            topAvg <= 0.5 * Double(maxRowWidth),
@@ -97,7 +91,6 @@ public struct CursorClassifier {
             return .arrow
         }
 
-        // Pointing hand: pear silhouette (pointed finger at top, widest in middle, wrist below)
         let sorted = activeRows.sorted()
         let medianRowWidth = Double(sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2.0
         if aspect >= 0.95, aspect <= 1.5,
@@ -115,14 +108,14 @@ public struct CursorClassifier {
         switch (cgImage.alphaInfo, cgImage.byteOrderInfo) {
         case (.first, .orderDefault), (.first, .order32Big),
              (.premultipliedFirst, .orderDefault), (.premultipliedFirst, .order32Big):
-            return 0  // ARGB (big-endian): alpha first.
+            return 0
         case (.last, .orderDefault), (.last, .order32Big),
              (.premultipliedLast, .orderDefault), (.premultipliedLast, .order32Big):
-            return 3  // RGBA (big-endian): alpha last.
+            return 3
         case (.first, .order32Little), (.premultipliedFirst, .order32Little):
-            return 3  // BGRA (little-endian): alpha last in memory.
+            return 3
         case (.last, .order32Little), (.premultipliedLast, .order32Little):
-            return 0  // ABGR (little-endian): alpha first in memory.
+            return 0
         default:
             return nil
         }

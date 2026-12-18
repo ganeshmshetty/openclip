@@ -34,7 +34,7 @@ public struct TextPlaceholderEngine {
             rtf: context.selection.rtf,
             matched: context.match?.matchedText ?? context.selection.text,
             captures: context.match?.captures ?? [],
-            bundleID: context.match?.sourceBundleID ?? context.selection.sourceApp.bundleIdentifier,
+            bundleID: context.match?.sourceBundleID ?? context.selection.sourceApp.bundleID,
             urlEncode: urlEncode
         )
     }

@@ -27,19 +27,21 @@ final class SelectionCaptureOperationTests: XCTestCase {
             pasteboardAccess: PasteboardAccessPolicy(read: { .allowed })
         )
 
-        let result = try await operation.capture(
+        let response = await operation.capture(
             sourcePID: 99999,
             bundleIdentifier: "md.obsidian",
             useMenuCopy: false,
             isSelectionCurrent: { true }
         )
+        let result = try XCTUnwrap(response.result)
         XCTAssertEqual(result.text, "Styled text")
         XCTAssertEqual(result.html, "<b>Styled text</b>")
-        XCTAssertTrue(result.rtf?.contains("\\rtf") == true)
+        XCTAssertNotNil(result.rtfData)
+        XCTAssertEqual(String(data: result.rtfData ?? Data(), encoding: .utf8)?.contains("\\rtf"), true)
         XCTAssertEqual(board.string(forType: .string), "User clipboard")
     }
 
-    func testCaptureThrowsOverlayPresentAndSourceUnavailable() async throws {
+    func testCaptureReturnsOverlayActiveAndTargetChanged() async throws {
         let board = makeBoard()
         defer { board.releaseGlobally() }
 
@@ -51,12 +53,8 @@ final class SelectionCaptureOperationTests: XCTestCase {
             isOverlayPresent: { true },
             pasteboardAccess: PasteboardAccessPolicy(read: { .allowed })
         )
-        do {
-            _ = try await overlayOp.capture(sourcePID: 99999, bundleIdentifier: nil, useMenuCopy: false)
-            XCTFail("Expected copyOverlayPresent")
-        } catch let error as SelectionCaptureError {
-            XCTAssertEqual(error, .copyOverlayPresent)
-        }
+        let overlayResponse = await overlayOp.capture(sourcePID: 99999, bundleIdentifier: nil, useMenuCopy: false)
+        XCTAssertEqual(overlayResponse.status, .overlayActive)
 
         let staleOp = SelectionCaptureOperation(
             frontmostPID: { 12345 },
@@ -66,12 +64,8 @@ final class SelectionCaptureOperationTests: XCTestCase {
             isOverlayPresent: { false },
             pasteboardAccess: PasteboardAccessPolicy(read: { .allowed })
         )
-        do {
-            _ = try await staleOp.capture(sourcePID: 99999, bundleIdentifier: nil, useMenuCopy: false)
-            XCTFail("Expected sourceUnavailable")
-        } catch let error as SelectionCaptureError {
-            XCTAssertEqual(error, .sourceUnavailable)
-        }
+        let staleResponse = await staleOp.capture(sourcePID: 99999, bundleIdentifier: nil, useMenuCopy: false)
+        XCTAssertEqual(staleResponse.status, .targetChanged)
     }
 
     func testKeyboardEventPosterConformsToProtocol() {

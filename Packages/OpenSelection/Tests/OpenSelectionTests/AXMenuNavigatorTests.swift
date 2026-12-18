@@ -52,7 +52,7 @@ final class AXMenuNavigatorTests: XCTestCase {
     }
 
     func testFindMenuItemRespectsExpiredDeadline() {
-        let expiredDeadline = Date().addingTimeInterval(-1.0)
+        let expiredDeadline = ContinuousClock.now.advanced(by: .seconds(-1))
         let result = AXMenuNavigator.findMenuItem(.paste, in: nil, deadline: expiredDeadline)
         XCTAssertNil(result, "An expired deadline must immediately yield nil without searching")
     }

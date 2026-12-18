@@ -32,7 +32,7 @@ final class ActionResultHandlerTests: XCTestCase {
             frontmostPID: { 99999 }, copyOverlayPresent: { true }
         )
         do {
-            try await handler.handle(.copySelection(SelectionContext(text: "Text", sourceApp: AppIdentity(source))),
+            try await handler.handle(.copySelection(SelectionContext(text: "Text", sourceApp: TargetApp(source))),
                                      in: nil, targetApp: source)
             XCTFail("A capture picker must block Copy")
         } catch {
@@ -40,6 +40,72 @@ final class ActionResultHandlerTests: XCTestCase {
         }
         XCTAssertTrue(poster.keys.isEmpty)
         XCTAssertEqual(board.string(forType: .string), "Original")
+    }
+
+    func testScreenshotOverlayDetectionCoversAllKnownCaptureToolsAndIgnoresStaleBackdrop() {
+        let display = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let point = CGPoint(x: 500, y: 400)
+
+        for bundleID in [
+            "com.cleanshot.app",
+            "pl.maketheweb.cleanshotx",
+            "cc.ffitch.shottr",
+            "com.macshot.app",
+            "com.Snipaste",
+            "com.ch3.snipaste",
+            "com.TechSmith.Snagit",
+            "net.telestream.screenflow",
+            "com.wulkano.kap",
+            "com.x-art.Xnip",
+            "com.monosnap.monosnap",
+            "org.flameshot.flameshot",
+            "com.skillbrains.lightshot"
+        ] {
+            let windows = [
+                DefaultActionResultHandler.ScreenOverlayWindow(
+                    ownerPID: 999,
+                    ownerBundleID: bundleID,
+                    layer: 100,
+                    frame: display
+                )
+            ]
+            XCTAssertTrue(
+                DefaultActionResultHandler.isScreenshotOverlayPresent(windows: windows, at: point, displayBounds: display),
+                "Expected \(bundleID) full-screen overlay to block Copy"
+            )
+        }
+
+        let staleSystemBackdrop = [
+            DefaultActionResultHandler.ScreenOverlayWindow(
+                ownerPID: 999,
+                ownerBundleID: "com.apple.screencaptureui",
+                layer: 24,
+                frame: display
+            )
+        ]
+        XCTAssertFalse(
+            DefaultActionResultHandler.isScreenshotOverlayPresent(
+                windows: staleSystemBackdrop,
+                at: point,
+                displayBounds: display
+            )
+        )
+
+        let liveSystemCapture = staleSystemBackdrop + [
+            DefaultActionResultHandler.ScreenOverlayWindow(
+                ownerPID: 999,
+                ownerBundleID: "com.apple.screencaptureui",
+                layer: 1000,
+                frame: CGRect(x: 200, y: 200, width: 80, height: 80)
+            )
+        ]
+        XCTAssertTrue(
+            DefaultActionResultHandler.isScreenshotOverlayPresent(
+                windows: liveSystemCapture,
+                at: point,
+                displayBounds: display
+            )
+        )
     }
 
     func testLiveCopyPostsNativeCommandAndLeavesSourceFormatsIntact() async throws {
@@ -62,12 +128,12 @@ final class ActionResultHandlerTests: XCTestCase {
         let handler = DefaultActionResultHandler(
             settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
             pasteboardRestoreDelay: 0.01, appActivator: { _ in }, targetActiveChecker: { _ in true },
-            frontmostPID: { 99999 }
+            frontmostPID: { 99999 }, copyOverlayPresent: { false }
         )
-        let selection = SelectionContext(text: "AX plain text", sourceApp: AppIdentity(source), selectionGeneration: 12)
+        let selection = SelectionContext(text: "AX plain text", sourceApp: TargetApp(source), selectionGeneration: 12)
         try await handler.handle(.copySelection(selection), in: nil, targetApp: source,
                                  isSelectionCurrent: { $0.selectionGeneration == 12 })
-        XCTAssertEqual(poster.keys, [SelectionConfiguration.default.copyVirtualKey])
+        XCTAssertEqual(poster.keys, [KeyboardEventPoster.copyVirtualKey])
         XCTAssertEqual(board.changeCount, copiedCount)
         XCTAssertEqual(board.data(forType: custom), Data([1, 2, 3]))
         XCTAssertEqual(board.string(forType: .html), "<b>Bold</b>")
@@ -86,7 +152,7 @@ final class ActionResultHandlerTests: XCTestCase {
             pasteboardRestoreDelay: 0.01, appActivator: { _ in },
             targetActiveChecker: { _ in current = false; return true }, frontmostPID: { 99999 }
         )
-        let selection = SelectionContext(text: "Old selection", sourceApp: AppIdentity(source))
+        let selection = SelectionContext(text: "Old selection", sourceApp: TargetApp(source))
         do {
             try await handler.handle(.copySelection(selection), in: nil, targetApp: source,
                                      isSelectionCurrent: { _ in current })
@@ -111,7 +177,7 @@ final class ActionResultHandlerTests: XCTestCase {
         )
         let source = SourceApp()
         do {
-            try await handler.handle(.copySelection(SelectionContext(text: "Text", sourceApp: AppIdentity(source))),
+            try await handler.handle(.copySelection(SelectionContext(text: "Text", sourceApp: TargetApp(source))),
                                      in: nil, targetApp: source)
             XCTFail("Copy must not switch back to an unrelated app")
         } catch {
@@ -122,28 +188,54 @@ final class ActionResultHandlerTests: XCTestCase {
         XCTAssertEqual(board.string(forType: .string), "Original")
     }
 
-    private func makeHandler(settingsStore: SettingsStore = MemorySettingsStore(),
-                             pasteboard: NSPasteboard = .general,
-                             dictionaryLookup: @escaping DefaultActionResultHandler.DictionaryLookup = { _ in nil },
-                             pasteboardRestoreDelay: TimeInterval = 0.01) -> DefaultActionResultHandler {
-        DefaultActionResultHandler(settingsStore: settingsStore, keyboardPoster: RecordingPoster(),
-                                   pasteboard: pasteboard, dictionaryLookup: dictionaryLookup,
-                                   pasteboardRestoreDelay: pasteboardRestoreDelay,
-                                   appActivator: { _ in }, targetActiveChecker: { _ in true })
+    private func makeHandler(
+        settingsStore: SettingsStore = MemorySettingsStore(),
+        pasteboard: NSPasteboard = .general,
+        dictionaryLookup: @escaping DefaultActionResultHandler.DictionaryLookup = { _ in nil },
+        pasteboardRestoreDelay: TimeInterval = 0.01,
+        replaceExecutor: DefaultActionResultHandler.ReplaceExecutor? = nil
+    ) -> DefaultActionResultHandler {
+        let defaultReplace: DefaultActionResultHandler.ReplaceExecutor = { replacement, _, _ in
+            pasteboard.clearContents()
+            let item = NSPasteboardItem()
+            switch replacement {
+            case .plain(let text):
+                item.setString(text, forType: .string)
+            case .rich(let plainText, let content):
+                if let rtf = content.rtf { item.setData(rtf, forType: .rtf) }
+                if let html = content.html { item.setString(html, forType: .html) }
+                item.setString(plainText, forType: .string)
+            }
+            item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
+            item.setData(Data(), forType: NSPasteboard.PasteboardType("org.nspasteboard.AutoGeneratedType"))
+            pasteboard.writeObjects([item])
+        }
+        return DefaultActionResultHandler(
+            settingsStore: settingsStore,
+            keyboardPoster: RecordingPoster(),
+            pasteboard: pasteboard,
+            dictionaryLookup: dictionaryLookup,
+            pasteboardRestoreDelay: pasteboardRestoreDelay,
+            appActivator: { _ in },
+            targetActiveChecker: { _ in true },
+            replaceExecutor: replaceExecutor ?? defaultReplace
+        )
     }
 
     func testCopyResultHandler() async throws {
         let isolatedPasteboard = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-\(UUID().uuidString)"))
+        defer { isolatedPasteboard.releaseGlobally() }
         let handler = makeHandler(pasteboard: isolatedPasteboard)
         let result = ActionResult.copy("Test Copy")
         try await handler.handle(result, in: nil)
-        
+
         let pasteboardText = isolatedPasteboard.string(forType: .string)
         XCTAssertEqual(pasteboardText, "Test Copy")
     }
 
     func testCopyDefinitionHandlerWritesLookupToPasteboard() async throws {
         let isolatedPasteboard = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-\(UUID().uuidString)"))
+        defer { isolatedPasteboard.releaseGlobally() }
         let handler = makeHandler(
             pasteboard: isolatedPasteboard,
             dictionaryLookup: { word in "The definition of \(word)." }
@@ -155,6 +247,7 @@ final class ActionResultHandlerTests: XCTestCase {
 
     func testCopyDefinitionHandlerThrowsWhenLookupEmpty() async throws {
         let isolatedPasteboard = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-\(UUID().uuidString)"))
+        defer { isolatedPasteboard.releaseGlobally() }
         let handler = makeHandler(
             pasteboard: isolatedPasteboard,
             dictionaryLookup: { _ in nil }
@@ -168,45 +261,9 @@ final class ActionResultHandlerTests: XCTestCase {
         XCTAssertNil(isolatedPasteboard.string(forType: .string))
     }
 
-    /// Skipped without the shortcuts CLI; a missing shortcut must throw rather than hang.
-    func testRunShortcutDoesNotCrash() async throws {
-        let handler = makeHandler()
-        let binary = URL(fileURLWithPath: Constants.shortcutsBinaryPath)
-        guard FileManager.default.isExecutableFile(atPath: binary.path) else {
-            throw XCTSkip("shortcuts CLI unavailable; skipping run-shortcut handler test")
-        }
-        // Either the CLI runs it or exits non-zero; both are fine as long as nothing hangs.
-        do {
-            try await handler.handle(.runShortcut(name: "__openclip_should_not_exist__", input: nil), in: nil)
-        } catch {
-        }
-    }
-
-    func testPasteResultHandlerSkipsRestoreIfChangeCountMoved() async throws {
-        let isolatedPasteboard = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-\(UUID().uuidString)"))
-        let store = MemorySettingsStore()
-        store.set(.completionCopyToClipboard, value: false)
-        let testDelay: TimeInterval = 0.05
-        let handler = makeHandler(settingsStore: store, pasteboard: isolatedPasteboard, pasteboardRestoreDelay: testDelay)
-        
-        isolatedPasteboard.clearContents()
-        isolatedPasteboard.setString("OriginalItem", forType: .string)
-
-        try await handler.handle(.paste("PastedText"), in: nil)
-
-        // User copies something new while sleep task is running
-        isolatedPasteboard.clearContents()
-        isolatedPasteboard.setString("UserNewCopy", forType: .string)
-
-        try await Task.sleep(nanoseconds: UInt64((testDelay + 0.05) * 1_000_000_000))
-
-        // Ensure user's new copy was NOT overwritten by stale restore task
-        let currentText = isolatedPasteboard.string(forType: .string)
-        XCTAssertEqual(currentText, "UserNewCopy", "Pasteboard restore must be skipped when changeCount moved")
-    }
-
     func testCopyContentHandlerWritesMultiTypePasteboard() async throws {
         let isolatedPasteboard = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-\(UUID().uuidString)"))
+        defer { isolatedPasteboard.releaseGlobally() }
         let handler = makeHandler(pasteboard: isolatedPasteboard)
         let payload = RichPasteboardPayload(plainText: "Plain copy", rtf: "{\\rtf1 RTF copy}", html: "<b>HTML copy</b>")
         try await handler.handle(.copyContent(payload), in: nil)
@@ -218,6 +275,7 @@ final class ActionResultHandlerTests: XCTestCase {
 
     func testCopyContentHandlerWritesRawFlavorsVerbatim() async throws {
         let isolatedPasteboard = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-\(UUID().uuidString)"))
+        defer { isolatedPasteboard.releaseGlobally() }
         let handler = makeHandler(pasteboard: isolatedPasteboard)
         let proprietaryType = "com.apple.notes.richtext"
         let proprietaryData = Data([0x00, 0x01, 0xFE, 0xFF])
@@ -234,118 +292,77 @@ final class ActionResultHandlerTests: XCTestCase {
         XCTAssertEqual(isolatedPasteboard.string(forType: .string), "Checklist")
     }
 
-    func testPasteContentHandlerWritesMultiTypePasteboard() async throws {
+    func testPasteContentHandlerForwardsRichReplacementAndOptions() async throws {
         let isolatedPasteboard = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-\(UUID().uuidString)"))
+        defer { isolatedPasteboard.releaseGlobally() }
         let store = MemorySettingsStore()
         store.set(.completionCopyToClipboard, value: true)
-        let handler = makeHandler(settingsStore: store, pasteboard: isolatedPasteboard)
+
+        var capturedReplacement: Replacement?
+        var capturedOptions: ReplaceOptions?
+        let handler = makeHandler(
+            settingsStore: store,
+            pasteboard: isolatedPasteboard,
+            pasteboardRestoreDelay: 0.42
+        ) { replacement, _, options in
+            capturedReplacement = replacement
+            capturedOptions = options
+        }
         let payload = RichPasteboardPayload(plainText: "Plain paste", rtf: "{\\rtf1 RTF paste}", html: "<i>HTML paste</i>")
         try await handler.handle(.pasteContent(payload), in: nil)
 
-        XCTAssertEqual(isolatedPasteboard.string(forType: .string), "Plain paste")
-        XCTAssertEqual(isolatedPasteboard.string(forType: .html), "<i>HTML paste</i>")
-        XCTAssertEqual(isolatedPasteboard.string(forType: .rtf), "{\\rtf1 RTF paste}")
-        XCTAssertNotNil(isolatedPasteboard.data(forType: PasteboardSnapshot.transientType))
-        XCTAssertNotNil(isolatedPasteboard.data(forType: PasteboardSnapshot.autoGeneratedType))
+        XCTAssertEqual(
+            capturedReplacement,
+            .rich(
+                plainText: "Plain paste",
+                content: RichText(html: "<i>HTML paste</i>", rtf: Data("{\\rtf1 RTF paste}".utf8))
+            )
+        )
+        XCTAssertEqual(capturedOptions, ReplaceOptions(restorePasteboard: false, restoreDelay: 0.42))
     }
 
-    func testPasteResultHandlerTagsTransientMarkers() async throws {
-        let isolatedPasteboard = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-\(UUID().uuidString)"))
-        let store = MemorySettingsStore()
-        store.set(.completionCopyToClipboard, value: true)
-        let handler = makeHandler(settingsStore: store, pasteboard: isolatedPasteboard)
-        try await handler.handle(.paste("TransientPaste"), in: nil)
-
-        XCTAssertEqual(isolatedPasteboard.string(forType: .string), "TransientPaste")
-        XCTAssertNotNil(isolatedPasteboard.data(forType: PasteboardSnapshot.transientType))
-        XCTAssertNotNil(isolatedPasteboard.data(forType: PasteboardSnapshot.autoGeneratedType))
-    }
-
-    func testPasteResultHandlerPassesTargetAppToOpenSelection() async throws {
+    func testPasteResultHandlerPassesTargetAppAndRestorePreferenceToSelectionCenter() async throws {
         let board = NSPasteboard(name: .init("OpenClipTest-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
-        let poster = RecordingPoster()
         let app = NSRunningApplication.current
-        var activatedPID: pid_t?
-        var checkedPID: pid_t?
-        let handler = DefaultActionResultHandler(keyboardPoster: poster, pasteboard: board,
-            pasteboardRestoreDelay: 0,
-            appActivator: { activatedPID = $0.processIdentifier },
-            targetActiveChecker: { checkedPID = $0.processIdentifier; return true })
+        let store = MemorySettingsStore()
+        store.set(.completionCopyToClipboard, value: false)
+
+        var capturedReplacement: Replacement?
+        var capturedApp: NSRunningApplication?
+        var capturedOptions: ReplaceOptions?
+        let handler = makeHandler(
+            settingsStore: store,
+            pasteboard: board,
+            pasteboardRestoreDelay: 0.25
+        ) { replacement, target, options in
+            capturedReplacement = replacement
+            capturedApp = target
+            capturedOptions = options
+        }
         try await handler.handle(.paste("TargetAppText"), in: nil, targetApp: app)
-        XCTAssertEqual(activatedPID, app.processIdentifier)
-        XCTAssertEqual(checkedPID, app.processIdentifier)
-        XCTAssertEqual(poster.keys, [SelectionConfiguration.default.pasteVirtualKey])
+
+        XCTAssertEqual(capturedReplacement, .plain("TargetAppText"))
+        XCTAssertEqual(capturedApp?.processIdentifier, app.processIdentifier)
+        XCTAssertEqual(capturedOptions, ReplaceOptions(restorePasteboard: true, restoreDelay: 0.25))
     }
 
-    func testFailedActivationDoesNotWriteClipboardOrPostPaste() async {
+    func testFailedReplacePropagatesErrorWithoutTouchingPasteboard() async {
         let board = NSPasteboard(name: .init("OpenClipTest-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
         board.setString("original", forType: .string)
-        let poster = RecordingPoster()
-        let handler = DefaultActionResultHandler(keyboardPoster: poster, pasteboard: board,
-            pasteboardRestoreDelay: 0, appActivator: { _ in }, targetActiveChecker: { _ in false })
+        let handler = makeHandler(pasteboard: board, replaceExecutor: { _, _, _ in
+            throw OpenSelectionError.targetUnavailable
+        })
         do {
             try await handler.handle(.paste("payload"), in: nil, targetApp: .current)
             XCTFail("Expected activation failure")
-        } catch { }
-        XCTAssertTrue(poster.keys.isEmpty)
+        } catch let error as OpenSelectionError {
+            XCTAssertEqual(error, .targetUnavailable)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
         XCTAssertEqual(board.string(forType: .string), "original")
-    }
-
-    func testExplicitCopyCancelsPendingRestoreAndClearsCoordinatorSession() async throws {
-        let isolatedPasteboard = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-\(UUID().uuidString)"))
-        let store = MemorySettingsStore()
-        store.set(.completionCopyToClipboard, value: false)
-        let testDelay: TimeInterval = 0.2
-        let handler = makeHandler(settingsStore: store, pasteboard: isolatedPasteboard, pasteboardRestoreDelay: testDelay)
-
-        isolatedPasteboard.clearContents()
-        isolatedPasteboard.setString("BaselineClipboard", forType: .string)
-
-        let pasteTask = Task { @MainActor in
-            try await handler.handle(.paste("PastedText"), in: nil)
-        }
-
-        // Let the paste acquire its session before the explicit copy.
-        try await Task.sleep(nanoseconds: 20_000_000)
-
-        // User explicitly copies before the restore delay expires:
-        try await handler.handle(.copy("ExplicitUserCopy"), in: nil)
-
-        _ = await pasteTask.result
-
-        XCTAssertEqual(isolatedPasteboard.string(forType: .string), "ExplicitUserCopy")
-    }
-
-    func testRapidSuccessivePastesInheritBaselineAndRestoreOriginal() async throws {
-        let isolatedPasteboard = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-\(UUID().uuidString)"))
-        let store = MemorySettingsStore()
-        store.set(.completionCopyToClipboard, value: false)
-        let testDelay: TimeInterval = 0.1
-        let handler = makeHandler(settingsStore: store, pasteboard: isolatedPasteboard, pasteboardRestoreDelay: testDelay)
-
-        isolatedPasteboard.clearContents()
-        isolatedPasteboard.setString("OriginalBaseline", forType: .string)
-
-        let payload1 = RichPasteboardPayload(plainText: "Temp 1")
-        let payload2 = RichPasteboardPayload(plainText: "Temp 2")
-
-        let task1 = Task { @MainActor in
-            try await handler.handle(.pasteContent(payload1), in: nil)
-        }
-
-        // Let task1 begin and set the dirty state first.
-        try await Task.sleep(nanoseconds: 20_000_000)
-
-        let task2 = Task { @MainActor in
-            try await handler.handle(.pasteContent(payload2), in: nil)
-        }
-
-        _ = await task1.result
-        _ = await task2.result
-
-        XCTAssertEqual(isolatedPasteboard.string(forType: .string), "OriginalBaseline")
     }
 
     func testCutWritesTextWithSmartPasteMarkerAndDeletesSelection() async throws {
@@ -424,5 +441,21 @@ final class ActionResultHandlerTests: XCTestCase {
         XCTAssertEqual(openedInApp.map(\.1), ["com.google.Chrome", "com.google.Chrome"])
         XCTAssertEqual(openedDefault, [customURL])
     }
-}
 
+    func testRichTextCodingPreservesNonUTF8RTFBytes() {
+        let rawRTF = Data([0x7B, 0x5C, 0x72, 0x74, 0x66, 0x31, 0x80, 0x9F, 0xFF, 0x7D])
+        let encoded = RichTextCoding.string(from: rawRTF)
+        XCTAssertNotNil(encoded)
+        XCTAssertEqual(encoded.flatMap(RichTextCoding.data(from:)), rawRTF)
+
+        let utf8RTF = Data(#"{\rtf1 café}"#.utf8)
+        let encodedUTF8 = RichTextCoding.string(from: utf8RTF)
+        XCTAssertNotNil(encodedUTF8)
+        XCTAssertEqual(encodedUTF8.flatMap(RichTextCoding.data(from:)), utf8RTF)
+
+        let asciiRTF = Data(#"{\rtf1 hello}"#.utf8)
+        let encodedASCII = RichTextCoding.string(from: asciiRTF)
+        XCTAssertEqual(encodedASCII, #"{\rtf1 hello}"#)
+        XCTAssertEqual(encodedASCII.flatMap(RichTextCoding.data(from:)), asciiRTF)
+    }
+}

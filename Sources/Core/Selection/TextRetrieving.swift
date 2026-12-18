@@ -30,12 +30,12 @@ public struct TextResult: Sendable {
 }
 
 public protocol TextRetrieving: Sendable {
-    func retrieveText(for app: AppIdentity, policy: AppPolicyContext) async -> String?
-    func retrieveTextResult(for app: AppIdentity, policy: AppPolicyContext) async -> TextResult?
+    func retrieveText(for app: TargetApp, policy: AppPolicyContext) async -> String?
+    func retrieveTextResult(for app: TargetApp, policy: AppPolicyContext) async -> TextResult?
 }
 
 public extension TextRetrieving {
-    func retrieveText(for app: AppIdentity, policy: AppPolicyContext) async -> String? {
+    func retrieveText(for app: TargetApp, policy: AppPolicyContext) async -> String? {
         await retrieveTextResult(for: app, policy: policy)?.text
     }
 }

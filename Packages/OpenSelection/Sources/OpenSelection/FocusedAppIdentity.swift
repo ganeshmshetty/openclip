@@ -2,12 +2,8 @@
 // OpenSelection
 //
 // Decides whether the AX focused application still belongs to the app a retrieval was requested for.
-// Chromium/CEF browsers expose their accessibility tree from a helper process inside the app bundle
-// (Yab reports `dev.serafim.fast.core` from `Yab.app/Contents/Frameworks/YabCore.app`), so raw PID
-// equality rejects a valid selection. A focused PID that AX reports but AppKit cannot resolve is not
-// treated as a helper: it still fails closed.
-import AppKit
-import Foundation
+internal import AppKit
+internal import Foundation
 
 internal struct FocusedAppIdentity: Sendable {
     internal struct Descriptor: Sendable, Equatable {

@@ -53,8 +53,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         _ = DebugLogStore.shared
         ActionSound.prepareIfEnabled()
 
-        DiagnosticsHub.shared.install(OpenClipDiagnosticsSink())
-        DiagnosticsHub.shared.setReportMode(.onFailureOrSlow)
+        AppSelectionCenter.shared = SelectionCenter(
+            rules: RuleEngine.shared.selectionRules,
+            diagnostics: OpenClipDiagnosticsSink()
+        )
 
         // Remove temp calendar .ics files left by a previous session (crash or quit before its deferred cleanup).
         DefaultActionResultHandler.purgeStaleCalendarTempFiles()
@@ -209,7 +211,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         let lastRunBuild = DefaultSettingsStore.shared.get(.lastRunBuild)
         let completedOnboarding = DefaultSettingsStore.shared.get(.hasCompletedOnboarding)
         let isGranted = PermissionManager.shared.isAccessibilityGranted
-        let isAppEnabled = DefaultSettingsStore.shared.get(.isAppEnabled)
 
         let launchScenario = AppLaunchClassifier.classify(
             lastRunVersion: lastRunVersion,

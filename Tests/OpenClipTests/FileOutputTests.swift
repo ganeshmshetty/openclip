@@ -343,7 +343,7 @@ final class FileOutputTests: XCTestCase {
 
         let selection = SelectionContext(
             text: "input",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "TestApp"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "TestApp"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default
@@ -365,7 +365,7 @@ final class FileOutputTests: XCTestCase {
         let host = OpenClipJSHost()
         let selection = SelectionContext(
             text: "input",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "TestApp"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "TestApp"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default

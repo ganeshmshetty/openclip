@@ -530,7 +530,7 @@ public struct PopupSearchView: View {
             .gesture(searchHeaderDragGesture)
     }
 
-    private var searchHeaderDragGesture: some Gesture {
+    private var searchHeaderDragGesture: some SwiftUI.Gesture {
         DragGesture(minimumDistance: 2)
             .onChanged { _ in
                 if !isDraggingSearch {

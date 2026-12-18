@@ -5,7 +5,7 @@ private extension ActionContext {
     init(selectedText: String, match: ActionMatchInfo? = nil) {
         let selection = SelectionContext(
             text: selectedText,
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default
@@ -82,7 +82,7 @@ final class TextPlaceholderEngineTests: XCTestCase {
             icon: .symbol("magnifyingglass"),
             urlTemplate: "https://example.com/search?q={query}"
         )
-        let mockApp = AppIdentity(bundleIdentifier: "com.test", localizedName: "Test")
+        let mockApp = TargetApp(bundleID: "com.test", name: "Test")
         let selection = SelectionContext(text: "swift testing", sourceApp: mockApp, cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let context = ActionContext(selection: selection, modifiers: [])
         
@@ -102,7 +102,7 @@ final class TextPlaceholderEngineTests: XCTestCase {
             icon: .symbol("magnifyingglass"),
             urlTemplate: "https://example.com/search?q={query}"
         )
-        let browserApp = AppIdentity(bundleIdentifier: "com.brave.Browser", localizedName: "Brave Browser")
+        let browserApp = TargetApp(bundleID: "com.brave.Browser", name: "Brave Browser")
         let selection = SelectionContext(text: "swift testing", sourceApp: browserApp, cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let context = ActionContext(selection: selection, modifiers: [])
         
@@ -117,7 +117,7 @@ final class TextPlaceholderEngineTests: XCTestCase {
 
     @MainActor
     func testURLTemplateActionBlocksUnsafeURLSchemes() async throws {
-        let mockApp = AppIdentity(bundleIdentifier: "com.test", localizedName: "Test")
+        let mockApp = TargetApp(bundleID: "com.test", name: "Test")
         let selection = SelectionContext(text: "alert(1)", sourceApp: mockApp, cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let context = ActionContext(selection: selection, modifiers: [])
 

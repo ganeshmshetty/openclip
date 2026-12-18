@@ -2,53 +2,57 @@
 // OpenSelection
 //
 // Requests Electron web-content AX trees once per process via AXManualAccessibility.
-import AppKit
-import ApplicationServices
-import Foundation
+internal import AppKit
+internal import ApplicationServices
+internal import Foundation
 
-/// Electron builds no web-content AX tree until an assistive client sets
-/// `AXManualAccessibility` on its application element. Without that tree the selection in an
-/// Electron app (Claude, Slack, VS Code, ChatGPT) is readable only through a synthetic Copy.
-/// Chrome ignores this attribute, so detection is limited to Electron bundles — canonical or
-/// renamed — and apps without the attribute simply ignore the set.
 @MainActor
-public final class ElectronAccessibilityEnabler {
-    public typealias Setter = @Sendable (pid_t) -> AXError
+internal final class ElectronAccessibilityEnabler {
+    typealias Setter = @Sendable (pid_t) -> AXError
 
-    public static let shared = ElectronAccessibilityEnabler()
-    nonisolated public static let attribute = "AXManualAccessibility"
+    nonisolated static let attribute = "AXManualAccessibility"
 
     private let isElectron: @MainActor (NSRunningApplication) -> Bool
     private let setter: Setter
-    /// Keyed by pid and launch date so a recycled pid is not mistaken for an earlier process.
+    private let diagnostics: (any DiagnosticSink)?
     private var decided: Set<String> = []
 
-    public init(
+    init(
+        axTimeout: TimeInterval = InternalConfiguration.default.axReadTimeout,
+        diagnostics: (any DiagnosticSink)? = nil,
         isElectron: @escaping @MainActor (NSRunningApplication) -> Bool = {
             ElectronAccessibilityEnabler.isElectronApp(bundleURL: $0.bundleURL)
         },
-        setter: @escaping Setter = ElectronAccessibilityEnabler.setManualAccessibility
+        setter: Setter? = nil
     ) {
+        self.diagnostics = diagnostics
         self.isElectron = isElectron
-        self.setter = setter
+        self.setter = setter ?? { pid in
+            ElectronAccessibilityEnabler.setManualAccessibility(pid: pid, timeout: axTimeout)
+        }
     }
 
-    /// Requests the AX tree once per process. The set runs off the main actor; a failure clears
-    /// the decision so the next activation retries.
-    public func enableIfNeeded(for app: NSRunningApplication?) {
+    func enableIfNeeded(for app: NSRunningApplication?) {
         guard let app, app.processIdentifier > 0,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
         let key = Self.key(for: app)
         guard decided.insert(key).inserted, isElectron(app) else { return }
         let pid = app.processIdentifier
-        let bundleID = app.bundleIdentifier ?? "unknown"
+        let bundleID = app.bundleIdentifier
         let setter = self.setter
+        let diagnostics = self.diagnostics
         Task.detached(priority: .utility) { [weak self] in
             let error = setter(pid)
-            DiagnosticsHub.shared.log(.debug, .ax, "manual accessibility set", fields: [
-                "bundleID": .token(bundleID),
-                "result": .int(Int64(error.rawValue))
-            ])
+            SelectionTrace.emit(
+                to: diagnostics,
+                .debug,
+                .ax,
+                "manual accessibility set",
+                fields: [
+                    "bundleID": bundleID.map(FieldValue.privateToken) ?? .sentinel(.unknown),
+                    "result": .int(Int64(error.rawValue))
+                ]
+            )
             guard error != .success else { return }
             await self?.forget(key)
         }
@@ -62,24 +66,23 @@ public final class ElectronAccessibilityEnabler {
         "\(app.processIdentifier)-\(app.launchDate?.timeIntervalSince1970 ?? 0)"
     }
 
-    nonisolated public static func isElectronApp(bundleURL: URL?) -> Bool {
+    nonisolated static func isElectronApp(bundleURL: URL?) -> Bool {
         guard let bundleURL else { return false }
         let fileManager = FileManager.default
         let contents = bundleURL.appendingPathComponent("Contents")
         let framework = contents.appendingPathComponent("Frameworks/Electron Framework.framework")
         if fileManager.fileExists(atPath: framework.path) { return true }
-        // Electron forks may rename the framework (the Codex app ships "Codex Framework.framework").
-        // Every Electron build also keeps its app source under Resources, as an archive or a
-        // directory; Chrome and native apps do not. Setting AXManualAccessibility on a false
-        // positive is harmless — apps without the attribute ignore it.
         let resources = contents.appendingPathComponent("Resources")
         return fileManager.fileExists(atPath: resources.appendingPathComponent("app.asar").path)
             || fileManager.fileExists(atPath: resources.appendingPathComponent("app").path)
     }
 
-    nonisolated public static func setManualAccessibility(pid: pid_t) -> AXError {
+    nonisolated static func setManualAccessibility(
+        pid: pid_t,
+        timeout: TimeInterval = InternalConfiguration.default.axReadTimeout
+    ) -> AXError {
         let element = AXUIElementCreateApplication(pid)
-        AXDeadlineRunner.applyTimeout(to: element, timeout: SelectionConfiguration.default.axReadTimeout)
+        AXDeadlineRunner.applyTimeout(to: element, timeout: timeout)
         return AXUIElementSetAttributeValue(element, attribute as CFString, kCFBooleanTrue)
     }
 }

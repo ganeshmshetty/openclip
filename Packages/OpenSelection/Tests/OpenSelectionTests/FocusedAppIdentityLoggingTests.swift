@@ -1,22 +1,12 @@
 import ApplicationServices
+import OpenSelectionCore
 import os
 import XCTest
 @testable import OpenSelection
 
 final class FocusedAppIdentityLoggingTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        DiagnosticsHub.shared.reset()
-    }
-
-    override func tearDown() {
-        DiagnosticsHub.shared.reset()
-        super.tearDown()
-    }
-
     func testUnavailableFocusedPIDIsLoggedWithRequestedIdentity() async {
-        final class EventSink: OpenSelectionDiagnosticsSink, @unchecked Sendable {
-            let minimumLevel: LogLevel = .trace
+        final class EventSink: DiagnosticSink, Sendable {
             let lock = OSAllocatedUnfairLock<[DiagnosticEvent]>(initialState: [])
 
             func record(_ event: DiagnosticEvent) {
@@ -29,11 +19,9 @@ final class FocusedAppIdentityLoggingTests: XCTestCase {
         }
 
         let sink = EventSink()
-        DiagnosticsHub.shared.install(sink)
 
         let coordinator = SelectionRetrievalCoordinator(
-            inspect: { _ in
-                // AXUIElementGetPid fails for this element, which is the unreadable-identity path.
+            inspect: { _, _ in
                 AXElementInspector.Target(
                     focusedApp: AXUIElementCreateApplication(-1),
                     role: "AXTextField",
@@ -44,18 +32,18 @@ final class FocusedAppIdentityLoggingTests: XCTestCase {
         )
 
         _ = await coordinator.retrieveResponse(
-            for: AppIdentity(bundleIdentifier: "com.test.app", processIdentifier: 1234),
-            policy: SelectionPolicy(),
-            cursor: .beam
+            for: TargetApp(bundleID: "com.test.app", pid: 1234),
+            rule: AppRule(),
+            cursor: .beam,
+            diagnostics: sink
         )
-        await DiagnosticsHub.shared.flush()
 
         let event = sink.events.first {
             $0.message == "focused app accepted"
-                && $0.fields["focusedPID"] == .token("unavailable")
+                && $0.fields["focusedPID"] == .sentinel(.unavailable)
         }
         XCTAssertNotNil(event)
         XCTAssertEqual(event?.fields["requestedPID"], .int(1234))
-        XCTAssertEqual(event?.fields["focusedBundle"], .token("unknown"))
+        XCTAssertEqual(event?.fields["focusedBundle"], .sentinel(.unknown))
     }
 }

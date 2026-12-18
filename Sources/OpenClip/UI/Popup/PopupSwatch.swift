@@ -104,7 +104,7 @@ struct PopupSwatch: View {
     private var mockContext: ActionContext {
         let context = SelectionContext(
             text: "OpenClip",
-            sourceApp: AppIdentity(NSRunningApplication.current),
+            sourceApp: TargetApp(NSRunningApplication.current),
             cursorPosition: .zero,
             selectionBounds: nil,
             timestamp: Date(),

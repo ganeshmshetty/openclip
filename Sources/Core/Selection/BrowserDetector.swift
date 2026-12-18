@@ -44,7 +44,7 @@ public enum BrowserDetector: Sendable {
               !bundleIdentifier.isEmpty else {
             return false
         }
-        return AppMatching.isBrowser(bundleIdentifier)
+        return AppRules.isBrowser(bundleID: bundleIdentifier)
     }
 
     /// Returns the browser to open `url` in, or `nil` when it should go through

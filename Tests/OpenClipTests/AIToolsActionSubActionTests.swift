@@ -57,7 +57,7 @@ final class AIToolsActionSubActionTests: XCTestCase {
 
     private var context: ActionContext {
         ActionContext(selection: SelectionContext(
-            text: "Example", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            text: "Example", sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: .zero, timestamp: Date(), appPolicy: .default
         ))
     }

@@ -1,9 +1,9 @@
 // Sensitive.swift
-// OpenSelection
+// OpenSelectionDiagnostics
 //
 // Compile-time privacy wrapper preventing accidental string interpolation
 // or logging of user payload data.
-import Foundation
+internal import Foundation
 
 /// A type-safe container for user data (selected text, clipboard data, HTML, RTF).
 ///

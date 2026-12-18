@@ -1,39 +1,17 @@
 // CascadeReportTests.swift
 // OpenSelectionTests
 //
-import XCTest
 import ApplicationServices
 import Foundation
 import os
 @testable import OpenSelection
+import OpenSelectionCore
+import OpenSelectionDiagnostics
+import XCTest
 
 final class CascadeReportTests: XCTestCase {
 
-    override func setUp() {
-        super.setUp()
-        DiagnosticsHub.shared.reset()
-    }
-
-    override func tearDown() {
-        DiagnosticsHub.shared.reset()
-        super.tearDown()
-    }
-
     func testCascadeReportAssemblyOnSuccess() async {
-        final class ReportCollector: OpenSelectionDiagnosticsSink, @unchecked Sendable {
-            let minimumLevel: LogLevel = .debug
-            let reports = OSAllocatedUnfairLock<[CascadeReport]>(initialState: [])
-
-            func record(_ event: DiagnosticEvent) {}
-            func finish(_ report: CascadeReport) {
-                reports.withLock { $0.append(report) }
-            }
-        }
-
-        let collector = ReportCollector()
-        DiagnosticsHub.shared.install(collector)
-        DiagnosticsHub.shared.setReportMode(.always)
-
         let coordinator = SelectionRetrievalCoordinator(
             inspect: {
                 AXElementInspector.Target(
@@ -55,24 +33,16 @@ final class CascadeReportTests: XCTestCase {
         )
 
         let trace = SelectionTrace.create(trigger: .doubleClick)
-        let result = await coordinator.retrieve(
-            for: AppIdentity(bundleIdentifier: "com.apple.Safari", localizedName: "Safari"),
+        let response = await coordinator.retrieveResponse(
+            for: TargetApp(bundleID: "com.apple.Safari", name: "Safari"),
             cursor: .beam,
             trace: trace
         )
 
-        XCTAssertNotNil(result)
-        XCTAssertNotNil(result?.diagnostics)
-        XCTAssertEqual(result?.diagnostics?.traceID, trace.id)
-        XCTAssertEqual(result?.diagnostics?.trigger, .doubleClick)
-
-        await DiagnosticsHub.shared.flush()
-
-        let emittedReports = collector.reports.withLock { $0 }
-        XCTAssertEqual(emittedReports.count, 1)
-
-        let report = emittedReports[0]
+        XCTAssertNotNil(response.result)
+        let report = trace.buildReport()
         XCTAssertEqual(report.traceID, trace.id)
+        XCTAssertEqual(report.trigger, .doubleClick)
         XCTAssertEqual(report.outcome, .selection(strategy: .axTextControl, presence: .nonEmpty))
         XCTAssertEqual(report.target?.bundleID, "com.apple.Safari")
         XCTAssertEqual(report.target?.framework, .webkit)
@@ -83,20 +53,6 @@ final class CascadeReportTests: XCTestCase {
     }
 
     func testCascadeReportAssemblyOnExhaustion() async {
-        final class ReportCollector: OpenSelectionDiagnosticsSink, @unchecked Sendable {
-            let minimumLevel: LogLevel = .debug
-            let reports = OSAllocatedUnfairLock<[CascadeReport]>(initialState: [])
-
-            func record(_ event: DiagnosticEvent) {}
-            func finish(_ report: CascadeReport) {
-                reports.withLock { $0.append(report) }
-            }
-        }
-
-        let collector = ReportCollector()
-        DiagnosticsHub.shared.install(collector)
-        DiagnosticsHub.shared.setReportMode(.always)
-
         let coordinator = SelectionRetrievalCoordinator(
             inspect: {
                 AXElementInspector.Target(
@@ -118,60 +74,54 @@ final class CascadeReportTests: XCTestCase {
         )
 
         let trace = SelectionTrace.create(trigger: .mouseUp)
-        let result = await coordinator.retrieve(
-            for: AppIdentity(bundleIdentifier: "com.test.Opaque", localizedName: "Opaque"),
+        let response = await coordinator.retrieveResponse(
+            for: TargetApp(bundleID: "com.test.Opaque", name: "Opaque"),
             cursor: .arrow,
             trace: trace
         )
 
-        XCTAssertNil(result)
-
-        await DiagnosticsHub.shared.flush()
-
-        let emittedReports = collector.reports.withLock { $0 }
-        XCTAssertEqual(emittedReports.count, 1)
-
-        let report = emittedReports[0]
+        XCTAssertNil(response.result)
+        let report = trace.buildReport()
         XCTAssertEqual(report.outcome, .none)
     }
 
-    func testReportModeOnFailureOrSlow() async {
-        final class ReportCollector: OpenSelectionDiagnosticsSink, @unchecked Sendable {
-            let minimumLevel: LogLevel = .debug
-            let reports = OSAllocatedUnfairLock<[CascadeReport]>(initialState: [])
-
-            func record(_ event: DiagnosticEvent) {}
-            func finish(_ report: CascadeReport) {
-                reports.withLock { $0.append(report) }
-            }
-        }
-
-        let collector = ReportCollector()
-        DiagnosticsHub.shared.install(collector)
-        DiagnosticsHub.shared.setReportMode(.onFailureOrSlow)
-
-        // 1. Fast success -> should NOT emit report
-        let successCoordinator = SelectionRetrievalCoordinator(
-            inspect: {
-                AXElementInspector.Target(
-                    role: "AXTextField",
-                    selectedText: "Quick read"
+    func testCascadeReportJSONCodableRoundtrip() throws {
+        let report = CascadeReport(
+            traceID: TraceID(rawValue: 99),
+            trigger: .keyboardShortcut,
+            target: TargetSnapshot(
+                pid: 4242,
+                bundleID: "com.apple.TextEdit",
+                architecture: .arm64,
+                isRosettaTranslated: false,
+                framework: .native,
+                cursor: .iBeam,
+                windowBounds: CGRect(x: 10, y: 20, width: 300, height: 200)
+            ),
+            totalMicros: 1250,
+            outcome: .selection(strategy: .axTextControl, presence: .nonEmpty),
+            attempts: [
+                StrategyAttempt(
+                    strategy: .axTextControl,
+                    outcome: .succeeded,
+                    startOffsetMicros: 100,
+                    durationMicros: 900,
+                    axErrorCode: nil
                 )
-            }
+            ],
+            dropped: 0,
+            readStatus: .selection,
+            metrics: ["axInspects": 1],
+            clipboardRestored: nil
         )
-        _ = await successCoordinator.retrieve(cursor: .beam)
-        await DiagnosticsHub.shared.flush()
-        XCTAssertEqual(collector.reports.withLock({ $0.count }), 0)
 
-        // 2. Failure -> SHOULD emit report
-        let failCoordinator = SelectionRetrievalCoordinator(
-            inspect: {
-                AXElementInspector.Target(role: "AXWindow")
-            },
-            copyCapture: { _ in nil }
-        )
-        _ = await failCoordinator.retrieve(cursor: .arrow)
-        await DiagnosticsHub.shared.flush()
-        XCTAssertEqual(collector.reports.withLock({ $0.count }), 1)
+        let data = try JSONEncoder().encode(report)
+        let decoded = try JSONDecoder().decode(CascadeReport.self, from: data)
+        XCTAssertEqual(decoded, report)
+        XCTAssertEqual(decoded.schemaVersion, 2)
+    }
+
+    func testCurrentSchemaVersionIsTwo() {
+        XCTAssertEqual(CascadeReport.currentSchemaVersion, 2)
     }
 }

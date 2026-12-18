@@ -7,7 +7,7 @@ final class CustomSchemeBrowserRoutingTests: XCTestCase {
     private func browserContext(_ text: String = "hello") -> ActionContext {
         let selection = SelectionContext(
             text: text,
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.Safari", localizedName: "Safari"),
+            sourceApp: TargetApp(bundleID: "com.apple.Safari", name: "Safari"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default

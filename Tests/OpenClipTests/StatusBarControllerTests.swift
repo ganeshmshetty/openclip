@@ -192,7 +192,7 @@ final class StatusBarControllerTests: XCTestCase {
         )
 
         // Seed multi-app disabled rule
-        let multiAppRule = AppRule(bundleIdentifiers: ["com.apple.Safari", "com.google.Chrome"], disabled: true)
+        let multiAppRule = UserAppRule(bundleIdentifiers: ["com.apple.Safari", "com.google.Chrome"], disabled: true)
         RuleEngine.shared.addOrUpdateRule(multiAppRule, saveURL: tempRulesURL)
 
         let mockSafari = MockStatusBarApp(bundleID: "com.apple.Safari", localizedName: "Safari")

@@ -4,11 +4,11 @@
 // Pure domain utility for sanitizing and validating selected text across apps,
 // removing invisible Unicode artifacts, control characters, zero-width spaces,
 // and terminal grid padding.
-import Foundation
+package import Foundation
 
-public enum TextSanitizer: Sendable {
+package enum TextSanitizer: Sendable {
     /// Non-printable, zero-width, formatting, and invisible character set
-    public static let invisibleCharacterSet: CharacterSet = {
+    package static let invisibleCharacterSet: CharacterSet = {
         var set = CharacterSet()
         // Control characters (0x00...0x1F, 0x7F...0x9F)
         set.formUnion(.controlCharacters)
@@ -45,13 +45,13 @@ public enum TextSanitizer: Sendable {
     }()
 
     /// Returns `true` only if `text` contains at least one visible, substantial character.
-    public static func isSubstantial(_ text: String?) -> Bool {
+    package static func isSubstantial(_ text: String?) -> Bool {
         guard let text, !text.isEmpty else { return false }
         return text.unicodeScalars.contains { !invisibleCharacterSet.contains($0) }
     }
 
     /// Trims leading and trailing whitespace, newlines, and invisible characters from `text`.
-    public static func sanitize(_ text: String?) -> String? {
+    package static func sanitize(_ text: String?) -> String? {
         guard let text else { return nil }
         let trimmed = text.trimmingCharacters(in: invisibleCharacterSet)
         return trimmed.isEmpty ? nil : trimmed

@@ -34,7 +34,7 @@ final class SelectionGestureTargetProbeTests: XCTestCase {
             XCTAssertFalse(Thread.isMainThread)
             XCTAssertEqual(pid, 99991)
             XCTAssertEqual(axPoint, point)
-            XCTAssertGreaterThan(deadline.timeIntervalSinceNow, 0)
+            XCTAssertGreaterThan(deadline, ContinuousClock.now)
             started.fulfill()
             _ = unblock.wait(timeout: .now() + 2)
             finished.fulfill()

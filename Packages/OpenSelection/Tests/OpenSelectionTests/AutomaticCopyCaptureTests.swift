@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import OpenSelectionCore
 import os
 @testable import OpenSelection
 
@@ -17,7 +18,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
         let changeCount = board.changeCount
         let request = CopyRequest(
             trigger: { XCTFail("A disabled Copy command with weak evidence must never be triggered") },
-            evidence: CopyEvidence("test-weak", .weak)
+            evidence: CopyEvidence(.test, .weak)
         )
         let result = await AutomaticCopyCapture.capture(
             request: request,
@@ -41,7 +42,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
                 board.clearContents()
                 board.setString("Selected text", forType: .string)
             },
-            evidence: CopyEvidence("test-strong", .strong)
+            evidence: CopyEvidence(.test, .strong)
         )
         let result = await AutomaticCopyCapture.capture(
             request: request,
@@ -68,7 +69,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
                 board.clearContents()
                 board.setString("Selected text", forType: .string)
             },
-            evidence: CopyEvidence("ax-selected-text", .strong),
+            evidence: CopyEvidence(.axSelectedText, .strong),
             requiresEnabledCopyMenu: true
         )
 
@@ -98,7 +99,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
                 board.clearContents()
                 board.setString("Selected text", forType: .string)
             },
-            evidence: CopyEvidence("test-weak", .weak)
+            evidence: CopyEvidence(.test, .weak)
         )
         let result = await AutomaticCopyCapture.capture(
             request: request,
@@ -125,7 +126,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
                 board.clearContents()
                 board.setString("Selected text", forType: .string)
             },
-            evidence: CopyEvidence("test-weak", .weak)
+            evidence: CopyEvidence(.test, .weak)
         )
         let result = await AutomaticCopyCapture.capture(
             request: request,
@@ -149,7 +150,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
                 triggers += 1
                 XCTFail("Unknown menu state must not trigger copy for automatic retrieval")
             },
-            evidence: CopyEvidence("ax-text-control", .weak),
+            evidence: CopyEvidence(.axTextControl, .weak),
             requiresEnabledCopyMenu: true
         )
 
@@ -170,28 +171,23 @@ final class AutomaticCopyCaptureTests: XCTestCase {
 
     /// A blocked Chromium read must say why in a default (debug-level) log dump, not only at trace.
     func testMenuGateBlockIsLoggedAtDebugWithStateAndEvidence() async {
-        final class DebugSink: OpenSelectionDiagnosticsSink, @unchecked Sendable {
-            let minimumLevel: LogLevel = .debug
+        final class DebugSink: DiagnosticSink, @unchecked Sendable {
             let events = OSAllocatedUnfairLock<[DiagnosticEvent]>(initialState: [])
             func record(_ event: DiagnosticEvent) { events.withLock { $0.append(event) } }
-            func finish(_ report: CascadeReport) {}
         }
-        DiagnosticsHub.shared.reset()
         let sink = DebugSink()
-        DiagnosticsHub.shared.install(sink)
-        defer { DiagnosticsHub.shared.reset() }
         let board = pasteboard()
         defer { board.releaseGlobally() }
 
         let response = await AutomaticCopyCapture.captureResponse(
-            request: CopyRequest(trigger: {}, evidence: CopyEvidence("selection-gesture:dragEnd", .weak),
+            request: CopyRequest(trigger: {}, evidence: CopyEvidence(.selectionGestureDragEnd, .weak),
                                  requiresEnabledCopyMenu: true),
             pasteboard: board,
             frontmostPID: { 42 },
             menuState: { _ in .disabled },
-            overlayPresent: { false }
+            overlayPresent: { false },
+            diagnostics: sink
         )
-        await DiagnosticsHub.shared.flush()
 
         XCTAssertEqual(response.status, .copyBlocked)
         let blocked = sink.events.withLock { $0 }.first { $0.message.contains("without enabled Copy command") }
@@ -210,7 +206,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
                 board.clearContents()
                 board.setString("Selected text", forType: .string)
             },
-            evidence: CopyEvidence("ax-text-control", .weak),
+            evidence: CopyEvidence(.axTextControl, .weak),
             requiresEnabledCopyMenu: true
         )
 
@@ -232,7 +228,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
         defer { board.releaseGlobally() }
         let originalChangeCount = board.changeCount
         let boardBox = PasteboardBox(board)
-        let configuration = SelectionConfiguration(evidenceSettleMaxRetries: 0)
+        let configuration = InternalConfiguration(evidenceSettleMaxRetries: 0)
         let target = AXElementInspector.Target(role: "AXTextArea")
         let coordinator = SelectionRetrievalCoordinator(
             configuration: configuration,
@@ -249,14 +245,14 @@ final class AutomaticCopyCaptureTests: XCTestCase {
             }
         )
 
-        let result = await coordinator.retrieve(
-            for: AppIdentity(bundleIdentifier: "com.microsoft.Outlook"),
-            policy: SelectionPolicy(strategy: .keyboardCopy),
+        let response = await coordinator.retrieveResponse(
+            for: TargetApp(bundleID: "com.microsoft.Outlook"),
+            rule: AppRule(capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)),
             cursor: .unknown,
-            trigger: .doubleClick
+            options: InternalReadOptions(trigger: .doubleClick)
         )
 
-        XCTAssertNil(result)
+        XCTAssertNil(response.result)
         XCTAssertEqual(board.changeCount, originalChangeCount)
         XCTAssertEqual(board.string(forType: .string), "Original clipboard")
     }
@@ -271,7 +267,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
                 board.clearContents()
                 board.setString("Selected text", forType: .string)
             },
-            evidence: CopyEvidence("test-weak", .weak)
+            evidence: CopyEvidence(.test, .weak)
         )
         let result = await AutomaticCopyCapture.capture(
             request: request,
@@ -295,7 +291,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
                 board.clearContents()
                 board.setString("Selected text", forType: .string)
             },
-            evidence: CopyEvidence("test-weak", .weak)
+            evidence: CopyEvidence(.test, .weak)
         )
         let result = await AutomaticCopyCapture.capture(
             request: request,
@@ -316,7 +312,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
         var pid: pid_t = 42
         let request = CopyRequest(
             trigger: { XCTFail("The old gesture must not send Copy to the new app") },
-            evidence: CopyEvidence("test-weak", .weak)
+            evidence: CopyEvidence(.test, .weak)
         )
         let result = await AutomaticCopyCapture.capture(
             request: request,
@@ -339,7 +335,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
         let task = Task { @MainActor in
             let request = CopyRequest(
                 trigger: { XCTFail("A cancelled gesture must not trigger Copy") },
-                evidence: CopyEvidence("test-weak", .weak)
+                evidence: CopyEvidence(.test, .weak)
             )
             return await AutomaticCopyCapture.capture(
                 request: request,
@@ -363,7 +359,7 @@ final class AutomaticCopyCaptureTests: XCTestCase {
         let changeCount = board.changeCount
         let request = CopyRequest(
             trigger: { XCTFail("An overlay must not receive the copy shortcut") },
-            evidence: CopyEvidence("test-weak", .weak)
+            evidence: CopyEvidence(.test, .weak)
         )
         let result = await AutomaticCopyCapture.capture(
             request: request,

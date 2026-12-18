@@ -6,23 +6,43 @@ import XCTest
 
 @MainActor
 final class ActionSelectionCaptureTests: XCTestCase {
-    private func board() -> NSPasteboard {
-        let board = NSPasteboard(name: .init("com.openclip.rich-input.\(UUID().uuidString)"))
-        board.setString("User clipboard", forType: .string)
-        return board
+    private final class MockSourceApp: NSRunningApplication {
+        private let pidValue: pid_t
+        private let bundleIDValue: String?
+
+        init(bundleID: String?, pid: pid_t) {
+            self.bundleIDValue = bundleID
+            self.pidValue = pid
+            super.init()
+        }
+
+        override var bundleIdentifier: String? { bundleIDValue }
+        override var processIdentifier: pid_t { pidValue }
     }
 
-    func testReadingViewCapturesRTFFromHTMLAndRestoresClipboard() async throws {
-        let board = board()
-        defer { board.releaseGlobally() }
-        let selection = SelectionContext(text: "Styled text", sourceApp: AppIdentity(bundleIdentifier: "md.obsidian", processIdentifier: 99999),
-                                         selectionGeneration: 5, isEditable: false)
+    func testCaptureEnrichesSelectionWithHTMLAndRTF() async throws {
+        let target = TargetApp(bundleID: "md.obsidian", pid: 99999)
+        let selection = SelectionContext(
+            text: "Styled text",
+            sourceApp: target,
+            selectionGeneration: 5,
+            isEditable: false
+        )
         let capture = ActionSelectionCapture(
-            isSelectionCurrent: { $0.selectionGeneration == 5 }, frontmostPID: { 99999 }, activateSource: { _ in true },
-            pasteboard: board, postCopy: {
-                board.clearContents()
-                board.setString("Styled text", forType: .string)
-                board.setString("<b>Styled text</b>", forType: .html)
+            isSelectionCurrent: { $0.selectionGeneration == 5 },
+            runningAppProvider: { pid in MockSourceApp(bundleID: "md.obsidian", pid: pid) },
+            captureRich: { _ in
+                .selected(Selection(
+                    text: "Styled text",
+                    app: target,
+                    rich: RichText(
+                        html: "<b>Styled text</b>",
+                        rtf: Data("{\\rtf1 Styled text}".utf8),
+                        flavors: [PasteboardFlavor(type: "public.html", data: Data("<b>Styled text</b>".utf8))]
+                    ),
+                    source: .copy,
+                    isEditable: false
+                ))
             }
         )
         let enriched = try await capture.capture(selection)
@@ -30,32 +50,71 @@ final class ActionSelectionCaptureTests: XCTestCase {
         XCTAssertEqual(enriched.selectionGeneration, 5)
         XCTAssertEqual(enriched.isEditable, false)
         XCTAssertEqual(enriched.html, "<b>Styled text</b>")
-        XCTAssertTrue(enriched.rtf?.contains("\\rtf") == true)
-        XCTAssertEqual(board.string(forType: .string), "User clipboard")
+        XCTAssertEqual(enriched.rtf, "{\\rtf1 Styled text}")
+        XCTAssertEqual(enriched.flavors.count, 1)
     }
 
-    func testQueuedCaptureRejectsAChangedSourceBeforePosting() async throws {
-        let board = board()
+    func testQueuedCaptureRejectsChangedSelection() async throws {
+        let board = NSPasteboard(name: .init("com.openclip.rich-input.\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
-        let lease = try await OpenSelection.ClipboardCoordinator.shared.acquireSession(priority: .userAction, pasteboard: board)
-        var activated = false
-        var pid: pid_t = 99999
-        var copies = 0
-        let capture = ActionSelectionCapture(frontmostPID: { pid }, activateSource: { _ in activated = true; return true },
-                                             pasteboard: board, postCopy: { copies += 1 })
-        let selection = SelectionContext(text: "Original selection", sourceApp: AppIdentity(bundleIdentifier: "md.obsidian", processIdentifier: 99999))
+        board.setString("User clipboard", forType: .string)
+
+        let center = SelectionCenter(configuration: SelectionCenter.Configuration(pasteboard: board))
+        var selectionCurrent = true
+        let selection = SelectionContext(
+            text: "Original selection",
+            sourceApp: TargetApp(bundleID: "md.obsidian", pid: 99999)
+        )
+        let capture = ActionSelectionCapture(
+            selectionCenter: center,
+            isSelectionCurrent: { _ in selectionCurrent },
+            runningAppProvider: { pid in MockSourceApp(bundleID: "md.obsidian", pid: pid) },
+            captureRich: { _ in
+                try? await center.withPasteboard(priority: .userAction) { _ in }
+                return .selected(Selection(text: "Original selection", app: selection.sourceApp))
+            }
+        )
+
         let task = Task { try await capture.capture(selection) }
-        while !activated { await Task.yield() }
-        pid = 88888
-        lease.commitPermanent()
+        try await center.withPasteboard(priority: .userAction) { _ in
+            selectionCurrent = false
+        }
+
         do {
             _ = try await task.value
-            XCTFail("A changed source must not reach the extension")
+            XCTFail("A changed selection must not reach the extension")
         } catch {
             XCTAssertEqual(error.localizedDescription, "The source selection is no longer available.")
         }
-        XCTAssertEqual(copies, 0)
         XCTAssertEqual(board.string(forType: .string), "User clipboard")
+    }
+
+    func testCaptureMapsOverlayAndTimeoutErrorsToLocalizedMessages() async {
+        let selection = SelectionContext(
+            text: "Styled text",
+            sourceApp: TargetApp(bundleID: "md.obsidian", pid: 99999)
+        )
+        let overlayCapture = ActionSelectionCapture(
+            runningAppProvider: { pid in MockSourceApp(bundleID: "md.obsidian", pid: pid) },
+            captureRich: { _ in .blocked(.overlayActive) }
+        )
+        do {
+            _ = try await overlayCapture.capture(selection)
+            XCTFail("Expected overlay error")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Finish the screen capture before copying.")
+        }
+
+        let timedOutCapture = ActionSelectionCapture(
+            runningAppProvider: { pid in MockSourceApp(bundleID: "md.obsidian", pid: pid) },
+            captureRich: { _ in .failed(.timedOut) }
+        )
+        do {
+            _ = try await timedOutCapture.capture(selection)
+            XCTFail("Expected timeout error")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "The application did not confirm Copy in time.")
+        }
     }
 
     func testFactoryCapturesOnPerformAndExposesRTFToJavaScript() async throws {
@@ -85,7 +144,7 @@ final class ActionSelectionCaptureTests: XCTestCase {
             throw CancellationError()
         })
         let metadata = ExtensionActionMetadata(title: "Use RTF", type: "javascript", scriptCode: "return openclip.input.rtf;", captureRtf: true)
-        let manifest = ExtensionMetadata(identifier: "test.rich-input", actions: [metadata])
+        let manifest = ExtensionMetadata(identifier: "test.rich-input", name: "Rich input", actions: [metadata])
         let optional = await factory.createAction(metadata: metadata, manifest: manifest,
                                                   directoryURL: FileManager.default.temporaryDirectory, index: 0)
         let action = try XCTUnwrap(optional)

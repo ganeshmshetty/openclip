@@ -62,7 +62,7 @@ final class ActionRegistryTests: XCTestCase {
         
         XCTAssertEqual(registry.actions.count, initialCount + 2)
         
-        let selection = SelectionContext(text: "test", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let selection = SelectionContext(text: "test", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let context = ActionContext(selection: selection, modifiers: [])
         let available = registry.availableActions(for: context)
         
@@ -71,7 +71,7 @@ final class ActionRegistryTests: XCTestCase {
     }
     
     func testActionContext() {
-        let selection = SelectionContext(text: "hello", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let selection = SelectionContext(text: "hello", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let context = ActionContext(selection: selection, modifiers: .shift)
         
         XCTAssertEqual(context.selection.text, "hello")
@@ -84,7 +84,7 @@ final class ActionRegistryTests: XCTestCase {
         registry.register(builtIns: [CopyAction(), CutAction(), PasteAction()])
         let selection = SelectionContext(
             text: "recognized words",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             source: .ocr
         )
         let available = registry.availableActions(for: ActionContext(selection: selection, modifiers: []))
@@ -105,7 +105,7 @@ final class ActionRegistryTests: XCTestCase {
         
         store.set(.disabledActionIDs, value: Set(["mock.disabled.test"]))
         
-        let selection = SelectionContext(text: "test", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let selection = SelectionContext(text: "test", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let context = ActionContext(selection: selection, modifiers: [])
         let available = registry.availableActions(for: context)
         
@@ -130,7 +130,7 @@ final class ActionRegistryTests: XCTestCase {
         
         store.set(.disabledPackages, value: Set([packageID]))
         
-        let selection = SelectionContext(text: "test", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let selection = SelectionContext(text: "test", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let context = ActionContext(selection: selection, modifiers: [])
         let available = registry.availableActions(for: context)
         
@@ -156,7 +156,7 @@ final class ActionRegistryTests: XCTestCase {
 
         store.set(.disabledActionIDs, value: Set([groupID]))
 
-        let selection = SelectionContext(text: "test", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let selection = SelectionContext(text: "test", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let context = ActionContext(selection: selection, modifiers: [])
         let available = registry.availableActions(for: context)
 
@@ -182,7 +182,7 @@ final class ActionRegistryTests: XCTestCase {
 
         store.set(.disabledActionIDs, value: Set([]))
 
-        let selection = SelectionContext(text: "test", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let selection = SelectionContext(text: "test", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let context = ActionContext(selection: selection, modifiers: [])
         let available = registry.availableActions(for: context)
 
@@ -211,7 +211,7 @@ final class ActionRegistryTests: XCTestCase {
         registry.register(builtIns: [group, sub, completion, contextuallyUnable, settingsDisabled, normal])
         store.set(.disabledActionIDs, value: Set(["mock.settingsdisabled"]))
 
-        let selection = SelectionContext(text: "test", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let selection = SelectionContext(text: "test", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let catalog = registry.searchCatalog(for: ActionContext(selection: selection, modifiers: []))
 
         XCTAssertTrue(catalog.contains { $0.id == "mock.searchgroup" })
@@ -231,7 +231,7 @@ final class ActionRegistryTests: XCTestCase {
         store.set(.actionOrder, value: savedOrder)
         registry.register(builtIns: savedOrder.map { MockAction(id: $0, shouldBeEnabled: true) })
         let context = ActionContext(selection: SelectionContext(
-            text: "2 + 2", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test")
+            text: "2 + 2", sourceApp: TargetApp(bundleID: "com.test", name: "Test")
         ))
 
         let catalog = registry.searchCatalog(for: context)
@@ -251,7 +251,7 @@ final class ActionRegistryTests: XCTestCase {
         store.set(.disabledContextualActionIDs, value: ["builtin.calendar"])
         registry.register(builtIns: savedOrder.map { MockAction(id: $0, shouldBeEnabled: true) })
         let context = ActionContext(selection: SelectionContext(
-            text: "2 + 2", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test")
+            text: "2 + 2", sourceApp: TargetApp(bundleID: "com.test", name: "Test")
         ))
 
         XCTAssertEqual(registry.searchCatalog(for: context).map(\.id), [
@@ -268,7 +268,7 @@ final class ActionRegistryTests: XCTestCase {
         store.set(.contextualActionsEnabled, value: false)
         registry.register(builtIns: savedOrder.map { MockAction(id: $0, shouldBeEnabled: true) })
         let context = ActionContext(selection: SelectionContext(
-            text: "2 + 2", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test")
+            text: "2 + 2", sourceApp: TargetApp(bundleID: "com.test", name: "Test")
         ))
 
         XCTAssertEqual(registry.searchCatalog(for: context).map(\.id), savedOrder)
@@ -286,7 +286,7 @@ final class ActionRegistryTests: XCTestCase {
             MockAction(id: "builtin.define", shouldBeEnabled: true),
             CalculateAction()
         ])
-        let source = AppIdentity(bundleIdentifier: "com.test", localizedName: "Test")
+        let source = TargetApp(bundleID: "com.test", name: "Test")
         let math = ActionContext(selection: SelectionContext(text: "2 + 2", sourceApp: source))
         let prose = ActionContext(selection: SelectionContext(text: "hello world", sourceApp: source))
 
@@ -303,7 +303,7 @@ final class ActionRegistryTests: XCTestCase {
         let normal = MockAction(id: "mock.normal", shouldBeEnabled: true)
         registry.register(builtIns: [aiAction, normal])
 
-        let selection = SelectionContext(text: "test", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let selection = SelectionContext(text: "test", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let context = ActionContext(selection: selection, modifiers: [])
         let available = registry.availableActions(for: context)
 
@@ -321,7 +321,7 @@ final class ActionRegistryTests: XCTestCase {
         let normal = MockAction(id: "mock.normal", shouldBeEnabled: true)
         registry.register(builtIns: [launcher, completion, normal])
 
-        let selection = SelectionContext(text: "test", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let selection = SelectionContext(text: "test", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let context = ActionContext(selection: selection, modifiers: [])
         let available = registry.availableActions(for: context)
 
@@ -371,7 +371,7 @@ final class ActionRegistryTests: XCTestCase {
 
     @MainActor
     private static func palette(_ registry: ActionRegistry) -> [String] {
-        let selection = SelectionContext(text: "test", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
+        let selection = SelectionContext(text: "test", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         return registry.searchCatalog(for: ActionContext(selection: selection, modifiers: [])).map(\.id)
     }
 
@@ -803,7 +803,7 @@ final class ActionRegistryTests: XCTestCase {
         let search = MockAction(id: "builtin.search", shouldBeEnabled: true)
         registry.register(builtIns: [copy, cut, paste, search])
 
-        let app = AppIdentity(bundleIdentifier: "com.test", localizedName: "Test")
+        let app = TargetApp(bundleID: "com.test", name: "Test")
         let fallbackSelection = SelectionContext(text: "hello", sourceApp: app, cursorPosition: .zero, timestamp: Date(), appPolicy: .default, isClipboardFallback: true)
         let available = registry.availableActions(for: ActionContext(selection: fallbackSelection, modifiers: []))
 

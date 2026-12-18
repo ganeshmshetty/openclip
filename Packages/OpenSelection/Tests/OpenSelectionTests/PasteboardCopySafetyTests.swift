@@ -86,7 +86,7 @@ final class PasteboardCopySafetyTests: XCTestCase {
         let autoResponse = await autoEngine.captureResponse(pasteboard: board) {
             autoTriggered = true
         }
-        XCTAssertEqual(autoResponse.status, .copyBlocked)
+        XCTAssertEqual(autoResponse.status, .slowPasteboard)
         XCTAssertFalse(autoTriggered)
 
         var explicitTriggered = false

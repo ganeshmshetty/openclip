@@ -110,7 +110,7 @@ final class ActionGroupIntegrationTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "test text",
-                sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+                sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
                 cursorPosition: .zero,
                 timestamp: Date(),
                 appPolicy: .default
@@ -190,7 +190,7 @@ final class ActionGroupIntegrationTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "test text",
-                sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+                sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
                 cursorPosition: .zero,
                 timestamp: Date(),
                 appPolicy: .default
@@ -578,7 +578,7 @@ final class ActionsOutlineDropTests: XCTestCase {
         restored.register(builtIns: Array(coordinator.actions.reversed()))
         XCTAssertEqual(restored.actions.map(\.id), coordinator.actions.map(\.id))
         let context = ActionContext(selection: SelectionContext(
-            text: "Example", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            text: "Example", sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: .zero, timestamp: Date(), appPolicy: .default
         ))
         XCTAssertTrue(restored.availableActions(for: context).contains { $0.id == id })
@@ -671,7 +671,7 @@ final class ActionsOutlineDropTests: XCTestCase {
         let restored = try XCTUnwrap(outlineCoordinator.rootNodes.first { $0.id == group.id })
         XCTAssertEqual(restored.children.map(\.id), ["ai.preset.summarize", "ai.preset.rewrite"])
         let context = ActionContext(selection: SelectionContext(
-            text: "Example", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            text: "Example", sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: .zero, timestamp: Date(), appPolicy: .default
         ))
         let available = coordinator.resolveActions(for: context)

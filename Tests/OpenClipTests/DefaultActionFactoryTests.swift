@@ -72,7 +72,7 @@ final class DefaultActionFactoryTests: XCTestCase {
         XCTAssertEqual(action.actionOptions.map(\.identifier), ["format", "enabled", "api-key"])
         XCTAssertEqual(action.actionOptions[0].defaultValue, "json")
         store.setStringValue("injected-secret", actionID: action.id, option: action.actionOptions[2])
-        let selection = SelectionContext(text: "input", sourceApp: AppIdentity(bundleIdentifier: "test", localizedName: "Test"),
+        let selection = SelectionContext(text: "input", sourceApp: TargetApp(bundleID: "test", name: "Test"),
                                          cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         guard case .text(let output) = try await action.perform(ActionContext(selection: selection)) else {
             return XCTFail("Expected text")
@@ -330,11 +330,11 @@ final class DefaultActionFactoryTests: XCTestCase {
 
         // Allow-list filtering flows through ActionVisibility.
         let allowedContext = ActionContext(
-            selection: SelectionContext(text: "hello", sourceApp: AppIdentity(bundleIdentifier: "com.allowed", localizedName: "Allowed"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default),
+            selection: SelectionContext(text: "hello", sourceApp: TargetApp(bundleID: "com.allowed", name: "Allowed"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default),
             modifiers: []
         )
         let deniedContext = ActionContext(
-            selection: SelectionContext(text: "hello", sourceApp: AppIdentity(bundleIdentifier: "com.other", localizedName: "Other"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default),
+            selection: SelectionContext(text: "hello", sourceApp: TargetApp(bundleID: "com.other", name: "Other"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default),
             modifiers: []
         )
         XCTAssertTrue(action.isEnabled(for: allowedContext))
@@ -395,7 +395,7 @@ final class DefaultActionFactoryTests: XCTestCase {
         XCTAssertEqual(action.rules?.requirements?.regex, "^[0-9]+$")
 
         let context = ActionContext(
-            selection: SelectionContext(text: "123", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default),
+            selection: SelectionContext(text: "123", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default),
             modifiers: []
         )
         XCTAssertTrue(action.isEnabled(for: context))
@@ -428,11 +428,11 @@ final class DefaultActionFactoryTests: XCTestCase {
 
         // Deny-list filtering flows through ActionVisibility on the shellInline path too.
         let deniedContext = ActionContext(
-            selection: SelectionContext(text: "hello", sourceApp: AppIdentity(bundleIdentifier: "com.allowed", localizedName: "Allowed"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default),
+            selection: SelectionContext(text: "hello", sourceApp: TargetApp(bundleID: "com.allowed", name: "Allowed"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default),
             modifiers: []
         )
         let allowedContext = ActionContext(
-            selection: SelectionContext(text: "hello", sourceApp: AppIdentity(bundleIdentifier: "com.other", localizedName: "Other"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default),
+            selection: SelectionContext(text: "hello", sourceApp: TargetApp(bundleID: "com.other", name: "Other"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default),
             modifiers: []
         )
         XCTAssertFalse(action.isEnabled(for: deniedContext))

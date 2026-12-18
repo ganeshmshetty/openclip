@@ -10,7 +10,7 @@ final class BuiltinActionsTests: XCTestCase {
     }
     
     func createMockContext(with text: String) -> ActionContext {
-        let selection = SelectionContext(text: text, sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default, isEditable: true)
+        let selection = SelectionContext(text: text, sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default, isEditable: true)
         return ActionContext(selection: selection, modifiers: [])
     }
     
@@ -34,7 +34,7 @@ final class BuiltinActionsTests: XCTestCase {
         let action = CopyAction()
         let selection = SelectionContext(
             text: "test string",
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.Safari", localizedName: "Safari"),
+            sourceApp: TargetApp(bundleID: "com.apple.Safari", name: "Safari"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default,
@@ -223,7 +223,7 @@ final class BuiltinActionsTests: XCTestCase {
         let action = OpenURLAction()
         let selection = SelectionContext(
             text: "https://brave.com",
-            sourceApp: AppIdentity(bundleIdentifier: "com.brave.Browser", localizedName: "Brave Browser"),
+            sourceApp: TargetApp(bundleID: "com.brave.Browser", name: "Brave Browser"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default
@@ -242,7 +242,7 @@ final class BuiltinActionsTests: XCTestCase {
     func testMultipleOpenLinksUseSourceBrowserAndDeduplicate() async throws {
         let selection = SelectionContext(
             text: "https://first.com https://second.com https://first.com",
-            sourceApp: AppIdentity(bundleIdentifier: "com.apple.Safari", localizedName: "Safari"),
+            sourceApp: TargetApp(bundleID: "com.apple.Safari", name: "Safari"),
             cursorPosition: .zero, timestamp: Date(), appPolicy: .default)
         let result = try await OpenURLAction().perform(ActionContext(selection: selection))
         guard case .sequence(let effects) = result else { return XCTFail("Expected multiple links") }
@@ -260,7 +260,7 @@ final class BuiltinActionsTests: XCTestCase {
         for editable: Bool? in [false, nil] {
             let selection = SelectionContext(
                 text: "read only",
-                sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+                sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
                 cursorPosition: .zero,
                 timestamp: Date(),
                 appPolicy: .default,
@@ -276,7 +276,7 @@ final class BuiltinActionsTests: XCTestCase {
         let action = CutAction()
         let selection = SelectionContext(
             text: "editable",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default,
@@ -292,7 +292,7 @@ final class BuiltinActionsTests: XCTestCase {
         func context(pasteAvailable: Bool?) -> ActionContext {
             let selection = SelectionContext(
                 text: "",
-                sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+                sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
                 cursorPosition: .zero,
                 timestamp: Date(),
                 appPolicy: .default,
@@ -310,7 +310,7 @@ final class BuiltinActionsTests: XCTestCase {
         let action = PasteAction()
         let readOnly = SelectionContext(
             text: "read only",
-            sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default,

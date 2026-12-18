@@ -7,7 +7,7 @@ fileprivate func makeContext(text: String = "hello", bundleID: String = "com.tes
     ActionContext(
         selection: SelectionContext(
             text: text,
-            sourceApp: AppIdentity(bundleIdentifier: bundleID, localizedName: "Test"),
+            sourceApp: TargetApp(bundleID: bundleID, name: "Test"),
             cursorPosition: .zero,
             timestamp: Date(),
             appPolicy: .default

@@ -19,7 +19,7 @@ final class CalendarActionTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "Meeting with Sarah tomorrow at 3pm",
-                sourceApp: AppIdentity(bundleIdentifier: "com.apple.Notes", localizedName: "Notes"),
+                sourceApp: TargetApp(bundleID: "com.apple.Notes", name: "Notes"),
                 cursorPosition: .zero,
                 timestamp: Date(),
                 appPolicy: .default
@@ -33,7 +33,7 @@ final class CalendarActionTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "Just some ordinary text with no date",
-                sourceApp: AppIdentity(bundleIdentifier: "com.apple.Notes", localizedName: "Notes"),
+                sourceApp: TargetApp(bundleID: "com.apple.Notes", name: "Notes"),
                 cursorPosition: .zero,
                 timestamp: Date(),
                 appPolicy: .default
@@ -49,7 +49,7 @@ final class CalendarActionTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "Dentist appointment tomorrow at 10am",
-                sourceApp: AppIdentity(bundleIdentifier: "com.apple.Notes", localizedName: "Notes"),
+                sourceApp: TargetApp(bundleID: "com.apple.Notes", name: "Notes"),
                 cursorPosition: .zero,
                 timestamp: Date(),
                 appPolicy: .default
@@ -75,7 +75,7 @@ final class CalendarActionTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "Coffee with Mark on Friday at 4pm",
-                sourceApp: AppIdentity(bundleIdentifier: "com.apple.Notes", localizedName: "Notes"),
+                sourceApp: TargetApp(bundleID: "com.apple.Notes", name: "Notes"),
                 cursorPosition: .zero,
                 timestamp: Date(),
                 appPolicy: .default
@@ -98,7 +98,7 @@ final class CalendarActionTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "Lunch next Monday at 1pm",
-                sourceApp: AppIdentity(bundleIdentifier: "com.apple.Notes", localizedName: "Notes"),
+                sourceApp: TargetApp(bundleID: "com.apple.Notes", name: "Notes"),
                 cursorPosition: .zero,
                 timestamp: Date(),
                 appPolicy: .default
@@ -121,7 +121,7 @@ final class CalendarActionTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "Team sync tomorrow at 11am",
-                sourceApp: AppIdentity(bundleIdentifier: "com.apple.Notes", localizedName: "Notes"),
+                sourceApp: TargetApp(bundleID: "com.apple.Notes", name: "Notes"),
                 cursorPosition: .zero,
                 timestamp: Date(),
                 appPolicy: .default
@@ -147,7 +147,7 @@ final class CalendarActionTests: XCTestCase {
         let context = ActionContext(
             selection: SelectionContext(
                 text: "Dentist appointment tomorrow at 10am",
-                sourceApp: AppIdentity(bundleIdentifier: "com.apple.Notes", localizedName: "Notes"),
+                sourceApp: TargetApp(bundleID: "com.apple.Notes", name: "Notes"),
                 cursorPosition: .zero,
                 timestamp: Date(),
                 appPolicy: .default

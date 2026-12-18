@@ -3,14 +3,15 @@
 //
 // Reads selected text and bounds for native text controls from an
 // AXElementInspector.Target snapshot.
-import ApplicationServices
-import Foundation
+internal import ApplicationServices
+internal import Foundation
+internal import OpenSelectionCore
 
-public enum AXTextControlStrategy {
+internal enum AXTextControlStrategy {
     /// kAXSelectedTextAttribute, falling back to value + selectedTextRange substring.
-    public static func read(from target: AXElementInspector.Target) -> SelectionResult? {
+    static func read(from target: AXElementInspector.Target) -> CapturedSelection? {
         if let text = target.selectedText, TextSanitizer.isSubstantial(text) {
-            return SelectionResult(
+            return CapturedSelection(
                 text: text,
                 bounds: target.bounds,
                 strategy: .axTextControl,
@@ -35,7 +36,7 @@ public enum AXTextControlStrategy {
         let substring = String(fullValue[start..<end])
         guard TextSanitizer.isSubstantial(substring) else { return nil }
 
-        return SelectionResult(
+        return CapturedSelection(
             text: substring,
             bounds: target.bounds,
             strategy: .axTextControl,

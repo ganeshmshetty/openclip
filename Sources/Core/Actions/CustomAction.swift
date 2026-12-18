@@ -154,7 +154,7 @@ public struct CustomAction: ConfigurableAction, ActionWithRules, Codable, Sendab
         case .openURL(let urlTemplate):
             let urlString = TextPlaceholderEngine.replacePlaceholders(in: urlTemplate, context: context, urlEncode: true)
             if let url = URL(string: urlString) {
-                let sourceBundleID = context.selection.sourceApp.bundleIdentifier
+                let sourceBundleID = context.selection.sourceApp.bundleID
                 if let browserID = BrowserDetector.browserToOpen(url, sourceBundleIdentifier: sourceBundleID) {
                     raw = .openURLInApp(url: url, appBundleIdentifier: browserID)
                 } else {
@@ -182,7 +182,7 @@ public struct CustomAction: ConfigurableAction, ActionWithRules, Codable, Sendab
                 env[Constants.envVarRTF] = rtf
             }
             env[Constants.envVarMatched] = match?.matchedText ?? text
-            if let bundleID = match?.sourceBundleID ?? context.selection.sourceApp.bundleIdentifier {
+            if let bundleID = match?.sourceBundleID ?? context.selection.sourceApp.bundleID {
                 env[Constants.envVarBundleID] = bundleID
             }
             if let captures = match?.captures {

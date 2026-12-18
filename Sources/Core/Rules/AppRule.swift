@@ -1,58 +1,73 @@
 // AppRule.swift
 // OpenClip
 //
-// Defines application-specific policy rules and match conditions for controlling OpenClip behavior per target application.
+// Defines OpenClip-owned application policy overrides (user rules, hotkey-only mode,
+// and website rules) layered onto OpenSelectionCore.AppRules.
 import Foundation
 import OpenSelectionCore
 
+/// Legacy `retrieval-mode` values persisted in user `rules.json` files.
+public enum AppRetrievalMode: String, Codable, Sendable, Equatable, CaseIterable {
+    case axTextControl = "ax-text-control"
+    case axWebArea = "ax-web-area"
+    case browserScript = "browser-script"
+    case menuCopy = "menu-copy"
+    case keyboardCopy = "keyboard-copy"
+    case officeScript = "office-script"
+
+    public var capturePolicy: CapturePolicy {
+        switch self {
+        case .axTextControl:
+            return .automatic
+        case .axWebArea:
+            return CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+        case .browserScript:
+            return CapturePolicy(allowed: [.accessibility, .script, .keyboardCopy], preferCopy: false)
+        case .menuCopy:
+            return CapturePolicy(allowed: [.menuCopy], preferCopy: true)
+        case .keyboardCopy:
+            return CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)
+        case .officeScript:
+            return CapturePolicy(allowed: [.script, .accessibility, .keyboardCopy], preferCopy: false)
+        }
+    }
+}
+
 public struct AppPolicyContext: Sendable {
-    /// Disables OpenClip entirely for the matching application (no popup, hotkeys ignored).
-    public let disabled: Bool
+    /// Underlying selection/paste/gate rule resolved from `AppRules.builtIn` + user overrides.
+    public let selectionRule: OpenSelectionCore.AppRule
     /// Suppresses the automatic popup on text selection; OpenClip will only trigger via explicit hotkey.
     public let hotkeyOnly: Bool
-    /// Force a text result to be delivered as a copy instead of a paste, even when the app lists a
-    /// Paste command. The explicit escape hatch for apps (e.g. Terminal) that advertise Paste but
-    /// cannot reliably replace a selection.
-    public let denyPaste: Bool
     /// Apps opting into menu-based copy read selected text via the AX Edit ▸ Copy menu item.
     public let useMenuCopy: Bool
-    /// Which mechanism should be used to read the current selection from the target app.
-    public let retrievalMode: SelectionStrategy
-    /// Gate rules (skip roles / allowed cursors / selection requirement) applied before retrieval.
-    public let gate: SelectionGatePolicy
     /// Website-specific rules controlling popup and hotkey behavior on matching pages.
     public let websiteRules: [WebsiteRule]
+    private let explicitWebArea: Bool
+
+    /// Disables OpenClip entirely for the matching application (no popup, hotkeys ignored).
+    public var disabled: Bool { selectionRule.isDisabled }
+    /// Force a text result to be delivered as a copy instead of a paste, even when the app lists a
+    /// Paste command.
+    public var denyPaste: Bool { selectionRule.allowsPaste == false }
+    public var capture: CapturePolicy { selectionRule.capture }
+    public var gate: OpenSelectionCore.AppRule.Gate { selectionRule.gate }
     /// Page patterns covered by any website rule. Kept for callers checking blocked patterns.
     public var blockedWebsitePatterns: [String] { websiteRules.map(\.pattern) }
-
-    public var selectionPolicy: SelectionPolicy {
-        SelectionPolicy(
-            strategy: retrievalMode,
-            gate: gate,
-            disabled: disabled,
-            hotkeyOnly: hotkeyOnly,
-            denyPaste: denyPaste
-        )
-    }
 
     public static let `default` = AppPolicyContext()
 
     public init(
-        disabled: Bool = false,
+        selectionRule: OpenSelectionCore.AppRule = .default,
         hotkeyOnly: Bool = false,
-        denyPaste: Bool = false,
         useMenuCopy: Bool = false,
-        retrievalMode: SelectionStrategy = .axTextControl,
-        gate: SelectionGatePolicy = .default,
-        websiteRules: [WebsiteRule] = []
+        websiteRules: [WebsiteRule] = [],
+        explicitWebArea: Bool = false
     ) {
-        self.disabled = disabled
+        self.selectionRule = selectionRule
         self.hotkeyOnly = hotkeyOnly
-        self.denyPaste = denyPaste
         self.useMenuCopy = useMenuCopy
-        self.retrievalMode = retrievalMode
-        self.gate = gate
         self.websiteRules = websiteRules
+        self.explicitWebArea = explicitWebArea
     }
 
     public init(
@@ -60,19 +75,85 @@ public struct AppPolicyContext: Sendable {
         hotkeyOnly: Bool = false,
         denyPaste: Bool = false,
         useMenuCopy: Bool = false,
-        retrievalMode: SelectionStrategy = .axTextControl,
-        gate: SelectionGatePolicy = .default,
-        blockedWebsitePatterns: [String]
+        capture: CapturePolicy = .automatic,
+        gate: OpenSelectionCore.AppRule.Gate = .default,
+        websiteRules: [WebsiteRule] = []
+    ) {
+        let resolvedCapture = useMenuCopy && capture == .automatic
+            ? CapturePolicy(allowed: [.menuCopy], preferCopy: true)
+            : capture
+        self.init(
+            selectionRule: OpenSelectionCore.AppRule(
+                capture: resolvedCapture,
+                gate: gate,
+                allowsPaste: denyPaste ? false : nil,
+                isDisabled: disabled
+            ),
+            hotkeyOnly: hotkeyOnly,
+            useMenuCopy: useMenuCopy,
+            websiteRules: websiteRules
+        )
+    }
+
+    public init(
+        disabled: Bool = false,
+        hotkeyOnly: Bool = false,
+        denyPaste: Bool = false,
+        useMenuCopy: Bool = false,
+        retrievalMode: AppRetrievalMode,
+        gate: OpenSelectionCore.AppRule.Gate = .default,
+        websiteRules: [WebsiteRule] = []
     ) {
         self.init(
-            disabled: disabled,
+            selectionRule: OpenSelectionCore.AppRule(
+                capture: retrievalMode.capturePolicy,
+                gate: gate,
+                allowsPaste: denyPaste ? false : nil,
+                isDisabled: disabled
+            ),
             hotkeyOnly: hotkeyOnly,
-            denyPaste: denyPaste,
             useMenuCopy: useMenuCopy,
-            retrievalMode: retrievalMode,
-            gate: gate,
-            websiteRules: blockedWebsitePatterns.map { WebsiteRule(pattern: $0, mode: .disabled) }
+            websiteRules: websiteRules,
+            explicitWebArea: retrievalMode == .axWebArea || retrievalMode == .browserScript
         )
+    }
+
+    public init(
+        disabled: Bool = false,
+        hotkeyOnly: Bool = false,
+        denyPaste: Bool = false,
+        useMenuCopy: Bool = false,
+        retrievalMode: AppRetrievalMode? = nil,
+        gate: OpenSelectionCore.AppRule.Gate = .default,
+        blockedWebsitePatterns: [String]
+    ) {
+        let websites = blockedWebsitePatterns.map { WebsiteRule(pattern: $0, mode: .disabled) }
+        if let retrievalMode {
+            self.init(
+                disabled: disabled,
+                hotkeyOnly: hotkeyOnly,
+                denyPaste: denyPaste,
+                useMenuCopy: useMenuCopy,
+                retrievalMode: retrievalMode,
+                gate: gate,
+                websiteRules: websites
+            )
+        } else {
+            self.init(
+                disabled: disabled,
+                hotkeyOnly: hotkeyOnly,
+                denyPaste: denyPaste,
+                useMenuCopy: useMenuCopy,
+                gate: gate,
+                websiteRules: websites
+            )
+        }
+    }
+
+    public func usesKeyboardCopySurface(for app: TargetApp) -> Bool {
+        guard !denyPaste, !useMenuCopy, !explicitWebArea else { return false }
+        guard !AppRules.isBrowser(bundleID: app.bundleID) else { return false }
+        return capture.allowed == [.keyboardCopy] || capture.allowed == [.accessibility, .keyboardCopy]
     }
 
     public func websiteMode(for url: URL) -> WebsiteRuleMode? {
@@ -92,15 +173,16 @@ public struct AppPolicyContext: Sendable {
     }
 }
 
-public struct AppRule: Codable, Sendable, Equatable, Identifiable {
+/// User-configured application rule persisted in `~/.openclip/rules.json`.
+public struct UserAppRule: Codable, Sendable, Equatable, Identifiable {
     public var id: String { bundleIdentifiers.first ?? UUID().uuidString }
     public let bundleIdentifiers: [String]
     public let disabled: Bool?
     public let hotkeyOnly: Bool?
     public let useMenuCopy: Bool?
     public let denyPaste: Bool?
-    public let retrievalMode: SelectionStrategy?
-    public let gate: SelectionGatePolicy?
+    public let retrievalMode: AppRetrievalMode?
+    public let gate: OpenSelectionCore.AppRule.Gate?
 
     public init(
         bundleIdentifiers: [String],
@@ -108,8 +190,8 @@ public struct AppRule: Codable, Sendable, Equatable, Identifiable {
         hotkeyOnly: Bool? = nil,
         useMenuCopy: Bool? = nil,
         denyPaste: Bool? = nil,
-        retrievalMode: SelectionStrategy? = nil,
-        gate: SelectionGatePolicy? = nil
+        retrievalMode: AppRetrievalMode? = nil,
+        gate: OpenSelectionCore.AppRule.Gate? = nil
     ) {
         self.bundleIdentifiers = bundleIdentifiers
         self.disabled = disabled
@@ -119,7 +201,7 @@ public struct AppRule: Codable, Sendable, Equatable, Identifiable {
         self.retrievalMode = retrievalMode
         self.gate = gate
     }
-    
+
     public enum CodingKeys: String, CodingKey {
         case bundleIdentifiers = "bundle-identifiers"
         case disabled = "disabled"

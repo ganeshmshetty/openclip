@@ -20,11 +20,11 @@ final class CurrentBrowserPage: NSObject, ObservableObject {
     private let documentURLProvider: @MainActor (NSRunningApplication) async -> URL?
 
     init(
-        documentURLProvider: @escaping @MainActor (NSRunningApplication) async -> URL? = { app in
-            await BrowserDocumentURL.focusedDocumentURL(for: app)
-        }
+        documentURLProvider: (@MainActor (NSRunningApplication) async -> URL?)? = nil
     ) {
-        self.documentURLProvider = documentURLProvider
+        self.documentURLProvider = documentURLProvider ?? { app in
+            await AppSelectionCenter.shared.target(for: app).url
+        }
         super.init()
         if let front = NSWorkspace.shared.frontmostApplication,
            BrowserDetector.isBrowser(bundleIdentifier: front.bundleIdentifier) {

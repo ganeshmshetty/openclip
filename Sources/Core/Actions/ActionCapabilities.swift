@@ -238,7 +238,7 @@ public extension SelectionContext {
     /// which AX reads first), and the policy excludes browsers, which can also fall back to
     /// keyboard copy for read-only text. OCR and clipboard-fallback text has no editing surface.
     internal var standardEditingSurface: CapabilityAvailability {
-        source == .selection && usedKeyboardCopy && appPolicy.retrievalMode == .keyboardCopy
+        source == .selection && usedKeyboardCopy && appPolicy.usesKeyboardCopySurface(for: sourceApp)
             ? .available
             : .unknown
     }

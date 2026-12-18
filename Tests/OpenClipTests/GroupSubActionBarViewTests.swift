@@ -138,7 +138,7 @@ final class GroupSubActionBarViewTests: XCTestCase {
             onWillPerformAction: { _, _ in true },
             onActionPerformed: { _ in },
             onClickIntent: { .primary },
-            context: ActionContext(selection: SelectionContext(text: "test", sourceApp: AppIdentity(bundleIdentifier: "com.test", localizedName: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)),
+            context: ActionContext(selection: SelectionContext(text: "test", sourceApp: TargetApp(bundleID: "com.test", name: "Test"), cursorPosition: .zero, timestamp: Date(), appPolicy: .default)),
             presenter: ActionCustomizationManager.shared,
             effectiveTheme: "dark",
             hoveredTarget: nil,
