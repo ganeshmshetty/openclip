@@ -11,6 +11,11 @@ import OpenSelection
 
 @MainActor
 internal final class MacSelectionMonitor: SelectionMonitoring {
+    internal struct HoldTargetState: Sendable {
+        let isEditable: Bool?
+        let canPaste: Bool?
+    }
+
     internal private(set) var selectionGeneration: UInt64? = 0
     internal private(set) var lastReadResponse: SelectionTriggerResponse?
     internal var onReadOutcome: ((SelectionTriggerResponse) -> Void)?
@@ -28,6 +33,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     private var streamTask: Task<Void, Never>?
     private var activeEventTask: Task<Void, Never>?
     private var settingsObserver: NSObjectProtocol?
+    private var enabledStateObserver: NSObjectProtocol?
+    private var isStarted = false
     private var activeGestures: Set<GestureOption> = []
     private var activeGestureContext: (app: TargetApp, policy: AppPolicyContext, siteMode: WebsiteRuleMode?)?
     private var gestureGeneration: UInt64 = 0
@@ -54,16 +61,15 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         RuleEngine.shared.resolvePolicies(for: app)
     }
     internal var documentURLProvider: @MainActor (NSRunningApplication) async -> URL?
-    internal var targetProbe: @MainActor (NSRunningApplication, CGPoint?) async -> Target
+    internal var targetProbe: @MainActor (NSRunningApplication, CGPoint?) async -> HoldTargetState
     internal var pasteboardAccessProvider: @MainActor () -> PasteboardAccess = {
         Permissions.current.pasteboard
     }
     internal var eventStreamFactory: (
         @MainActor (
             Set<GestureOption>,
-            @escaping @MainActor () -> [CGRect],
-            @escaping @MainActor (TargetApp, CGPoint) -> Bool,
-            @escaping @MainActor (NSRunningApplication, TargetApp) async -> AppRule?
+            Bool,
+            @escaping @MainActor (TargetApp) -> Bool
         ) -> AsyncStream<SelectionEvent>
     )?
 
@@ -84,17 +90,30 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         self.selectionCenter = center
         self.documentURLProvider = { app in
             guard BrowserDetector.isBrowser(bundleIdentifier: app.bundleIdentifier) else { return nil }
-            return await center.target(for: app).url
+            return await BrowserDocumentURL.shared.focusedDocumentURL(for: app)
         }
         self.targetProbe = { app, point in
-            await center.target(for: app, at: point)
+            let pid = app.processIdentifier
+            guard pid > 0, !app.isTerminated else {
+                return HoldTargetState(isEditable: nil, canPaste: nil)
+            }
+            async let editableTask: Bool? = if let point {
+                await FocusedEditabilityProbe.shared.isEditable(at: point, pid: pid)
+            } else {
+                await FocusedEditabilityProbe.shared.probe(pid: pid)
+            }
+            async let pasteTask: Bool? = PasteAvailabilityProbe.liveCanPaste(in: app)
+            return await HoldTargetState(isEditable: editableTask, canPaste: pasteTask)
         }
     }
 
     // MARK: - Lifecycle & Public API
 
     private var desiredGestures: Set<GestureOption> {
-        var gestures: Set<GestureOption> = [.drag, .multiClick, .keyboard]
+        var gestures: Set<GestureOption> = []
+        if settingsStore.get(.isAppEnabled) {
+            gestures.formUnion([.drag, .multiClick, .keyboard])
+        }
         if settingsStore.get(.isMouseHoldEnabled) {
             let duration = settingsStore.get(.mouseHoldDuration)
             if duration > 0 {
@@ -105,8 +124,15 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     }
 
     internal func start() {
-        guard streamTask == nil else { return }
-        startEventStream(gestures: desiredGestures)
+        guard !isStarted else { return }
+        isStarted = true
+        let gestures = desiredGestures
+        if !gestures.isEmpty {
+            startEventStream(gestures: gestures)
+        } else {
+            activeGestures = []
+            clearSelection()
+        }
         if settingsObserver == nil {
             settingsObserver = NotificationCenter.default.addObserver(
                 forName: UserDefaults.didChangeNotification,
@@ -118,40 +144,62 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 }
             }
         }
+        if enabledStateObserver == nil {
+            enabledStateObserver = NotificationCenter.default.addObserver(
+                forName: .openClipEnabledStateChanged,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.handleEnabledStateChanged()
+                }
+            }
+        }
+    }
+
+    private func handleEnabledStateChanged() {
+        guard isStarted else { return }
+        if !settingsStore.get(.isAppEnabled) {
+            clearSelection()
+        }
+        restartStreamIfGesturesChanged()
     }
 
     private func restartStreamIfGesturesChanged() {
-        guard streamTask != nil else { return }
+        guard isStarted else { return }
         let updated = desiredGestures
         guard updated != activeGestures else { return }
         streamTask?.cancel()
         streamTask = nil
+        activeEventTask?.cancel()
+        activeEventTask = nil
+        activeGestureContext = nil
+        guard !updated.isEmpty else {
+            activeGestures = []
+            clearSelection()
+            return
+        }
+        if !settingsStore.get(.isAppEnabled) {
+            clearSelection()
+        }
         startEventStream(gestures: updated)
     }
 
     private func startEventStream(gestures: Set<GestureOption>) {
+        guard !gestures.isEmpty else {
+            activeGestures = []
+            return
+        }
         activeGestures = gestures
-        let shouldProcess: @MainActor (TargetApp, CGPoint) -> Bool = { [weak self] targetApp, _ in
-            guard let self else { return false }
-            if let bundleID = targetApp.bundleID, self.isExcludedBundle(bundleID) {
-                return false
-            }
-            return !self.isPaused && !self.shouldSuppress(for: targetApp.bundleID)
-        }
-        let ruleResolver: @MainActor (NSRunningApplication, TargetApp) async -> AppRule? = { [weak self] app, targetApp in
-            guard let self else { return nil }
-            return await self.resolveSelectionRule(for: app, targetApp: targetApp)
-        }
-        let ignoredFrames: @MainActor () -> [CGRect] = { [weak self] in
-            self?.ownWindowFrames() ?? []
+        let shouldCapture: @MainActor (TargetApp) -> Bool = { [weak self] targetApp in
+            self?.shouldCaptureTarget(targetApp) ?? false
         }
 
-        let stream = eventStreamFactory?(gestures, ignoredFrames, shouldProcess, ruleResolver)
+        let stream = eventStreamFactory?(gestures, true, shouldCapture)
             ?? selectionCenter.events(
                 on: gestures,
-                ignoredWindowFrames: ignoredFrames,
-                shouldProcess: shouldProcess,
-                rule: ruleResolver
+                ignoreOwnProcess: true,
+                shouldCapture: shouldCapture
             )
 
         streamTask = Task { @MainActor [weak self] in
@@ -162,6 +210,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 let expectedGeneration = self.gestureGeneration
                 if case .empty = event.outcome, case .programmatic = event.gesture {
                     self.clearSelection()
+                    BrowserDocumentURL.shared.clearCache()
                     self.activeGestureContext = nil
                     continue
                 }
@@ -174,20 +223,28 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     }
 
     internal func stop() {
+        isStarted = false
+        activeGestures = []
         streamTask?.cancel()
         streamTask = nil
         activeEventTask?.cancel()
         activeEventTask = nil
         activeGestureContext = nil
+        BrowserDocumentURL.shared.clearCache()
         if let settingsObserver {
             NotificationCenter.default.removeObserver(settingsObserver)
             self.settingsObserver = nil
+        }
+        if let enabledStateObserver {
+            NotificationCenter.default.removeObserver(enabledStateObserver)
+            self.enabledStateObserver = nil
         }
     }
 
     public func clearSelection() {
         selectionGeneration = (selectionGeneration ?? 0) &+ 1
         latestSelection = nil
+        BrowserDocumentURL.shared.clearCache()
     }
 
     internal func cancelPendingSelection() {
@@ -250,33 +307,6 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         return policy.websiteMode(for: url)
     }
 
-    internal func resolveSelectionRule(for app: NSRunningApplication, targetApp: TargetApp) async -> AppRule? {
-        let appPolicy = policyResolver(targetApp)
-        guard !appPolicy.disabled else {
-            activeGestureContext = (targetApp, appPolicy, nil)
-            return AppRule(isDisabled: true)
-        }
-        let siteMode = await websiteMode(for: appPolicy, app: app)
-        activeGestureContext = (targetApp, appPolicy, siteMode)
-        if siteMode == .disabled {
-            Log.selection.debug("monitor: website rule (disabled) blocked passive selection bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
-            return AppRule(isDisabled: true)
-        }
-        if siteMode == .hotkeyOnly || appPolicy.hotkeyOnly || !settingsStore.get(.isAppEnabled) {
-            if siteMode == .hotkeyOnly {
-                Log.selection.debug("monitor: website rule (hotkeyOnly) silenced automatic popup bundleID=\(app.bundleIdentifier ?? "unknown", privacy: .public)")
-            }
-            let nonIntrusive = appPolicy.capture.allowed.intersection(.nonIntrusive)
-            return AppRule(
-                capture: CapturePolicy(allowed: nonIntrusive, preferCopy: false),
-                gate: appPolicy.gate,
-                allowsPaste: appPolicy.selectionRule.allowsPaste,
-                isDisabled: false
-            )
-        }
-        return appPolicy.selectionRule
-    }
-
     // MARK: - Event Handling
 
     @discardableResult
@@ -305,7 +335,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
 
         if policy.disabled || siteMode == .disabled {
             clearSelection()
-            recordRead(.init(status: .policyBlocked, traceID: event.traceID))
+            recordRead(.init(status: .policyBlocked))
             return false
         }
 
@@ -314,12 +344,12 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         }
 
         if !isSelectionSourceActive(event.app) {
-            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: event.traceID))
+            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
 
         guard case .selected(let selection) = event.outcome else {
-            recordRead(.init(status: SelectionTriggerStatus(outcome: event.outcome), traceID: event.traceID))
+            recordRead(.init(status: SelectionTriggerStatus(outcome: event.outcome)))
             latestSelection = nil
             return false
         }
@@ -327,7 +357,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         guard Constants.isSubstantialText(selection.text),
               selection.text.utf8.count <= Constants.maxTextLength else {
             let status: SelectionTriggerStatus = selection.text.utf8.count > Constants.maxTextLength ? .tooLarge : .noSelection
-            recordRead(.init(status: status, traceID: selection.traceID))
+            recordRead(.init(status: status))
             latestSelection = nil
             return false
         }
@@ -340,12 +370,12 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         }
 
         guard !Task.isCancelled, gestureGeneration == targetGeneration else {
-            recordRead(.init(status: .cancelled, traceID: selection.traceID))
+            recordRead(.init(status: .cancelled))
             return false
         }
 
         if !isSelectionSourceActive(event.app) {
-            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: selection.traceID))
+            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
 
@@ -364,8 +394,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             selectionGeneration: selectionGeneration,
             isEditable: selection.isEditable,
             usedKeyboardCopy: selection.source == .copy && policy.usesKeyboardCopySurface(for: event.app),
-            pasteTargetAvailable: canPaste,
-            traceID: selection.traceID
+            pasteTargetAvailable: canPaste
         )
 
         if presents {
@@ -373,11 +402,11 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             await InlineResultEvaluator.shared.awaitPrewarmed(timeout: 0.025)
         }
         guard !Task.isCancelled, gestureGeneration == targetGeneration else {
-            recordRead(.init(status: .cancelled, traceID: selection.traceID))
+            recordRead(.init(status: .cancelled))
             return false
         }
         if !isSelectionSourceActive(event.app) {
-            recordRead(.init(status: .targetChanged, traceID: selection.traceID))
+            recordRead(.init(status: .targetChanged))
             return false
         }
 
@@ -385,15 +414,14 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         recordRead(.init(
             context: context,
             canPaste: canPaste,
-            status: presents ? .selection : .policyBlocked,
-            traceID: selection.traceID
+            status: presents ? .selection : .policyBlocked
         ))
 
         if presents {
             onSelection?(context, canPaste)
             return true
         }
-        Log.selection.debug("[Trace#\(selection.traceID ?? 0, privacy: .public)] presentation blocked hotkeyOnly=\(policy.hotkeyOnly, privacy: .public) enabled=\(self.settingsStore.get(.isAppEnabled), privacy: .public)")
+        Log.selection.debug("presentation blocked hotkeyOnly=\(policy.hotkeyOnly, privacy: .public) enabled=\(self.settingsStore.get(.isAppEnabled), privacy: .public)")
         return false
     }
 
@@ -405,7 +433,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         expectedGeneration: UInt64
     ) async -> Bool {
         if policy.disabled || siteMode == .disabled || siteMode == .hotkeyOnly || policy.hotkeyOnly {
-            recordRead(.init(status: .policyBlocked, traceID: event.traceID))
+            recordRead(.init(status: .policyBlocked))
             return false
         }
 
@@ -414,12 +442,12 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         }
 
         if case .failed(let reason) = event.outcome, reason == .targetChanged || reason == .cancelled {
-            recordRead(.init(status: SelectionTriggerStatus(outcome: event.outcome), traceID: event.traceID))
+            recordRead(.init(status: SelectionTriggerStatus(outcome: event.outcome)))
             return false
         }
 
         if !isSelectionSourceActive(event.app) {
-            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: event.traceID))
+            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
 
@@ -449,12 +477,12 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         }
 
         guard !Task.isCancelled, gestureGeneration == expectedGeneration else {
-            recordRead(.init(status: .cancelled, traceID: event.traceID))
+            recordRead(.init(status: .cancelled))
             return false
         }
 
         if !isSelectionSourceActive(event.app) {
-            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: event.traceID))
+            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
 
@@ -462,14 +490,14 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             if pasteboardAccessProvider() == .denied {
                 notePasteboardAccessDenied()
                 Log.selection.debug("monitor: hold clipboard fallback skipped, pasteboard reads are denied")
-            } else if let app, !isOverOwnWindow(event.anchor) {
+            } else if let app, !isOverOwnWindow(event.anchor), shouldCaptureTarget(event.app) {
                 let target = await targetProbe(app, event.anchor)
                 guard !Task.isCancelled, gestureGeneration == expectedGeneration else {
-                    recordRead(.init(status: .cancelled, traceID: event.traceID))
+                    recordRead(.init(status: .cancelled))
                     return false
                 }
                 if !isSelectionSourceActive(event.app) {
-                    recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: event.traceID))
+                    recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
                     return false
                 }
                 if canPaste == nil {
@@ -491,7 +519,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         guard Constants.isSubstantialText(retrievedText),
               retrievedText.utf8.count <= Constants.maxTextLength else {
             let status: SelectionTriggerStatus = retrievedText.utf8.count > Constants.maxTextLength ? .tooLarge : retrievalStatus
-            recordRead(.init(status: status, traceID: event.traceID))
+            recordRead(.init(status: status))
             return false
         }
 
@@ -510,12 +538,11 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             selectionGeneration: selectionGeneration,
             isEditable: isEditable,
             usedKeyboardCopy: usedKeyboardCopy,
-            pasteTargetAvailable: canPaste,
-            traceID: event.traceID
+            pasteTargetAvailable: canPaste
         )
 
         if !isSelectionSourceActive(event.app) {
-            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: event.traceID))
+            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
 
@@ -523,11 +550,11 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         await InlineResultEvaluator.shared.awaitPrewarmed(timeout: 0.025)
 
         guard !Task.isCancelled, gestureGeneration == expectedGeneration else {
-            recordRead(.init(status: .cancelled, traceID: event.traceID))
+            recordRead(.init(status: .cancelled))
             return false
         }
         if !isSelectionSourceActive(event.app) {
-            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged, traceID: event.traceID))
+            recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
 
@@ -536,14 +563,35 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             context: context,
             canPaste: canPaste,
             status: isClipboardFallback ? .clipboardFallback : .selection,
-            retrievalStatus: retrievalStatus,
-            traceID: event.traceID
+            retrievalStatus: retrievalStatus
         ))
         onSelection?(context, canPaste)
         return true
     }
 
     // MARK: - Private Helpers
+
+    internal func shouldCaptureTarget(_ targetApp: TargetApp) -> Bool {
+        if let bundleID = targetApp.bundleID, isExcludedBundle(bundleID) {
+            return false
+        }
+        guard !isPaused && !shouldSuppress(for: targetApp.bundleID) else {
+            return false
+        }
+        let policy = policyResolver(targetApp)
+        guard !policy.disabled, !policy.hotkeyOnly else { return false }
+        if !policy.websiteRules.isEmpty,
+           BrowserDetector.isBrowser(bundleIdentifier: targetApp.bundleID) {
+            let runningApp = targetApp.pid.flatMap { NSRunningApplication(processIdentifier: $0) }
+                ?? frontmostAppProvider().flatMap { TargetApp($0).isSameApp(as: targetApp) ? $0 : nil }
+            if let runningApp,
+               case .some(let cachedURL) = BrowserDocumentURL.shared.cachedDocumentURL(for: runningApp),
+               WebsitePolicyGate.blocksPassiveCapture(url: cachedURL, policy: policy) {
+                return false
+            }
+        }
+        return true
+    }
 
     private var isPaused: Bool {
         settingsStore.get(.pauseUntilTimestamp) > now().timeIntervalSince1970
@@ -601,14 +649,5 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         if !inlineActions.isEmpty {
             InlineResultEvaluator.shared.prewarm(actions: inlineActions, context: actionContext)
         }
-    }
-}
-
-private extension SelectionEvent {
-    var traceID: UInt64? {
-        if case .selected(let selection) = outcome {
-            return selection.traceID
-        }
-        return nil
     }
 }

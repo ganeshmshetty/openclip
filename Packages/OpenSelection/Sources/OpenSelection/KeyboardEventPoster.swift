@@ -18,6 +18,24 @@ internal struct KeyboardEventPoster: KeyboardEventPosting, Sendable {
     /// tell OpenSelection's own ⌘C/⌘X apart from the user's.
     static let syntheticEventTag: Int64 = 0x4F53434C // "OSCL"
 
+    /// Modifiers that alter synthetic ⌘C into another chord (e.g. ⌘⇧C or ⌘⌥C).
+    static let conflictingCopyModifiers: CGEventFlags = [.maskAlternate, .maskControl, .maskShift]
+
+    static func waitForConflictingModifiersToRelease(
+        timeout: TimeInterval = 0.18,
+        pollInterval: TimeInterval = 0.01,
+        flagsProvider: @Sendable () -> CGEventFlags = {
+            CGEventSource.flagsState(.hidSystemState)
+        }
+    ) async {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
+        while !Task.isCancelled,
+              !flagsProvider().intersection(conflictingCopyModifiers).isEmpty,
+              ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .seconds(pollInterval))
+        }
+    }
+
     init() {}
 
     @MainActor

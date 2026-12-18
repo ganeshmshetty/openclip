@@ -24,7 +24,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.policyResolver = { _ in .default }
         monitor.ownWindowFrames = { [] }
         monitor.pasteboardAccessProvider = { .allowed }
-        monitor.targetProbe = { _, _ in Target(isEditable: false, canPaste: nil, url: nil) }
+        monitor.targetProbe = { _, _ in MacSelectionMonitor.HoldTargetState(isEditable: false, canPaste: nil) }
         return monitor
     }
 
@@ -45,8 +45,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         origin: CGPoint? = CGPoint(x: 100, y: 100),
         app: TargetApp = TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 4242),
         isEditable: Bool = false,
-        source: CaptureSource = .accessibility,
-        traceID: UInt64? = 1
+        source: CaptureSource = .accessibility
     ) -> SelectionEvent {
         let resolvedOutcome: CaptureOutcome = if let outcome {
             outcome
@@ -56,8 +55,7 @@ final class MacSelectionMonitorTests: XCTestCase {
                 bounds: CGRect(x: 120, y: 180, width: 80, height: 18),
                 app: app,
                 source: source,
-                isEditable: isEditable,
-                traceID: traceID
+                isEditable: isEditable
             ))
         } else {
             .empty
@@ -97,13 +95,24 @@ final class MacSelectionMonitorTests: XCTestCase {
         XCTAssertNil(mode)
     }
 
-    func testResolveSelectionRuleAppliesAppAndWebsiteModes() async throws {
-        let store = MemorySettingsStore()
-        store.set(.isAppEnabled, value: true)
-        let monitor = makeMonitor(settingsStore: store)
-        let safari = MockTestApp(bundleID: "com.apple.Safari", pid: 7003)
-        let targetApp = TargetApp(safari)
+    func testShouldCaptureTargetBlocksDisabledAndHotkeyOnlyAppsAndSites() async {
+        let monitor = makeMonitor()
+        let app = MockTestApp(bundleID: "com.apple.TextEdit", pid: 7004)
+        let targetApp = TargetApp(app)
 
+        XCTAssertTrue(monitor.shouldCaptureTarget(targetApp))
+
+        monitor.policyResolver = { _ in AppPolicyContext(disabled: true) }
+        XCTAssertFalse(monitor.shouldCaptureTarget(targetApp))
+
+        monitor.policyResolver = { _ in AppPolicyContext(hotkeyOnly: true) }
+        XCTAssertFalse(monitor.shouldCaptureTarget(targetApp))
+
+        let safari = MockTestApp(bundleID: "com.apple.Safari", pid: 7005)
+        let safariTarget = TargetApp(safari)
+        monitor.frontmostAppProvider = { safari }
+        BrowserDocumentURL.shared.clearCache()
+        defer { BrowserDocumentURL.shared.clearCache() }
         monitor.policyResolver = { _ in
             AppPolicyContext(
                 retrievalMode: .axWebArea,
@@ -113,39 +122,67 @@ final class MacSelectionMonitorTests: XCTestCase {
                 ]
             )
         }
-
-        monitor.documentURLProvider = { _ in URL(string: "https://disabled.example.com") }
-        let disabledRaw = await monitor.resolveSelectionRule(for: safari, targetApp: targetApp)
-        let disabledRule = try XCTUnwrap(disabledRaw)
-        XCTAssertTrue(disabledRule.isDisabled)
-
-        monitor.documentURLProvider = { _ in URL(string: "https://hotkey.example.com") }
-        let hotkeySiteRaw = await monitor.resolveSelectionRule(for: safari, targetApp: targetApp)
-        let hotkeySiteRule = try XCTUnwrap(hotkeySiteRaw)
-        XCTAssertFalse(hotkeySiteRule.isDisabled)
-        XCTAssertFalse(hotkeySiteRule.capture.preferCopy)
-        XCTAssertTrue(hotkeySiteRule.capture.allowed.isSubset(of: .nonIntrusive))
-
-        monitor.documentURLProvider = { _ in URL(string: "https://allowed.example.com") }
-        let allowedRaw = await monitor.resolveSelectionRule(for: safari, targetApp: targetApp)
-        let allowedRule = try XCTUnwrap(allowedRaw)
-        XCTAssertFalse(allowedRule.isDisabled)
-
-        store.set(.isAppEnabled, value: false)
-        let passiveOffRaw = await monitor.resolveSelectionRule(for: safari, targetApp: targetApp)
-        let passiveOffRule = try XCTUnwrap(passiveOffRaw)
-        XCTAssertFalse(passiveOffRule.capture.preferCopy)
-        XCTAssertTrue(passiveOffRule.capture.allowed.isSubset(of: .nonIntrusive))
+        _ = await BrowserDocumentURL.shared.focusedDocumentURL(
+            for: safari,
+            ignoreCache: true,
+            read: { _ in URL(string: "https://hotkey.example.com/page") }
+        )
+        XCTAssertFalse(monitor.shouldCaptureTarget(safariTarget))
     }
 
-    func testResolveSelectionRuleReturnsDisabledWhenAppDisabled() async throws {
-        let monitor = makeMonitor()
-        let app = MockTestApp(bundleID: "com.apple.TextEdit", pid: 7004)
-        monitor.policyResolver = { _ in AppPolicyContext(disabled: true) }
+    func testDisabledAppearAutomaticallyAndHoldSkipsEventsAndRestartsOnToggle() async throws {
+        let store = MemorySettingsStore()
+        store.set(.isAppEnabled, value: false)
+        store.set(.isMouseHoldEnabled, value: false)
+        let monitor = makeMonitor(settingsStore: store)
+        let app = MockTestApp(bundleID: "com.apple.TextEdit", pid: 7006)
+        monitor.frontmostAppProvider = { app }
 
-        let rawRule = await monitor.resolveSelectionRule(for: app, targetApp: TargetApp(app))
-        let rule = try XCTUnwrap(rawRule)
-        XCTAssertTrue(rule.isDisabled)
+        var streamCalls: [Set<GestureOption>] = []
+        var continuations: [AsyncStream<SelectionEvent>.Continuation] = []
+        let streamTerminations = OSAllocatedUnfairLock(initialState: 0)
+        monitor.eventStreamFactory = { gestures, _, _ in
+            streamCalls.append(gestures)
+            return AsyncStream { continuation in
+                continuations.append(continuation)
+                continuation.onTermination = { _ in
+                    streamTerminations.withLock { $0 += 1 }
+                }
+            }
+        }
+
+        // 1. Both off: events(...) must not start and latestSelection remains nil.
+        monitor.start()
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        XCTAssertTrue(streamCalls.isEmpty)
+        XCTAssertNil(monitor.latestSelection)
+
+        // 2. Enabling Appear Automatically starts [.drag, .multiClick, .keyboard].
+        store.set(.isAppEnabled, value: true)
+        NotificationCenter.default.post(name: .openClipEnabledStateChanged, object: true)
+        try await waitUntil { streamCalls.count == 1 }
+        XCTAssertEqual(streamCalls[0], [.drag, .multiClick, .keyboard])
+
+        continuations[0].yield(makeEvent(text: "active selection", app: TargetApp(app)))
+        try await waitUntil { monitor.latestSelection?.context.text == "active selection" }
+
+        // 3. Turning Appear Automatically back off stops streamTask and clears latestSelection.
+        store.set(.isAppEnabled, value: false)
+        NotificationCenter.default.post(name: .openClipEnabledStateChanged, object: false)
+        try await waitUntil {
+            streamTerminations.withLock { $0 == 1 } && monitor.latestSelection == nil
+        }
+        XCTAssertEqual(streamCalls.count, 1)
+
+        // 4. Enabling Mouse Hold while Appear Automatically is off monitors only [.hold].
+        store.set(.isMouseHoldEnabled, value: true)
+        store.set(.mouseHoldDuration, value: 0.5)
+        NotificationCenter.default.post(name: UserDefaults.didChangeNotification, object: nil)
+        try await waitUntil { streamCalls.count == 2 }
+        XCTAssertEqual(streamCalls[1], [.hold(duration: 0.5)])
+
+        monitor.stop()
+        continuations.forEach { $0.finish() }
     }
 
     // MARK: - Passive Event Processing & Paste Probe
@@ -347,7 +384,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         let app = MockTestApp(bundleID: "com.apple.TextEdit", pid: 4242)
         monitor.frontmostAppProvider = { app }
         monitor.fallbackPasteboard = makeTestPasteboard(text: "copied earlier")
-        monitor.targetProbe = { _, _ in Target(isEditable: true, canPaste: true, url: nil) }
+        monitor.targetProbe = { _, _ in MacSelectionMonitor.HoldTargetState(isEditable: true, canPaste: true) }
 
         var delivered: SelectionContext?
         monitor.onSelection = { context, _ in delivered = context }
@@ -369,13 +406,13 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.onSelection = { context, _ in delivered = context }
 
         // 1. Not editable
-        monitor.targetProbe = { _, _ in Target(isEditable: false, canPaste: true, url: nil) }
+        monitor.targetProbe = { _, _ in MacSelectionMonitor.HoldTargetState(isEditable: false, canPaste: true) }
         let nonEditableOK = await monitor.processEvent(makeEvent(outcome: .empty, gesture: .hold, app: TargetApp(app)))
         XCTAssertFalse(nonEditableOK)
         XCTAssertNil(delivered)
 
         // 2. Paste denied
-        monitor.targetProbe = { _, _ in Target(isEditable: true, canPaste: false, url: nil) }
+        monitor.targetProbe = { _, _ in MacSelectionMonitor.HoldTargetState(isEditable: true, canPaste: false) }
         let pasteDeniedOK = await monitor.processEvent(makeEvent(outcome: .empty, gesture: .hold, app: TargetApp(app)))
         XCTAssertFalse(pasteDeniedOK)
         XCTAssertNil(delivered)
@@ -384,7 +421,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.ownWindowFrames = { [CGRect(x: 150, y: 150, width: 100, height: 100)] }
         monitor.targetProbe = { _, _ in
             XCTFail("targetProbe must not run over OpenClip's own window")
-            return Target(isEditable: true, canPaste: true, url: nil)
+            return MacSelectionMonitor.HoldTargetState(isEditable: true, canPaste: true)
         }
         let ownWindowOK = await monitor.processEvent(
             makeEvent(outcome: .empty, gesture: .hold, anchor: CGPoint(x: 200, y: 200), app: TargetApp(app))
@@ -470,7 +507,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.frontmostAppProvider = { app }
 
         var continuationBox: AsyncStream<SelectionEvent>.Continuation?
-        monitor.eventStreamFactory = { _, _, _, _ in
+        monitor.eventStreamFactory = { _, _, _ in
             AsyncStream { continuation in
                 continuationBox = continuation
             }
@@ -495,7 +532,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.frontmostAppProvider = { app }
 
         var continuationBox: AsyncStream<SelectionEvent>.Continuation?
-        monitor.eventStreamFactory = { _, _, _, _ in
+        monitor.eventStreamFactory = { _, _, _ in
             AsyncStream { continuation in
                 continuationBox = continuation
             }
@@ -550,7 +587,7 @@ final class MacSelectionMonitorTests: XCTestCase {
     }
 }
 
-private final class MockTestApp: NSRunningApplication {
+private final class MockTestApp: NSRunningApplication, @unchecked Sendable {
     private let bundleID: String?
     private let pid: pid_t
 

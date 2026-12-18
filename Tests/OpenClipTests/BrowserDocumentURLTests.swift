@@ -1,7 +1,7 @@
 import AppKit
 import os
 import XCTest
-@testable import OpenSelection
+@testable import OpenClip
 
 final class BrowserDocumentURLTests: XCTestCase {
     private final class MockApp: NSRunningApplication, @unchecked Sendable {

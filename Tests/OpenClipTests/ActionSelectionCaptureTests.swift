@@ -70,13 +70,13 @@ final class ActionSelectionCaptureTests: XCTestCase {
             isSelectionCurrent: { _ in selectionCurrent },
             runningAppProvider: { pid in MockSourceApp(bundleID: "md.obsidian", pid: pid) },
             captureRich: { _ in
-                try? await center.withPasteboard(priority: .userAction) { _ in }
+                try? await center.withPasteboard { _ in }
                 return .selected(Selection(text: "Original selection", app: selection.sourceApp))
             }
         )
 
         let task = Task { try await capture.capture(selection) }
-        try await center.withPasteboard(priority: .userAction) { _ in
+        try await center.withPasteboard { _ in
             selectionCurrent = false
         }
 

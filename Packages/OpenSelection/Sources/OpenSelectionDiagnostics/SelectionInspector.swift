@@ -138,7 +138,7 @@ public enum SelectionInspector {
     private static func runLiveCascade(for runningApp: NSRunningApplication) async -> CascadeReport {
         let trace = SelectionTrace.create(trigger: .programmatic)
         let center = SelectionCenter()
-        _ = await center.captureWithTrace(in: runningApp, mode: .automatic, trace: trace)
+        _ = await center.captureWithTrace(in: runningApp, passive: true, trace: trace)
         return trace.buildReport()
     }
 
@@ -172,7 +172,7 @@ public enum SelectionInspector {
 
     internal static func frameworkFingerprint(for bundleID: String?) -> FrameworkFingerprint {
         guard let bundleID else { return .unknown }
-        if AppRules.isBrowser(bundleID: bundleID) {
+        if AppCatalog.isBrowser(bundleID: bundleID) {
             return AppCatalog.isWebKitBrowser(bundleID) ? .webkit : .chromium
         }
         if AppCatalog.isMultiProcess(bundleID) {
@@ -187,7 +187,7 @@ public enum SelectionInspector {
         return .native
     }
 
-    internal static func cursorKind(from cursor: AppRule.Cursor) -> CursorKind {
+    internal static func cursorKind(from cursor: SelectionCursor) -> CursorKind {
         switch cursor {
         case .beam: return .iBeam
         case .arrow: return .arrow
@@ -503,7 +503,7 @@ public enum SelectionInspector {
         bundleID: String?,
         focusChain: [ElementSnapshot],
         menuProbe: MenuCopyProbe?,
-        cursor: AppRule.Cursor
+        cursor: SelectionCursor
     ) -> [StrategyPreflight] {
         var results: [StrategyPreflight] = []
 
@@ -585,7 +585,7 @@ public enum SelectionInspector {
         }
 
         // 5. Keyboard Copy
-        let isBrowser = AppRules.isBrowser(bundleID: bundleID)
+        let isBrowser = AppCatalog.isBrowser(bundleID: bundleID)
         let hasTextEvidence = textControlRoles.contains(role)
             || (focusedElem?.selectedText == .presence(.nonEmpty))
             || (focusedElem?.selectedRange == .presence(.nonEmpty))

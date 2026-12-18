@@ -29,13 +29,13 @@ final class AppRulesTests: XCTestCase {
     }
 
     func testIsBrowser() {
-        XCTAssertTrue(AppRules.isBrowser(bundleID: "com.apple.Safari"))
-        XCTAssertTrue(AppRules.isBrowser(bundleID: "com.google.Chrome.canary"))
-        XCTAssertTrue(AppRules.isBrowser(bundleID: "org.mozilla.firefox"))
-        XCTAssertTrue(AppRules.isBrowser(bundleID: "company.thebrowser.Browser"))
-        XCTAssertFalse(AppRules.isBrowser(bundleID: "com.apple.TextEdit"))
-        XCTAssertFalse(AppRules.isBrowser(bundleID: nil))
-        XCTAssertFalse(AppRules.isBrowser(bundleID: ""))
+        XCTAssertTrue(AppCatalog.isBrowser(bundleID: "com.apple.Safari"))
+        XCTAssertTrue(AppCatalog.isBrowser(bundleID: "com.google.Chrome.canary"))
+        XCTAssertTrue(AppCatalog.isBrowser(bundleID: "org.mozilla.firefox"))
+        XCTAssertTrue(AppCatalog.isBrowser(bundleID: "company.thebrowser.Browser"))
+        XCTAssertFalse(AppCatalog.isBrowser(bundleID: "com.apple.TextEdit"))
+        XCTAssertFalse(AppCatalog.isBrowser(bundleID: nil))
+        XCTAssertFalse(AppCatalog.isBrowser(bundleID: ""))
     }
 
     func testDefaultExcludedBundleIDs() {
@@ -50,7 +50,6 @@ final class AppRulesTests: XCTestCase {
         let rule = AppRules.none.rule(for: TargetApp(bundleID: "com.parallels.desktop"))
         XCTAssertEqual(rule, .default)
         XCTAssertFalse(rule.isDisabled)
-        XCTAssertNil(rule.allowsPaste)
         XCTAssertEqual(rule.capture, .automatic)
     }
 
@@ -60,15 +59,15 @@ final class AppRulesTests: XCTestCase {
 
         let ghostty = AppRules.builtIn.rule(for: TargetApp(bundleID: "com.mitchellh.ghostty"))
         XCTAssertFalse(ghostty.isDisabled)
-        XCTAssertEqual(ghostty.allowsPaste, false)
+        XCTAssertEqual(AppCatalog.allowsPaste(for: TargetApp(bundleID: "com.mitchellh.ghostty")), false)
         XCTAssertEqual(ghostty.capture, CapturePolicy(allowed: [.menuCopy], preferCopy: true))
 
         let terminal = AppRules.builtIn.rule(for: TargetApp(bundleID: "com.apple.Terminal"))
-        XCTAssertEqual(terminal.allowsPaste, false)
+        XCTAssertEqual(AppCatalog.allowsPaste(for: TargetApp(bundleID: "com.apple.Terminal")), false)
         XCTAssertEqual(terminal.capture, CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
 
         let vscode = AppRules.builtIn.rule(for: TargetApp(bundleID: "com.microsoft.VSCode"))
-        XCTAssertNil(vscode.allowsPaste)
+        XCTAssertNil(AppCatalog.allowsPaste(for: TargetApp(bundleID: "com.microsoft.VSCode")))
         XCTAssertEqual(vscode.capture, CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false))
 
         let pages = AppRules.builtIn.rule(for: TargetApp(bundleID: "com.apple.iWork.Pages"))
@@ -97,29 +96,31 @@ final class AppRulesTests: XCTestCase {
     func testOverridingLayersOnTopOfBuiltInAndFallsThroughOnNil() {
         let rules = AppRules.builtIn.overriding { app in
             if app.bundleID == "com.apple.TextEdit" {
-                return AppRule(capture: .automatic, allowsPaste: true, isDisabled: false)
+                return AppRule(capture: .automatic, isDisabled: false)
             }
             return nil
         }
 
         let textEdit = rules.rule(for: TargetApp(bundleID: "com.apple.TextEdit"))
         XCTAssertEqual(textEdit.capture, .automatic)
-        XCTAssertEqual(textEdit.allowsPaste, true)
+        XCTAssertFalse(textEdit.isDisabled)
 
         let ghostty = rules.rule(for: TargetApp(bundleID: "com.mitchellh.ghostty"))
-        XCTAssertEqual(ghostty.allowsPaste, false)
+        XCTAssertEqual(ghostty.capture, CapturePolicy(allowed: [.menuCopy], preferCopy: true))
     }
 
     func testCodableRoundTrips() throws {
         let rule = AppRule(
             capture: CapturePolicy(allowed: [.accessibility, .script], preferCopy: true),
-            gate: .lenient,
-            allowsPaste: false,
             isDisabled: true
         )
         let data = try JSONEncoder().encode(rule)
         let decoded = try JSONDecoder().decode(AppRule.self, from: data)
         XCTAssertEqual(decoded, rule)
+
+        let gate = SelectionGate.lenient
+        let gateData = try JSONEncoder().encode(gate)
+        XCTAssertEqual(try JSONDecoder().decode(SelectionGate.self, from: gateData), gate)
 
         let block = BlockReason.copyEvidenceMissing
         let blockData = try JSONEncoder().encode(block)

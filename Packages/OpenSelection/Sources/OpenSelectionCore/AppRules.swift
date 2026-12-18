@@ -25,12 +25,6 @@ public struct AppRules: Sendable {
         "com.apple.keychainaccess"
     ])
 
-    /// Canonical browser bundle ID matcher (reused by host apps for link routing).
-    public static func isBrowser(bundleID: String?) -> Bool {
-        guard let bundleID, !bundleID.isEmpty else { return false }
-        return AppCatalog.matchesAny(AppCatalog.browserPatterns, bundleID: bundleID)
-    }
-
     /// Wildcard-aware bundle-id match: exact equality, or a trailing `.*` / `*` prefix rule.
     public static func matches(pattern: String, bundleID: String) -> Bool {
         if pattern == "*" { return true }
@@ -402,6 +396,15 @@ package enum AppCatalog: Sendable {
         "net.java.openjdk.cmd"
     ]
 
+    package static func isBrowser(bundleID: String?) -> Bool {
+        guard let bundleID, !bundleID.isEmpty else { return false }
+        return matchesAny(browserPatterns, bundleID: bundleID)
+    }
+
+    package static func allowsPaste(for app: TargetApp) -> Bool? {
+        matchesAny(denyPasteApps, app: app) ? false : nil
+    }
+
     package static func isWebKitBrowser(_ bundleID: String?) -> Bool {
         guard let bundleID else { return false }
         return matchesAny(safariGroup, bundleID: bundleID)
@@ -409,7 +412,7 @@ package enum AppCatalog: Sendable {
 
     package static func isMultiProcess(_ bundleID: String?) -> Bool {
         guard let bundleID else { return false }
-        return AppRules.isBrowser(bundleID: bundleID) || matchesAny(electronGroup, bundleID: bundleID)
+        return isBrowser(bundleID: bundleID) || matchesAny(electronGroup, bundleID: bundleID)
     }
 
     package static func isMicrosoftOffice(_ bundleID: String?) -> Bool {
@@ -442,7 +445,6 @@ package enum AppCatalog: Sendable {
             return AppRule(isDisabled: true)
         }
 
-        let allowsPaste: Bool? = matchesAny(denyPasteApps, app: app) ? false : nil
         let capture: CapturePolicy
 
         if matchesAny(menuCopyApps, app: app) {
@@ -472,8 +474,6 @@ package enum AppCatalog: Sendable {
 
         return AppRule(
             capture: capture,
-            gate: .default,
-            allowsPaste: allowsPaste,
             isDisabled: false
         )
     }

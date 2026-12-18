@@ -33,39 +33,112 @@ public enum AppRetrievalMode: String, Codable, Sendable, Equatable, CaseIterable
     }
 }
 
+/// OpenClip-owned selection gate policy controlling skipped AX roles and allowed mouse cursors.
+public struct SelectionGatePolicy: Sendable, Equatable, Codable {
+    public enum Cursor: String, Sendable, Codable, CaseIterable {
+        case beam, arrow, pointingHand, other, unknown
+    }
+
+    public var skipRoles: Set<String>
+    public var allowedCursors: Set<Cursor>
+
+    public init(
+        skipRoles: Set<String> = [],
+        allowedCursors: Set<Cursor> = [.beam, .arrow, .pointingHand, .unknown]
+    ) {
+        self.skipRoles = skipRoles
+        self.allowedCursors = allowedCursors
+    }
+
+    public static let `default` = SelectionGatePolicy(
+        skipRoles: [
+            "AXButton", "AXCheckBox", "AXColorWell", "AXDateField", "AXDisclosureTriangle",
+            "AXMenu", "AXMenuBar", "AXMenuBarItem", "AXMenuButton", "AXMenuItem",
+            "AXPopUpButton", "AXRadioButton", "AXScrollBar", "AXSlider", "AXTimeField",
+            "AXToolbar", "AXValueIndicator"
+        ],
+        allowedCursors: [.beam, .arrow, .pointingHand, .unknown]
+    )
+
+    public static let lenient = SelectionGatePolicy(
+        skipRoles: [],
+        allowedCursors: [.beam, .arrow, .pointingHand, .unknown]
+    )
+}
+
 public struct AppPolicyContext: Sendable {
-    /// Underlying selection/paste/gate rule resolved from `AppRules.builtIn` + user overrides.
+    public static let denyPastePatterns: [String] = [
+        "com.apple.Terminal",
+        "com.googlecode.iterm2",
+        "com.mitchellh.ghostty",
+        "org.alacritty",
+        "net.kovidgoyal.kitty",
+        "co.zeit.hyper",
+        "dev.warp.*",
+        "com.github.wez.wezterm",
+        "org.tabby",
+        "com.raphaelamorim.rio",
+        "com.waveterm.terminal",
+        "org.contour-terminal.contour",
+        "com.github.swordfeng.cool-retro-term",
+        "cool-retro-term",
+        "org.qtermy",
+        "com.termius.*",
+        "com.crystallogic.termius",
+        "io.coressh.shell",
+        "com.panic.Prompt",
+        "com.panic.Prompt3",
+        "com.lemonmojo.RoyalTSX.*",
+        "com.vandyke.SecureCRT",
+        "com.emtec.*",
+        "com.decentsockets.Serial",
+        "org.xquartz.*",
+        "org.macosforge.xquartz.X11",
+        "com.carnationsoftware.macwise",
+        "com.subsquid.extraterm",
+        "extraterm"
+    ]
+
+    public static func isBuiltInPasteDenied(for app: TargetApp) -> Bool {
+        denyPastePatterns.contains { AppRules.matches(pattern: $0, app: app) }
+    }
+
+    /// Underlying selection rule resolved from `AppRules.builtIn` + user overrides.
     public let selectionRule: OpenSelectionCore.AppRule
     /// Suppresses the automatic popup on text selection; OpenClip will only trigger via explicit hotkey.
     public let hotkeyOnly: Bool
     /// Apps opting into menu-based copy read selected text via the AX Edit ▸ Copy menu item.
     public let useMenuCopy: Bool
+    /// Force a text result to be delivered as a copy instead of a paste, even when the app lists a
+    /// Paste command.
+    public let denyPaste: Bool
+    public let gate: SelectionGatePolicy
     /// Website-specific rules controlling popup and hotkey behavior on matching pages.
     public let websiteRules: [WebsiteRule]
     private let explicitWebArea: Bool
 
     /// Disables OpenClip entirely for the matching application (no popup, hotkeys ignored).
     public var disabled: Bool { selectionRule.isDisabled }
-    /// Force a text result to be delivered as a copy instead of a paste, even when the app lists a
-    /// Paste command.
-    public var denyPaste: Bool { selectionRule.allowsPaste == false }
     public var capture: CapturePolicy { selectionRule.capture }
-    public var gate: OpenSelectionCore.AppRule.Gate { selectionRule.gate }
     /// Page patterns covered by any website rule. Kept for callers checking blocked patterns.
     public var blockedWebsitePatterns: [String] { websiteRules.map(\.pattern) }
 
     public static let `default` = AppPolicyContext()
 
     public init(
-        selectionRule: OpenSelectionCore.AppRule = .default,
+        selectionRule: OpenSelectionCore.AppRule,
         hotkeyOnly: Bool = false,
         useMenuCopy: Bool = false,
+        denyPaste: Bool = false,
+        gate: SelectionGatePolicy = .default,
         websiteRules: [WebsiteRule] = [],
         explicitWebArea: Bool = false
     ) {
         self.selectionRule = selectionRule
         self.hotkeyOnly = hotkeyOnly
         self.useMenuCopy = useMenuCopy
+        self.denyPaste = denyPaste
+        self.gate = gate
         self.websiteRules = websiteRules
         self.explicitWebArea = explicitWebArea
     }
@@ -76,7 +149,7 @@ public struct AppPolicyContext: Sendable {
         denyPaste: Bool = false,
         useMenuCopy: Bool = false,
         capture: CapturePolicy = .automatic,
-        gate: OpenSelectionCore.AppRule.Gate = .default,
+        gate: SelectionGatePolicy = .default,
         websiteRules: [WebsiteRule] = []
     ) {
         let resolvedCapture = useMenuCopy && capture == .automatic
@@ -85,12 +158,12 @@ public struct AppPolicyContext: Sendable {
         self.init(
             selectionRule: OpenSelectionCore.AppRule(
                 capture: resolvedCapture,
-                gate: gate,
-                allowsPaste: denyPaste ? false : nil,
                 isDisabled: disabled
             ),
             hotkeyOnly: hotkeyOnly,
             useMenuCopy: useMenuCopy,
+            denyPaste: denyPaste,
+            gate: gate,
             websiteRules: websiteRules
         )
     }
@@ -101,18 +174,18 @@ public struct AppPolicyContext: Sendable {
         denyPaste: Bool = false,
         useMenuCopy: Bool = false,
         retrievalMode: AppRetrievalMode,
-        gate: OpenSelectionCore.AppRule.Gate = .default,
+        gate: SelectionGatePolicy = .default,
         websiteRules: [WebsiteRule] = []
     ) {
         self.init(
             selectionRule: OpenSelectionCore.AppRule(
                 capture: retrievalMode.capturePolicy,
-                gate: gate,
-                allowsPaste: denyPaste ? false : nil,
                 isDisabled: disabled
             ),
             hotkeyOnly: hotkeyOnly,
             useMenuCopy: useMenuCopy,
+            denyPaste: denyPaste,
+            gate: gate,
             websiteRules: websiteRules,
             explicitWebArea: retrievalMode == .axWebArea || retrievalMode == .browserScript
         )
@@ -124,7 +197,7 @@ public struct AppPolicyContext: Sendable {
         denyPaste: Bool = false,
         useMenuCopy: Bool = false,
         retrievalMode: AppRetrievalMode? = nil,
-        gate: OpenSelectionCore.AppRule.Gate = .default,
+        gate: SelectionGatePolicy = .default,
         blockedWebsitePatterns: [String]
     ) {
         let websites = blockedWebsitePatterns.map { WebsiteRule(pattern: $0, mode: .disabled) }
@@ -152,7 +225,7 @@ public struct AppPolicyContext: Sendable {
 
     public func usesKeyboardCopySurface(for app: TargetApp) -> Bool {
         guard !denyPaste, !useMenuCopy, !explicitWebArea else { return false }
-        guard !AppRules.isBrowser(bundleID: app.bundleID) else { return false }
+        guard !BrowserDetector.isBrowser(bundleIdentifier: app.bundleID) else { return false }
         return capture.allowed == [.keyboardCopy] || capture.allowed == [.accessibility, .keyboardCopy]
     }
 
@@ -182,7 +255,7 @@ public struct UserAppRule: Codable, Sendable, Equatable, Identifiable {
     public let useMenuCopy: Bool?
     public let denyPaste: Bool?
     public let retrievalMode: AppRetrievalMode?
-    public let gate: OpenSelectionCore.AppRule.Gate?
+    public let gate: SelectionGatePolicy?
 
     public init(
         bundleIdentifiers: [String],
@@ -191,7 +264,7 @@ public struct UserAppRule: Codable, Sendable, Equatable, Identifiable {
         useMenuCopy: Bool? = nil,
         denyPaste: Bool? = nil,
         retrievalMode: AppRetrievalMode? = nil,
-        gate: OpenSelectionCore.AppRule.Gate? = nil
+        gate: SelectionGatePolicy? = nil
     ) {
         self.bundleIdentifiers = bundleIdentifiers
         self.disabled = disabled

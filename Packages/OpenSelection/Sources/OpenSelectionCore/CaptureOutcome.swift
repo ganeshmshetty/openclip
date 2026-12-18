@@ -34,7 +34,7 @@ public enum Gesture: Sendable, Equatable {
     case drag
     case multiClick(count: Int)
     case hold
-    case keyboard(isSelectAll: Bool)
+    case keyboard
     case programmatic
 }
 

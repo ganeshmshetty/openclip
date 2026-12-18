@@ -92,8 +92,6 @@ public struct OSLogSink: DiagnosticSink, Sendable {
             return v.rawValue
         case .trigger(let v):
             return v.rawValue
-        case .captureMode(let v):
-            return v.rawValue
         case .captureSource(let v):
             return v.rawValue
         case .blockReason(let v):

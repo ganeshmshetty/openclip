@@ -270,6 +270,23 @@ public enum FallbackReasonField: String, Sendable, Codable, Equatable {
     case richEnrichment
 }
 
+/// Closed cursor classification for diagnostic fields.
+public enum CursorField: String, Sendable, Codable, Equatable {
+    case beam, arrow, pointingHand, other, unknown
+}
+
+package extension SelectionCursor {
+    var fieldValue: CursorField {
+        switch self {
+        case .beam: .beam
+        case .arrow: .arrow
+        case .pointingHand: .pointingHand
+        case .other: .other
+        case .unknown: .unknown
+        }
+    }
+}
+
 /// Closed sentinel values for missing diagnostic identifiers.
 public enum SentinelField: String, Sendable, Codable, Equatable {
     case unavailable
@@ -285,9 +302,8 @@ public enum FieldValue: Sendable, Equatable, Encodable {
     case presence(TextPresence)
     case ax(AXErrorCode)
     case stage(CascadeStage)
-    case cursor(AppRule.Cursor)
+    case cursor(CursorField)
     case trigger(TriggerSource)
-    case captureMode(CaptureMode)
     case captureSource(CaptureSource)
     case blockReason(BlockReason)
     case failureReason(FailureReason)
@@ -328,9 +344,6 @@ public enum FieldValue: Sendable, Equatable, Encodable {
             try container.encode(v, forKey: .value)
         case .trigger(let v):
             try container.encode("trigger", forKey: .type)
-            try container.encode(v, forKey: .value)
-        case .captureMode(let v):
-            try container.encode("captureMode", forKey: .type)
             try container.encode(v, forKey: .value)
         case .captureSource(let v):
             try container.encode("captureSource", forKey: .type)

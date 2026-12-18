@@ -126,7 +126,7 @@ final class PasteAvailabilityProbeGateTests: XCTestCase {
     }
 
     func testSaturatedGateRecoversOnlyAfterWorkersExit() async {
-        let limit = SelectionCenter.Configuration.default.pasteProbeMaxConcurrent
+        let limit = InternalConfiguration.default.pasteProbeMaxConcurrent
         let started = expectation(description: "cap-filling lookups started")
         started.expectedFulfillmentCount = limit
         started.assertForOverFulfill = true
@@ -184,7 +184,7 @@ final class PasteAvailabilityProbeGateTests: XCTestCase {
 
     func testCompletedLookupsReleasePermitsAndPropagateResults() async {
         let answers: [Bool?] = [true, false, nil, true, false, nil]
-        XCTAssertGreaterThan(answers.count, SelectionCenter.Configuration.default.pasteProbeMaxConcurrent)
+        XCTAssertGreaterThan(answers.count, InternalConfiguration.default.pasteProbeMaxConcurrent)
         for expected in answers {
             let probe = PasteAvailabilityProbe(lookup: { _ in expected }, timeout: 1.0)
             let start = Date()

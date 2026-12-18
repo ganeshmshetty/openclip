@@ -1,21 +1,8 @@
 // CapturePolicy.swift
 // OpenSelectionCore
 //
-// Capture modes, capability ceilings, per-app policies, and coarse capture sources.
+// Capability ceilings, per-app policies, and coarse capture sources.
 internal import Foundation
-
-public enum CaptureMode: String, Sendable, Equatable, Codable {
-    /// Strictly Accessibility / scripts. Never touches NSPasteboard or posts ⌘C.
-    case accessibilityOnly
-    /// Passive background safety: enforces overlay gate, slow/lazy pasteboard type guard,
-    /// copy-evidence gate, macOS 15.4+ access policy, and transient restore.
-    case automatic
-    /// User-initiated escape hatch: bypasses slow-type block, passive System UI panel
-    /// suppression, and copy-evidence gate, and uses .userAction clipboard priority.
-    /// Still enforces macOS 15.4+ access denial, active screenshot overlays, target
-    /// liveness, cancellation, and snapshot restore + user-copy protection.
-    case explicit
-}
 
 public struct CaptureCapabilities: OptionSet, Sendable, Codable, Equatable {
     public let rawValue: Int

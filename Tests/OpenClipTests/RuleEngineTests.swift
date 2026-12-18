@@ -586,4 +586,42 @@ final class RuleEngineTests: XCTestCase {
         XCTAssertFalse(zedPolicy.hotkeyOnly)
         XCTAssertFalse(textEditPolicy.hotkeyOnly)
     }
+
+    @MainActor
+    func testHotkeyOnlyRestrictsPassiveSelectionRulesWhilePreservingExplicitPolicy() throws {
+        let tempURL = tempRulesURL()
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        RuleEngine.shared.addOrUpdateRule(
+            UserAppRule(
+                bundleIdentifiers: ["com.apple.Safari"],
+                hotkeyOnly: true,
+                retrievalMode: .browserScript
+            ),
+            saveURL: tempURL
+        )
+        RuleEngine.shared.addOrUpdateRule(
+            UserAppRule(
+                bundleIdentifiers: ["dev.zed.Zed"],
+                hotkeyOnly: true
+            ),
+            saveURL: tempURL
+        )
+
+        let safariPassive = RuleEngine.shared.selectionRules.rule(for: TargetApp(bundleID: "com.apple.Safari"))
+        XCTAssertEqual(
+            safariPassive.capture,
+            CapturePolicy(allowed: [.accessibility, .script], preferCopy: false)
+        )
+        let safariExplicit = RuleEngine.shared.resolvePolicies(for: "com.apple.Safari")
+        XCTAssertEqual(
+            safariExplicit.capture,
+            CapturePolicy(allowed: [.accessibility, .script, .keyboardCopy], preferCopy: false)
+        )
+
+        let zedPassive = RuleEngine.shared.selectionRules.rule(for: TargetApp(bundleID: "dev.zed.Zed"))
+        XCTAssertEqual(zedPassive.capture, CapturePolicy(allowed: [], preferCopy: false))
+        let zedExplicit = RuleEngine.shared.resolvePolicies(for: "dev.zed.Zed")
+        XCTAssertEqual(zedExplicit.capture, CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
+    }
 }

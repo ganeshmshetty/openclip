@@ -7,16 +7,17 @@ import OpenSelectionCore
 private typealias AppIdentity = TargetApp
 private typealias SelectionConfiguration = InternalConfiguration
 private typealias SelectionResult = CapturedSelection
-private typealias SelectionGatePolicy = AppRule.Gate
-private typealias CursorClass = AppRule.Cursor
+private typealias SelectionGatePolicy = SelectionGate
+private typealias CursorClass = SelectionCursor
 private typealias SelectionReadOptions = InternalReadOptions
 
 private struct AppPolicyContext: Sendable {
     var rule: AppRule
+    var gate: SelectionGate
 
     init(
         retrievalMode: InternalStrategy = .axTextControl,
-        gate: AppRule.Gate = .default,
+        gate: SelectionGate = .default,
         isDisabled: Bool = false
     ) {
         let capture: CapturePolicy
@@ -30,11 +31,13 @@ private struct AppPolicyContext: Sendable {
         case .officeScript:
             capture = CapturePolicy(allowed: [.script, .accessibility, .keyboardCopy], preferCopy: false)
         }
-        self.rule = AppRule(capture: capture, gate: gate, isDisabled: isDisabled)
+        self.rule = AppRule(capture: capture, isDisabled: isDisabled)
+        self.gate = gate
     }
 
-    init(_ rule: AppRule) {
+    init(_ rule: AppRule, gate: SelectionGate = .default) {
         self.rule = rule
+        self.gate = gate
     }
 
     static let `default` = AppPolicyContext()
@@ -50,16 +53,16 @@ private extension SelectionRetrievalCoordinator {
     func retrieveResponse(
         for app: TargetApp = TargetApp(),
         policy: AppPolicyContext = .default,
-        cursor: AppRule.Cursor = .unknown,
+        cursor: SelectionCursor = .unknown,
         options: InternalReadOptions = .default
     ) async -> InternalReadResponse {
-        await retrieveResponse(for: app, rule: policy.rule, cursor: cursor, options: options)
+        await retrieveResponse(for: app, rule: policy.rule, gate: policy.gate, cursor: cursor, options: options)
     }
 
     func retrieveDetails(
         for app: TargetApp = TargetApp(),
         policy: AppPolicyContext = .default,
-        cursor: AppRule.Cursor = .unknown,
+        cursor: SelectionCursor = .unknown,
         isSelectAll: Bool = false,
         allowCopyFallback: Bool = true,
         requireCopyEvidence: Bool = true,
@@ -71,14 +74,14 @@ private extension SelectionRetrievalCoordinator {
             copyFallback: allowCopyFallback ? .automatic : .disabled,
             requireCopyEvidence: requireCopyEvidence
         )
-        let response = await retrieveResponse(for: app, rule: policy.rule, cursor: cursor, options: options)
+        let response = await retrieveResponse(for: app, rule: policy.rule, gate: policy.gate, cursor: cursor, options: options)
         return (response.result, response.isEditable)
     }
 
     func retrieve(
         for app: TargetApp = TargetApp(),
         policy: AppPolicyContext = .default,
-        cursor: AppRule.Cursor = .unknown,
+        cursor: SelectionCursor = .unknown,
         isSelectAll: Bool = false,
         allowCopyFallback: Bool = true,
         requireCopyEvidence: Bool = true,
@@ -214,10 +217,6 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             bounds: nil
         )
     }
-
-    /// The shipping default leaves `enrichRichContent` off so a successful AX read never posts a
-    /// synthetic copy. Tests that assert rich HTML/RTF/flavor capture must opt in explicitly.
-    private static let richCaptureConfiguration = SelectionConfiguration(enrichRichContent: true)
 
     // MARK: - Gate
 
@@ -1361,43 +1360,105 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         XCTAssertEqual(counter.calls, 0, "the default configuration must not post a synthetic copy")
     }
 
-    func testTextOnlyWebAreaWinEnrichesFromPasteboardCapture() async {
-        let coordinator = SelectionRetrievalCoordinator(
-            configuration: Self.richCaptureConfiguration,
-            inspect: { Self.webAreaTarget(selectedText: "plain selection") },
-            copyCapture: { _ in SelectionResult(text: "rich selection", html: "<b>rich</b> selection") }
-        )
-        let policy = AppPolicyContext(retrievalMode: .axWebArea)
-        let result = await coordinator.retrieve(
-            for: AppIdentity(bundleIdentifier: "com.google.Chrome"),
-            policy: policy,
-            cursor: .unknown
-        )
-        XCTAssertEqual(result?.text, "rich selection")
-        XCTAssertEqual(result?.html, "<b>rich</b> selection")
-    }
+    func testExplicitPullPrefersMenuCopyBeforeKeyboardCopyAndFallsBack() async {
+        final class OrderBox: @unchecked Sendable { var called: [String] = [] }
+        let box = OrderBox()
+        let rule = AppRule(capture: CapturePolicy(allowed: [.accessibility, .menuCopy, .keyboardCopy], preferCopy: true))
 
-    func testRichDocumentAppEnrichesFromPasteboardCapture() async {
-        let coordinator = SelectionRetrievalCoordinator(
-            configuration: Self.richCaptureConfiguration,
-            inspect: { Self.textFieldTarget(selectedText: "flattened notes text") },
-            copyCapture: { _ in
-                SelectionResult(
-                    text: "Paragraph 1\n\nParagraph 2",
-                    rtfData: Data("{\\rtf1\\ansi Paragraph 1\\par Paragraph 2}".utf8),
-                    flavors: [PasteboardFlavor(type: "com.apple.notes.richtext", data: Data([0x00, 0x01]))]
-                )
+        let menuWin = SelectionRetrievalCoordinator(
+            inspect: { Self.opaqueTarget() },
+            detailedCopyCapture: { request in
+                await MainActor.run { request() }
+                if box.called.count == 1 {
+                    return InternalReadResponse(result: SelectionResult(text: "menu won", strategy: .menuCopy), status: .selection)
+                }
+                return InternalReadResponse(status: .noSelection)
+            },
+            menuPress: { _ in box.called.append("menu") }
+        )
+        let menuCascade = menuWin.strategyCascade(
+            for: rule,
+            target: Self.opaqueTarget(),
+            bundleIdentifier: "com.google.Chrome",
+            preferMenuCopy: true
+        )
+        XCTAssertEqual(menuCascade, [.menuCopy, .keyboardCopy, .axTextControl])
+
+        let passiveCascade = menuWin.strategyCascade(
+            for: rule,
+            target: Self.opaqueTarget(),
+            bundleIdentifier: "com.google.Chrome",
+            preferMenuCopy: false
+        )
+        XCTAssertEqual(passiveCascade, [.keyboardCopy, .axTextControl])
+
+        let axFallbackRule = AppRule(capture: CapturePolicy(allowed: [.accessibility, .menuCopy, .keyboardCopy], preferCopy: false))
+        XCTAssertEqual(
+            menuWin.strategyCascade(
+                for: axFallbackRule,
+                target: Self.opaqueTarget(),
+                bundleIdentifier: "com.google.Chrome",
+                preferMenuCopy: true
+            ),
+            [.axTextControl, .menuCopy, .keyboardCopy]
+        )
+
+        final class AttemptBox: @unchecked Sendable { var count = 0 }
+        let attempts = AttemptBox()
+        let fallbackCoordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.opaqueTarget() },
+            detailedCopyCapture: { _ in
+                attempts.count += 1
+                if attempts.count == 1 {
+                    return InternalReadResponse(status: .noSelection)
+                }
+                return InternalReadResponse(result: SelectionResult(text: "keyboard fallback", strategy: .keyboardCopy), status: .selection)
             }
         )
-        let policy = AppPolicyContext(retrievalMode: .axTextControl)
-        let result = await coordinator.retrieve(
-            for: AppIdentity(bundleIdentifier: "com.apple.Notes"),
-            policy: policy,
-            cursor: .unknown
+        let response = await fallbackCoordinator.retrieveResponse(
+            for: TargetApp(bundleID: "com.google.Chrome"),
+            rule: rule,
+            options: InternalReadOptions(trigger: .explicit, copyFallback: .explicit, requireCopyEvidence: false)
         )
-        XCTAssertEqual(result?.text, "Paragraph 1\n\nParagraph 2")
-        XCTAssertNotNil(result?.rtfData, "Rich document apps should retain RTF captured from the pasteboard")
-        XCTAssertEqual(result?.flavors.first?.type, "com.apple.notes.richtext", "Captured flavors must survive enrichment")
+        XCTAssertEqual(response.result?.text, "keyboard fallback")
+        XCTAssertEqual(response.result?.strategy, .keyboardCopy)
+        XCTAssertEqual(attempts.count, 2)
+    }
+
+    func testWaitForConflictingModifiersToReleaseWaitsForReleaseAndIgnoresCommandOnly() async {
+        final class FlagSequence: @unchecked Sendable {
+            private let lock = NSLock()
+            private var polls = 0
+            func next() -> CGEventFlags {
+                lock.lock()
+                defer { lock.unlock() }
+                polls += 1
+                return polls <= 2 ? [.maskShift, .maskCommand] : [.maskCommand]
+            }
+            var pollCount: Int {
+                lock.lock()
+                defer { lock.unlock() }
+                return polls
+            }
+        }
+        let seq = FlagSequence()
+        await KeyboardEventPoster.waitForConflictingModifiersToRelease(
+            timeout: 0.2,
+            pollInterval: 0.005,
+            flagsProvider: { seq.next() }
+        )
+        XCTAssertEqual(seq.pollCount, 3)
+
+        let timeoutSeq = FlagSequence()
+        await KeyboardEventPoster.waitForConflictingModifiersToRelease(
+            timeout: 0.015,
+            pollInterval: 0.005,
+            flagsProvider: {
+                _ = timeoutSeq.next()
+                return [.maskAlternate]
+            }
+        )
+        XCTAssertGreaterThanOrEqual(timeoutSeq.pollCount, 2)
     }
 
     func testNativeAppTextOnlyWinDoesNotFireCopyCapture() async throws {
@@ -1457,68 +1518,6 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
         XCTAssertEqual(result?.text, "plain selection")
         XCTAssertNil(result?.html)
-    }
-
-    /// Regression: a web area that only exposes its selection after a settle retry must still be
-    /// enriched. The copy-evidence check used the original inspect snapshot, which a later retry
-    /// had replaced — so a real selection looked evidence-free and enrichment was skipped.
-    func testSettledWebAreaRetryStillEnrichesRichContent() async {
-        final class SnapshotSequence: @unchecked Sendable {
-            private let lock = NSLock()
-            private var calls = 0
-            private let first: AXElementInspector.Target
-            private let settled: AXElementInspector.Target
-            init(first: AXElementInspector.Target, settled: AXElementInspector.Target) {
-                self.first = first
-                self.settled = settled
-            }
-            func next() -> AXElementInspector.Target {
-                lock.lock()
-                defer { lock.unlock() }
-                calls += 1
-                return calls == 1 ? first : settled
-            }
-        }
-        let sequence = SnapshotSequence(
-            first: Self.markerRangeTarget(),
-            settled: Self.webAreaTarget(selectedText: "settled web text")
-        )
-        let coordinator = SelectionRetrievalCoordinator(
-            configuration: Self.richCaptureConfiguration,
-            inspect: { sequence.next() },
-            copyCapture: { _ in SelectionResult(text: "rich settled", html: "<b>rich settled</b>") }
-        )
-        let policy = AppPolicyContext(retrievalMode: .axWebArea)
-        let result = await coordinator.retrieve(
-            for: AppIdentity(bundleIdentifier: "com.google.Chrome"),
-            policy: policy,
-            cursor: .arrow
-        )
-        XCTAssertEqual(result?.text, "rich settled")
-        XCTAssertEqual(result?.html, "<b>rich settled</b>")
-    }
-
-    /// Regression: an app-private pasteboard flavor captured by a single-line copy must survive
-    /// enrichment even when no HTML/RTF was written. Dropping it silently lost app-private data.
-    func testFlavorOnlyPasteboardCaptureIsRetained() async {
-        let coordinator = SelectionRetrievalCoordinator(
-            configuration: Self.richCaptureConfiguration,
-            inspect: { Self.webAreaTarget(selectedText: "plain web selection") },
-            copyCapture: { _ in
-                SelectionResult(
-                    text: "plain web selection",
-                    flavors: [PasteboardFlavor(type: "com.example.private", data: Data([0x01, 0x02]))]
-                )
-            }
-        )
-        let policy = AppPolicyContext(retrievalMode: .axWebArea)
-        let result = await coordinator.retrieve(
-            for: AppIdentity(bundleIdentifier: "com.google.Chrome"),
-            policy: policy,
-            cursor: .unknown
-        )
-        XCTAssertEqual(result?.text, "plain web selection")
-        XCTAssertEqual(result?.flavors.first?.type, "com.example.private")
     }
 
     // MARK: - Inspect concurrency gate

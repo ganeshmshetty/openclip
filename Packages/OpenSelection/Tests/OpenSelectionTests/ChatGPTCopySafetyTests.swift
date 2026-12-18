@@ -126,7 +126,7 @@ final class ChatGPTCopySafetyTests: XCTestCase {
     }
 
     func testStaticTextListExceptionDoesNotAuthorizeOtherSurfacesOrGestures() {
-        for cursor: AppRule.Cursor in [.arrow, .pointingHand, .unknown] {
+        for cursor: SelectionCursor in [.arrow, .pointingHand, .unknown] {
             XCTAssertNil(SelectionRetrievalCoordinator.copyEvidence(
                 .keyboardCopy, target: AXElementInspector.Target(role: "AXStaticText", containedInRoles: ["AXList"]),
                 cursor: cursor, trigger: .dragEnd

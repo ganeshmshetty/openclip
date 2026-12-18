@@ -17,6 +17,7 @@ internal struct SelectionReplacer {
     typealias KeyPoster = @MainActor @Sendable (CGKeyCode, CGEventFlags) -> Void
     typealias AppActivator = @MainActor @Sendable (NSRunningApplication) -> Void
     typealias TargetActiveChecker = @MainActor @Sendable (NSRunningApplication) async -> Bool
+    typealias CanPasteProvider = @MainActor @Sendable (NSRunningApplication) async -> Bool?
 
     enum DirectAXReplaceOutcome: Sendable, Equatable {
         case replaced
@@ -46,6 +47,8 @@ internal struct SelectionReplacer {
     let keyPoster: KeyPoster
     let appActivator: AppActivator
     let targetActiveChecker: TargetActiveChecker
+    let pasteProbe: PasteAvailabilityProbe
+    let canPasteProvider: CanPasteProvider?
     let diagnostics: (any DiagnosticSink)?
 
     init(
@@ -58,6 +61,8 @@ internal struct SelectionReplacer {
         keyPoster: @escaping KeyPoster = { KeyboardEventPoster.postKey(keyCode: $0, flags: $1) },
         appActivator: @escaping AppActivator = { $0.activate() },
         targetActiveChecker: @escaping TargetActiveChecker = SelectionReplacer.defaultTargetActiveChecker,
+        pasteProbe: PasteAvailabilityProbe? = nil,
+        canPasteProvider: CanPasteProvider? = nil,
         diagnostics: (any DiagnosticSink)? = nil
     ) {
         self.configuration = configuration
@@ -69,6 +74,8 @@ internal struct SelectionReplacer {
         self.keyPoster = keyPoster
         self.appActivator = appActivator
         self.targetActiveChecker = targetActiveChecker
+        self.pasteProbe = pasteProbe ?? PasteAvailabilityProbe(configuration: configuration, diagnostics: diagnostics)
+        self.canPasteProvider = canPasteProvider
         self.diagnostics = diagnostics
     }
 
@@ -159,6 +166,19 @@ internal struct SelectionReplacer {
                 case .notReplaced:
                     break
                 }
+            }
+        }
+
+        if let targetApp {
+            let canPaste: Bool?
+            if let canPasteProvider {
+                canPaste = await canPasteProvider(targetApp)
+            } else {
+                let allowsPaste = AppCatalog.allowsPaste(for: TargetApp(targetApp))
+                canPaste = await pasteProbe.canPaste(in: targetApp, allowsPaste: allowsPaste)
+            }
+            if canPaste == false {
+                throw OpenSelectionError.commandUnavailable
             }
         }
 

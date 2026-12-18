@@ -286,7 +286,7 @@ internal struct PasteboardCopyEngine {
     }
 
     static func isBrowser(_ bundleID: String) -> Bool {
-        AppRules.isBrowser(bundleID: bundleID)
+        AppCatalog.isBrowser(bundleID: bundleID)
     }
 
     static func hasSelection(_ text: String?) -> Bool {
