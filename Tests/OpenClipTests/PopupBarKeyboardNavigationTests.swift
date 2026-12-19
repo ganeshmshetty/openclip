@@ -355,13 +355,19 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         XCTAssertTrue(controller.isVisible)
         XCTAssertTrue(performed.value.isEmpty)
 
-        // Holding Command reveals 1...9 hints; releasing clears them; re-holding activates Cmd+digits and runPaletteRow.
+        // Holding Command reveals 1...9 hints after a short delay (avoiding flashes on double-tap);
+        // releasing clears them; re-holding activates Cmd+digits and runPaletteRow.
+        controller.commandHintsDelayNanoseconds = 30_000_000
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
+        try? await Task.sleep(for: .milliseconds(60))
         XCTAssertTrue(controller.modeStore.keyboardNavigation.isCommandHintsActive)
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [])))
         XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
 
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
+        try? await Task.sleep(for: .milliseconds(60))
         XCTAssertTrue(controller.modeStore.keyboardNavigation.isCommandHintsActive)
         // Out-of-range Cmd+9 is swallowed cleanly without dismissing.
         XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 25, modifiers: [.command], charactersIgnoringModifiers: "9")))

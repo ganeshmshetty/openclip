@@ -57,6 +57,8 @@ public class PopupWindowController {
     private var lastVisibleMainBarPage: Int = 0
     /// Screen-space cursor location frozen on the last keyboard action so resize/page-shift relayout under a stationary pointer doesn't hijack focus.
     private var keyboardPointerFreezeOrigin: CGPoint? = nil
+    private var commandHintsDelayTask: Task<Void, Never>?
+    var commandHintsDelayNanoseconds: UInt64 = 180_000_000
 
     /// Last two pointer samples for sub-bar menu-aim. `previous` is the sample before `latest`.
     private var latestPointerLocation: CGPoint?
@@ -1239,6 +1241,8 @@ public class PopupWindowController {
         // End the AI session first: cancel the stream and invalidate its token so in-flight chunks are dropped.
         activeStreamingTask?.cancel()
         activeStreamingTask = nil
+        commandHintsDelayTask?.cancel()
+        commandHintsDelayTask = nil
         activeLoadingTask?.cancel()
         activeLoadingTask = nil
         activeLoadingID = nil
@@ -1714,7 +1718,7 @@ public class PopupWindowController {
                 .intersection(.deviceIndependentFlagsMask)
                 .subtracting([.capsLock, .function, .numericPad, .help])
             let showCommandHints = flags.contains(.command) && !flags.contains(.option) && !flags.contains(.control)
-            setCommandHintsActive(showCommandHints)
+            updateCommandHints(show: showCommandHints)
             return false
         case .keyDown:
             // Search: the field handles keys and Escape.
@@ -3494,6 +3498,29 @@ public class PopupWindowController {
         )
         modeStore.mainBarNavigationLayout = built
         return built
+    }
+
+    private func updateCommandHints(show: Bool) {
+        guard show else {
+            commandHintsDelayTask?.cancel()
+            commandHintsDelayTask = nil
+            setCommandHintsActive(false)
+            return
+        }
+        guard !modeStore.keyboardNavigation.isCommandHintsActive, commandHintsDelayTask == nil else { return }
+        let delay = commandHintsDelayNanoseconds
+        guard delay > 0 else {
+            setCommandHintsActive(true)
+            return
+        }
+        commandHintsDelayTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: delay) }
+            catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.commandHintsDelayTask = nil
+            guard self.modeStore.mode == .actions, self.modeStore.keyboardNavigation.isActive else { return }
+            self.setCommandHintsActive(true)
+        }
     }
 
     private func setCommandHintsActive(_ active: Bool) {
