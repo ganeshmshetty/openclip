@@ -405,7 +405,7 @@ public struct PopupView: View {
                 MainActor.assumeIsolated {
                     hoverFrames = frames
                     updateHoveredTarget(for: hoverState.location)
-                    publishNavigationContext()
+                    publishNavigationContext(visiblePage: syncedNavigationPage)
                     if modeStore.keyboardNavigation.isActive {
                         updateTooltip(for: hoveredTarget)
                     }
@@ -421,7 +421,11 @@ public struct PopupView: View {
                 }
             }
             .onAppear {
-                publishNavigationContext()
+                let targetPage = syncedNavigationPage
+                if targetPage != currentPage {
+                    currentPage = targetPage
+                }
+                publishNavigationContext(visiblePage: targetPage)
                 syncKeyboardHighlight()
             }
             .onReceive(hoverState.$location) { location in
@@ -439,8 +443,14 @@ public struct PopupView: View {
                 guard let request, request.surface == .mainBar else { return }
                 stepMainBarPage(by: request.delta)
             }
+            .onChange(of: modeStore.completionToggleRequest) { _, request in
+                guard !isStatic, let request, hasCompletions else { return }
+                guard isShowingCompletions != request.show else { return }
+                onPaginationAnchor?(.left)
+                isShowingCompletions = request.show
+            }
             .onChange(of: inCompletionMode) { _, _ in
-                publishNavigationContext()
+                publishNavigationContext(visiblePage: syncedNavigationPage)
             }
             .onChange(of: currentPage) { _, _ in
                 guard !isStatic else { return }
@@ -1130,7 +1140,17 @@ public struct PopupView: View {
         }
     }
 
-    private func publishNavigationContext() {
+    private var syncedNavigationPage: Int {
+        if !isStatic,
+           modeStore.keyboardNavigation.isActive,
+           modeStore.keyboardNavigation.zone == .mainBar,
+           modeStore.keyboardNavigation.mainBarPage != currentPage {
+            return modeStore.keyboardNavigation.mainBarPage
+        }
+        return currentPage
+    }
+
+    private func publishNavigationContext(visiblePage: Int? = nil) {
         guard !isStatic else { return }
         let layout = PopupBarNavigationLayout.build(
             contextualActions: visibleContextualIslandActions,
@@ -1141,7 +1161,7 @@ public struct PopupView: View {
             inCompletionMode: inCompletionMode,
             completions: cachedCompletions
         )
-        onBarNavigationContextChanged?(layout, hoverFrames, currentPage)
+        onBarNavigationContextChanged?(layout, hoverFrames, visiblePage ?? currentPage)
     }
 
     private func syncKeyboardHighlight() {

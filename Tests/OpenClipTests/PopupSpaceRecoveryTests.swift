@@ -15,6 +15,7 @@ private final class SpaceTestPanel: PopupPanel {
     override var isKeyWindow: Bool { reportedKey }
     override func orderOut(_ sender: Any?) { ordering.append("out") }
     override func orderFront(_ sender: Any?) { ordering.append("front") }
+    override func makeKeyAndOrderFront(_ sender: Any?) { ordering.append("makeKeyAndOrderFront") }
 }
 
 @MainActor
@@ -95,6 +96,26 @@ final class PopupSpaceRecoveryTests: XCTestCase {
         controller.modeStore.mode = .content
         XCTAssertFalse(controller.recoverPopupSpaceIfNeeded(for: attempt, frontmostPID: 99999))
         XCTAssertTrue(panel.ordering.isEmpty)
+        controller.hide()
+    }
+
+    func testOffSpaceKeyKeyboardNavigationPopupRecoversAndPreservesKeyState() {
+        let (controller, panel) = fixture()
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 80))
+        panel.contentView = content
+        panel.allowsKey = true
+        panel.reportedKey = true
+        panel.simulatedActiveSpace = false
+        controller.modeStore.keyboardNavigation.isActive = true
+        let attempt = controller.presentationAttemptID
+        let replacement = SpaceTestPanel()
+
+        XCTAssertTrue(controller.recoverPopupSpaceIfNeeded(for: attempt, frontmostPID: 99999, makePanel: { replacement }))
+        XCTAssertTrue(controller.panel === replacement)
+        XCTAssertTrue(replacement.allowsKey)
+        XCTAssertEqual(panel.ordering, ["out"])
+        XCTAssertEqual(replacement.ordering, ["makeKeyAndOrderFront"])
+        XCTAssertTrue(replacement.contentView === content)
         controller.hide()
     }
 

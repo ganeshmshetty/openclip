@@ -355,13 +355,19 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         XCTAssertTrue(controller.isVisible)
         XCTAssertTrue(performed.value.isEmpty)
 
-        // Holding Command reveals 1...9 hints; releasing clears them; re-holding activates Cmd+digits and runPaletteRow.
+        // Holding Command reveals 1...9 hints after a short delay (avoiding flashes on double-tap);
+        // releasing clears them; re-holding activates Cmd+digits and runPaletteRow.
+        controller.commandHintsDelayNanoseconds = 30_000_000
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
+        await waitForCommandHints(on: controller)
         XCTAssertTrue(controller.modeStore.keyboardNavigation.isCommandHintsActive)
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [])))
         XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
 
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
+        await waitForCommandHints(on: controller)
         XCTAssertTrue(controller.modeStore.keyboardNavigation.isCommandHintsActive)
         // Out-of-range Cmd+9 is swallowed cleanly without dismissing.
         XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 25, modifiers: [.command], charactersIgnoringModifiers: "9")))
@@ -380,6 +386,7 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 124)))
         XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedMainActionID, "test.num.leaf")
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        await waitForCommandHints(on: controller)
         XCTAssertTrue(controller.runPaletteRow(1))
         XCTAssertEqual(controller.modeStore.keyboardNavigation.zone, .subBar)
         XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedSubActionID, "test.num.group.one")
@@ -472,7 +479,9 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedMainActionID, "test.page.item3")
 
         // Hold Cmd + press "1" while on page 1 -> executes item3 (first item on page 1, not page 0).
+        controller.commandHintsDelayNanoseconds = 30_000_000
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        await waitForCommandHints(on: controller)
         XCTAssertTrue(controller.runPaletteRow(1))
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(performed.value, ["test.page.item3"])
@@ -600,13 +609,23 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedSubActionID, "test.cursor.group.3")
 
         // Cmd+1 now targets the first item of sub-bar page 1 (`test.cursor.group.3`), not page 0.
+        controller.commandHintsDelayNanoseconds = 30_000_000
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
+        await waitForCommandHints(on: controller)
         XCTAssertTrue(controller.runPaletteRow(1))
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(performed.value, ["test.cursor.group.3"])
     }
 
     // MARK: - Helpers
+
+    private func waitForCommandHints(on controller: PopupWindowController, timeout: Duration = .seconds(2)) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !controller.modeStore.keyboardNavigation.isCommandHintsActive && clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
 
     private func makeFlagsChangedEvent(modifiers: NSEvent.ModifierFlags) -> NSEvent {
         NSEvent.keyEvent(
@@ -654,6 +673,67 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
             clickCount: 0,
             pressure: 0
         )
+    }
+
+    func testCompletionModeExitsViaEscapeAndUpAndReopensViaDown() {
+        let controller = PopupWindowController(pasteProbe: NavImmediatePasteProbe(), settingsStore: MemorySettingsStore())
+        let selection = SelectionContext(
+            text: "hel",
+            sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 9010)
+        )
+        let leaf = MockNavAction(id: "std.copy", title: "Copy")
+        let completionLayout = PopupBarNavigationLayout.build(
+            contextualActions: [],
+            standardPages: [[leaf]],
+            contextualIslandTrailing: false,
+            showsInlineCompletionChevron: true,
+            inCompletionMode: true,
+            completions: ["hello", "help"]
+        )
+        let actionsLayout = PopupBarNavigationLayout.build(
+            contextualActions: [],
+            standardPages: [[leaf]],
+            contextualIslandTrailing: false,
+            showsInlineCompletionChevron: true,
+            inCompletionMode: false,
+            completions: ["hello", "help"]
+        )
+
+        controller.show(for: selection, pasteAvailable: true)
+        controller.updateBarNavigationContext(layout: completionLayout, frames: [:], visiblePage: 0)
+        XCTAssertTrue(controller.enterBarKeyboardNavigation())
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.mainBarTarget, .completion(0))
+
+        // Down Arrow in completion mode does not dismiss or emit a toggle.
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 125, modifiers: [])))
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertNil(controller.modeStore.completionToggleRequest)
+
+        // Up Arrow exits completion mode without dismissing the popup.
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 126, modifiers: [])))
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.modeStore.completionToggleRequest?.show, false)
+
+        // Escape exits completion mode without dismissing the popup.
+        controller.modeStore.completionToggleRequest = nil
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 53, modifiers: [])))
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.modeStore.completionToggleRequest?.show, false)
+
+        // When PopupView publishes the collapsed layout on the same page, focus moves to the first action.
+        controller.modeStore.completionToggleRequest = nil
+        controller.updateBarNavigationContext(layout: actionsLayout, frames: [:], visiblePage: 0)
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.mainBarTarget, .action(0))
+        XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedMainActionID, "std.copy")
+
+        // Down Arrow on a non-group row re-opens inline completions.
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 125, modifiers: [])))
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.modeStore.completionToggleRequest?.show, true)
+
+        // Escape outside completion mode dismisses the popup.
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 53, modifiers: [])))
+        XCTAssertFalse(controller.isVisible)
     }
 }
 
