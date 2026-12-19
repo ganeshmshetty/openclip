@@ -563,30 +563,36 @@ public class PopupWindowController {
     }
 
     /// Replace stale WindowServer membership after AppKit has had time to order the window.
-    /// Never activate the app or make the panel key to recover an automatic action bar.
+    /// Never activate the app or make the panel key to recover an automatic action bar; keyboard-nav
+    /// action bars triggered via double-tap are already key and must preserve key focus on swap.
     @discardableResult
     func recoverPopupSpaceIfNeeded(for attemptID: UUID, frontmostPID: pid_t?,
                                    makePanel: () -> PopupPanel = { PopupPanel() }) -> Bool {
         guard presentationAttemptID == attemptID,
               spaceRecoveryAttempts < Self.maxSpaceRecoveryAttempts,
               let context = currentContext, let panel,
-              Self.needsSpaceRecovery(panel), !panel.isKeyWindow, modeStore.mode == .actions,
+              Self.needsSpaceRecovery(panel),
+              (!panel.isKeyWindow || modeStore.keyboardNavigation.isActive),
+              modeStore.mode == .actions,
               let sourcePID = context.sourceApp.pid,
               frontmostPID == sourcePID else { return false }
         didAttemptSpaceRecovery = true
         spaceRecoveryAttempts += 1
         logPresentation("space-recovery-start")
         // Reordering the same window failed in live traces; keep the hosting view but give WindowServer a new window identity.
+        let wasKey = panel.isKeyWindow
         let frame = panel.frame
         let content = panel.contentView
         let replacement = makePanel()
         replacement.heightCap = panel.heightCap
         replacement.appearance = panel.appearance
         replacement.ignoresMouseEvents = panel.ignoresMouseEvents
+        replacement.allowsKey = panel.allowsKey
         NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: panel)
+        // Swap `self.panel` before ordering out so `windowDidResignKey(_:)` ignores the retired window.
+        self.panel = replacement
         panel.orderOut(nil)
         panel.contentView = nil
-        self.panel = replacement
         replacement.contentView = content
         replacement.setFrame(frame, display: false)
         replacement.pinBottomEdgeOnResize = panel.pinBottomEdgeOnResize
@@ -594,7 +600,11 @@ public class PopupWindowController {
         replacement.horizontalAnchor = panel.horizontalAnchor
         NotificationCenter.default.addObserver(self, selector: #selector(panelOcclusionDidChange(_:)),
             name: NSWindow.didChangeOcclusionStateNotification, object: replacement)
-        replacement.orderFront(nil)
+        if wasKey {
+            replacement.makeKeyAndOrderFront(nil)
+        } else {
+            replacement.orderFront(nil)
+        }
         lastPopupFrame = replacement.frame
         logPresentation("space-recovery-recreated")
         return true
