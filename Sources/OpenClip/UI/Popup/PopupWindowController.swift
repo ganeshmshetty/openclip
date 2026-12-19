@@ -373,6 +373,7 @@ public class PopupWindowController {
 
         modeStore.inlineResults.removeAll()
         modeStore.pageStepRequest = nil
+        modeStore.completionToggleRequest = nil
         resetPaginationGesture()
         let catalog = ActionCoordinator.shared.searchCatalog(for: actionContext)
         var combinedActions = activeActions
@@ -672,6 +673,7 @@ public class PopupWindowController {
         keyboardPointerFreezeOrigin = nil
         resetPaginationGesture()
         modeStore.pageStepRequest = nil
+        modeStore.completionToggleRequest = nil
         modeStore.canPaste = pasteAvailable
         openedDirectlyInSearch = (initialMode == .search)
     }
@@ -1266,6 +1268,7 @@ public class PopupWindowController {
         modeStore.canPaste = nil
         modeStore.inlineResults.removeAll()
         modeStore.pageStepRequest = nil
+        modeStore.completionToggleRequest = nil
         // Clear click intent so a stale intent or declared delivery can't leak into the next session.
         pendingClickIntent = .primary
         pendingDelivery = nil
@@ -3385,16 +3388,17 @@ public class PopupWindowController {
         return true
     }
 
-    private func updateBarNavigationContext(
+    func updateBarNavigationContext(
         layout: PopupBarNavigationLayout,
         frames: [PopupHoverTarget: CGRect],
         visiblePage: Int
     ) {
         lastVisibleMainBarPage = visiblePage
+        let modeChanged = modeStore.mainBarNavigationLayout.inCompletionMode != layout.inCompletionMode
         modeStore.mainBarNavigationLayout = layout
         barHoverFrames = frames
         guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
-        if modeStore.keyboardNavigation.zone == .mainBar && visiblePage != modeStore.keyboardNavigation.mainBarPage {
+        if modeStore.keyboardNavigation.zone == .mainBar && (modeChanged || visiblePage != modeStore.keyboardNavigation.mainBarPage) {
             modeStore.keyboardNavigation.selectMainBarPage(visiblePage, in: layout)
             syncKeyboardPresentation()
             return
@@ -3553,6 +3557,10 @@ public class PopupWindowController {
                 syncKeyboardPresentation()
                 return true
             }
+            if modeStore.mainBarNavigationLayout.inCompletionMode {
+                modeStore.requestCompletionToggle(show: false)
+                return true
+            }
             hide(reason: "escape")
             return true
         case 123: // Left Arrow
@@ -3634,8 +3642,22 @@ public class PopupWindowController {
             return
         }
 
+        let layout = ensureMainBarNavigationLayout()
+        if layout.inCompletionMode {
+            // Up Arrow matches the completion bar's chevron.up ("Back to actions") control.
+            if keyCode == 126 {
+                modeStore.requestCompletionToggle(show: false)
+            }
+            return
+        }
+
         // In main bar: pressing either Up or Down on a group opens (if closed) and enters its sub-bar.
-        enterFocusedGroupSubBar()
+        if enterFocusedGroupSubBar() { return }
+
+        // On a non-group row, Down Arrow matches the inline completion chevron.down control.
+        if keyCode == 125 && layout.showsInlineCompletionChevron {
+            modeStore.requestCompletionToggle(show: true)
+        }
     }
 
     @discardableResult

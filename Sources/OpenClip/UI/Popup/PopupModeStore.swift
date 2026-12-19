@@ -39,6 +39,8 @@ public final class PopupModeStore: ObservableObject {
     @Published public var keyboardNavigation = PopupKeyboardNavigationState()
     /// Latest horizontal swipe/scroll page request for the main bar or sub-bar.
     @Published public var pageStepRequest: PopupPageStepRequest? = nil
+    /// Latest keyboard request to expand or collapse the inline word-completion bar.
+    @Published public var completionToggleRequest: PopupCompletionToggleRequest? = nil
     /// Main-bar slot layout kept in sync by `PopupView` (or computed by `PopupWindowController` fallback).
     public var mainBarNavigationLayout = PopupBarNavigationLayout()
     /// Open sub-bar slot layout kept in sync by `SubBarPanelController`.
@@ -48,6 +50,20 @@ public final class PopupModeStore: ObservableObject {
 
     public func requestPageStep(_ direction: PopupPageStepDirection, on surface: PopupPageSurface) {
         pageStepRequest = PopupPageStepRequest(surface: surface, delta: direction.rawValue)
+    }
+
+    public func requestCompletionToggle(show: Bool) {
+        completionToggleRequest = PopupCompletionToggleRequest(show: show)
+    }
+}
+
+public struct PopupCompletionToggleRequest: Equatable, Sendable {
+    public let id: UUID
+    public let show: Bool
+
+    public init(show: Bool, id: UUID = UUID()) {
+        self.id = id
+        self.show = show
     }
 }
 
