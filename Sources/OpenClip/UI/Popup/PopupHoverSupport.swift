@@ -13,6 +13,9 @@ public final class PopupHoverState: ObservableObject {
     public static let shared = PopupHoverState()
 
     @Published public var location: CGPoint?
+    /// Live width of the hosting `contentView` bounds. Used to translate panel-local pointer
+    /// coordinates into bar-local `popupHoverSpace` coordinates during pagination morphs.
+    public var boundsWidth: CGFloat?
     @Published public var usesGlobalMouseMonitoring = false
     /// Cursor the hovered surface wants. `PopupWindowController.updatePopupHover` applies this instead of a
     /// blanket arrow, so nested surfaces set one value per move rather than fighting the arrow on every event.
@@ -27,6 +30,9 @@ public final class SubBarHoverState: ObservableObject {
     public static let shared = SubBarHoverState()
 
     @Published public var location: CGPoint?
+    /// Live width of the hosting `contentView` bounds. Used to translate panel-local pointer
+    /// coordinates into bar-local `popupHoverSpace` coordinates during pagination morphs.
+    public var boundsWidth: CGFloat?
     @Published public var usesGlobalMouseMonitoring = false
 
     public init() {}
@@ -40,11 +46,20 @@ public enum PopupHoverTarget: Hashable, Sendable {
     case search
 }
 
-struct PopupHoverFramePreferenceKey: PreferenceKey {
-    static let defaultValue: [PopupHoverTarget: CGRect] = [:]
+struct PopupHoverFrameSnapshot: Equatable, Sendable {
+    var frames: [PopupHoverTarget: CGRect] = [:]
+    var spaceWidth: CGFloat = 0
+}
 
-    static func reduce(value: inout [PopupHoverTarget: CGRect], nextValue: () -> [PopupHoverTarget: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+struct PopupHoverFramePreferenceKey: PreferenceKey {
+    static let defaultValue = PopupHoverFrameSnapshot()
+
+    static func reduce(value: inout PopupHoverFrameSnapshot, nextValue: () -> PopupHoverFrameSnapshot) {
+        let next = nextValue()
+        value.frames.merge(next.frames, uniquingKeysWith: { _, new in new })
+        if next.spaceWidth > 0 {
+            value.spaceWidth = next.spaceWidth
+        }
     }
 }
 
@@ -62,16 +77,48 @@ extension View {
             GeometryReader { proxy in
                 Color.clear.preference(
                     key: PopupHoverFramePreferenceKey.self,
-                    value: [target: proxy.frame(in: .named("popupHoverSpace"))]
+                    value: PopupHoverFrameSnapshot(frames: [target: proxy.frame(in: .named("popupHoverSpace"))])
                 )
             }
         }
+    }
+
+    /// Declares the bar-local `popupHoverSpace` coordinate space and reports its width in the
+    /// same preference pass as button frames so panel-local pointer coordinates can be mapped
+    /// without drift while the outer transparent panel pre-expands or settles during pagination.
+    func popupHoverSpace() -> some View {
+        coordinateSpace(name: "popupHoverSpace")
+            .background {
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: PopupHoverFramePreferenceKey.self,
+                        value: PopupHoverFrameSnapshot(spaceWidth: proxy.size.width)
+                    )
+                }
+            }
     }
 
     /// Applies the action's title as the tooltip. (Replaced native help with custom overlay in PopupView)
     @MainActor
     func applyContentTooltip(for action: any Action, fallback: String) -> some View {
         self
+    }
+}
+
+extension PopupPanel.HorizontalAnchor {
+    /// Horizontal offset of the bar-local `popupHoverSpace` inside a wider hosting `contentView`
+    /// during pagination pre-expand/morph, matching `.frame(maxWidth: .infinity, alignment:)`.
+    func barOriginX(panelWidth: CGFloat?, contentWidth: CGFloat) -> CGFloat {
+        guard let panelWidth, contentWidth > 0 else { return 0 }
+        let slack = max(0, panelWidth - contentWidth)
+        switch self {
+        case .right:
+            return slack
+        case .center:
+            return slack / 2
+        case .left, .none:
+            return 0
+        }
     }
 }
 

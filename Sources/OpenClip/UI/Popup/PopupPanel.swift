@@ -22,6 +22,32 @@ public class PopupPanel: NSPanel {
         case center
         case left
         case right
+
+        public var swiftUIAlignment: Alignment {
+            switch self {
+            case .left: return .leading
+            case .right: return .trailing
+            case .center, .none: return .center
+            }
+        }
+
+        /// Maximum panel width reachable from `frame` without pushing the anchored edge into the screen boundary.
+        public func maxAnchoredWidth(for frame: NSRect, in screenFrame: NSRect?) -> CGFloat {
+            guard let screenFrame else { return .greatestFiniteMagnitude }
+            let padding = PopupMetrics.popupPadding
+            switch self {
+            case .right:
+                return max(frame.width, frame.maxX - (screenFrame.minX + padding))
+            case .left:
+                return max(frame.width, (screenFrame.maxX - padding) - frame.minX)
+            case .center:
+                let leftRoom = frame.midX - (screenFrame.minX + padding)
+                let rightRoom = (screenFrame.maxX - padding) - frame.midX
+                return max(frame.width, 2 * max(0, min(leftRoom, rightRoom)))
+            case .none:
+                return frame.width
+            }
+        }
     }
 
     /// Controls how horizontal width changes anchor the window:
@@ -75,20 +101,74 @@ public class PopupPanel: NSPanel {
     public final class ContentView: NSHostingView<PopupView> {
         private var trackingAreaRef: NSTrackingArea?
 
+        /// Visible content width (including shadow insets) while the panel is pre-expanded for pagination.
+        /// Nil when the panel frame already matches the visible content width.
+        public var activeContentWidth: CGFloat?
+        public var activeHorizontalAnchor: PopupPanel.HorizontalAnchor = .none
+
         /// Hover tracking for when OpenClip is inactive (e.g. over another app's fullscreen Space): event
         /// monitors and `.onHover` do not fire there. The controller recomputes from the live pointer,
         /// since relayouts emit spurious exits.
         var onMouseMoved: (() -> Void)?
 
+        /// Measures the SwiftUI view's intrinsic size without leaving `NSHostingView` auto-sizing
+        /// constraints active on the panel (which otherwise hijack `panel.setFrame` mid-animation).
+        public func measuredFittingSize() -> CGSize {
+            let previous = sizingOptions
+            sizingOptions = [.intrinsicContentSize]
+            invalidateIntrinsicContentSize()
+            let size = fittingSize
+            sizingOptions = previous
+            return size
+        }
+
+        /// Interactive rect inside `bounds`, excluding the shadow ring and any transparent pre-expansion margin.
+        public nonisolated static func clickableRect(
+            in bounds: NSRect,
+            contentWidth: CGFloat? = nil,
+            horizontalAnchor: PopupPanel.HorizontalAnchor = .none
+        ) -> NSRect {
+            let inset = PopupMetrics.popupShadowInset
+            guard let contentWidth, contentWidth > 0, contentWidth < bounds.width - 0.5 else {
+                return bounds.insetBy(dx: inset, dy: inset)
+            }
+            let clampedWidth = min(contentWidth, bounds.width)
+            let originX: CGFloat
+            switch horizontalAnchor {
+            case .right:
+                originX = bounds.maxX - clampedWidth
+            case .left:
+                originX = bounds.minX
+            case .center, .none:
+                originX = bounds.minX + (bounds.width - clampedWidth) / 2
+            }
+            let contentRect = NSRect(x: originX, y: bounds.minY, width: clampedWidth, height: bounds.height)
+            return contentRect.insetBy(dx: inset, dy: inset)
+        }
+
         /// Only the area inside the shadow ring belongs to the popup. Pure, so it is unit-testable.
-        public nonisolated static func isInsideClickableRegion(point: NSPoint, bounds: NSRect) -> Bool {
-            bounds.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset).contains(point)
+        public nonisolated static func isInsideClickableRegion(
+            point: NSPoint,
+            bounds: NSRect,
+            contentWidth: CGFloat? = nil,
+            horizontalAnchor: PopupPanel.HorizontalAnchor = .none
+        ) -> Bool {
+            clickableRect(in: bounds, contentWidth: contentWidth, horizontalAnchor: horizontalAnchor).contains(point)
+        }
+
+        public func isInsideClickableRegion(point: NSPoint) -> Bool {
+            Self.isInsideClickableRegion(
+                point: point,
+                bounds: bounds,
+                contentWidth: activeContentWidth,
+                horizontalAnchor: activeHorizontalAnchor
+            )
         }
 
         public nonisolated override func isMousePoint(_ point: NSPoint, in rect: NSRect) -> Bool {
             guard Thread.isMainThread else { return false }
             return MainActor.assumeIsolated {
-                Self.isInsideClickableRegion(point: point, bounds: self.bounds)
+                self.isInsideClickableRegion(point: point)
             }
         }
 
@@ -101,7 +181,7 @@ public class PopupPanel: NSPanel {
         }
 
         private func hitTestOnMainThread(_ point: NSPoint) -> NSView? {
-            guard Self.isInsideClickableRegion(point: point, bounds: bounds) else {
+            guard isInsideClickableRegion(point: point) else {
                 return nil
             }
             return super.hitTest(point)
@@ -138,7 +218,7 @@ public class PopupPanel: NSPanel {
         }
 
         private func isOverCard(_ event: NSEvent) -> Bool {
-            Self.isInsideClickableRegion(point: convert(event.locationInWindow, from: nil), bounds: bounds)
+            isInsideClickableRegion(point: convert(event.locationInWindow, from: nil))
         }
 
         public override func mouseMoved(with event: NSEvent) {
@@ -153,7 +233,11 @@ public class PopupPanel: NSPanel {
 
         public override func resetCursorRects() {
             super.resetCursorRects()
-            let clickable = bounds.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset)
+            let clickable = Self.clickableRect(
+                in: bounds,
+                contentWidth: activeContentWidth,
+                horizontalAnchor: activeHorizontalAnchor
+            )
             if !clickable.isEmpty {
                 addCursorRect(clickable, cursor: .arrow)
             }
