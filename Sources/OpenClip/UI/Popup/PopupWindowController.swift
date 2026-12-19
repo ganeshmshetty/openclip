@@ -57,6 +57,8 @@ public class PopupWindowController {
     private var lastVisibleMainBarPage: Int = 0
     /// Screen-space cursor location frozen on the last keyboard action so resize/page-shift relayout under a stationary pointer doesn't hijack focus.
     private var keyboardPointerFreezeOrigin: CGPoint? = nil
+    private var commandHintsDelayTask: Task<Void, Never>?
+    var commandHintsDelayNanoseconds: UInt64 = 180_000_000
 
     /// Last two pointer samples for sub-bar menu-aim. `previous` is the sample before `latest`.
     private var latestPointerLocation: CGPoint?
@@ -371,6 +373,7 @@ public class PopupWindowController {
 
         modeStore.inlineResults.removeAll()
         modeStore.pageStepRequest = nil
+        modeStore.completionToggleRequest = nil
         resetPaginationGesture()
         let catalog = ActionCoordinator.shared.searchCatalog(for: actionContext)
         var combinedActions = activeActions
@@ -563,30 +566,36 @@ public class PopupWindowController {
     }
 
     /// Replace stale WindowServer membership after AppKit has had time to order the window.
-    /// Never activate the app or make the panel key to recover an automatic action bar.
+    /// Never activate the app or make the panel key to recover an automatic action bar; keyboard-nav
+    /// action bars triggered via double-tap are already key and must preserve key focus on swap.
     @discardableResult
     func recoverPopupSpaceIfNeeded(for attemptID: UUID, frontmostPID: pid_t?,
                                    makePanel: () -> PopupPanel = { PopupPanel() }) -> Bool {
         guard presentationAttemptID == attemptID,
               spaceRecoveryAttempts < Self.maxSpaceRecoveryAttempts,
               let context = currentContext, let panel,
-              Self.needsSpaceRecovery(panel), !panel.isKeyWindow, modeStore.mode == .actions,
+              Self.needsSpaceRecovery(panel),
+              (!panel.isKeyWindow || modeStore.keyboardNavigation.isActive),
+              modeStore.mode == .actions,
               let sourcePID = context.sourceApp.pid,
               frontmostPID == sourcePID else { return false }
         didAttemptSpaceRecovery = true
         spaceRecoveryAttempts += 1
         logPresentation("space-recovery-start")
         // Reordering the same window failed in live traces; keep the hosting view but give WindowServer a new window identity.
+        let wasKey = panel.isKeyWindow
         let frame = panel.frame
         let content = panel.contentView
         let replacement = makePanel()
         replacement.heightCap = panel.heightCap
         replacement.appearance = panel.appearance
         replacement.ignoresMouseEvents = panel.ignoresMouseEvents
+        replacement.allowsKey = panel.allowsKey
         NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: panel)
+        // Swap `self.panel` before ordering out so `windowDidResignKey(_:)` ignores the retired window.
+        self.panel = replacement
         panel.orderOut(nil)
         panel.contentView = nil
-        self.panel = replacement
         replacement.contentView = content
         replacement.setFrame(frame, display: false)
         replacement.pinBottomEdgeOnResize = panel.pinBottomEdgeOnResize
@@ -594,7 +603,11 @@ public class PopupWindowController {
         replacement.horizontalAnchor = panel.horizontalAnchor
         NotificationCenter.default.addObserver(self, selector: #selector(panelOcclusionDidChange(_:)),
             name: NSWindow.didChangeOcclusionStateNotification, object: replacement)
-        replacement.orderFront(nil)
+        if wasKey {
+            replacement.makeKeyAndOrderFront(nil)
+        } else {
+            replacement.orderFront(nil)
+        }
         lastPopupFrame = replacement.frame
         logPresentation("space-recovery-recreated")
         return true
@@ -660,6 +673,7 @@ public class PopupWindowController {
         keyboardPointerFreezeOrigin = nil
         resetPaginationGesture()
         modeStore.pageStepRequest = nil
+        modeStore.completionToggleRequest = nil
         modeStore.canPaste = pasteAvailable
         openedDirectlyInSearch = (initialMode == .search)
     }
@@ -1229,6 +1243,8 @@ public class PopupWindowController {
         // End the AI session first: cancel the stream and invalidate its token so in-flight chunks are dropped.
         activeStreamingTask?.cancel()
         activeStreamingTask = nil
+        commandHintsDelayTask?.cancel()
+        commandHintsDelayTask = nil
         activeLoadingTask?.cancel()
         activeLoadingTask = nil
         activeLoadingID = nil
@@ -1252,6 +1268,7 @@ public class PopupWindowController {
         modeStore.canPaste = nil
         modeStore.inlineResults.removeAll()
         modeStore.pageStepRequest = nil
+        modeStore.completionToggleRequest = nil
         // Clear click intent so a stale intent or declared delivery can't leak into the next session.
         pendingClickIntent = .primary
         pendingDelivery = nil
@@ -1704,7 +1721,7 @@ public class PopupWindowController {
                 .intersection(.deviceIndependentFlagsMask)
                 .subtracting([.capsLock, .function, .numericPad, .help])
             let showCommandHints = flags.contains(.command) && !flags.contains(.option) && !flags.contains(.control)
-            setCommandHintsActive(showCommandHints)
+            updateCommandHints(show: showCommandHints)
             return false
         case .keyDown:
             // Search: the field handles keys and Escape.
@@ -3371,16 +3388,17 @@ public class PopupWindowController {
         return true
     }
 
-    private func updateBarNavigationContext(
+    func updateBarNavigationContext(
         layout: PopupBarNavigationLayout,
         frames: [PopupHoverTarget: CGRect],
         visiblePage: Int
     ) {
         lastVisibleMainBarPage = visiblePage
+        let modeChanged = modeStore.mainBarNavigationLayout.inCompletionMode != layout.inCompletionMode
         modeStore.mainBarNavigationLayout = layout
         barHoverFrames = frames
         guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
-        if modeStore.keyboardNavigation.zone == .mainBar && visiblePage != modeStore.keyboardNavigation.mainBarPage {
+        if modeStore.keyboardNavigation.zone == .mainBar && (modeChanged || visiblePage != modeStore.keyboardNavigation.mainBarPage) {
             modeStore.keyboardNavigation.selectMainBarPage(visiblePage, in: layout)
             syncKeyboardPresentation()
             return
@@ -3486,6 +3504,29 @@ public class PopupWindowController {
         return built
     }
 
+    private func updateCommandHints(show: Bool) {
+        guard show else {
+            commandHintsDelayTask?.cancel()
+            commandHintsDelayTask = nil
+            setCommandHintsActive(false)
+            return
+        }
+        guard !modeStore.keyboardNavigation.isCommandHintsActive, commandHintsDelayTask == nil else { return }
+        let delay = commandHintsDelayNanoseconds
+        guard delay > 0 else {
+            setCommandHintsActive(true)
+            return
+        }
+        commandHintsDelayTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: delay) }
+            catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.commandHintsDelayTask = nil
+            guard self.modeStore.mode == .actions, self.modeStore.keyboardNavigation.isActive else { return }
+            self.setCommandHintsActive(true)
+        }
+    }
+
     private func setCommandHintsActive(_ active: Bool) {
         if modeStore.keyboardNavigation.isCommandHintsActive != active {
             modeStore.keyboardNavigation.isCommandHintsActive = active
@@ -3514,6 +3555,10 @@ public class PopupWindowController {
                 modeStore.isSubBarActive = false
                 modeStore.activeSubGroupID = nil
                 syncKeyboardPresentation()
+                return true
+            }
+            if modeStore.mainBarNavigationLayout.inCompletionMode {
+                modeStore.requestCompletionToggle(show: false)
                 return true
             }
             hide(reason: "escape")
@@ -3597,8 +3642,22 @@ public class PopupWindowController {
             return
         }
 
+        let layout = ensureMainBarNavigationLayout()
+        if layout.inCompletionMode {
+            // Up Arrow matches the completion bar's chevron.up ("Back to actions") control.
+            if keyCode == 126 {
+                modeStore.requestCompletionToggle(show: false)
+            }
+            return
+        }
+
         // In main bar: pressing either Up or Down on a group opens (if closed) and enters its sub-bar.
-        enterFocusedGroupSubBar()
+        if enterFocusedGroupSubBar() { return }
+
+        // On a non-group row, Down Arrow matches the inline completion chevron.down control.
+        if keyCode == 125 && layout.showsInlineCompletionChevron {
+            modeStore.requestCompletionToggle(show: true)
+        }
     }
 
     @discardableResult
