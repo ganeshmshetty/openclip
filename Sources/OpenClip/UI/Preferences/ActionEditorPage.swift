@@ -210,6 +210,20 @@ public struct ActionEditorPage: View {
         return "paste"
     }
 
+    private var deliverySegment: Binding<String> {
+        Binding(
+            get: { deliveryPrefString == "previewAndCopy" ? "preview" : deliveryPrefString },
+            set: { deliveryPrefString = $0 }
+        )
+    }
+
+    private var copyPreview: Binding<Bool> {
+        Binding(
+            get: { deliveryPrefString == "previewAndCopy" },
+            set: { deliveryPrefString = $0 ? "previewAndCopy" : "preview" }
+        )
+    }
+
     private var canProduceTextOutput: Bool {
         // Informational items never deliver, so delivery settings are inactive and hidden.
         if action.chrome.displayOnly { return false }
@@ -769,7 +783,7 @@ public struct ActionEditorPage: View {
                                 plainIcon: true,
                                 descriptionOnHover: true
                             ) {
-                                Picker("", selection: $deliveryPrefString) {
+                                Picker("", selection: deliverySegment) {
                                     Text("Show in card").tag("preview")
                                     Text("Paste").tag("paste")
                                     Text("Copy").tag("copy")
@@ -777,6 +791,10 @@ public struct ActionEditorPage: View {
                                 .labelsHidden()
                                 .pickerStyle(.segmented)
                                 .frame(width: 250)
+                            }
+                            if deliverySegment.wrappedValue == "preview" {
+                                Toggle("Also copy to clipboard", isOn: copyPreview)
+                                    .frame(maxWidth: .infinity, alignment: .trailing)
                             }
                         }
                     }

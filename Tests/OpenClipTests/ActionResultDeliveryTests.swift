@@ -825,6 +825,91 @@ final class ActionResultDeliveryTests: XCTestCase {
 
     // MARK: - Preview routing (implicit .text → AI result card)
 
+    @MainActor
+    func testPreviewAndCopyKeepsPresentedTextAndCopiesOnceOnEitherClick() async throws {
+        let text = "# Heading\n\n**Full result**\n"
+        for intent in [ActionResultDelivery.ClickIntent.primary, .secondary] {
+            let handler = RecordingHandler()
+            let toast = ToastPanelController()
+            let controller = shownController(resultHandler: handler, pasteProbe: FixedProbe(result: true), appPolicy: .default, toastController: toast)
+            defer { controller.hide(); toast.hide() }
+            let action = DeclaredDeliveryStub(delivery: .none, recommendedResult: .paste)
+            ActionCustomizationManager.shared.setDeliveryPreference(.previewAndCopy, for: action.id)
+            let snapshot = controller.deliverySnapshot(for: action, clickIntent: intent)
+            ActionCustomizationManager.shared.resetOverride(for: action.id)
+
+            controller.deliverResult(.presentedText(text, .markdown), delivery: snapshot)
+
+            assertCase(try await awaitDelivery(from: handler), .copy(text))
+            XCTAssertTrue(controller.isVisible)
+            XCTAssertEqual(controller.modeStore.mode, .content)
+            XCTAssertEqual(controller.modeStore.resultCard?.text, text)
+            XCTAssertEqual(controller.modeStore.resultCard?.presentation, .markdown)
+            XCTAssertEqual(controller.modeStore.canPaste, true)
+            XCTAssertNil(toast.currentFeedback)
+            XCTAssertEqual(handler.results.count, 1)
+        }
+    }
+
+    @MainActor
+    func testDeclaredSecondaryTextDoesNotTriggerPreviewCopy() async {
+        let handler = RecordingHandler()
+        let controller = shownController(resultHandler: handler, pasteProbe: FixedProbe(result: true), appPolicy: .default)
+        defer { controller.hide() }
+        let action = DeclaredDeliveryStub(delivery: ActionDelivery(secondary: .text("alternate")))
+        ActionCustomizationManager.shared.setDeliveryPreference(.previewAndCopy, for: action.id)
+        defer { ActionCustomizationManager.shared.resetOverride(for: action.id) }
+        let snapshot = controller.deliverySnapshot(for: action, clickIntent: .secondary)
+        await controller.handleActionResult(.text("primary"), delivery: snapshot)?.value
+        XCTAssertEqual(controller.modeStore.resultCard?.text, "alternate")
+        XCTAssertTrue(handler.results.isEmpty)
+    }
+
+    @MainActor
+    func testPreviewCopyFailureLeavesCardAvailable() async {
+        let toast = ToastPanelController()
+        let controller = shownController(resultHandler: FailingHandler(), pasteProbe: FixedProbe(result: true), appPolicy: .default, toastController: toast)
+        defer { controller.hide(); toast.hide() }
+        let action = DeclaredDeliveryStub(delivery: .none)
+        ActionCustomizationManager.shared.setDeliveryPreference(.previewAndCopy, for: action.id)
+        defer { ActionCustomizationManager.shared.resetOverride(for: action.id) }
+        await controller.handleActionResult(.text("recoverable"), delivery: controller.deliverySnapshot(for: action))?.value
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.modeStore.resultCard?.text, "recoverable")
+        XCTAssertEqual(toast.currentFeedback?.message, "Delivery failed")
+    }
+
+    @MainActor
+    func testLoadingPreviewCopiesOnce() async throws {
+        let handler = RecordingHandler()
+        let controller = shownController(resultHandler: handler, pasteProbe: FixedProbe(result: true), appPolicy: .default)
+        defer { controller.hide() }
+        let action = SlowTextStubAction()
+        ActionCustomizationManager.shared.setDeliveryPreference(.previewAndCopy, for: action.id)
+        defer { ActionCustomizationManager.shared.resetOverride(for: action.id) }
+        controller.runLoadingAction(action, with: controllerCurrentContext(controller), isSecondaryClick: false)
+        assertCase(try await awaitDelivery(from: handler), .copy("loaded"))
+        XCTAssertEqual(handler.results.count, 1)
+        XCTAssertEqual(controller.modeStore.resultCard?.text, "loaded")
+        XCTAssertTrue(controller.isVisible)
+    }
+
+    func testPreviewAndCopyPreservesFileAndColorRoutes() throws {
+        let file = FileOutputPayload(url: URL(fileURLWithPath: "result.txt"))
+        let color = try XCTUnwrap(InlineColor(hex: "#ff8800"))
+        for intent in [ActionResultDelivery.ClickIntent.primary, .secondary] {
+            let result = ActionResultDelivery.select(raw: .file(file), clickIntent: intent, delivery: .none, preference: .previewAndCopy)
+            switch (intent, result) {
+            case (.primary, .file(let payload)): XCTAssertEqual(payload.url, file.url)
+            case (.secondary, .copyFile(let url)): XCTAssertEqual(url, file.url)
+            default: XCTFail("Unexpected file delivery")
+            }
+            let selected = ActionResultDelivery.select(raw: .color(color), clickIntent: intent, delivery: .none, preference: .previewAndCopy)
+            guard case .color(let value) = selected else { return XCTFail("Expected color preview") }
+            XCTAssertEqual(value.hex, color.hex)
+        }
+    }
+
     /// Preview preference on a primary click keeps the popup open and renders the text in the AI result card; no effect is delivered.
     @MainActor
     func testTextPreviewKeepsPopupOpenAndShowsCard() async throws {

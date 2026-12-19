@@ -150,12 +150,22 @@ final class SettingsStoreTests: XCTestCase {
         XCTAssertEqual(store.get(.actionCustomizations), payload)
     }
 
-    func testResultDeliveryPreferenceMapping() {
-        XCTAssertEqual(ResultDeliveryPreference.allCases, [.preview, .paste, .copy])
+    func testResultDeliveryPreferenceMapping() throws {
+        XCTAssertEqual(ResultDeliveryPreference.allCases, [.preview, .paste, .copy, .previewAndCopy])
         XCTAssertEqual(ResultDeliveryPreference(rawValue: "preview"), .preview)
         XCTAssertEqual(ResultDeliveryPreference(rawValue: "paste"), .paste)
         XCTAssertEqual(ResultDeliveryPreference(rawValue: "copy"), .copy)
+        XCTAssertEqual(ResultDeliveryPreference(rawValue: "previewAndCopy"), .previewAndCopy)
         XCTAssertNil(ResultDeliveryPreference(rawValue: "bogus"))
+
+        let override = ActionOverride(deliveryPreference: .previewAndCopy)
+        let data = try JSONEncoder().encode(override)
+        XCTAssertEqual(try JSONDecoder().decode(ActionOverride.self, from: data), override)
+        for value in ["preview", "paste", "copy"] {
+            let saved = Data(#"{"deliveryPreference":"\#(value)"}"#.utf8)
+            let decoded = try JSONDecoder().decode(ActionOverride.self, from: saved)
+            XCTAssertEqual(decoded.deliveryPreference?.rawValue, value)
+        }
     }
 
     // MARK: - Change-tracking metadata
