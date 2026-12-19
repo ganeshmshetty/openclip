@@ -360,14 +360,14 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         controller.commandHintsDelayNanoseconds = 30_000_000
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
         XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
-        try? await Task.sleep(for: .milliseconds(60))
+        await waitForCommandHints(on: controller)
         XCTAssertTrue(controller.modeStore.keyboardNavigation.isCommandHintsActive)
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [])))
         XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
 
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
         XCTAssertFalse(controller.modeStore.keyboardNavigation.isCommandHintsActive)
-        try? await Task.sleep(for: .milliseconds(60))
+        await waitForCommandHints(on: controller)
         XCTAssertTrue(controller.modeStore.keyboardNavigation.isCommandHintsActive)
         // Out-of-range Cmd+9 is swallowed cleanly without dismissing.
         XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 25, modifiers: [.command], charactersIgnoringModifiers: "9")))
@@ -386,7 +386,7 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         XCTAssertTrue(controller.handleEventAndShouldSwallow(makeKeyEvent(keyCode: 124)))
         XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedMainActionID, "test.num.leaf")
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
-        try? await Task.sleep(for: .milliseconds(60))
+        await waitForCommandHints(on: controller)
         XCTAssertTrue(controller.runPaletteRow(1))
         XCTAssertEqual(controller.modeStore.keyboardNavigation.zone, .subBar)
         XCTAssertEqual(controller.modeStore.keyboardNavigation.focusedSubActionID, "test.num.group.one")
@@ -481,7 +481,7 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         // Hold Cmd + press "1" while on page 1 -> executes item3 (first item on page 1, not page 0).
         controller.commandHintsDelayNanoseconds = 30_000_000
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
-        try? await Task.sleep(for: .milliseconds(60))
+        await waitForCommandHints(on: controller)
         XCTAssertTrue(controller.runPaletteRow(1))
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(performed.value, ["test.page.item3"])
@@ -611,13 +611,21 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
         // Cmd+1 now targets the first item of sub-bar page 1 (`test.cursor.group.3`), not page 0.
         controller.commandHintsDelayNanoseconds = 30_000_000
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeFlagsChangedEvent(modifiers: [.command])))
-        try? await Task.sleep(for: .milliseconds(60))
+        await waitForCommandHints(on: controller)
         XCTAssertTrue(controller.runPaletteRow(1))
         try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(performed.value, ["test.cursor.group.3"])
     }
 
     // MARK: - Helpers
+
+    private func waitForCommandHints(on controller: PopupWindowController, timeout: Duration = .seconds(2)) async {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !controller.modeStore.keyboardNavigation.isCommandHintsActive && clock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
 
     private func makeFlagsChangedEvent(modifiers: NSEvent.ModifierFlags) -> NSEvent {
         NSEvent.keyEvent(
