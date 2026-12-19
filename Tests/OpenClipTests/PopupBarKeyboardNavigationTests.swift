@@ -668,7 +668,7 @@ final class PopupBarKeyboardNavigationTests: XCTestCase {
     }
 
     func testCompletionModeExitsViaEscapeAndUpAndReopensViaDown() {
-        let controller = PopupWindowController(pasteProbe: NavImmediatePasteProbe())
+        let controller = PopupWindowController(pasteProbe: NavImmediatePasteProbe(), settingsStore: MemorySettingsStore())
         let selection = SelectionContext(
             text: "hel",
             sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit", pid: 9010)
