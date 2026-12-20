@@ -127,6 +127,7 @@ internal final class OpenSelectionMonitor {
         }
 
         var isCurrentlyNonActivating: Bool { activeToken != nil && isNonActivating }
+        var currentToken: Token? { activeToken }
 
         @discardableResult
         func begin(source: pid_t, frontmost: pid_t?) -> Token {
@@ -244,16 +245,17 @@ internal final class OpenSelectionMonitor {
                     menuState: { await menuProbe.settledState(for: $0, timeout: min(0.15, config.axReadTimeout)) },
                     overlayPresent: { CopyTriggerGate.isForeignOverlayPresent(at: NSEvent.mouseLocation, diagnostics: diagnostics) },
                     targetStillActive: {
-                        guard copyTarget.isCurrentlyNonActivating else { return true }
+                        guard copyTarget.isCurrentlyNonActivating,
+                              let token = copyTarget.currentToken else { return true }
                         guard let expectedPID = copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) else {
                             return false
                         }
                         guard let focused = await copyTarget.focusedAppProvider() else {
-                            copyTarget.invalidateIfNonActivating()
+                            copyTarget.setFocusedValid(false, for: token)
                             return false
                         }
                         let ok = focused.processIdentifier == expectedPID
-                        if !ok { copyTarget.invalidateIfNonActivating() }
+                        if !ok { copyTarget.setFocusedValid(false, for: token) }
                         return ok
                     },
                     diagnostics: diagnostics
@@ -403,13 +405,16 @@ internal final class OpenSelectionMonitor {
     }
 
     private func resolveActiveApp(fallback: NSRunningApplication?) async -> (app: NSRunningApplication, verifiedFocused: Bool)? {
-        if let focused = await focusedAppProvider(), !focused.isTerminated {
-            if !(ignoreOwnProcess && focused.processIdentifier == ProcessInfo.processInfo.processIdentifier) {
-                return (focused, true)
-            }
+        let focused = await focusedAppProvider()
+        guard let preferred = FocusedAppIdentity.preferredActiveApp(
+            frontmost: fallback,
+            focused: focused,
+            ignoreOwnProcess: ignoreOwnProcess
+        ) else {
+            return nil
         }
-        guard let fallback else { return nil }
-        return (fallback, false)
+        let verifiedFocused = preferred.processIdentifier != fallback?.processIdentifier
+        return (preferred, verifiedFocused)
     }
 
     private func isSelectionSourceActive(
@@ -562,14 +567,18 @@ internal final class OpenSelectionMonitor {
             && !baseRules.rule(for: targetApp).isDisabled
         mouseDownFrontmostDeferred = !frontmostAllowed
         if !frontmostAllowed {
-            // Defer chrome/cursor probes until mouse-up resolves whether a non-activating focused
-            // panel sits over the excluded/disabled frontmost app.
+            // Defer chrome/cursor probes until hold or mouse-up resolves whether a non-activating
+            // focused panel sits over the excluded/disabled frontmost app.
             mouseDownLocation = point
             mouseDownCursor = nil
             mouseDragSawBeam = false
             mouseDownWindow = windowAtPoint(point)
             triggeredByHold = false
             mouseHoldTask?.cancel()
+            let canCheckNonActivatingOverride = hasCustomFocusedAppProvider || NSClassFromString("XCTestCase") == nil
+            if canCheckNonActivatingOverride, let holdDuration = holdDurationSeconds, holdDuration > 0 {
+                scheduleMouseHoldTask(duration: holdDuration, checkDeferredSystemChrome: true)
+            }
             return
         }
 
@@ -588,7 +597,10 @@ internal final class OpenSelectionMonitor {
         mouseHoldTask?.cancel()
 
         guard let holdDuration = holdDurationSeconds, holdDuration > 0 else { return }
+        scheduleMouseHoldTask(duration: holdDuration, checkDeferredSystemChrome: false)
+    }
 
+    private func scheduleMouseHoldTask(duration holdDuration: TimeInterval, checkDeferredSystemChrome: Bool) {
         let holdGeneration = pressGeneration
         let confirmDelay = holdStationaryConfirmDelayNanoseconds
         mouseHoldTask = Task { @MainActor [weak self] in
@@ -631,6 +643,9 @@ internal final class OpenSelectionMonitor {
 
             let baseRule = self.baseRules.rule(for: holdTarget)
             guard !baseRule.isDisabled else { return }
+            if checkDeferredSystemChrome, let downPoint = self.mouseDownLocation, self.isSystemChrome(downPoint) {
+                return
+            }
 
             self.triggeredByHold = true
             self.selectionSourceApp = app

@@ -104,6 +104,15 @@ public final class SelectionCenter {
         await FocusedAppIdentity.isTargetActive(app)
     }
 
+    /// Chooses `focused` only when it is a separate app from `frontmost` (such as a non-activating
+    /// floating panel), preserving `frontmost`'s identity for nested AX helpers in its bundle.
+    public static func preferredActiveApplication(
+        frontmost: NSRunningApplication?,
+        focused: NSRunningApplication?
+    ) -> NSRunningApplication? {
+        FocusedAppIdentity.preferredActiveApp(frontmost: frontmost, focused: focused)
+    }
+
     // 1. Pull (90% convenience)
     public func current(
         in app: NSRunningApplication? = nil,
@@ -147,8 +156,9 @@ public final class SelectionCenter {
         if let app {
             targetNSApp = app
         } else {
+            let frontmost = frontmostAppProvider()
             let focused = await focusedAppProvider()
-            targetNSApp = focused ?? frontmostAppProvider()
+            targetNSApp = FocusedAppIdentity.preferredActiveApp(frontmost: frontmost, focused: focused)
         }
         if targetNSApp == nil && inspectProvider == nil {
             return .empty
@@ -255,10 +265,23 @@ public final class SelectionCenter {
             if wantsRich, let targetNSApp {
                 let sink = diagnostics
                 let overlayCheck = overlayChecker
+                let frontmostProvider = frontmostAppProvider
+                let focusedProvider = focusedAppProvider
+                let richTargetActiveChecker: (@MainActor (pid_t) async -> Bool)?
+                if targetNSApp.activationPolicy != .regular {
+                    richTargetActiveChecker = { @MainActor pid in
+                        if frontmostProvider()?.processIdentifier == pid { return true }
+                        return (await focusedProvider())?.processIdentifier == pid
+                    }
+                } else {
+                    richTargetActiveChecker = nil
+                }
                 let operation = SelectionCaptureOperation(
                     configuration: internalConfig,
                     coordinator: pasteboardCoordinator,
                     menuProbe: menuProbe,
+                    frontmostPID: { frontmostProvider()?.processIdentifier },
+                    targetActiveChecker: richTargetActiveChecker,
                     pasteboard: internalConfig.pasteboard,
                     isOverlayPresent: {
                         if let overlayCheck { return overlayCheck(.explicitUserCopy) }
@@ -284,7 +307,12 @@ public final class SelectionCenter {
                 let sink = diagnostics
                 let overlayCheck = overlayChecker
                 let frontmostProvider = frontmostAppProvider
+                let focusedProvider = focusedAppProvider
                 let requestedPID = targetNSApp?.processIdentifier
+                let initialFrontmostPID = frontmostProvider()?.processIdentifier
+                let isNonActivatingTarget = (targetNSApp?.activationPolicy != .regular)
+                    && (requestedPID != nil)
+                    && (requestedPID != initialFrontmostPID)
                 let isOverlayBlocked: @MainActor @Sendable () -> Bool = {
                     overlayCheck?(.explicitUserCopy) ?? CopyTriggerGate.isForeignOverlayPresent(
                         at: NSEvent.mouseLocation,
@@ -294,10 +322,21 @@ public final class SelectionCenter {
                 }
                 let isTargetActive: @MainActor @Sendable () -> Bool = {
                     guard let requestedPID, requestedPID > 0 else { return true }
-                    return frontmostProvider()?.processIdentifier == requestedPID
+                    let currentFrontPID = frontmostProvider()?.processIdentifier
+                    if currentFrontPID == requestedPID { return true }
+                    return isNonActivatingTarget && currentFrontPID == initialFrontmostPID
                 }
                 let isAuthorized: @MainActor @Sendable () -> Bool = {
                     !Task.isCancelled && isTargetActive() && !isOverlayBlocked()
+                }
+                let explicitTargetActiveChecker: (@MainActor @Sendable (pid_t) async -> Bool)?
+                if isNonActivatingTarget {
+                    explicitTargetActiveChecker = { @MainActor @Sendable pid in
+                        if frontmostProvider()?.processIdentifier == pid { return true }
+                        return (await focusedProvider())?.processIdentifier == pid
+                    }
+                } else {
+                    explicitTargetActiveChecker = nil
                 }
                 let coordinator = SelectionRetrievalCoordinator(
                     configuration: config,
@@ -305,7 +344,17 @@ public final class SelectionCenter {
                     menuProbe: menuProbe,
                     inspect: inspectProvider,
                     detailedCopyCapture: { request in
-                        await MainActor.run {
+                        if isNonActivatingTarget, let requestedPID {
+                            let frontMatches = await MainActor.run { frontmostProvider()?.processIdentifier == requestedPID }
+                            if !frontMatches {
+                                let focusedMatches = await MainActor.run { focusedProvider }
+                                let focusedPID = (await focusedMatches())?.processIdentifier
+                                if focusedPID != requestedPID {
+                                    return InternalReadResponse(status: .targetChanged)
+                                }
+                            }
+                        }
+                        return await MainActor.run {
                             PasteboardCopyEngine(
                                 configuration: config,
                                 coordinator: pbCoordinator,
@@ -327,6 +376,7 @@ public final class SelectionCenter {
                     },
                     scriptRunner: scriptRunner,
                     frontmostPID: { frontmostProvider()?.processIdentifier },
+                    targetActiveChecker: explicitTargetActiveChecker,
                     isOverlayPresent: { _ in isOverlayBlocked() },
                     waitForModifiers: waitForModifiersProvider ?? {
                         await KeyboardEventPoster.waitForConflictingModifiersToRelease()

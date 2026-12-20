@@ -45,6 +45,30 @@ internal struct FocusedAppIdentity: Sendable {
         return app
     }
 
+    /// Chooses `focused` only when it is a genuinely separate app from `frontmost` (such as a
+    /// non-activating floating panel). Nested AX helpers belonging to `frontmost`'s bundle keep
+    /// `frontmost`'s identity so exact browser/app rules still match the parent app.
+    static func preferredActiveApp(
+        frontmost: NSRunningApplication?,
+        focused: NSRunningApplication?,
+        ignoreOwnProcess: Bool = true
+    ) -> NSRunningApplication? {
+        guard let focused, !focused.isTerminated else { return frontmost }
+        if ignoreOwnProcess && focused.processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            return frontmost
+        }
+        if let frontmost,
+           let frontmostDescriptor = Descriptor(frontmost),
+           accepts(
+               requested: frontmostDescriptor,
+               focusedPID: focused.processIdentifier,
+               focused: Descriptor(focused)
+           ) {
+            return frontmost
+        }
+        return focused
+    }
+
     /// True when `targetApp` is frontmost (zero AX IPC) or, for non-activating apps, holds AX keyboard focus.
     @MainActor
     static func isTargetActive(

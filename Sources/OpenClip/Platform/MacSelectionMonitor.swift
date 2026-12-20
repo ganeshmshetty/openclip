@@ -647,6 +647,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         }
         if frontmostMatches { return true }
         guard let focused = await focusedAppProvider() else { return false }
+        guard !Task.isCancelled, !isPaused, !shouldSuppress(for: targetApp.bundleID),
+              frontmostAppProvider() != nil else { return false }
         if let pid = targetApp.pid {
             return focused.processIdentifier == pid
         }

@@ -820,6 +820,10 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
 
     private func activateTarget(_ targetApp: NSRunningApplication?) async throws {
         guard let targetApp else { try Task.checkCancellation(); return }
+        if targetApp.activationPolicy != .regular, await targetActiveChecker(targetApp) {
+            try Task.checkCancellation()
+            return
+        }
         appActivator(targetApp)
         guard await targetActiveChecker(targetApp), !Task.isCancelled else {
             throw OpenSelectionError.targetUnavailable

@@ -264,13 +264,7 @@ internal final class DoubleTapModifierMonitor {
     ) async {
         let focused = await focusedAppProvider()
         guard activeTriggerID == taskID, !Task.isCancelled else { return }
-        let resolvedApp: NSRunningApplication
-        if let focused, !focused.isTerminated,
-           focused.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            resolvedApp = focused
-        } else {
-            resolvedApp = frontApp
-        }
+        let resolvedApp = SelectionCenter.preferredActiveApplication(frontmost: frontApp, focused: focused) ?? frontApp
         let resolvedTarget = TargetApp(resolvedApp)
         let isNonActivating = resolvedApp.processIdentifier != frontApp.processIdentifier
         let initialFrontPID = frontApp.processIdentifier
@@ -279,6 +273,16 @@ internal final class DoubleTapModifierMonitor {
         }
         guard resolvedTarget.ruleIdentifier != nil else { return }
         guard !policyResolver(resolvedTarget).disabled else { return }
+
+        let asyncAuth: (@MainActor () async -> Bool)?
+        if isNonActivating {
+            asyncAuth = { [weak self] in
+                guard let self else { return false }
+                return (await self.focusedAppProvider())?.processIdentifier == resolvedApp.processIdentifier
+            }
+        } else {
+            asyncAuth = nil
+        }
 
         let response = await ExplicitSelectionTrigger.collect(.init(
             frontmostApp: resolvedApp,
@@ -335,6 +339,7 @@ internal final class DoubleTapModifierMonitor {
                 }
                 return true
             },
+            isAsyncAuthorized: asyncAuth,
             deniedStatus: { _ in .targetChanged },
             allowsCachedClipboardFallback: false,
             probePasteWhenCachedCanPasteMissing: true,

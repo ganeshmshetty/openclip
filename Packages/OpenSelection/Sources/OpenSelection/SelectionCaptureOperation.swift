@@ -12,6 +12,7 @@ internal struct SelectionCaptureOperation {
     var coordinator: PasteboardCoordinator
     var menuProbe: CopyMenuProbe
     var frontmostPID: @MainActor () -> pid_t?
+    var targetActiveChecker: (@MainActor (pid_t) async -> Bool)?
     var activateSource: @MainActor (pid_t) async -> Bool
     var pasteboard: NSPasteboard
     var postCopy: @MainActor () -> Void
@@ -22,6 +23,9 @@ internal struct SelectionCaptureOperation {
 
     static let defaultActivateSource: @MainActor (pid_t) async -> Bool = { pid in
         guard let app = NSRunningApplication(processIdentifier: pid) else { return false }
+        if app.activationPolicy != .regular, await FocusedAppIdentity.isTargetActive(app) {
+            return true
+        }
         app.activate()
         return await SelectionReplacer.defaultTargetActiveChecker(app)
     }
@@ -31,6 +35,7 @@ internal struct SelectionCaptureOperation {
         coordinator: PasteboardCoordinator = PasteboardCoordinator(),
         menuProbe: CopyMenuProbe = CopyMenuProbe(),
         frontmostPID: @escaping @MainActor () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+        targetActiveChecker: (@MainActor (pid_t) async -> Bool)? = nil,
         activateSource: @escaping @MainActor (pid_t) async -> Bool = SelectionCaptureOperation.defaultActivateSource,
         pasteboard: NSPasteboard? = nil,
         postCopy: (@MainActor () -> Void)? = nil,
@@ -43,6 +48,7 @@ internal struct SelectionCaptureOperation {
         self.coordinator = coordinator
         self.menuProbe = menuProbe
         self.frontmostPID = frontmostPID
+        self.targetActiveChecker = targetActiveChecker
         self.activateSource = activateSource
         self.pasteboard = pasteboard ?? configuration.pasteboard
         let copyKey = configuration.copyVirtualKey
@@ -70,16 +76,35 @@ internal struct SelectionCaptureOperation {
         fallbackToKeyboardCopy: Bool = false,
         isSelectionCurrent: @escaping @MainActor () -> Bool = { true }
     ) async -> InternalReadResponse {
-        guard sourcePID > 0,
-              isSelectionCurrent(),
-              frontmostPID() == sourcePID || frontmostPID() == ProcessInfo.processInfo.processIdentifier else {
+        guard sourcePID > 0, isSelectionCurrent() else {
             return InternalReadResponse(status: .targetChanged)
+        }
+        let initialFrontmost = frontmostPID()
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        let isNonActivatingTarget: Bool = {
+            guard initialFrontmost != sourcePID, initialFrontmost != selfPID else { return false }
+            if targetActiveChecker != nil { return true }
+            return NSRunningApplication(processIdentifier: sourcePID)?.activationPolicy != .regular
+        }()
+        let checkTargetActiveAsync: @MainActor () async -> Bool = {
+            if frontmostPID() == sourcePID { return true }
+            if let targetActiveChecker { return await targetActiveChecker(sourcePID) }
+            guard let app = NSRunningApplication(processIdentifier: sourcePID) else { return false }
+            return await FocusedAppIdentity.isTargetActive(app)
+        }
+        if initialFrontmost != sourcePID && initialFrontmost != selfPID {
+            guard isNonActivatingTarget, await checkTargetActiveAsync() else {
+                return InternalReadResponse(status: .targetChanged)
+            }
         }
         guard await activateSource(sourcePID) else {
             return InternalReadResponse(status: .targetChanged)
         }
         let current: @MainActor () -> Bool = {
-            isSelectionCurrent() && frontmostPID() == sourcePID && !Task.isCancelled
+            guard isSelectionCurrent(), !Task.isCancelled else { return false }
+            let nowFrontmost = frontmostPID()
+            if nowFrontmost == sourcePID { return true }
+            return isNonActivatingTarget && nowFrontmost == initialFrontmost
         }
         let authorized: @MainActor () -> Bool = {
             current() && !isOverlayPresent()
@@ -108,6 +133,9 @@ internal struct SelectionCaptureOperation {
             priority: .userAction,
             asyncTrigger: {
                 guard authorized() else { return }
+                if isNonActivatingTarget, frontmostPID() != sourcePID {
+                    guard await checkTargetActiveAsync(), authorized() else { return }
+                }
                 if useMenuCopy {
                     do {
                         try await NativeCopyOperation.pressMenuCopy(

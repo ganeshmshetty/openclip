@@ -117,6 +117,27 @@ public class PopupWindowController {
         NSWorkspace.shared.frontmostApplication
     }
 
+    /// Async active-target verifier for non-activating panels; injectable for tests.
+    var targetActiveChecker: @MainActor (NSRunningApplication) async -> Bool = { targetApp in
+        await SelectionCenter.isApplicationActive(targetApp)
+    }
+
+    /// Resolves a live non-self `NSRunningApplication` from a recorded `TargetApp`, verifying its
+    /// bundle identifier so a reused PID after process exit cannot redirect delivery to another app.
+    private static func liveSourceApplication(for sourceApp: TargetApp) -> NSRunningApplication? {
+        guard let pid = sourceApp.pid,
+              pid > 0,
+              let app = NSRunningApplication(processIdentifier: pid),
+              !app.isTerminated,
+              app.bundleIdentifier != Bundle.main.bundleIdentifier else {
+            return nil
+        }
+        if let expectedBundleID = sourceApp.bundleID, app.bundleIdentifier != expectedBundleID {
+            return nil
+        }
+        return app
+    }
+
     /// Paste-support probe; injectable for tests.
     private let pasteProbe: PasteAvailabilityProbing
 
@@ -690,16 +711,12 @@ public class PopupWindowController {
         hide()
     }
 
-    /// Records the frontmost app before the panel becomes key. Captures once per session (hide() clears it), never OpenClip itself.
     /// Records the selection's source app (preferring `currentContext.sourceApp` so non-activating
     /// panels aren't masked by the regular app behind them), falling back to `frontmostApplication`.
     private func captureFrontmostAppIfNeeded() {
         guard previousFrontmostApp == nil else { return }
-        if let sourcePID = currentContext?.sourceApp.pid,
-           sourcePID > 0,
-           let sourceApp = NSRunningApplication(processIdentifier: sourcePID),
-           !sourceApp.isTerminated,
-           sourceApp.bundleIdentifier != Bundle.main.bundleIdentifier {
+        if let source = currentContext?.sourceApp,
+           let sourceApp = Self.liveSourceApplication(for: source) {
             previousFrontmostApp = sourceApp
             return
         }
@@ -2370,7 +2387,7 @@ public class PopupWindowController {
         let anchorFrame = panel?.frame ?? lastPopupFrame
         let targetCanPaste = PasteAvailability.effective(policy: selection.appPolicy, probe: modeStore.canPaste)
         let sourceBundleID = selection.sourceApp.bundleID
-        let sourcePID = selection.sourceApp.pid
+        let savedDelivery = deliverySnapshot()
 
         captureToastFocusXIfPointerTriggered()
         let focusX = lastToastFocusX
@@ -2411,15 +2428,18 @@ public class PopupWindowController {
                 let answer = AIRequestSupport.extractResultText(accumulated)
                 guard !answer.isEmpty else { throw AIError.invalidResponse }
                 let stillInSourceApp: Bool
-                if let sourcePID, sourcePID > 0,
-                   let sourceApp = NSRunningApplication(processIdentifier: sourcePID),
+                if let sourceApp = Self.liveSourceApplication(for: selection.sourceApp),
                    sourceApp.activationPolicy != .regular {
-                    stillInSourceApp = await SelectionCenter.isApplicationActive(sourceApp)
+                    stillInSourceApp = await self.targetActiveChecker(sourceApp)
                 } else {
                     stillInSourceApp = sourceBundleID == nil || self.frontmostBundleIDProvider() == sourceBundleID
                 }
+                guard !Task.isCancelled, session == self.aiSessionID else {
+                    self.toastController.hide()
+                    return
+                }
                 let pastes = targetCanPaste != false && stillInSourceApp
-                self.handleActionResult(pastes ? .paste(answer) : .copy(answer), delivery: nil, suppressDeliveryToast: true)
+                self.handleActionResult(pastes ? .paste(answer) : .copy(answer), delivery: savedDelivery, suppressDeliveryToast: true)
                 let message = pastes
                     ? String(localized: "Replaced with AI result")
                     : (stillInSourceApp ? String(localized: "Copied AI result") : String(localized: "Copied — the app changed"))
@@ -2818,16 +2838,7 @@ public class PopupWindowController {
         let rec = action?.chrome.recommendedResult ?? pendingActionRecommendedResult
         let outKind = action?.chrome.outputKind ?? pendingActionOutputKind
         let presentation = action?.chrome.presentation ?? pendingActionPresentation
-        let resolvedSourceApp: NSRunningApplication? = {
-            guard let pid = currentActionContext?.selection.sourceApp.pid,
-                  pid > 0,
-                  let app = NSRunningApplication(processIdentifier: pid),
-                  !app.isTerminated,
-                  app.bundleIdentifier != Bundle.main.bundleIdentifier else {
-                return nil
-            }
-            return app
-        }()
+        let resolvedSourceApp = currentActionContext.flatMap { Self.liveSourceApplication(for: $0.selection.sourceApp) }
         let targetApp = resolvedSourceApp
             ?? previousFrontmostApp
             ?? (frontmostApplicationProvider()?.bundleIdentifier != Bundle.main.bundleIdentifier ? frontmostApplicationProvider() : previousFrontmostApp)
@@ -2877,13 +2888,13 @@ public class PopupWindowController {
             return true
         }
         guard targetApp.activationPolicy != .regular else { return false }
-        return await SelectionCenter.isApplicationActive(targetApp)
+        return await targetActiveChecker(targetApp)
     }
 
-    /// Declared paste-target requirements also apply to the async paste probe.
-    private func requiredPasteTargetIsActive(_ delivery: DeliveryContext?) -> Bool {
+    /// Declared paste-target requirements also apply to the async paste probe and post-hide delivery.
+    func requiredPasteTargetIsActive(_ delivery: DeliveryContext?) async -> Bool {
         guard let delivery, delivery.requirements?.requiresPasteTarget == true else { return true }
-        return isTargetApplicationActive(delivery.application)
+        return await isTargetApplicationActiveAsync(delivery.application)
     }
 
     /// Routes a performed result into the tree-walk. The delivery snapshot is taken before `hide()` clears the live context, and
@@ -2940,7 +2951,7 @@ public class PopupWindowController {
         return Task { @MainActor in
             do {
                 let resolved = await resolveDelivery(effect, delivery: delivery, suppressDeliveryToast: suppressDeliveryToast)
-                guard requiredPasteTargetIsActive(delivery) else { return }
+                guard await requiredPasteTargetIsActive(delivery) else { return }
                 if let content = resolved.result.textContent {
                     // Preview: show the text in the card and deliver nothing; the popup stays open. Probe paste if it was skipped,
                     // so the card gates Paste on a real answer (unknown normalizes to cannot-paste).
@@ -3289,7 +3300,7 @@ public class PopupWindowController {
         default:
             do {
                 let resolved = await resolveDelivery(selectedResult, delivery: effectiveDelivery, suppressDeliveryToast: effectiveSuppressToast)
-                guard requiredPasteTargetIsActive(effectiveDelivery) else {
+                guard await requiredPasteTargetIsActive(effectiveDelivery) else {
                     toastController.hide()
                     return
                 }
@@ -3298,7 +3309,7 @@ public class PopupWindowController {
                     toastController.hide()
                     if let selection = effectiveDelivery.selection {
                         let canPaste = await pasteProbe.canPaste(in: effectiveDelivery.application, policy: effectiveDelivery.policy) ?? false
-                        guard requiredPasteTargetIsActive(effectiveDelivery) else {
+                        guard await requiredPasteTargetIsActive(effectiveDelivery) else {
                             toastController.hide()
                             return
                         }
@@ -3326,7 +3337,7 @@ public class PopupWindowController {
                     ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
                     return
                 }
-                try await resultHandler.handle(resolved.result, in: panel?.contentView)
+                try await resultHandler.handle(resolved.result, in: panel?.contentView, targetApp: effectiveDelivery.application)
                 ActionSoundPolicy.play(owner: completionActionID, result: resolved.result, isFinalStep: isFinalStep)
                 let toastToShow: StatusFeedback? = {
                     if let toast = resolved.toast {

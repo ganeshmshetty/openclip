@@ -404,12 +404,11 @@ public final class HotkeyManager {
         let resolvedFrontApp: NSRunningApplication?
         let isNonActivating: Bool
         let initialFrontPID = frontmostApp?.processIdentifier
-        if requestedPID == nil,
-           let focused = await focusedAppProvider(),
-           !focused.isTerminated,
-           focused.processIdentifier != ProcessInfo.processInfo.processIdentifier {
-            resolvedFrontApp = focused
-            isNonActivating = (focused.processIdentifier != initialFrontPID)
+        if requestedPID == nil {
+            let focused = await focusedAppProvider()
+            let preferred = SelectionCenter.preferredActiveApplication(frontmost: frontmostApp, focused: focused)
+            resolvedFrontApp = preferred
+            isNonActivating = (preferred != nil && preferred?.processIdentifier != initialFrontPID)
         } else {
             resolvedFrontApp = frontmostApp
             isNonActivating = false
@@ -418,6 +417,16 @@ public final class HotkeyManager {
               Self.triggerAllowed(frontmost: resolvedFrontApp, settingsStore: settingsStore),
               let frontApp = resolvedFrontApp else {
             return finish(.init(status: Task.isCancelled ? .cancelled : .policyBlocked))
+        }
+
+        let asyncAuth: (@MainActor () async -> Bool)?
+        if isNonActivating {
+            asyncAuth = { [weak self] in
+                guard let self else { return false }
+                return (await self.focusedAppProvider())?.processIdentifier == frontApp.processIdentifier
+            }
+        } else {
+            asyncAuth = nil
         }
 
         let response = await ExplicitSelectionTrigger.collect(.init(
@@ -450,6 +459,7 @@ public final class HotkeyManager {
                 }
                 return true
             },
+            isAsyncAuthorized: asyncAuth,
             deniedStatus: { app in
                 !Self.triggerAllowed(frontmost: app, settingsStore: settingsStore) ? .policyBlocked : .targetChanged
             },
