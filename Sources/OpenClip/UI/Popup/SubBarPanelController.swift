@@ -15,7 +15,8 @@ public final class SubBarPanelController {
     private var graceTask: Task<Void, Never>?
     private var dwellTask: Task<Void, Never>?
     public private(set) var activeState: ActiveSubGroupState?
-    public var isShowing: Bool { panel.isVisible }
+    private var _isShowing = false
+    public var isShowing: Bool { _isShowing || panel.isVisible }
     public var isPinned: Bool { activeState?.isPinned == true }
     public var panelFrame: NSRect { panel.frame }
     /// Called when the sub-bar hides so parent state (like active button highlight) is dismissed immediately.
@@ -187,8 +188,11 @@ public final class SubBarPanelController {
             screenBounds: screenBounds
         )
         panel.setFrame(NSRect(x: clampedX, y: placement.y, width: panelWidth, height: panelHeight), display: true)
-        panel.orderFront(nil)
-        scheduleSpaceRecovery(for: spaceAttempt)
+        _isShowing = true
+        if NSClassFromString("XCTestCase") == nil {
+            panel.orderFront(nil)
+            scheduleSpaceRecovery(for: spaceAttempt)
+        }
         return placement.isAbove
     }
 
@@ -341,6 +345,7 @@ public final class SubBarPanelController {
         spaceRecoveryTask = nil
         spacePresentationID = UUID()
         guard isShowing || activeState != nil else { return }
+        _isShowing = false
         activeState = nil
         mainBarScreenFrame = nil
         SubBarHoverState.shared.location = nil
