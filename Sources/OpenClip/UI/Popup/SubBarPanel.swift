@@ -10,7 +10,16 @@ import Core
 @MainActor
 public class SubBarPanel: NSPanel {
     /// Controls how horizontal width changes anchor the sub-bar window (e.g. .right for pagination).
-    public var horizontalAnchor: PopupPanel.HorizontalAnchor = .none
+    public var horizontalAnchor: PopupPanel.HorizontalAnchor = .none {
+        didSet {
+            if horizontalAnchor != .center {
+                anchoredCenterX = nil
+            } else if oldValue != .center, frame.width > 0 {
+                anchoredCenterX = frame.midX
+            }
+        }
+    }
+    private var anchoredCenterX: CGFloat?
 
     public init() {
         super.init(
@@ -45,7 +54,9 @@ public class SubBarPanel: NSPanel {
             case .none:
                 unconstrainedX = clamped.origin.x
             case .center:
-                unconstrainedX = self.frame.midX - clamped.width / 2
+                let centerX = anchoredCenterX ?? self.frame.midX
+                anchoredCenterX = centerX
+                unconstrainedX = centerX - clamped.width / 2
             case .left:
                 unconstrainedX = self.frame.minX
             case .right:
@@ -76,16 +87,58 @@ public class SubBarPanel: NSPanel {
     public final class ContentView: NSHostingView<AnyView> {
         private var trackingAreaRef: NSTrackingArea?
 
+        /// Visible content width (including shadow insets) while the panel is pre-expanded for pagination.
+        /// Nil when the panel frame already matches the visible content width.
+        public var activeContentWidth: CGFloat?
+        public var activeHorizontalAnchor: PopupPanel.HorizontalAnchor = .none
+
         /// See `PopupPanel.ContentView.onMouseMoved`: an `.activeAlways` tracking area is the only
         /// source of hover events while the app is inactive over another app's fullscreen Space.
         var onMouseMoved: (() -> Void)?
 
-        public static func isInsideClickableRegion(point: NSPoint, bounds: NSRect) -> Bool {
-            bounds.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset).contains(point)
+        /// Measures the SwiftUI view's intrinsic size without leaving `NSHostingView` auto-sizing
+        /// constraints active on the panel (which otherwise hijack `panel.setFrame` mid-animation).
+        public func measuredFittingSize() -> CGSize {
+            let previous = sizingOptions
+            sizingOptions = [.intrinsicContentSize]
+            invalidateIntrinsicContentSize()
+            let size = fittingSize
+            sizingOptions = previous
+            return size
+        }
+
+        public nonisolated static func clickableRect(
+            in bounds: NSRect,
+            contentWidth: CGFloat? = nil,
+            horizontalAnchor: PopupPanel.HorizontalAnchor = .none
+        ) -> NSRect {
+            PopupPanel.ContentView.clickableRect(
+                in: bounds,
+                contentWidth: contentWidth,
+                horizontalAnchor: horizontalAnchor
+            )
+        }
+
+        public nonisolated static func isInsideClickableRegion(
+            point: NSPoint,
+            bounds: NSRect,
+            contentWidth: CGFloat? = nil,
+            horizontalAnchor: PopupPanel.HorizontalAnchor = .none
+        ) -> Bool {
+            clickableRect(in: bounds, contentWidth: contentWidth, horizontalAnchor: horizontalAnchor).contains(point)
+        }
+
+        public func isInsideClickableRegion(point: NSPoint) -> Bool {
+            Self.isInsideClickableRegion(
+                point: point,
+                bounds: bounds,
+                contentWidth: activeContentWidth,
+                horizontalAnchor: activeHorizontalAnchor
+            )
         }
 
         public override func isMousePoint(_ point: NSPoint, in rect: NSRect) -> Bool {
-            Self.isInsideClickableRegion(point: point, bounds: bounds)
+            isInsideClickableRegion(point: point)
         }
 
         public override func updateTrackingAreas() {
@@ -117,7 +170,7 @@ public class SubBarPanel: NSPanel {
         }
 
         private func isOverCard(_ event: NSEvent) -> Bool {
-            Self.isInsideClickableRegion(point: convert(event.locationInWindow, from: nil), bounds: bounds)
+            isInsideClickableRegion(point: convert(event.locationInWindow, from: nil))
         }
 
         public override func mouseMoved(with event: NSEvent) {
@@ -132,7 +185,11 @@ public class SubBarPanel: NSPanel {
 
         public override func resetCursorRects() {
             super.resetCursorRects()
-            let clickable = bounds.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset)
+            let clickable = Self.clickableRect(
+                in: bounds,
+                contentWidth: activeContentWidth,
+                horizontalAnchor: activeHorizontalAnchor
+            )
             if !clickable.isEmpty {
                 addCursorRect(clickable, cursor: .arrow)
             }

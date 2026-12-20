@@ -270,9 +270,15 @@ public struct VisualEffectView: NSViewRepresentable {
 
     public func updateNSView(_ nsView: NSView, context: Context) {
         if let ve = nsView as? NSVisualEffectView {
-            ve.material = material
-            ve.blendingMode = blendingMode
-            ve.state = state
+            if ve.material != material {
+                ve.material = material
+            }
+            if ve.blendingMode != blendingMode {
+                ve.blendingMode = blendingMode
+            }
+            if ve.state != state {
+                ve.state = state
+            }
             if let colorScheme {
                 let targetName: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
                 if ve.appearance?.name != targetName {

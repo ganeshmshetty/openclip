@@ -8,6 +8,7 @@
 // Result trees are walked by handleActionResult: presentation renders here, leaf effects route to
 // DefaultActionResultHandler, and dismissal is decided once via ActionResult.dismissesPopup.
 import AppKit
+import QuartzCore
 import SwiftUI
 import Combine
 import Core
@@ -181,6 +182,13 @@ public class PopupWindowController {
     private var pageSwipeRecognizer = PopupPageSwipeRecognizer()
     /// Surface (or explicit outside start) claimed by the active gesture through momentum and panel resizing.
     private var activePaginationClaim: ActivePaginationClaim?
+    /// Smooth NSPanel width-morphing state during bar pagination.
+    private var isPageWidthMorphing = false
+    private var pendingPageTargetSize: CGSize?
+    private var pageWidthSettleTask: Task<Void, Never>?
+    private var pageWidthSettleGeneration = 0
+    var pageMorphSettleDelayNanoseconds: UInt64 = PopupMetrics.pageMorphSettleNanoseconds
+    var reduceMotionProvider: @MainActor () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// True while a detached interactive surface is open (`ActionResult.suspendsScrollDismissal`). Cleared when the session ends.
     private var isScrollDismissalSuspended = false
@@ -323,9 +331,11 @@ public class PopupWindowController {
         let panel = self.panel ?? PopupPanel()
         self.panel = panel
         // A fresh show is placed as-is; enterSearch() re-enables pinning for growth.
+        cancelPageWidthMorph()
         panel.pinBottomEdgeOnResize = false
         panel.releasesBottomPinAfterGrowth = false
         panel.horizontalAnchor = .none
+        modeStore.paginationHorizontalAnchor = .right
         modeStore.resultCardSize = nil
         modeStore.isSurfaceUserSized = false
         if preservingSessionID == nil {
@@ -452,8 +462,8 @@ public class PopupWindowController {
             onEnteredScopedSearch: { [weak self] action, frame in
                 self?.enterScopedSearch(for: action, buttonLocalFrame: frame)
             },
-            onPaginationAnchor: { [weak self] anchor in
-                self?.panel?.horizontalAnchor = anchor
+            onPaginationAnchor: { [weak self] anchor, expectedWidth in
+                self?.prepareForPagination(anchor: anchor, expectedWidth: expectedWidth) ?? false
             },
             onActionPerformed: { [weak self] actionID in
                 self?.recordActionPerformed(actionID)
@@ -506,10 +516,12 @@ public class PopupWindowController {
         )
         syncPanelAppearance(panel)
         let hosting = PopupPanel.ContentView(rootView: rootView)
+        // Prevent NSHostingView from auto-resizing the NSPanel via window constraints mid-animation.
+        hosting.sizingOptions = []
         hosting.onMouseMoved = { [weak self] in self?.handleTrackingMouseMoved() }
         panel.contentView = hosting
         panel.contentView?.layoutSubtreeIfNeeded()
-        let size = sanitizedPopupSize(panel.contentView?.fittingSize)
+        let size = sanitizedPopupSize(hosting.measuredFittingSize())
 
         // Card direction from the real screen position and the rendered panel size.
         let calculatedFrame = PopupPositioner.calculateFrame(
@@ -718,6 +730,7 @@ public class PopupWindowController {
         if preSearchFrame == nil {
             preSearchFrame = panel.frame
         }
+        cancelPageWidthMorph()
         subBarController.hide()
         resetPaginationGesture()
         modeStore.isSubBarActive = false
@@ -907,6 +920,7 @@ public class PopupWindowController {
             }
         }
         if modeStore.mode != .content {
+            cancelPageWidthMorph()
             hasUserMovedCard = false
             PaletteRowShortcuts.setActive(false)
             panel?.pinBottomEdgeOnResize = modeStore.searchResultsAbove
@@ -925,7 +939,9 @@ public class PopupWindowController {
                 modeStore.resultCardSize = rememberedSize(for: .card)
                 modeStore.isSurfaceUserSized = false
             }
-            modeStore.mode = .content
+            withAnimation(PopupMetrics.pageSpring) {
+                modeStore.mode = .content
+            }
             enterKeyMode()
         }
 
@@ -948,9 +964,15 @@ public class PopupWindowController {
     /// Re-measures the hosting view, resizes the panel to its content, and nudges it back on screen.
     private func fitPanelToContent() {
         guard let contentView = panel?.contentView else { return }
-        contentView.invalidateIntrinsicContentSize()
-        contentView.layoutSubtreeIfNeeded()
-        resizePanel(to: sanitizedPopupSize(contentView.fittingSize))
+        let measured: CGSize
+        if let hosting = contentView as? PopupPanel.ContentView {
+            measured = hosting.measuredFittingSize()
+        } else {
+            contentView.invalidateIntrinsicContentSize()
+            contentView.layoutSubtreeIfNeeded()
+            measured = contentView.fittingSize
+        }
+        resizePanel(to: sanitizedPopupSize(measured))
         keepPanelOnScreen()
     }
 
@@ -1029,6 +1051,7 @@ public class PopupWindowController {
         let mouse = mouseLocation ?? NSEvent.mouseLocation
         switch phase {
         case .began:
+            cancelPageWidthMorph()
             panel.prepareForUserDrag()
             cardDragAnchor = (mouse: mouse, origin: panel.frame.origin)
         case .changed:
@@ -1077,6 +1100,7 @@ public class PopupWindowController {
         let mouse = mouseLocation ?? NSEvent.mouseLocation
         switch phase {
         case .began:
+            cancelPageWidthMorph()
             // Same panel state as a move: no click-through mid-drag, and no re-centering or bottom pinning that would fight the top-left frames.
             panel.prepareForUserDrag()
             panel.pinBottomEdgeOnResize = false
@@ -1138,7 +1162,9 @@ public class PopupWindowController {
         modeStore.isCardPinned = false
         resizeAnchor = nil
         hasUserMovedCard = false
-        modeStore.mode = .actions
+        withAnimation(PopupMetrics.pageSpring) {
+            modeStore.mode = .actions
+        }
         panel?.pinBottomEdgeOnResize = modeStore.searchResultsAbove
         panel?.heightCap = PopupMetrics.popupMaxHeight
         exitKeyMode()
@@ -1175,26 +1201,189 @@ public class PopupWindowController {
 
     // MARK: - Panel Resize
 
+    private func performWithoutAnimation(_ updates: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            context.allowsImplicitAnimation = false
+            updates()
+        }
+        CATransaction.commit()
+    }
+
+    /// Prepares the panel for a pagination width transition: settles any prior morph under a different
+    /// anchor so the visible bar does not jump, locks the new anchor, and pre-expands the transparent
+    /// panel non-animated BEFORE SwiftUI starts its spring so the anchored edge never snaps mid-flight.
+    /// Returns `true` when the panel bounds or anchor changed so callers can defer the SwiftUI spring
+    /// by one run-loop tick until AppKit commits the non-animated resize.
+    @discardableResult
+    func prepareForPagination(anchor: PopupPanel.HorizontalAnchor, expectedWidth: CGFloat? = nil) -> Bool {
+        if let panel,
+           let pendingSize = pendingPageTargetSize,
+           pageWidthSettleTask != nil,
+           panel.horizontalAnchor != anchor {
+            settlePageWidthMorph(to: pendingSize)
+        }
+        let anchorChanged = modeStore.paginationHorizontalAnchor != anchor
+        panel?.horizontalAnchor = anchor
+        modeStore.paginationHorizontalAnchor = anchor
+        guard modeStore.mode == .actions, !reduceMotionProvider() else {
+            cancelPageWidthMorph()
+            return false
+        }
+        isPageWidthMorphing = true
+        var didPreExpand = false
+        if let panel, panel.isVisible {
+            let currentFrame = panel.frame
+            let targetWidth = expectedWidth.map {
+                sanitizedPopupSize(CGSize(width: $0, height: currentFrame.height)).width
+            } ?? currentFrame.width
+            let activeScreenFrame = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+            let maxHeadroom = anchor.maxAnchoredWidth(for: currentFrame, in: activeScreenFrame)
+            let preExpandedWidth = min(max(currentFrame.width, targetWidth), maxHeadroom)
+            if preExpandedWidth > currentFrame.width + 0.5 {
+                if let contentView = panel.contentView as? PopupPanel.ContentView {
+                    contentView.activeContentWidth = pendingPageTargetSize?.width ?? currentFrame.width
+                    contentView.activeHorizontalAnchor = anchor
+                    panel.invalidateCursorRects(for: contentView)
+                }
+                performWithoutAnimation {
+                    applyPanelFrame(to: CGSize(width: preExpandedWidth, height: currentFrame.height), on: panel, display: false)
+                    panel.contentView?.layoutSubtreeIfNeeded()
+                }
+                updatePopupHover(at: pointerLocationProvider())
+                didPreExpand = true
+            } else if anchorChanged {
+                performWithoutAnimation {
+                    panel.contentView?.layoutSubtreeIfNeeded()
+                }
+                updatePopupHover(at: pointerLocationProvider())
+                didPreExpand = true
+            }
+        }
+        pageWidthSettleTask?.cancel()
+        pageWidthSettleGeneration += 1
+        let settleGeneration = pageWidthSettleGeneration
+        let settleDelay = pageMorphSettleDelayNanoseconds
+        pageWidthSettleTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: settleDelay) }
+            catch { return }
+            guard let self, !Task.isCancelled, self.pageWidthSettleGeneration == settleGeneration else { return }
+            if let pending = self.pendingPageTargetSize {
+                self.settlePageWidthMorph(to: pending)
+            } else if let contentView = self.panel?.contentView as? PopupPanel.ContentView {
+                // Equal-width page turns skip GeometryReader.onChange; re-measure so pre-expanded cushions trim away.
+                let measured = self.sanitizedPopupSize(contentView.measuredFittingSize())
+                self.settlePageWidthMorph(to: measured)
+            } else {
+                self.cancelPageWidthMorph()
+            }
+        }
+        return didPreExpand
+    }
+
     /// Resizes the panel to its content, anchored like `PopupPanel.setFrame`: a resize drag keeps the top-left; otherwise the
     /// bottom-edge pin decides. Screen and height clamping live in `PopupPanel.setFrame`.
-    private func resizePanel(to proposedSize: CGSize) {
+    func resizePanel(to proposedSize: CGSize) {
         guard let panel, panel.isVisible else { return }
         let size = sanitizedPopupSize(proposedSize)
+        if isPageWidthMorphing,
+           modeStore.mode == .actions,
+           resizeAnchor == nil,
+           !reduceMotionProvider() {
+            applyPageWidthMorph(to: size, on: panel)
+            return
+        }
+        cancelPageWidthMorph()
+        applyPanelFrame(to: size, on: panel)
+    }
+
+    private func applyPageWidthMorph(to targetSize: CGSize, on panel: PopupPanel) {
+        let current = panel.frame.size
+        let expandedWidth = max(current.width, targetSize.width)
+        pendingPageTargetSize = targetSize
+        pageWidthSettleTask?.cancel()
+        pageWidthSettleTask = nil
+        pageWidthSettleGeneration += 1
+
+        if let contentView = panel.contentView as? PopupPanel.ContentView {
+            contentView.activeContentWidth = targetSize.width
+            contentView.activeHorizontalAnchor = panel.horizontalAnchor
+            panel.invalidateCursorRects(for: contentView)
+        }
+
+        let morphSize = CGSize(width: expandedWidth, height: targetSize.height)
+        if abs(current.width - morphSize.width) >= 1 || abs(current.height - morphSize.height) >= 1 {
+            performWithoutAnimation {
+                applyPanelFrame(to: morphSize, on: panel, display: false)
+                panel.contentView?.layoutSubtreeIfNeeded()
+            }
+        } else {
+            if modeStore.keyboardNavigation.isActive, modeStore.mode == .actions {
+                syncKeyboardSubBarIfNeeded()
+            }
+            updateToastPlacement()
+        }
+        updatePopupHover(at: pointerLocationProvider())
+
+        let settleGeneration = pageWidthSettleGeneration
+        let settleDelay = pageMorphSettleDelayNanoseconds
+        pageWidthSettleTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: settleDelay) }
+            catch { return }
+            guard let self, !Task.isCancelled, self.pageWidthSettleGeneration == settleGeneration else { return }
+            self.settlePageWidthMorph(to: targetSize)
+        }
+    }
+
+    private func settlePageWidthMorph(to targetSize: CGSize) {
+        pageWidthSettleTask?.cancel()
+        pageWidthSettleTask = nil
+        pageWidthSettleGeneration += 1
+        isPageWidthMorphing = false
+        pendingPageTargetSize = nil
+        guard let panel, panel.isVisible else { return }
+        if let contentView = panel.contentView as? PopupPanel.ContentView {
+            contentView.activeContentWidth = nil
+            panel.invalidateCursorRects(for: contentView)
+        }
+        performWithoutAnimation {
+            applyPanelFrame(to: targetSize, on: panel, display: false)
+            panel.contentView?.layoutSubtreeIfNeeded()
+        }
+        updatePopupHover(at: pointerLocationProvider())
+    }
+
+    private func cancelPageWidthMorph() {
+        pageWidthSettleTask?.cancel()
+        pageWidthSettleTask = nil
+        pageWidthSettleGeneration += 1
+        isPageWidthMorphing = false
+        pendingPageTargetSize = nil
+        if let contentView = panel?.contentView as? PopupPanel.ContentView,
+           contentView.activeContentWidth != nil {
+            contentView.activeContentWidth = nil
+            panel?.invalidateCursorRects(for: contentView)
+        }
+    }
+
+    private func applyPanelFrame(to size: CGSize, on panel: PopupPanel, display: Bool = true) {
         let current = panel.frame.size
         if abs(current.width - size.width) < 1, abs(current.height - size.height) < 1 { return }
         if resizeAnchor != nil {
             // A resize handle is being dragged: the surface's top-left corner is the fixed point.
             panel.setFrame(CGRect(x: panel.frame.minX, y: panel.frame.maxY - size.height,
-                                  width: size.width, height: size.height), display: true)
+                                  width: size.width, height: size.height), display: display)
         } else if panel.pinBottomEdgeOnResize {
             // Bottom edge pinned (popup low on screen): keep it fixed, grow upward.
             panel.setFrame(CGRect(x: panel.frame.minX, y: panel.frame.minY,
-                                  width: size.width, height: size.height), display: true)
+                                  width: size.width, height: size.height), display: display)
         } else {
             // Keep the top edge fixed, grow downward.
             let newOriginY = panel.frame.maxY - size.height
             panel.setFrame(CGRect(x: panel.frame.minX, y: newOriginY,
-                                  width: size.width, height: size.height), display: true)
+                                  width: size.width, height: size.height), display: display)
         }
         if modeStore.keyboardNavigation.isActive, modeStore.mode == .actions {
             syncKeyboardSubBarIfNeeded()
@@ -1294,9 +1483,11 @@ public class PopupWindowController {
         modeStore.isSubBarActive = false
         modeStore.activeSubGroupID = nil
         modeStore.scope = nil
+        cancelPageWidthMorph()
         panel?.pinBottomEdgeOnResize = false
         panel?.releasesBottomPinAfterGrowth = false
         panel?.horizontalAnchor = .none
+        modeStore.paginationHorizontalAnchor = .right
         panel?.heightCap = PopupMetrics.popupMaxHeight
         panel?.endUserDrag()
         cardDragAnchor = nil
@@ -1310,6 +1501,7 @@ public class PopupWindowController {
         exitKeyMode() // allowsKey=false + reactivate previousFrontmostApp
         previousFrontmostApp = nil // hide() is the only thing that ends the key-mode session
         panel?.orderOut(nil)
+        panel?.contentView = nil
         removeMonitors()
         currentContext = nil
         currentActionContext = nil
@@ -1322,7 +1514,9 @@ public class PopupWindowController {
         clearPendingGroupAim()
         isMenuTracking = false
         lastToastFocusX = nil
+        PopupHoverState.shared.boundsWidth = nil
         PopupHoverState.shared.location = nil
+        SubBarHoverState.shared.boundsWidth = nil
         SubBarHoverState.shared.location = nil
     }
 
@@ -1759,17 +1953,19 @@ public class PopupWindowController {
               panel.frame.contains(screenLocation) else { return false }
         let windowPoint = panel.convertPoint(fromScreen: screenLocation)
         let contentPoint = contentView.convert(windowPoint, from: nil)
-        if contentView is PopupPanel.ContentView {
-            return PopupPanel.ContentView.isInsideClickableRegion(point: contentPoint, bounds: contentView.bounds)
+        if let popupContentView = contentView as? PopupPanel.ContentView {
+            return popupContentView.isInsideClickableRegion(point: contentPoint)
         }
         return contentView.bounds.contains(contentPoint)
     }
 
     func updatePopupHover(at screenLocation: CGPoint, toggleClickThrough: Bool = true) {
         guard let panel, panel.isVisible, let contentView = panel.contentView else {
+            PopupHoverState.shared.boundsWidth = nil
             PopupHoverState.shared.location = nil
             return
         }
+        PopupHoverState.shared.boundsWidth = contentView.bounds.width
 
         // Click-through over the shadow ring lets clicks reach the app below. Only with global monitoring: otherwise
         // nothing notices re-entry and the panel would stay inert. The tracking-area path passes `toggleClickThrough: false`.
@@ -1797,15 +1993,18 @@ public class PopupWindowController {
 
     func updateSubBarHover(at screenLocation: CGPoint, toggleClickThrough: Bool = true) {
         guard subBarController.isShowing else {
+            SubBarHoverState.shared.boundsWidth = nil
             SubBarHoverState.shared.location = nil
             return
         }
 
         let subPanel = subBarController.panel
         guard subPanel.isVisible, let contentView = subPanel.contentView else {
+            SubBarHoverState.shared.boundsWidth = nil
             SubBarHoverState.shared.location = nil
             return
         }
+        SubBarHoverState.shared.boundsWidth = contentView.bounds.width
 
         let overContent = subBarController.isOverContent(screenLocation)
         if toggleClickThrough, SubBarHoverState.shared.usesGlobalMouseMonitoring {
@@ -2923,8 +3122,8 @@ public class PopupWindowController {
                 // A detached-surface result suspends scroll dismissal for the rest of the session.
                 isScrollDismissalSuspended = resolved.result.suspendsScrollDismissal
                 try await resultHandler.handle(resolved.result, in: panel?.contentView, targetApp: delivery?.application,
-                                               isSelectionCurrent: { [weak self] selection in
-                    self?.selectionIsCurrent(selection) == true
+                                               isSelectionCurrent: { [self] selection in
+                    selectionIsCurrent(selection) == true
                 })
                 ActionSoundPolicy.play(owner: completionActionID, result: resolved.result, isFinalStep: isFinalStep)
                 let toastToShow: StatusFeedback? = {

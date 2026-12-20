@@ -46,7 +46,9 @@ final class CoachMarkController {
         hostingView.frame = NSRect(origin: .zero, size: fit)
         container.frame = NSRect(origin: .zero, size: fit)
         place(at: fit, anchoredTo: anchorFrame)
-        panel.orderFrontRegardless()
+        if NSClassFromString("XCTestCase") == nil {
+            panel.orderFrontRegardless()
+        }
         isShowing = true
         startAutoDismissal()
     }

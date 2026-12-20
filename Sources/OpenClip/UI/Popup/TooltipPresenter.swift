@@ -15,7 +15,7 @@ final class TooltipPresenter {
     static let cooldownNanoseconds: UInt64 = 300_000_000
 
     private var task: Task<Void, Never>?
-    private var isHot = false
+    private(set) var isHot = false
 
     /// Updates the tooltip for a newly hovered target. `text == nil` (no target, or a target
     /// without a tooltip) hides and starts the cooldown; otherwise shows after the dwell when
