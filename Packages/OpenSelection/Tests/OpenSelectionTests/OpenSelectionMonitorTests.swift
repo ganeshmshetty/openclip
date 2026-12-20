@@ -588,6 +588,76 @@ final class OpenSelectionMonitorTests: XCTestCase {
         XCTAssertEqual(received?.outcome, .blocked(.copyBlocked))
     }
 
+    func testMouseUpTargetsAXFocusedNonActivatingAppOverFrontmost() async {
+        let console = StubRunningApp(bundleID: "com.apple.Console", pid: 16961)
+        let tinycast = StubRunningApp(bundleID: "com.abueammar.tinycast", pid: 782)
+        let monitor = makeMonitor(ignoreOwnProcess: true)
+        monitor.frontmostAppProvider = { console }
+        monitor.focusedAppProvider = { tinycast }
+        monitor.isSystemChrome = { _ in false }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "tinycast note text")
+        })
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: console, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.app.bundleID, "com.abueammar.tinycast")
+        XCTAssertEqual(received?.app.pid, 782)
+        if case .selected(let selection) = received?.outcome {
+            XCTAssertEqual(selection.text, "tinycast note text")
+        } else {
+            XCTFail("Expected selected outcome from AX-focused app, got \(String(describing: received?.outcome))")
+        }
+    }
+
+    func testMouseUpRejectsWhenAXFocusedAppChangesBeforeDelivery() async {
+        let console = StubRunningApp(bundleID: "com.apple.Console", pid: 16961)
+        let tinycast = StubRunningApp(bundleID: "com.abueammar.tinycast", pid: 782)
+        let other = StubRunningApp(bundleID: "com.example.other", pid: 999)
+        final class FocusBox: @unchecked Sendable {
+            var current: NSRunningApplication
+            init(_ app: NSRunningApplication) { self.current = app }
+        }
+        let focusBox = FocusBox(tinycast)
+        let monitor = makeMonitor(ignoreOwnProcess: true)
+        monitor.frontmostAppProvider = { console }
+        monitor.focusedAppProvider = { focusBox.current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            focusBox.current = other
+            return Self.textTarget(selectedText: "stale text")
+        })
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: console, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.outcome, .failed(.targetChanged))
+    }
+
+    private final class StubRunningApp: NSRunningApplication, @unchecked Sendable {
+        private let stubBundleID: String
+        private let stubPID: pid_t
+
+        init(bundleID: String, pid: pid_t) {
+            self.stubBundleID = bundleID
+            self.stubPID = pid
+            super.init()
+        }
+
+        override var bundleIdentifier: String? { stubBundleID }
+        override var processIdentifier: pid_t { stubPID }
+        override var isTerminated: Bool { false }
+    }
+
     private actor CopyCallTracker {
         var calls = 0
         func record() { calls += 1 }

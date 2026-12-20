@@ -3,9 +3,48 @@
 //
 // Decides whether the AX focused application still belongs to the app a retrieval was requested for.
 internal import AppKit
+internal import ApplicationServices
 internal import Foundation
 
 internal struct FocusedAppIdentity: Sendable {
+    private static let focusRunner = AXDeadlineRunner(label: "com.openselection.ax-focused-app", maxConcurrent: 2)
+    static let focusedAppTimeout: TimeInterval = 0.15
+
+    /// Resolves the app currently holding AX keyboard focus off the main actor (including
+    /// non-activating floating panels like Tinycast Notes). Returns `nil` when unavailable,
+    /// terminated, or owned by this process when `ignoreOwnProcess` is enabled.
+    static func resolveFocusedApplication(
+        timeout: TimeInterval = focusedAppTimeout,
+        ignoreOwnProcess: Bool = true
+    ) async -> NSRunningApplication? {
+        guard NSClassFromString("XCTestCase") == nil, AXIsProcessTrusted() else { return nil }
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        let pid: pid_t? = await focusRunner.run(timeout: timeout, fallback: nil) { deadline in
+            guard ContinuousClock.now < deadline else { return nil }
+            let systemWide = AXUIElementCreateSystemWide()
+            var focusedValue: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(
+                systemWide,
+                kAXFocusedApplicationAttribute as CFString,
+                &focusedValue
+            ) == .success,
+                  let focusedValue,
+                  CFGetTypeID(focusedValue) == AXUIElementGetTypeID() else {
+                return nil
+            }
+            var focusedPID: pid_t = 0
+            guard AXUIElementGetPid(focusedValue as! AXUIElement, &focusedPID) == .success,
+                  focusedPID > 0 else {
+                return nil
+            }
+            return focusedPID
+        }
+        guard let pid else { return nil }
+        if ignoreOwnProcess && pid == selfPID { return nil }
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return nil }
+        return app
+    }
+
     internal struct Descriptor: Sendable, Equatable {
         internal let processIdentifier: pid_t
         internal let bundleIdentifier: String?

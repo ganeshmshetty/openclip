@@ -90,6 +90,12 @@ public final class SelectionCenter {
         )
     }
 
+    /// Resolves the app currently holding AX keyboard focus (such as a non-activating floating
+    /// panel), or `nil` when unavailable or belonging to this process.
+    public static func focusedApplication() async -> NSRunningApplication? {
+        await FocusedAppIdentity.resolveFocusedApplication()
+    }
+
     // 1. Pull (90% convenience)
     public func current(
         in app: NSRunningApplication? = nil,
