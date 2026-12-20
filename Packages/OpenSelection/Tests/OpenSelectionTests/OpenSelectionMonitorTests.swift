@@ -643,19 +643,101 @@ final class OpenSelectionMonitorTests: XCTestCase {
         XCTAssertEqual(received?.outcome, .failed(.targetChanged))
     }
 
+    func testMouseUpTargetsAXFocusedAppOverDisabledFrontmost() async {
+        let disabledApp = StubRunningApp(bundleID: "com.example.disabled", pid: 49533)
+        let floatingPanel = StubRunningApp(bundleID: "com.example.floating", pid: 70452, policy: .accessory)
+        let monitor = makeMonitor(
+            ignoreOwnProcess: true,
+            shouldCapture: { app in app.bundleID != "com.example.disabled" }
+        )
+        monitor.frontmostAppProvider = { disabledApp }
+        monitor.focusedAppProvider = { floatingPanel }
+        monitor.isSystemChrome = { _ in false }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "floating panel text")
+        })
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: disabledApp, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.app.bundleID, "com.example.floating")
+        XCTAssertEqual(received?.app.pid, 70452)
+        if case .selected(let selection) = received?.outcome {
+            XCTAssertEqual(selection.text, "floating panel text")
+        } else {
+            XCTFail("Expected selected outcome over disabled frontmost app, got \(String(describing: received?.outcome))")
+        }
+    }
+
+    func testMouseUpDeduplicatesFocusedAppLookups() async {
+        let frontApp = StubRunningApp(bundleID: "com.example.regular", pid: 49533, policy: .regular)
+        let floatingPanel = StubRunningApp(bundleID: "com.example.floating", pid: 70452, policy: .accessory)
+        let lookups = CopyCallTracker()
+        let monitor = makeMonitor(ignoreOwnProcess: true)
+        monitor.frontmostAppProvider = { frontApp }
+        monitor.focusedAppProvider = {
+            await lookups.record()
+            return floatingPanel
+        }
+        monitor.isSystemChrome = { _ in false }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "deduped")
+        })
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: frontApp, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        let count = await lookups.calls
+        XCTAssertLessThanOrEqual(count, 2, "Expected at most 2 AX focused-app lookups per drag gesture, got \(count)")
+    }
+
+    func testIsTargetActiveRequiresFrontmostForRegularButAllowsAXFocusForAccessory() async {
+        let regularApp = StubRunningApp(bundleID: "com.example.regular", pid: 100, policy: .regular)
+        let accessoryApp = StubRunningApp(bundleID: "com.example.panel", pid: 200, policy: .accessory)
+
+        let regularNotFrontmost = await FocusedAppIdentity.isTargetActive(
+            regularApp,
+            frontmostPID: 999,
+            focusedApp: { regularApp }
+        )
+        XCTAssertFalse(regularNotFrontmost)
+
+        let accessoryFocused = await FocusedAppIdentity.isTargetActive(
+            accessoryApp,
+            frontmostPID: 999,
+            focusedApp: { accessoryApp }
+        )
+        XCTAssertTrue(accessoryFocused)
+
+        let accessoryLostFocus = await FocusedAppIdentity.isTargetActive(
+            accessoryApp,
+            frontmostPID: 999,
+            focusedApp: { regularApp }
+        )
+        XCTAssertFalse(accessoryLostFocus)
+    }
+
     private final class StubRunningApp: NSRunningApplication, @unchecked Sendable {
         private let stubBundleID: String
         private let stubPID: pid_t
+        private let stubPolicy: NSApplication.ActivationPolicy
 
-        init(bundleID: String, pid: pid_t) {
+        init(bundleID: String, pid: pid_t, policy: NSApplication.ActivationPolicy = .regular) {
             self.stubBundleID = bundleID
             self.stubPID = pid
+            self.stubPolicy = policy
             super.init()
         }
 
         override var bundleIdentifier: String? { stubBundleID }
         override var processIdentifier: pid_t { stubPID }
         override var isTerminated: Bool { false }
+        override var activationPolicy: NSApplication.ActivationPolicy { stubPolicy }
     }
 
     private actor CopyCallTracker {

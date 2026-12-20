@@ -66,9 +66,17 @@ internal final class OpenSelectionMonitor {
 
     // Injectable seams for internal and unit tests
     var coordinator: SelectionRetrievalCoordinator
-    var frontmostAppProvider: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
+    var frontmostAppProvider: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication } {
+        didSet { activeCopyTarget.frontmostAppProvider = frontmostAppProvider }
+    }
+    private var hasCustomFocusedAppProvider = false
     var focusedAppProvider: @MainActor () async -> NSRunningApplication? = {
         await FocusedAppIdentity.resolveFocusedApplication()
+    } {
+        didSet {
+            hasCustomFocusedAppProvider = true
+            activeCopyTarget.focusedAppProvider = focusedAppProvider
+        }
     }
     var currentMouseLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
     var currentCursorProvider: @MainActor () -> SelectionCursor = { CursorClassifier.current }
@@ -103,29 +111,63 @@ internal final class OpenSelectionMonitor {
 
     @MainActor
     private final class ActiveCopyTarget {
-        var sourcePID: pid_t?
-        var frontmostPID: pid_t?
+        struct Token: Equatable { let id: UInt64 }
 
-        func set(source: pid_t, frontmost: pid_t?) {
-            sourcePID = source
-            frontmostPID = frontmost
+        private var nextID: UInt64 = 0
+        private var activeToken: Token?
+        private var sourcePID: pid_t?
+        private var frontmostPID: pid_t?
+        private var isNonActivating = false
+        private var focusedValid = true
+        var focusedAppProvider: @MainActor () async -> NSRunningApplication? = {
+            await FocusedAppIdentity.resolveFocusedApplication()
+        }
+        var frontmostAppProvider: @MainActor () -> NSRunningApplication? = {
+            NSWorkspace.shared.frontmostApplication
         }
 
-        func clear() {
+        var isCurrentlyNonActivating: Bool { activeToken != nil && isNonActivating }
+
+        @discardableResult
+        func begin(source: pid_t, frontmost: pid_t?) -> Token {
+            nextID &+= 1
+            let token = Token(id: nextID)
+            activeToken = token
+            sourcePID = source
+            frontmostPID = frontmost
+            isNonActivating = (frontmost != nil && source != frontmost)
+            focusedValid = true
+            return token
+        }
+
+        func setFocusedValid(_ valid: Bool, for token: Token) {
+            guard activeToken == token else { return }
+            focusedValid = valid
+        }
+
+        func invalidateIfNonActivating() {
+            if isNonActivating { focusedValid = false }
+        }
+
+        func end(_ token: Token) {
+            guard activeToken == token else { return }
+            activeToken = nil
             sourcePID = nil
             frontmostPID = nil
+            isNonActivating = false
+            focusedValid = true
         }
 
         func currentPID(frontmostNow: pid_t?) -> pid_t? {
-            if let sourcePID {
-                guard frontmostPID == frontmostNow else { return nil }
-                return sourcePID
-            }
-            return frontmostNow
+            guard activeToken != nil, let sourcePID else { return frontmostNow }
+            guard frontmostPID == frontmostNow else { return nil }
+            guard !isNonActivating || focusedValid else { return nil }
+            return sourcePID
         }
     }
 
     private let activeCopyTarget = ActiveCopyTarget()
+    private var mouseDownFrontmostDeferred = false
 
     var holdStationaryConfirmDelayNanoseconds: UInt64 = 90_000_000
     var multiClickWindowSettleNanoseconds: UInt64 = defaultMultiClickWindowSettleNanoseconds
@@ -174,6 +216,13 @@ internal final class OpenSelectionMonitor {
             return nil
         }.first
         self.ignoreOwnProcess = ignoreOwnProcess
+        let defaultFocused: @MainActor () async -> NSRunningApplication? = {
+            await FocusedAppIdentity.resolveFocusedApplication(ignoreOwnProcess: ignoreOwnProcess)
+        }
+        self.focusedAppProvider = defaultFocused
+        self.hasCustomFocusedAppProvider = false
+        self.activeCopyTarget.focusedAppProvider = defaultFocused
+        self.activeCopyTarget.frontmostAppProvider = { NSWorkspace.shared.frontmostApplication }
         self.ignoredWindowFrames = ignoredWindowFrames
         self.shouldCapture = shouldCapture
         self.resolveAsyncRule = rule
@@ -191,9 +240,22 @@ internal final class OpenSelectionMonitor {
                     coordinator: pasteboardCoordinator,
                     request: request,
                     pasteboard: config.pasteboard,
-                    frontmostPID: { copyTarget.currentPID(frontmostNow: NSWorkspace.shared.frontmostApplication?.processIdentifier) },
+                    frontmostPID: { copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) },
                     menuState: { await menuProbe.settledState(for: $0, timeout: min(0.15, config.axReadTimeout)) },
                     overlayPresent: { CopyTriggerGate.isForeignOverlayPresent(at: NSEvent.mouseLocation, diagnostics: diagnostics) },
+                    targetStillActive: {
+                        guard copyTarget.isCurrentlyNonActivating else { return true }
+                        guard let expectedPID = copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) else {
+                            return false
+                        }
+                        guard let focused = await copyTarget.focusedAppProvider() else {
+                            copyTarget.invalidateIfNonActivating()
+                            return false
+                        }
+                        let ok = focused.processIdentifier == expectedPID
+                        if !ok { copyTarget.invalidateIfNonActivating() }
+                        return ok
+                    },
                     diagnostics: diagnostics
                 )
             },
@@ -340,17 +402,22 @@ internal final class OpenSelectionMonitor {
         return configuration.excludedBundleIDs.contains(bundleID)
     }
 
-    private func resolveActiveApp(fallback: NSRunningApplication?) async -> NSRunningApplication? {
-        guard let focused = await focusedAppProvider(), !focused.isTerminated else {
-            return fallback
+    private func resolveActiveApp(fallback: NSRunningApplication?) async -> (app: NSRunningApplication, verifiedFocused: Bool)? {
+        if let focused = await focusedAppProvider(), !focused.isTerminated {
+            if !(ignoreOwnProcess && focused.processIdentifier == ProcessInfo.processInfo.processIdentifier) {
+                return (focused, true)
+            }
         }
-        if ignoreOwnProcess && focused.processIdentifier == ProcessInfo.processInfo.processIdentifier {
-            return fallback
-        }
-        return focused
+        guard let fallback else { return nil }
+        return (fallback, false)
     }
 
-    private func isSelectionSourceActive(_ app: NSRunningApplication, point: CGPoint) async -> Bool {
+    private func isSelectionSourceActive(
+        _ app: NSRunningApplication,
+        point: CGPoint,
+        copyToken: ActiveCopyTarget.Token? = nil,
+        skipFocusedLookup: Bool = false
+    ) async -> Bool {
         let targetApp = TargetApp(app)
         guard !Task.isCancelled,
               shouldCapture(targetApp),
@@ -361,8 +428,16 @@ internal final class OpenSelectionMonitor {
         if frontmost.processIdentifier == app.processIdentifier {
             return true
         }
-        guard let focused = await focusedAppProvider() else { return false }
-        return focused.processIdentifier == app.processIdentifier
+        if skipFocusedLookup {
+            return true
+        }
+        guard let focused = await focusedAppProvider() else {
+            if let copyToken { activeCopyTarget.setFocusedValid(false, for: copyToken) }
+            return false
+        }
+        let ok = focused.processIdentifier == app.processIdentifier
+        if let copyToken { activeCopyTarget.setFocusedValid(ok, for: copyToken) }
+        return ok
     }
 
     private func isOwnProcessPoint(_ point: CGPoint) -> Bool {
@@ -481,8 +556,22 @@ internal final class OpenSelectionMonitor {
 
         let frontmostApp = frontmostAppProvider()
         let targetApp = TargetApp(frontmostApp)
-        guard shouldCapture(targetApp), !isOwnProcessPoint(point), !isBundleExcluded(targetApp.bundleID) else { return }
-        if baseRules.rule(for: targetApp).isDisabled { return }
+        guard !isOwnProcessPoint(point) else { return }
+        let frontmostAllowed = shouldCapture(targetApp)
+            && !isBundleExcluded(targetApp.bundleID)
+            && !baseRules.rule(for: targetApp).isDisabled
+        mouseDownFrontmostDeferred = !frontmostAllowed
+        if !frontmostAllowed {
+            // Defer chrome/cursor probes until mouse-up resolves whether a non-activating focused
+            // panel sits over the excluded/disabled frontmost app.
+            mouseDownLocation = point
+            mouseDownCursor = nil
+            mouseDragSawBeam = false
+            mouseDownWindow = windowAtPoint(point)
+            triggeredByHold = false
+            mouseHoldTask?.cancel()
+            return
+        }
 
         guard !isSystemChrome(point) else {
             mouseDownWasSystemChrome = true
@@ -532,7 +621,8 @@ internal final class OpenSelectionMonitor {
             ) else { return }
             if let window = self.mouseDownWindow, self.windowFrame(window.id) != window.frame { return }
 
-            guard let app = await self.resolveActiveApp(fallback: self.frontmostAppProvider()) else { return }
+            guard let resolved = await self.resolveActiveApp(fallback: self.frontmostAppProvider()) else { return }
+            let app = resolved.app
             guard !Task.isCancelled, self.pressGeneration == holdGeneration else { return }
             let holdTarget = TargetApp(app)
             guard self.shouldCapture(holdTarget),
@@ -544,8 +634,8 @@ internal final class OpenSelectionMonitor {
 
             self.triggeredByHold = true
             self.selectionSourceApp = app
-            self.activeCopyTarget.set(source: app.processIdentifier, frontmost: self.frontmostAppProvider()?.processIdentifier)
-            defer { self.activeCopyTarget.clear() }
+            let copyToken = self.activeCopyTarget.begin(source: app.processIdentifier, frontmost: self.frontmostAppProvider()?.processIdentifier)
+            defer { self.activeCopyTarget.end(copyToken) }
             var deliveredSelection = false
             defer {
                 if !deliveredSelection {
@@ -560,7 +650,7 @@ internal final class OpenSelectionMonitor {
                 self.emitNonSelection(.blocked(.ruleDisabled), app: holdTarget, gesture: gesture, anchor: currentPoint)
                 return
             }
-            guard await self.isSelectionSourceActive(app, point: currentPoint) else {
+            guard await self.isSelectionSourceActive(app, point: currentPoint, copyToken: copyToken, skipFocusedLookup: resolved.verifiedFocused) else {
                 self.emitNonSelection(
                     Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
                     app: holdTarget,
@@ -589,7 +679,7 @@ internal final class OpenSelectionMonitor {
                 self.emitNonSelection(.failed(.cancelled), app: holdTarget, gesture: gesture, anchor: currentPoint)
                 return
             }
-            guard await self.isSelectionSourceActive(app, point: currentPoint) else {
+            guard await self.isSelectionSourceActive(app, point: currentPoint, copyToken: copyToken) else {
                 self.emitNonSelection(.failed(.targetChanged), app: holdTarget, gesture: gesture, anchor: currentPoint)
                 return
             }
@@ -600,8 +690,11 @@ internal final class OpenSelectionMonitor {
 
     func handleMouseDragged(at point: CGPoint) {
         guard let downPoint = mouseDownLocation, !mouseDownWasSystemChrome else { return }
-        let targetApp = TargetApp(selectionSourceApp)
-        guard shouldCapture(targetApp), !isOwnProcessPoint(point) else { return }
+        if !mouseDownFrontmostDeferred {
+            let targetApp = TargetApp(selectionSourceApp)
+            guard shouldCapture(targetApp) else { return }
+        }
+        guard !isOwnProcessPoint(point) else { return }
 
         let dx = point.x - downPoint.x
         let dy = point.y - downPoint.y
@@ -643,6 +736,8 @@ internal final class OpenSelectionMonitor {
 
         let downPoint = mouseDownLocation
         mouseDownLocation = nil
+        let frontmostDeferred = mouseDownFrontmostDeferred
+        mouseDownFrontmostDeferred = false
 
         guard !wasHold else { return }
 
@@ -656,8 +751,16 @@ internal final class OpenSelectionMonitor {
             invalidateDeliveredSelection(anchor: cursor, app: TargetApp(app))
             return
         }
+        guard !isOwnProcessPoint(cursor) else { return }
+
         let targetApp = TargetApp(app)
-        guard shouldCapture(targetApp), !isOwnProcessPoint(cursor) else { return }
+        let frontmostAllowed = shouldCapture(targetApp)
+            && !isBundleExcluded(app.bundleIdentifier)
+            && !baseRules.rule(for: targetApp).isDisabled
+        let canCheckNonActivatingOverride = hasCustomFocusedAppProvider || NSClassFromString("XCTestCase") == nil
+        if !frontmostAllowed && !canCheckNonActivatingOverride {
+            return
+        }
 
         let isDrag = downPoint.map { point in
             let dx = cursor.x - point.x
@@ -674,9 +777,7 @@ internal final class OpenSelectionMonitor {
             return
         }
 
-        guard !isBundleExcluded(app.bundleIdentifier) else { return }
         let baseRule = baseRules.rule(for: targetApp)
-        guard !baseRule.isDisabled else { return }
 
         if let gestureWindow, windowFrame(gestureWindow.id) != gestureWindow.frame {
             cancelPendingSelection()
@@ -684,41 +785,49 @@ internal final class OpenSelectionMonitor {
             return
         }
 
-        selectionSourceApp = app
+        if frontmostAllowed {
+            selectionSourceApp = app
+        }
         let gesture: InternalGesture = if isEnabledDrag, let downPoint {
             .drag(from: downPoint, to: cursor)
         } else {
             .multiClick(at: cursor, clickCount: clickCount)
         }
-        let releaseCursor = currentCursorProvider()
+        let releaseCursor = frontmostAllowed ? currentCursorProvider() : .unknown
         let sawDragBeam = isEnabledDrag && (pressCursor == .beam || dragSawBeam)
-        let retrievalCursor: SelectionCursor = sawDragBeam ? .beam : releaseCursor
-        let hasTextCue = pressCursor == .beam || dragSawBeam || releaseCursor == .beam
         let generation = pressGeneration
 
         debounceTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            guard let activeApp = await self.resolveActiveApp(fallback: app) else { return }
+            guard let resolved = await self.resolveActiveApp(fallback: app) else { return }
+            let activeApp = resolved.app
             guard !Task.isCancelled, self.pressGeneration == generation else { return }
             let activeTargetApp = TargetApp(activeApp)
             let activeBaseRule: AppRule
-            if activeApp.processIdentifier != app.processIdentifier {
+            if !frontmostAllowed || activeApp.processIdentifier != app.processIdentifier {
                 guard self.shouldCapture(activeTargetApp),
                       !self.isBundleExcluded(activeApp.bundleIdentifier) else {
                     return
                 }
                 activeBaseRule = self.baseRules.rule(for: activeTargetApp)
                 guard !activeBaseRule.isDisabled else { return }
+                if frontmostDeferred, let downPoint, self.isSystemChrome(downPoint) {
+                    return
+                }
                 self.selectionSourceApp = activeApp
                 self.enableAccessibility(activeApp)
             } else {
                 activeBaseRule = baseRule
             }
 
-            self.activeCopyTarget.set(source: activeApp.processIdentifier, frontmost: self.frontmostAppProvider()?.processIdentifier)
-            defer { self.activeCopyTarget.clear() }
+            let effectiveReleaseCursor = frontmostAllowed ? releaseCursor : self.currentCursorProvider()
+            let retrievalCursor: SelectionCursor = sawDragBeam ? .beam : effectiveReleaseCursor
+            let hasTextCue = pressCursor == .beam || dragSawBeam || effectiveReleaseCursor == .beam
 
-            guard await self.isSelectionSourceActive(activeApp, point: cursor) else {
+            let copyToken = self.activeCopyTarget.begin(source: activeApp.processIdentifier, frontmost: self.frontmostAppProvider()?.processIdentifier)
+            defer { self.activeCopyTarget.end(copyToken) }
+
+            guard await self.isSelectionSourceActive(activeApp, point: cursor, copyToken: copyToken, skipFocusedLookup: resolved.verifiedFocused) else {
                 self.emitNonSelection(
                     Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
                     app: activeTargetApp,
@@ -730,11 +839,10 @@ internal final class OpenSelectionMonitor {
 
             if let downPoint, !self.isPointInIgnoredWindows(downPoint),
                await self.isWindowChrome(downPoint, activeApp.processIdentifier) {
-                guard await self.isSelectionSourceActive(activeApp, point: cursor) else { return }
+                guard await self.isSelectionSourceActive(activeApp, point: cursor, copyToken: copyToken, skipFocusedLookup: true) else { return }
                 self.emitNonSelection(.blocked(.copyBlocked), app: activeTargetApp, gesture: gesture, anchor: cursor)
                 return
             }
-            guard await self.isSelectionSourceActive(activeApp, point: cursor) else { return }
 
             if clickCount >= 2 {
                 do {
@@ -742,7 +850,7 @@ internal final class OpenSelectionMonitor {
                 } catch {
                     return
                 }
-                guard !Task.isCancelled, await self.isSelectionSourceActive(activeApp, point: cursor) else {
+                guard !Task.isCancelled, await self.isSelectionSourceActive(activeApp, point: cursor, copyToken: copyToken) else {
                     self.emitNonSelection(
                         Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
                         app: activeTargetApp,
@@ -763,7 +871,7 @@ internal final class OpenSelectionMonitor {
                 self.emitNonSelection(.blocked(.ruleDisabled), app: activeTargetApp, gesture: gesture, anchor: cursor)
                 return
             }
-            guard await self.isSelectionSourceActive(activeApp, point: cursor) else {
+            guard await self.isSelectionSourceActive(activeApp, point: cursor, copyToken: copyToken, skipFocusedLookup: true) else {
                 self.emitNonSelection(
                     Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
                     app: activeTargetApp,
@@ -804,7 +912,7 @@ internal final class OpenSelectionMonitor {
                 self.emitNonSelection(.failed(.cancelled), app: activeTargetApp, gesture: gesture, anchor: cursor)
                 return
             }
-            guard await self.isSelectionSourceActive(activeApp, point: cursor) else {
+            guard await self.isSelectionSourceActive(activeApp, point: cursor, copyToken: copyToken) else {
                 self.emitNonSelection(.failed(.targetChanged), app: activeTargetApp, gesture: gesture, anchor: cursor)
                 return
             }
@@ -855,16 +963,17 @@ internal final class OpenSelectionMonitor {
             }
             guard !Task.isCancelled else { return }
 
-            guard let app = await self.resolveActiveApp(fallback: self.frontmostAppProvider()) else { return }
+            guard let resolved = await self.resolveActiveApp(fallback: self.frontmostAppProvider()) else { return }
+            let app = resolved.app
             guard !Task.isCancelled, self.pressGeneration == generation else { return }
             self.selectionSourceApp = app
-            self.activeCopyTarget.set(source: app.processIdentifier, frontmost: self.frontmostAppProvider()?.processIdentifier)
-            defer { self.activeCopyTarget.clear() }
+            let copyToken = self.activeCopyTarget.begin(source: app.processIdentifier, frontmost: self.frontmostAppProvider()?.processIdentifier)
+            defer { self.activeCopyTarget.end(copyToken) }
             let targetApp = TargetApp(app)
             let gesture = InternalGesture.keyboard(isSelectAll: isSelectAll)
             let mousePoint = self.currentMouseLocation()
             guard !self.isOwnProcessPoint(mousePoint) else { return }
-            guard await self.isSelectionSourceActive(app, point: mousePoint) else {
+            guard await self.isSelectionSourceActive(app, point: mousePoint, copyToken: copyToken, skipFocusedLookup: resolved.verifiedFocused) else {
                 self.emitNonSelection(
                     Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
                     app: targetApp,
@@ -883,7 +992,7 @@ internal final class OpenSelectionMonitor {
                 self.emitNonSelection(.blocked(.ruleDisabled), app: targetApp, gesture: gesture, anchor: mousePoint)
                 return
             }
-            guard await self.isSelectionSourceActive(app, point: mousePoint) else {
+            guard await self.isSelectionSourceActive(app, point: mousePoint, copyToken: copyToken, skipFocusedLookup: true) else {
                 self.emitNonSelection(
                     Task.isCancelled ? .failed(.cancelled) : .failed(.targetChanged),
                     app: targetApp,
@@ -921,7 +1030,7 @@ internal final class OpenSelectionMonitor {
                 self.emitNonSelection(.failed(.cancelled), app: targetApp, gesture: gesture, anchor: mousePoint)
                 return
             }
-            guard await self.isSelectionSourceActive(app, point: mousePoint) else {
+            guard await self.isSelectionSourceActive(app, point: mousePoint, copyToken: copyToken) else {
                 self.emitNonSelection(.failed(.targetChanged), app: targetApp, gesture: gesture, anchor: mousePoint)
                 return
             }

@@ -90,12 +90,12 @@ internal struct SelectionReplacer {
     static let defaultTargetActiveChecker: TargetActiveChecker = { targetApp in
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(300))
         while ContinuousClock.now < deadline, !Task.isCancelled, !targetApp.isTerminated {
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApp.processIdentifier {
+            if await FocusedAppIdentity.isTargetActive(targetApp) {
                 return true
             }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        return NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApp.processIdentifier
+        return await FocusedAppIdentity.isTargetActive(targetApp)
     }
 
     func replace(
@@ -170,7 +170,15 @@ internal struct SelectionReplacer {
         }
 
         if let targetApp {
-            appActivator(targetApp)
+            let needsActivate: Bool
+            if targetApp.activationPolicy == .regular {
+                needsActivate = true
+            } else {
+                needsActivate = !(await FocusedAppIdentity.isTargetActive(targetApp))
+            }
+            if needsActivate {
+                appActivator(targetApp)
+            }
             let active = await targetActiveChecker(targetApp)
             if Task.isCancelled {
                 session.restoreImmediately()

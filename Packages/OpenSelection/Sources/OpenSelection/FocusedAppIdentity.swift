@@ -11,8 +11,8 @@ internal struct FocusedAppIdentity: Sendable {
     static let focusedAppTimeout: TimeInterval = 0.15
 
     /// Resolves the app currently holding AX keyboard focus off the main actor (including
-    /// non-activating floating panels like Tinycast Notes). Returns `nil` when unavailable,
-    /// terminated, or owned by this process when `ignoreOwnProcess` is enabled.
+    /// non-activating floating panels). Returns `nil` when unavailable, terminated, or owned by
+    /// this process when `ignoreOwnProcess` is enabled.
     static func resolveFocusedApplication(
         timeout: TimeInterval = focusedAppTimeout,
         ignoreOwnProcess: Bool = true
@@ -43,6 +43,24 @@ internal struct FocusedAppIdentity: Sendable {
         if ignoreOwnProcess && pid == selfPID { return nil }
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return nil }
         return app
+    }
+
+    /// True when `targetApp` is frontmost (zero AX IPC) or, for non-activating apps, holds AX keyboard focus.
+    @MainActor
+    static func isTargetActive(
+        _ targetApp: NSRunningApplication,
+        frontmostPID: pid_t? = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+        focusedApp: @MainActor () async -> NSRunningApplication? = { await resolveFocusedApplication() }
+    ) async -> Bool {
+        guard !targetApp.isTerminated else { return false }
+        if frontmostPID == targetApp.processIdentifier {
+            return true
+        }
+        guard targetApp.activationPolicy != .regular else {
+            return false
+        }
+        guard let focused = await focusedApp() else { return false }
+        return focused.processIdentifier == targetApp.processIdentifier
     }
 
     internal struct Descriptor: Sendable, Equatable {

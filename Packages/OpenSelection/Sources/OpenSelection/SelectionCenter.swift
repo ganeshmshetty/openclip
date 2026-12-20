@@ -54,6 +54,9 @@ public final class SelectionCenter {
 
     // Injectable test seams (internal)
     internal var frontmostAppProvider: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
+    internal var focusedAppProvider: @MainActor () async -> NSRunningApplication? = {
+        await FocusedAppIdentity.resolveFocusedApplication()
+    }
     internal var cursorProvider: @MainActor () -> SelectionCursor = { CursorClassifier.current }
     internal var inspectProvider: SelectionRetrievalCoordinator.TargetProvider?
     internal var scriptRunner: SelectionRetrievalCoordinator.ScriptRunner = SelectionRetrievalCoordinator.defaultScriptRunner
@@ -96,6 +99,11 @@ public final class SelectionCenter {
         await FocusedAppIdentity.resolveFocusedApplication()
     }
 
+    /// True when `app` is frontmost (fast path) or, for non-activating apps, holds AX keyboard focus.
+    public static func isApplicationActive(_ app: NSRunningApplication) async -> Bool {
+        await FocusedAppIdentity.isTargetActive(app)
+    }
+
     // 1. Pull (90% convenience)
     public func current(
         in app: NSRunningApplication? = nil,
@@ -135,7 +143,13 @@ public final class SelectionCenter {
         trace: SelectionTrace?
     ) async -> CaptureOutcome {
         if Task.isCancelled { return .failed(.cancelled) }
-        let targetNSApp = app ?? frontmostAppProvider()
+        let targetNSApp: NSRunningApplication?
+        if let app {
+            targetNSApp = app
+        } else {
+            let focused = await focusedAppProvider()
+            targetNSApp = focused ?? frontmostAppProvider()
+        }
         if targetNSApp == nil && inspectProvider == nil {
             return .empty
         }

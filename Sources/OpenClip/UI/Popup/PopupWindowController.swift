@@ -231,7 +231,13 @@ public class PopupWindowController {
     private func refreshTargetEditability(attemptID: UUID) {
         Task { [weak self] in
             guard let self, !self.ownOverlayCouldOwnAXFocus else { return }
-            guard let editable = await self.editabilityProbe() else { return }
+            let editable: Bool?
+            if let sourcePID = self.currentContext?.sourceApp.pid, sourcePID > 0 {
+                editable = await FocusedEditabilityProbe.shared.probe(pid: sourcePID)
+            } else {
+                editable = await self.editabilityProbe()
+            }
+            guard let editable else { return }
             guard self.presentationAttemptID == attemptID else { return }
             // Record the answer even if the popup already hid: a loading action may deliver after
             // the probe finishes.
@@ -685,9 +691,19 @@ public class PopupWindowController {
     }
 
     /// Records the frontmost app before the panel becomes key. Captures once per session (hide() clears it), never OpenClip itself.
+    /// Records the selection's source app (preferring `currentContext.sourceApp` so non-activating
+    /// panels aren't masked by the regular app behind them), falling back to `frontmostApplication`.
     private func captureFrontmostAppIfNeeded() {
-        guard previousFrontmostApp == nil,
-              let app = NSWorkspace.shared.frontmostApplication,
+        guard previousFrontmostApp == nil else { return }
+        if let sourcePID = currentContext?.sourceApp.pid,
+           sourcePID > 0,
+           let sourceApp = NSRunningApplication(processIdentifier: sourcePID),
+           !sourceApp.isTerminated,
+           sourceApp.bundleIdentifier != Bundle.main.bundleIdentifier {
+            previousFrontmostApp = sourceApp
+            return
+        }
+        guard let app = NSWorkspace.shared.frontmostApplication,
               app.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
         previousFrontmostApp = app
     }
@@ -2354,6 +2370,7 @@ public class PopupWindowController {
         let anchorFrame = panel?.frame ?? lastPopupFrame
         let targetCanPaste = PasteAvailability.effective(policy: selection.appPolicy, probe: modeStore.canPaste)
         let sourceBundleID = selection.sourceApp.bundleID
+        let sourcePID = selection.sourceApp.pid
 
         captureToastFocusXIfPointerTriggered()
         let focusX = lastToastFocusX
@@ -2393,7 +2410,14 @@ public class PopupWindowController {
                 }
                 let answer = AIRequestSupport.extractResultText(accumulated)
                 guard !answer.isEmpty else { throw AIError.invalidResponse }
-                let stillInSourceApp = sourceBundleID == nil || self.frontmostBundleIDProvider() == sourceBundleID
+                let stillInSourceApp: Bool
+                if let sourcePID, sourcePID > 0,
+                   let sourceApp = NSRunningApplication(processIdentifier: sourcePID),
+                   sourceApp.activationPolicy != .regular {
+                    stillInSourceApp = await SelectionCenter.isApplicationActive(sourceApp)
+                } else {
+                    stillInSourceApp = sourceBundleID == nil || self.frontmostBundleIDProvider() == sourceBundleID
+                }
                 let pastes = targetCanPaste != false && stillInSourceApp
                 self.handleActionResult(pastes ? .paste(answer) : .copy(answer), delivery: nil, suppressDeliveryToast: true)
                 let message = pastes
@@ -2790,11 +2814,23 @@ public class PopupWindowController {
         let title = action?.title ?? pendingActionTitle
         let icon = action?.displayIcon(using: ActionCustomizationManager.shared) ?? pendingActionIcon
         let actionID = action?.id ?? pendingActionID
-        let targetApp = previousFrontmostApp ?? (frontmostApplicationProvider()?.bundleIdentifier != Bundle.main.bundleIdentifier ? frontmostApplicationProvider() : previousFrontmostApp)
         let override = actionID.flatMap { ActionCustomizationManager.shared.override(for: $0)?.deliveryPreference }
         let rec = action?.chrome.recommendedResult ?? pendingActionRecommendedResult
         let outKind = action?.chrome.outputKind ?? pendingActionOutputKind
         let presentation = action?.chrome.presentation ?? pendingActionPresentation
+        let resolvedSourceApp: NSRunningApplication? = {
+            guard let pid = currentActionContext?.selection.sourceApp.pid,
+                  pid > 0,
+                  let app = NSRunningApplication(processIdentifier: pid),
+                  !app.isTerminated,
+                  app.bundleIdentifier != Bundle.main.bundleIdentifier else {
+                return nil
+            }
+            return app
+        }()
+        let targetApp = resolvedSourceApp
+            ?? previousFrontmostApp
+            ?? (frontmostApplicationProvider()?.bundleIdentifier != Bundle.main.bundleIdentifier ? frontmostApplicationProvider() : previousFrontmostApp)
         return DeliveryContext(
             policy: currentActionContext?.selection.appPolicy ?? .default,
             clickIntent: intent,
@@ -2814,13 +2850,34 @@ public class PopupWindowController {
     }
 
     /// Whether the target app is still frontmost; async paste must not post into a new foreground window.
+    /// Whether the target app is still active; non-activating panels stay AX-focused without
+    /// becoming `frontmostApplication`, so async delivery verifies live AX focus there.
     private func isTargetApplicationActive(_ targetApp: NSRunningApplication?) -> Bool {
         guard let targetApp else { return true }
         guard let frontmost = frontmostApplicationProvider() else { return true }
         if frontmost.bundleIdentifier == Bundle.main.bundleIdentifier {
             return true
         }
-        return frontmost.processIdentifier == targetApp.processIdentifier
+        if frontmost.processIdentifier == targetApp.processIdentifier {
+            return true
+        }
+        // Synchronous gate allows non-activating panels when they are the live session's source;
+        // async delivery re-verifies live AX focus before sending paste/cut/copy.
+        return targetApp.activationPolicy != .regular
+            && currentContext?.sourceApp.pid == targetApp.processIdentifier
+    }
+
+    private func isTargetApplicationActiveAsync(_ targetApp: NSRunningApplication?) async -> Bool {
+        guard let targetApp else { return true }
+        guard let frontmost = frontmostApplicationProvider() else { return true }
+        if frontmost.bundleIdentifier == Bundle.main.bundleIdentifier {
+            return true
+        }
+        if frontmost.processIdentifier == targetApp.processIdentifier {
+            return true
+        }
+        guard targetApp.activationPolicy != .regular else { return false }
+        return await SelectionCenter.isApplicationActive(targetApp)
     }
 
     /// Declared paste-target requirements also apply to the async paste probe.
@@ -2983,7 +3040,7 @@ public class PopupWindowController {
         if capabilities.textInsertion == .unknown, delivery.sessionID == lastCapabilitiesSession {
             capabilities.textInsertion = lastCapabilities.textInsertion
         }
-        let isTargetActive = isTargetApplicationActive(delivery.application)
+        let isTargetActive = await isTargetApplicationActiveAsync(delivery.application)
             && (delivery.selection.map(selectionIsCurrent) ?? true)
         capabilities.targetIsLive = isTargetActive ? .available : .unavailable
         capabilities.applyDenyPaste(delivery.policy)
@@ -2994,7 +3051,7 @@ public class PopupWindowController {
             )
         }
         // A target may change while the AX paste probe is suspended.
-        let stillActive = isTargetApplicationActive(delivery.application)
+        let stillActive = await isTargetApplicationActiveAsync(delivery.application)
             && (delivery.selection.map(selectionIsCurrent) ?? true)
         capabilities.targetIsLive = stillActive ? .available : .unavailable
         if !isTargetActive || !stillActive {

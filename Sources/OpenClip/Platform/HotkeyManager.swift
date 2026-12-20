@@ -29,6 +29,9 @@ public final class HotkeyManager {
     internal var selectionCenter: SelectionCenter = AppSelectionCenter.shared
     internal var captureSelection: (@MainActor (NSRunningApplication) async -> CaptureOutcome)?
     internal var frontmostPIDProvider: @MainActor @Sendable () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    internal var focusedAppProvider: @MainActor () async -> NSRunningApplication? = {
+        await SelectionCenter.focusedApplication()
+    }
     private var cancellables = Set<AnyCancellable>()
     private var registeredHotkeyIDs: Set<String> = []
     internal var pasteboardAccessProvider: @MainActor () -> PasteboardAccess = { Permissions.current.pasteboard }
@@ -395,15 +398,31 @@ public final class HotkeyManager {
             }
             return response
         }
+        guard !Task.isCancelled else {
+            return finish(.init(status: .cancelled))
+        }
+        let resolvedFrontApp: NSRunningApplication?
+        let isNonActivating: Bool
+        let initialFrontPID = frontmostApp?.processIdentifier
+        if requestedPID == nil,
+           let focused = await focusedAppProvider(),
+           !focused.isTerminated,
+           focused.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            resolvedFrontApp = focused
+            isNonActivating = (focused.processIdentifier != initialFrontPID)
+        } else {
+            resolvedFrontApp = frontmostApp
+            isNonActivating = false
+        }
         guard !Task.isCancelled,
-              Self.triggerAllowed(frontmost: frontmostApp, settingsStore: settingsStore),
-              let frontApp = frontmostApp else {
+              Self.triggerAllowed(frontmost: resolvedFrontApp, settingsStore: settingsStore),
+              let frontApp = resolvedFrontApp else {
             return finish(.init(status: Task.isCancelled ? .cancelled : .policyBlocked))
         }
 
         let response = await ExplicitSelectionTrigger.collect(.init(
             frontmostApp: frontApp,
-            requestedPID: requestedPID,
+            requestedPID: requestedPID ?? frontApp.processIdentifier,
             selectionMonitor: selectionMonitor,
             popupController: popupController,
             selectionCenter: selectionCenter,
@@ -420,7 +439,12 @@ public final class HotkeyManager {
             now: { Date() },
             isAuthorized: { [weak self] app, requiredPID, generation in
                 guard let self, Self.triggerAllowed(frontmost: app, settingsStore: settingsStore) else { return false }
-                guard self.frontmostPIDProvider() == requiredPID else { return false }
+                let currentFrontPID = self.frontmostPIDProvider()
+                if isNonActivating {
+                    guard currentFrontPID == initialFrontPID else { return false }
+                } else {
+                    guard currentFrontPID == requiredPID else { return false }
+                }
                 if settingsStore.get(.isAppEnabled) {
                     guard self.selectionMonitor?.selectionGeneration == generation else { return false }
                 }
