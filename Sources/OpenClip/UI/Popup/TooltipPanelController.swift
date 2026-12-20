@@ -100,7 +100,9 @@ public final class TooltipPanelController {
             scheduleVisibilityCheck()
         }
         setAlpha(0, on: panel)
-        panel.orderFrontRegardless()
+        if NSClassFromString("XCTestCase") == nil {
+            panel.orderFrontRegardless()
+        }
         let shownPanel = panel
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.12
