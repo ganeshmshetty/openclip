@@ -8,22 +8,33 @@ import XCTest
 final class ElectronAccessibilityEnablerTests: XCTestCase {
     private final class StubApp: NSRunningApplication, @unchecked Sendable {
         private let pid: pid_t
-        init(pid: pid_t) {
+        private let bundleID: String
+        private let launchedAt: Date?
+        init(pid: pid_t, bundleID: String = "com.example.electron", launchDate: Date? = nil) {
             self.pid = pid
+            self.bundleID = bundleID
+            self.launchedAt = launchDate
             super.init()
         }
-        override var bundleIdentifier: String? { "com.example.electron" }
+        override var bundleIdentifier: String? { bundleID }
+        override var launchDate: Date? { launchedAt }
         override var processIdentifier: pid_t { pid }
     }
 
-    private final class SetterLog: @unchecked Sendable {
-        let pids = OSAllocatedUnfairLock<[pid_t]>(initialState: [])
-        var count: Int { pids.withLock { $0.count } }
-    }
+    private final class CallLog: Sendable {
+        private let calls = OSAllocatedUnfairLock<[pid_t]>(initialState: [])
+        var pids: [pid_t] { calls.withLock { $0 } }
 
-    private func waitForCalls(_ log: SetterLog, count: Int) async {
-        for _ in 0..<200 where log.count < count {
-            try? await Task.sleep(nanoseconds: 5_000_000)
+        func record(_ pid: pid_t) -> AXError {
+            calls.withLock { $0.append(pid) }
+            return .success
+        }
+
+        func failOnce(_ pid: pid_t) -> AXError {
+            calls.withLock {
+                $0.append(pid)
+                return $0.count == 1 ? .cannotComplete : .success
+            }
         }
     }
 
@@ -65,58 +76,91 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
     }
 
     func testSetsManualAccessibilityOncePerElectronProcess() async {
-        let log = SetterLog()
-        let enabler = ElectronAccessibilityEnabler(isElectron: { _ in true }, setter: { pid in
-            log.pids.withLock { $0.append(pid) }
-            return .success
-        })
+        let sets = CallLog()
+        let reads = CallLog()
+        let enabler = ElectronAccessibilityEnabler(isElectron: { _ in true }, setter: sets.record, roleReader: reads.record)
         let app = StubApp(pid: 4242)
-        enabler.enableIfNeeded(for: app)
-        enabler.enableIfNeeded(for: app)
-        await waitForCalls(log, count: 1)
-        enabler.enableIfNeeded(for: app)
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        let first = enabler.enableIfNeeded(for: app)
+        XCTAssertNil(enabler.enableIfNeeded(for: app))
+        await first?.value
+        XCTAssertNil(enabler.enableIfNeeded(for: app))
 
-        XCTAssertEqual(log.pids.withLock { $0 }, [4242], "activation and every mouse-down must not re-send the AX set")
+        XCTAssertEqual(sets.pids, [4242])
+        XCTAssertEqual(reads.pids, [])
+    }
+
+    func testReadsChromeRoleOncePerLaunchEvenWhenPIDIsReused() async {
+        let sets = CallLog()
+        let reads = CallLog()
+        let enabler = ElectronAccessibilityEnabler(isElectron: { _ in
+            XCTFail("Chrome should bypass Electron bundle detection")
+            return false
+        }, setter: sets.record, roleReader: reads.record)
+        let launch = Date(timeIntervalSince1970: 100)
+        let app = StubApp(pid: 4242, bundleID: "com.google.Chrome", launchDate: launch)
+        let first = enabler.enableIfNeeded(for: app)
+        XCTAssertNil(enabler.enableIfNeeded(for: app))
+        await first?.value
+        XCTAssertNil(enabler.enableIfNeeded(for: app))
+        XCTAssertEqual(reads.pids, [4242])
+
+        let relaunched = StubApp(pid: 4242, bundleID: "com.google.Chrome", launchDate: launch.addingTimeInterval(1))
+        await enabler.enableIfNeeded(for: relaunched)?.value
+        XCTAssertEqual(reads.pids, [4242, 4242])
+        XCTAssertEqual(sets.pids, [])
+    }
+
+    func testReadsChromeReleaseChannelRolesButSkipsHelpers() async {
+        let sets = CallLog()
+        let reads = CallLog()
+        let enabler = ElectronAccessibilityEnabler(isElectron: { _ in false }, setter: sets.record, roleReader: reads.record)
+        for (index, channel) in ["beta", "dev", "canary", "helper", "beta.helper"].enumerated() {
+            let app = StubApp(pid: pid_t(3200 + index), bundleID: "com.google.Chrome.\(channel)")
+            await enabler.enableIfNeeded(for: app)?.value
+        }
+        XCTAssertEqual(reads.pids, [3200, 3201, 3202])
+        XCTAssertEqual(sets.pids, [])
+    }
+
+    func testFailedChromeRoleReadIsRetriedOnNextRequest() async {
+        let sets = CallLog()
+        let reads = CallLog()
+        let enabler = ElectronAccessibilityEnabler(isElectron: { _ in false }, setter: sets.record, roleReader: reads.failOnce)
+        let app = StubApp(pid: 5151, bundleID: "com.google.Chrome")
+        await enabler.enableIfNeeded(for: app)?.value
+        await enabler.enableIfNeeded(for: app)?.value
+        XCTAssertNil(enabler.enableIfNeeded(for: app))
+        XCTAssertEqual(reads.pids, [5151, 5151])
+        XCTAssertEqual(sets.pids, [])
     }
 
     func testSkipsNonElectronAndOwnProcess() async {
-        let log = SetterLog()
+        let sets = CallLog()
+        let reads = CallLog()
         var checked: [pid_t] = []
         let enabler = ElectronAccessibilityEnabler(isElectron: { app in
             checked.append(app.processIdentifier)
             return false
-        }, setter: { pid in
-            log.pids.withLock { $0.append(pid) }
-            return .success
-        })
-        enabler.enableIfNeeded(for: StubApp(pid: 777))
-        enabler.enableIfNeeded(for: StubApp(pid: 777))
-        enabler.enableIfNeeded(for: StubApp(pid: ProcessInfo.processInfo.processIdentifier))
-        enabler.enableIfNeeded(for: nil)
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        }, setter: sets.record, roleReader: reads.record)
+        let safari = StubApp(pid: 777, bundleID: "com.apple.Safari")
+        await enabler.enableIfNeeded(for: safari)?.value
+        await enabler.enableIfNeeded(for: safari)?.value
+        await enabler.enableIfNeeded(for: StubApp(pid: 778, bundleID: "com.apple.TextEdit"))?.value
+        await enabler.enableIfNeeded(for: StubApp(pid: ProcessInfo.processInfo.processIdentifier))?.value
+        await enabler.enableIfNeeded(for: nil)?.value
 
-        XCTAssertEqual(log.count, 0)
-        XCTAssertEqual(checked, [777], "the bundle check runs once per process and never for the host process itself")
+        XCTAssertEqual(sets.pids, [])
+        XCTAssertEqual(reads.pids, [])
+        XCTAssertEqual(checked, [777, 778], "the bundle check runs once per process and never for the host process itself")
     }
 
-    func testSetsManualAccessibilityOnceAndRetriesFailure() async {
-        let log = SetterLog()
-        let enabler = ElectronAccessibilityEnabler(isElectron: { _ in true }, setter: { pid in
-            let attempt = log.pids.withLock { pids -> Int in
-                pids.append(pid)
-                return pids.count
-            }
-            return attempt == 1 ? .cannotComplete : .success
-        })
+    func testFailedSetIsRetriedOnNextRequest() async {
+        let sets = CallLog()
+        let enabler = ElectronAccessibilityEnabler(isElectron: { _ in true }, setter: sets.failOnce)
         let app = StubApp(pid: 5151)
-        enabler.enableIfNeeded(for: app)
-        await waitForCalls(log, count: 1)
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        enabler.enableIfNeeded(for: app)
-        await waitForCalls(log, count: 2)
-        enabler.enableIfNeeded(for: app)
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(log.count, 2)
+        await enabler.enableIfNeeded(for: app)?.value
+        await enabler.enableIfNeeded(for: app)?.value
+        XCTAssertNil(enabler.enableIfNeeded(for: app))
+        XCTAssertEqual(sets.pids, [5151, 5151])
     }
 }
