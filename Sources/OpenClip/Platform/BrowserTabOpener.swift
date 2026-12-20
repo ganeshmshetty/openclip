@@ -116,6 +116,15 @@ public struct BrowserTabOpener {
             end tell
             """
         }
+        // Cra selects new tabs on creation and lacks `active tab index` in its scripting dictionary.
+        if bundleID == "dk.kildahl.cra" || bundleID.hasPrefix("dk.kildahl.cra.") {
+            return """
+            tell application id "\(bundleID)"
+                activate
+                tell front window to make new tab with properties {URL:"\(escaped)"}
+            end tell
+            """
+        }
         return """
         tell application id "\(bundleID)"
             activate

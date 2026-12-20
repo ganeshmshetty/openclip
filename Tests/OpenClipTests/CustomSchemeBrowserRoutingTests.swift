@@ -30,6 +30,14 @@ final class CustomSchemeBrowserRoutingTests: XCTestCase {
         XCTAssertEqual(BrowserDetector.browserToOpen(URL(string: "https://example.com")!, sourceBundleIdentifier: "com.brave.Browser.origin"), "com.brave.Browser.origin")
     }
 
+    func testCraIsRecognizedAsBrowser() {
+        XCTAssertTrue(BrowserDetector.isBrowser(bundleIdentifier: "dk.kildahl.cra"))
+        XCTAssertTrue(BrowserDetector.isBrowser(bundleIdentifier: "dk.kildahl.cra.dev"))
+        XCTAssertFalse(BrowserDetector.isBrowser(bundleIdentifier: "dk.kildahl.crashreporter"))
+        XCTAssertEqual(BrowserDetector.browserToOpen(URL(string: "https://example.com")!, sourceBundleIdentifier: "dk.kildahl.cra"), "dk.kildahl.cra")
+        XCTAssertNil(BrowserDetector.browserToOpen(URL(string: "scratchpad:append?text=hi")!, sourceBundleIdentifier: "dk.kildahl.cra"))
+    }
+
     @MainActor
     func testURLTemplateCustomSchemeFromBrowserOpensViaSystem() async throws {
         let action = URLTemplateAction(id: "test.scratchpad", title: "Scratchpad", icon: .symbol("note"), urlTemplate: "scratchpad:append?text={text}&hide")

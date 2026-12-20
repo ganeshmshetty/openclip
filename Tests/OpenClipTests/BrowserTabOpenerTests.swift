@@ -63,4 +63,13 @@ final class BrowserTabOpenerTests: XCTestCase {
         XCTAssertEqual(calls.scripts, 1)
         XCTAssertEqual(calls.launchServices.map(\.1), ["org.mozilla.firefox"])
     }
+
+    func testCraAppleScriptOmitsActiveTabIndex() {
+        for bundleID in ["dk.kildahl.cra", "dk.kildahl.cra.dev"] {
+            let script = BrowserTabOpener.appleScript(url: url, bundleID: bundleID)
+            XCTAssertTrue(script.contains(#"tell application id "\#(bundleID)""#))
+            XCTAssertTrue(script.contains(#"tell front window to make new tab with properties {URL:"\#(url.absoluteString)"}"#))
+            XCTAssertFalse(script.contains("active tab index"))
+        }
+    }
 }
