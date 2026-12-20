@@ -2217,7 +2217,103 @@ private final class SwitchingTargetProbe: PasteAvailabilityProbing {
 
 private final class DeliveryTestApp: NSRunningApplication {
     private let pid: pid_t
-    init(pid: pid_t) { self.pid = pid; super.init() }
+    private let policy: NSApplication.ActivationPolicy
+    init(pid: pid_t, policy: NSApplication.ActivationPolicy = .regular) {
+        self.pid = pid
+        self.policy = policy
+        super.init()
+    }
     override var processIdentifier: pid_t { pid }
     override var bundleIdentifier: String? { "com.test.delivery" }
+    override var activationPolicy: NSApplication.ActivationPolicy { policy }
+    override var isTerminated: Bool { false }
+}
+
+extension ActionResultDeliveryTests {
+    @MainActor
+    func testRequiredPasteTargetIsActiveAfterHideForNonActivatingTarget() async {
+        let frontApp = DeliveryTestApp(pid: 100, policy: .regular)
+        let panelApp = DeliveryTestApp(pid: 200, policy: .accessory)
+        let controller = PopupWindowController(settingsStore: MemorySettingsStore())
+        controller.frontmostApplicationProvider = { frontApp }
+        controller.targetActiveChecker = { app in app.processIdentifier == 200 }
+
+        controller.hide()
+        XCTAssertNil(controller.currentActionContext)
+
+        let panelDelivery = PopupWindowController.DeliveryContext(
+            policy: .default,
+            clickIntent: .primary,
+            delivery: nil,
+            application: panelApp,
+            userOverride: nil,
+            recommendedResult: nil,
+            outputKind: nil,
+            presentation: nil,
+            actionTitle: nil,
+            actionIcon: nil,
+            requirements: ActionRequirements(requiresPasteTarget: true),
+            capabilities: .unknown,
+            sessionID: UUID(),
+            selection: nil
+        )
+        let panelActive = await controller.requiredPasteTargetIsActive(panelDelivery)
+        XCTAssertTrue(panelActive)
+
+        controller.targetActiveChecker = { _ in false }
+        let panelLostFocus = await controller.requiredPasteTargetIsActive(panelDelivery)
+        XCTAssertFalse(panelLostFocus)
+
+        let regularDelivery = PopupWindowController.DeliveryContext(
+            policy: .default,
+            clickIntent: .primary,
+            delivery: nil,
+            application: DeliveryTestApp(pid: 300, policy: .regular),
+            userOverride: nil,
+            recommendedResult: nil,
+            outputKind: nil,
+            presentation: nil,
+            actionTitle: nil,
+            actionIcon: nil,
+            requirements: ActionRequirements(requiresPasteTarget: true),
+            capabilities: .unknown,
+            sessionID: UUID(),
+            selection: nil
+        )
+        controller.targetActiveChecker = { _ in true }
+        let regularNotFrontmost = await controller.requiredPasteTargetIsActive(regularDelivery)
+        XCTAssertFalse(regularNotFrontmost)
+    }
+
+    @MainActor
+    func testActivateTargetSkipsActivateForActiveNonActivatingAppButActivatesRegularApp() async throws {
+        @MainActor
+        final class CountingKeyboardPoster: KeyboardEventPosting {
+            var count = 0
+            func postKey(keyCode: CGKeyCode, flags: CGEventFlags) {
+                count += 1
+            }
+        }
+        let panelApp = DeliveryTestApp(pid: 200, policy: .accessory)
+        let regularApp = DeliveryTestApp(pid: 300, policy: .regular)
+
+        var activations: [pid_t] = []
+        let poster = CountingKeyboardPoster()
+        let handler = DefaultActionResultHandler(
+            settingsStore: MemorySettingsStore(),
+            keyboardPoster: poster,
+            appActivator: { app in activations.append(app.processIdentifier) },
+            targetActiveChecker: { _ in true }
+        )
+
+        try await handler.handle(.simulatePaste, in: nil, targetApp: panelApp)
+        try await handler.handle(.keyPress(KeyPressSpec(key: "b", modifiers: [.command])), in: nil, targetApp: panelApp)
+        XCTAssertTrue(activations.isEmpty, "Should not call activate() for an already AX-active non-activating panel")
+        XCTAssertEqual(poster.count, 2)
+
+        try await handler.handle(.simulatePaste, in: nil, targetApp: regularApp)
+        try await handler.handle(.keyPress(KeyPressSpec(key: "b", modifiers: [.command])), in: nil, targetApp: regularApp)
+        XCTAssertEqual(activations, [300, 300], "Must still call activate() for .regular apps")
+        XCTAssertEqual(poster.count, 4)
+    }
 }

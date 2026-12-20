@@ -588,6 +588,259 @@ final class OpenSelectionMonitorTests: XCTestCase {
         XCTAssertEqual(received?.outcome, .blocked(.copyBlocked))
     }
 
+    func testMouseUpTargetsAXFocusedNonActivatingAppOverFrontmost() async {
+        let console = StubRunningApp(bundleID: "com.apple.Console", pid: 16961)
+        let tinycast = StubRunningApp(bundleID: "com.abueammar.tinycast", pid: 782)
+        let monitor = makeMonitor(ignoreOwnProcess: true)
+        monitor.frontmostAppProvider = { console }
+        monitor.focusedAppProvider = { tinycast }
+        monitor.isSystemChrome = { _ in false }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "tinycast note text")
+        })
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: console, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.app.bundleID, "com.abueammar.tinycast")
+        XCTAssertEqual(received?.app.pid, 782)
+        if case .selected(let selection) = received?.outcome {
+            XCTAssertEqual(selection.text, "tinycast note text")
+        } else {
+            XCTFail("Expected selected outcome from AX-focused app, got \(String(describing: received?.outcome))")
+        }
+    }
+
+    func testMouseUpRejectsWhenAXFocusedAppChangesBeforeDelivery() async {
+        let console = StubRunningApp(bundleID: "com.apple.Console", pid: 16961)
+        let tinycast = StubRunningApp(bundleID: "com.abueammar.tinycast", pid: 782)
+        let other = StubRunningApp(bundleID: "com.example.other", pid: 999)
+        final class FocusBox: @unchecked Sendable {
+            var current: NSRunningApplication
+            init(_ app: NSRunningApplication) { self.current = app }
+        }
+        let focusBox = FocusBox(tinycast)
+        let monitor = makeMonitor(ignoreOwnProcess: true)
+        monitor.frontmostAppProvider = { console }
+        monitor.focusedAppProvider = { focusBox.current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            focusBox.current = other
+            return Self.textTarget(selectedText: "stale text")
+        })
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: console, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.outcome, .failed(.targetChanged))
+    }
+
+    func testMouseUpTargetsAXFocusedAppOverDisabledFrontmost() async {
+        let disabledApp = StubRunningApp(bundleID: "com.example.disabled", pid: 49533)
+        let floatingPanel = StubRunningApp(bundleID: "com.example.floating", pid: 70452, policy: .accessory)
+        let monitor = makeMonitor(
+            ignoreOwnProcess: true,
+            shouldCapture: { app in app.bundleID != "com.example.disabled" }
+        )
+        monitor.frontmostAppProvider = { disabledApp }
+        monitor.focusedAppProvider = { floatingPanel }
+        monitor.isSystemChrome = { _ in false }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "floating panel text")
+        })
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: disabledApp, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.app.bundleID, "com.example.floating")
+        XCTAssertEqual(received?.app.pid, 70452)
+        if case .selected(let selection) = received?.outcome {
+            XCTAssertEqual(selection.text, "floating panel text")
+        } else {
+            XCTFail("Expected selected outcome over disabled frontmost app, got \(String(describing: received?.outcome))")
+        }
+    }
+
+    func testMouseUpDeduplicatesFocusedAppLookups() async {
+        let frontApp = StubRunningApp(bundleID: "com.example.regular", pid: 49533, policy: .regular)
+        let floatingPanel = StubRunningApp(bundleID: "com.example.floating", pid: 70452, policy: .accessory)
+        let lookups = CopyCallTracker()
+        let monitor = makeMonitor(ignoreOwnProcess: true)
+        monitor.frontmostAppProvider = { frontApp }
+        monitor.focusedAppProvider = {
+            await lookups.record()
+            return floatingPanel
+        }
+        monitor.isSystemChrome = { _ in false }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "deduped")
+        })
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: frontApp, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        let count = await lookups.calls
+        XCTAssertLessThanOrEqual(count, 2, "Expected at most 2 AX focused-app lookups per drag gesture, got \(count)")
+    }
+
+    func testIsTargetActiveRequiresFrontmostForRegularButAllowsAXFocusForAccessory() async {
+        let regularApp = StubRunningApp(bundleID: "com.example.regular", pid: 100, policy: .regular)
+        let accessoryApp = StubRunningApp(bundleID: "com.example.panel", pid: 200, policy: .accessory)
+
+        let regularNotFrontmost = await FocusedAppIdentity.isTargetActive(
+            regularApp,
+            frontmostPID: 999,
+            focusedApp: { regularApp }
+        )
+        XCTAssertFalse(regularNotFrontmost)
+
+        let accessoryFocused = await FocusedAppIdentity.isTargetActive(
+            accessoryApp,
+            frontmostPID: 999,
+            focusedApp: { accessoryApp }
+        )
+        XCTAssertTrue(accessoryFocused)
+
+        let accessoryLostFocus = await FocusedAppIdentity.isTargetActive(
+            accessoryApp,
+            frontmostPID: 999,
+            focusedApp: { regularApp }
+        )
+        XCTAssertFalse(accessoryLostFocus)
+    }
+
+    func testPreferredActiveAppPreservesFrontmostForNestedHelperBundle() {
+        let browser = StubRunningApp(
+            bundleID: "com.example.browser",
+            pid: 500,
+            policy: .regular,
+            url: URL(fileURLWithPath: "/Applications/Browser.app")
+        )
+        let helper = StubRunningApp(
+            bundleID: "com.example.browser.helper",
+            pid: 501,
+            policy: .prohibited,
+            url: URL(fileURLWithPath: "/Applications/Browser.app/Contents/Frameworks/Helper.app")
+        )
+        let panel = StubRunningApp(
+            bundleID: "com.example.panel",
+            pid: 600,
+            policy: .accessory,
+            url: URL(fileURLWithPath: "/Applications/Panel.app")
+        )
+
+        XCTAssertEqual(
+            FocusedAppIdentity.preferredActiveApp(frontmost: browser, focused: helper)?.processIdentifier,
+            browser.processIdentifier
+        )
+        XCTAssertEqual(
+            FocusedAppIdentity.preferredActiveApp(frontmost: browser, focused: panel)?.processIdentifier,
+            panel.processIdentifier
+        )
+    }
+
+    func testExplicitPullCopyFallbackSucceedsForNonActivatingFocusedApp() async {
+        let board = NSPasteboard(name: .init("com.openselection.tests.explicit-nonactivating.\(UUID().uuidString)"))
+        board.setString("old", forType: .string)
+        defer { board.releaseGlobally() }
+
+        var posted = 0
+        let coordinator = SelectionRetrievalCoordinator(
+            configuration: InternalConfiguration(pasteboard: board),
+            pasteboardCoordinator: PasteboardCoordinator(),
+            inspect: { _, _ in AXElementInspector.Target() },
+            frontmostPID: { 49533 },
+            targetActiveChecker: { pid in pid == 70452 },
+            isOverlayPresent: { _ in false },
+            waitForModifiers: {},
+            postKey: { _, _ in
+                posted += 1
+                board.clearContents()
+                board.setString("copied from panel", forType: .string)
+            }
+        )
+        let response = await coordinator.retrieveResponse(
+            for: TargetApp(bundleID: "com.example.panel", name: "Panel", pid: 70452),
+            rule: AppRule(capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)),
+            gate: SelectionGate(skipRoles: [], allowedCursors: [.beam]),
+            cursor: .beam,
+            options: InternalReadOptions(trigger: .explicit, isSelectAll: false, copyFallback: .explicit, requireCopyEvidence: false)
+        )
+        XCTAssertEqual(posted, 1)
+        XCTAssertEqual(response.result?.text, "copied from panel")
+    }
+
+    func testMouseHoldTargetsAXFocusedAppOverDisabledFrontmost() async {
+        let disabledApp = StubRunningApp(bundleID: "com.example.disabled", pid: 49533)
+        let floatingPanel = StubRunningApp(bundleID: "com.example.floating", pid: 70452, policy: .accessory)
+        let monitor = makeMonitor(
+            gestures: [.hold(duration: 0.01)],
+            ignoreOwnProcess: true,
+            shouldCapture: { app in app.bundleID != "com.example.disabled" }
+        )
+        monitor.holdStationaryConfirmDelayNanoseconds = 1_000_000
+        monitor.frontmostAppProvider = { disabledApp }
+        monitor.focusedAppProvider = { floatingPanel }
+        monitor.currentMouseLocation = { CGPoint(x: 100, y: 100) }
+        monitor.primaryButtonPressed = { true }
+        monitor.isSystemChrome = { _ in false }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            Self.textTarget(selectedText: "hold panel text")
+        })
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        await monitor.mouseHoldTask?.value
+
+        XCTAssertEqual(received?.app.bundleID, "com.example.floating")
+        if case .selected(let selection) = received?.outcome {
+            XCTAssertEqual(selection.text, "hold panel text")
+        } else {
+            XCTFail("Expected hold selection over disabled frontmost app, got \(String(describing: received?.outcome))")
+        }
+    }
+
+    private final class StubRunningApp: NSRunningApplication, @unchecked Sendable {
+        private let stubBundleID: String
+        private let stubPID: pid_t
+        private let stubPolicy: NSApplication.ActivationPolicy
+        private let stubURL: URL?
+
+        init(
+            bundleID: String,
+            pid: pid_t,
+            policy: NSApplication.ActivationPolicy = .regular,
+            url: URL? = nil
+        ) {
+            self.stubBundleID = bundleID
+            self.stubPID = pid
+            self.stubPolicy = policy
+            self.stubURL = url
+            super.init()
+        }
+
+        override var bundleIdentifier: String? { stubBundleID }
+        override var processIdentifier: pid_t { stubPID }
+        override var isTerminated: Bool { false }
+        override var activationPolicy: NSApplication.ActivationPolicy { stubPolicy }
+        override var bundleURL: URL? { stubURL }
+    }
+
     private actor CopyCallTracker {
         var calls = 0
         func record() { calls += 1 }

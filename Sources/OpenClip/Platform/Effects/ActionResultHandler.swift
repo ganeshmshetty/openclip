@@ -61,12 +61,12 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     public static let defaultTargetActiveChecker: TargetActiveChecker = { targetApp in
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(300))
         while ContinuousClock.now < deadline, !Task.isCancelled, !targetApp.isTerminated {
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApp.processIdentifier {
+            if await SelectionCenter.isApplicationActive(targetApp) {
                 return true
             }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        return NSWorkspace.shared.frontmostApplication?.processIdentifier == targetApp.processIdentifier
+        return await SelectionCenter.isApplicationActive(targetApp)
     }
 
     internal struct ScreenOverlayWindow: Sendable {
@@ -347,7 +347,15 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         case .cut(let text):
             try await selectionCenter.withPasteboard { _ in
                 if let targetApp {
-                    appActivator(targetApp)
+                    let needsActivate: Bool
+                    if targetApp.activationPolicy == .regular {
+                        needsActivate = true
+                    } else {
+                        needsActivate = !(await SelectionCenter.isApplicationActive(targetApp))
+                    }
+                    if needsActivate {
+                        appActivator(targetApp)
+                    }
                     let isActive = await targetActiveChecker(targetApp)
                     guard isActive else {
                         throw NSError(
@@ -598,16 +606,25 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
               sourceApp.processIdentifier == pid else {
             throw CopyFailure.targetChanged
         }
+        let isNonActivating = sourceApp.activationPolicy != .regular
+        let initialFrontmostPID = self.frontmostPID()
         let sourceIsCurrent: @MainActor () -> Bool = {
             let generationMatches = isSelectionCurrent(selection)
             let frontmost = self.frontmostPID()
-            let matches = generationMatches && (frontmost == pid || frontmost == ProcessInfo.processInfo.processIdentifier)
+            let matches = generationMatches && (
+                frontmost == pid
+                || frontmost == ProcessInfo.processInfo.processIdentifier
+                || (isNonActivating && frontmost == initialFrontmostPID)
+            )
             if !matches {
                 Log.selection.debug("[Trace#\(selection.traceID ?? 0, privacy: .public)] native Copy refused: generationCurrent=\(generationMatches, privacy: .public) sourcePID=\(pid, privacy: .public) frontmostPID=\(frontmost ?? -1, privacy: .public)")
             }
             return matches
         }
         guard sourceIsCurrent() else { throw CopyFailure.targetChanged }
+        if isNonActivating, self.frontmostPID() != pid, !(await SelectionCenter.isApplicationActive(sourceApp)) {
+            throw CopyFailure.targetChanged
+        }
         let useMenuCopy = selection.appPolicy.useMenuCopy || selection.appPolicy.capture.allowed == [.menuCopy]
         let timeout: TimeInterval = BrowserDetector.isBrowser(bundleIdentifier: selection.sourceApp.bundleID) ? 0.4 : 0.25
 
@@ -616,12 +633,25 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             guard sourceIsCurrent() else { throw CopyFailure.targetChanged }
             let initialCount = board.changeCount
 
-            self.appActivator(sourceApp)
+            let needsActivate: Bool
+            if !isNonActivating {
+                needsActivate = true
+            } else {
+                needsActivate = !(await SelectionCenter.isApplicationActive(sourceApp))
+            }
+            if needsActivate {
+                self.appActivator(sourceApp)
+            }
             let active = await self.targetActiveChecker(sourceApp)
-            guard active, isSelectionCurrent(selection),
-                  self.frontmostPID() == pid else { throw CopyFailure.targetChanged }
+            let frontMatches = self.frontmostPID() == pid
+            let nonActivatingStillStable = isNonActivating && self.frontmostPID() == initialFrontmostPID
+            guard active, isSelectionCurrent(selection), (frontMatches || nonActivatingStillStable) else {
+                throw CopyFailure.targetChanged
+            }
             let canPost: @MainActor () -> Bool = {
-                isSelectionCurrent(selection) && self.frontmostPID() == pid && !Task.isCancelled
+                isSelectionCurrent(selection)
+                    && (self.frontmostPID() == pid || (isNonActivating && self.frontmostPID() == initialFrontmostPID))
+                    && !Task.isCancelled
             }
             guard canPost() else { throw CopyFailure.targetChanged }
             guard !self.copyOverlayPresent() else {
@@ -790,6 +820,10 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
 
     private func activateTarget(_ targetApp: NSRunningApplication?) async throws {
         guard let targetApp else { try Task.checkCancellation(); return }
+        if targetApp.activationPolicy != .regular, await targetActiveChecker(targetApp) {
+            try Task.checkCancellation()
+            return
+        }
         appActivator(targetApp)
         guard await targetActiveChecker(targetApp), !Task.isCancelled else {
             throw OpenSelectionError.targetUnavailable

@@ -106,4 +106,45 @@ final class SelectionCaptureOperationTests: XCTestCase {
         XCTAssertEqual(result.text, "Fallback text")
         XCTAssertEqual(result.strategy, .keyboardCopy)
     }
+
+    func testCaptureAllowsNonActivatingFocusedTargetOverDifferentFrontmost() async throws {
+        let board = makeBoard()
+        defer { board.releaseGlobally() }
+
+        let op = SelectionCaptureOperation(
+            frontmostPID: { 49533 },
+            targetActiveChecker: { pid in pid == 70452 },
+            activateSource: { _ in true },
+            pasteboard: board,
+            postCopy: {
+                board.clearContents()
+                board.setString("Panel rich text", forType: .string)
+            },
+            isOverlayPresent: { false },
+            pasteboardAccess: PasteboardAccessPolicy(read: { .allowed })
+        )
+        let response = await op.capture(
+            sourcePID: 70452,
+            bundleIdentifier: "com.example.panel",
+            useMenuCopy: false
+        )
+        let result = try XCTUnwrap(response.result)
+        XCTAssertEqual(result.text, "Panel rich text")
+
+        let lostFocusOp = SelectionCaptureOperation(
+            frontmostPID: { 49533 },
+            targetActiveChecker: { _ in false },
+            activateSource: { _ in true },
+            pasteboard: board,
+            postCopy: { XCTFail("Should not post copy when non-activating target lost focus") },
+            isOverlayPresent: { false },
+            pasteboardAccess: PasteboardAccessPolicy(read: { .allowed })
+        )
+        let lostResponse = await lostFocusOp.capture(
+            sourcePID: 70452,
+            bundleIdentifier: "com.example.panel",
+            useMenuCopy: false
+        )
+        XCTAssertEqual(lostResponse.status, .targetChanged)
+    }
 }

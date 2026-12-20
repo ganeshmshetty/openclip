@@ -39,6 +39,9 @@ internal final class DoubleTapModifierMonitor {
     internal var frontmostAppProvider: @MainActor () -> NSRunningApplication? = {
         NSWorkspace.shared.frontmostApplication
     }
+    internal var focusedAppProvider: @MainActor () async -> NSRunningApplication? = {
+        await SelectionCenter.focusedApplication()
+    }
     internal var currentMouseLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
     internal var now: @MainActor () -> Date = { Date() }
     internal var isExcludedBundle: @MainActor (String) -> Bool = { AppFilter.isExcluded(bundleID: $0) }
@@ -242,13 +245,8 @@ internal final class DoubleTapModifierMonitor {
         }
 
         guard let frontApp = frontmostAppProvider() else { return }
-        if let bundleID = frontApp.bundleIdentifier, isExcludedBundle(bundleID) {
-            return
-        }
         let targetApp = TargetApp(frontApp)
         guard targetApp.ruleIdentifier != nil else { return }
-        let initialPolicy = policyResolver(targetApp)
-        guard !initialPolicy.disabled else { return }
 
         triggerTask?.cancel()
         let taskID = UUID()
@@ -264,9 +262,31 @@ internal final class DoubleTapModifierMonitor {
         targetApp: TargetApp,
         taskID: UUID
     ) async {
+        let focused = await focusedAppProvider()
+        guard activeTriggerID == taskID, !Task.isCancelled else { return }
+        let resolvedApp = SelectionCenter.preferredActiveApplication(frontmost: frontApp, focused: focused) ?? frontApp
+        let resolvedTarget = TargetApp(resolvedApp)
+        let isNonActivating = resolvedApp.processIdentifier != frontApp.processIdentifier
+        let initialFrontPID = frontApp.processIdentifier
+        if let bundleID = resolvedApp.bundleIdentifier, isExcludedBundle(bundleID) {
+            return
+        }
+        guard resolvedTarget.ruleIdentifier != nil else { return }
+        guard !policyResolver(resolvedTarget).disabled else { return }
+
+        let asyncAuth: (@MainActor () async -> Bool)?
+        if isNonActivating {
+            asyncAuth = { [weak self] in
+                guard let self else { return false }
+                return (await self.focusedAppProvider())?.processIdentifier == resolvedApp.processIdentifier
+            }
+        } else {
+            asyncAuth = nil
+        }
+
         let response = await ExplicitSelectionTrigger.collect(.init(
-            frontmostApp: frontApp,
-            requestedPID: frontApp.processIdentifier,
+            frontmostApp: resolvedApp,
+            requestedPID: resolvedApp.processIdentifier,
             selectionMonitor: selectionMonitor,
             popupController: popupController,
             selectionCenter: selectionCenter,
@@ -288,12 +308,19 @@ internal final class DoubleTapModifierMonitor {
                     return false
                 }
                 guard !self.isCaptureTextActive() else { return false }
-                guard let currentApp = self.frontmostAppProvider(),
-                      currentApp.processIdentifier == requiredPID else { return false }
+                guard let currentFront = self.frontmostAppProvider() else { return false }
+                let activeApp: NSRunningApplication
+                if isNonActivating {
+                    guard currentFront.processIdentifier == initialFrontPID else { return false }
+                    activeApp = resolvedApp
+                } else {
+                    guard currentFront.processIdentifier == requiredPID else { return false }
+                    activeApp = currentFront
+                }
                 if let popupController = self.popupController {
                     if popupController.cardIsModal,
                        let cardSourceBundleID = popupController.sourceAppBundleID,
-                       let activeBundleID = currentApp.bundleIdentifier,
+                       let activeBundleID = activeApp.bundleIdentifier,
                        cardSourceBundleID == activeBundleID {
                         return false
                     }
@@ -301,10 +328,10 @@ internal final class DoubleTapModifierMonitor {
                         return false
                     }
                 }
-                if let bundleID = currentApp.bundleIdentifier, self.isExcludedBundle(bundleID) {
+                if let bundleID = activeApp.bundleIdentifier, self.isExcludedBundle(bundleID) {
                     return false
                 }
-                let currentTarget = TargetApp(currentApp)
+                let currentTarget = TargetApp(activeApp)
                 guard currentTarget.ruleIdentifier != nil else { return false }
                 guard !self.policyResolver(currentTarget).disabled else { return false }
                 if self.settingsStore.get(.isAppEnabled) {
@@ -312,6 +339,7 @@ internal final class DoubleTapModifierMonitor {
                 }
                 return true
             },
+            isAsyncAuthorized: asyncAuth,
             deniedStatus: { _ in .targetChanged },
             allowsCachedClipboardFallback: false,
             probePasteWhenCachedCanPasteMissing: true,
