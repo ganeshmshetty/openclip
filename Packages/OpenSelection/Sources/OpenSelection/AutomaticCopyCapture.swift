@@ -239,6 +239,7 @@ internal enum AutomaticCopyCapture {
         frontmostPID: @escaping @MainActor () -> pid_t?,
         menuState: @MainActor (pid_t) async -> CopyMenuState,
         overlayPresent: @escaping @MainActor () -> Bool,
+        targetStillActive: (@MainActor () async -> Bool)? = nil,
         diagnostics: (any DiagnosticSink)? = nil
     ) async -> InternalReadResponse {
         if Task.isCancelled { return InternalReadResponse(status: .cancelled) }
@@ -325,6 +326,9 @@ internal enum AutomaticCopyCapture {
             )
         }
         if Task.isCancelled { return InternalReadResponse(status: .cancelled) }
+        if let targetStillActive, !(await targetStillActive()) {
+            return InternalReadResponse(status: .targetChanged)
+        }
         guard frontmostPID() == pid else { return InternalReadResponse(status: .targetChanged) }
 
         let engine = PasteboardCopyEngine(

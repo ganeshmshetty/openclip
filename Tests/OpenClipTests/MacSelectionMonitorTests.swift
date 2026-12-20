@@ -622,6 +622,48 @@ final class MacSelectionMonitorTests: XCTestCase {
         }
     }
 
+    func testProcessEventAcceptsAXFocusedNonActivatingAppOverFrontmost() async {
+        let console = MockTestApp(bundleID: "com.apple.Console", pid: 16961)
+        let tinycast = MockTestApp(bundleID: "com.abueammar.tinycast", pid: 782)
+        let monitor = makeMonitor()
+        monitor.frontmostAppProvider = { console }
+        monitor.focusedAppProvider = { tinycast }
+
+        var delivered: SelectionContext?
+        monitor.onSelection = { context, _ in delivered = context }
+
+        let event = makeEvent(
+            text: "tinycast selection",
+            app: TargetApp(bundleID: "com.abueammar.tinycast", name: "Tinycast", pid: 782)
+        )
+
+        let handled = await monitor.processEvent(event)
+        XCTAssertTrue(handled)
+        XCTAssertEqual(delivered?.sourceApp.bundleID, "com.abueammar.tinycast")
+        XCTAssertEqual(delivered?.text, "tinycast selection")
+    }
+
+    func testProcessEventRejectsWhenNeitherFrontmostNorFocusedMatches() async {
+        let console = MockTestApp(bundleID: "com.apple.Console", pid: 16961)
+        let other = MockTestApp(bundleID: "com.example.other", pid: 999)
+        let monitor = makeMonitor()
+        monitor.frontmostAppProvider = { console }
+        monitor.focusedAppProvider = { other }
+
+        var delivered: SelectionContext?
+        monitor.onSelection = { context, _ in delivered = context }
+
+        let event = makeEvent(
+            text: "stale selection",
+            app: TargetApp(bundleID: "com.abueammar.tinycast", name: "Tinycast", pid: 782)
+        )
+
+        let handled = await monitor.processEvent(event)
+        XCTAssertFalse(handled)
+        XCTAssertNil(delivered)
+        XCTAssertEqual(monitor.lastReadResponse?.status, .targetChanged)
+    }
+
     private func waitUntil(
         timeout: TimeInterval = 1.0,
         condition: @escaping @MainActor () -> Bool

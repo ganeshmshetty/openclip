@@ -99,6 +99,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
     private let scriptRunner: ScriptRunner
     private let menuProbe: CopyMenuProbe?
     private let frontmostPID: @MainActor @Sendable () -> pid_t?
+    private let targetActiveChecker: (@MainActor @Sendable (pid_t) async -> Bool)?
     private let isOverlayPresent: @MainActor @Sendable (CGPoint) -> Bool
     private let mouseLocation: @MainActor @Sendable () -> CGPoint
     private let waitForModifiers: @MainActor @Sendable () async -> Void
@@ -120,6 +121,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         self.scriptRunner = scriptRunner
         self.menuProbe = nil
         self.frontmostPID = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        self.targetActiveChecker = nil
         self.isOverlayPresent = {
             CopyTriggerGate.isForeignOverlayPresent(at: $0, intent: .explicitUserCopy)
         }
@@ -138,6 +140,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         menuPress: @escaping MenuPress = Self.pressEditCopyMenu,
         scriptRunner: @escaping ScriptRunner = Self.defaultScriptRunner,
         frontmostPID: @escaping @MainActor @Sendable () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+        targetActiveChecker: (@MainActor @Sendable (pid_t) async -> Bool)? = nil,
         isOverlayPresent: (@MainActor @Sendable (CGPoint) -> Bool)? = nil,
         mouseLocation: @escaping @MainActor @Sendable () -> CGPoint = { NSEvent.mouseLocation },
         waitForModifiers: @escaping @MainActor @Sendable () async -> Void = { await KeyboardEventPoster.waitForConflictingModifiersToRelease() },
@@ -187,6 +190,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         self.scriptRunner = scriptRunner
         self.menuProbe = menuProbe
         self.frontmostPID = frontmostPID
+        self.targetActiveChecker = targetActiveChecker
         self.isOverlayPresent = isOverlayPresent ?? {
             CopyTriggerGate.isForeignOverlayPresent(at: $0, intent: .explicitUserCopy, diagnostics: diagnostics)
         }
@@ -205,6 +209,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         menuPress: @escaping MenuPress = Self.pressEditCopyMenu,
         scriptRunner: @escaping ScriptRunner = Self.defaultScriptRunner,
         frontmostPID: @escaping @MainActor @Sendable () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+        targetActiveChecker: (@MainActor @Sendable (pid_t) async -> Bool)? = nil,
         isOverlayPresent: (@MainActor @Sendable (CGPoint) -> Bool)? = nil,
         mouseLocation: @escaping @MainActor @Sendable () -> CGPoint = { NSEvent.mouseLocation },
         waitForModifiers: @escaping @MainActor @Sendable () async -> Void = { await KeyboardEventPoster.waitForConflictingModifiersToRelease() },
@@ -819,24 +824,46 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 if isExplicitPull {
                     let waitForModifiers = self.waitForModifiers
                     let frontmostPID = self.frontmostPID
+                    let activeChecker = self.targetActiveChecker
                     let isOverlayPresent = self.isOverlayPresent
                     let mouseLocation = self.mouseLocation
                     let initialFrontmost = await MainActor.run { frontmostPID() }
+                    let targetPID = app.pid
+                    let isNonActivatingTarget: Bool = {
+                        guard let targetPID, targetPID > 0, targetPID != initialFrontmost else { return false }
+                        if activeChecker != nil { return true }
+                        return NSRunningApplication(processIdentifier: targetPID)?.activationPolicy != .regular
+                    }()
                     let targetCheck: @MainActor @Sendable () -> Bool = {
                         if let frontmost = frontmostPID() {
-                            if let pid = app.pid, pid > 0 {
-                                return frontmost == pid
+                            if let pid = targetPID, pid > 0 {
+                                if frontmost == pid { return true }
+                                if isNonActivatingTarget, let initialFrontmost {
+                                    return frontmost == initialFrontmost
+                                }
+                                return false
                             } else if let initialFrontmost {
                                 return frontmost == initialFrontmost
                             }
                             return true
                         }
-                        return app.pid == nil && initialFrontmost == nil
+                        return targetPID == nil && initialFrontmost == nil
                     }
                     isTargetActive = targetCheck
                     asyncTrigger = { @MainActor isEngineAuthorized in
                         await waitForModifiers()
                         guard !Task.isCancelled, isEngineAuthorized(), targetCheck() else { return }
+                        if isNonActivatingTarget, let pid = targetPID, pid > 0, frontmostPID() != pid {
+                            let stillFocused: Bool
+                            if let activeChecker {
+                                stillFocused = await activeChecker(pid)
+                            } else if let runningApp = NSRunningApplication(processIdentifier: pid) {
+                                stillFocused = await FocusedAppIdentity.isTargetActive(runningApp)
+                            } else {
+                                stillFocused = false
+                            }
+                            guard stillFocused, !Task.isCancelled, isEngineAuthorized(), targetCheck() else { return }
+                        }
                         guard !isOverlayPresent(mouseLocation()) else { return }
                         postKey(copyKey, .maskCommand)
                     }

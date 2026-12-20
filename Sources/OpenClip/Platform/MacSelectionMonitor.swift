@@ -44,6 +44,9 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     internal var frontmostAppProvider: @MainActor () -> NSRunningApplication? = {
         NSWorkspace.shared.frontmostApplication
     }
+    internal var focusedAppProvider: @MainActor () async -> NSRunningApplication? = {
+        await SelectionCenter.focusedApplication()
+    }
     internal var currentMouseLocation: @MainActor () -> CGPoint = {
         NSEvent.mouseLocation
     }
@@ -375,7 +378,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             notePasteboardAccessDenied()
         }
 
-        if !isSelectionSourceActive(event.app) {
+        if !(await isSelectionSourceActive(event.app)) {
             recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
@@ -406,7 +409,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             return false
         }
 
-        if !isSelectionSourceActive(event.app) {
+        if !(await isSelectionSourceActive(event.app)) {
             recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
@@ -437,7 +440,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             recordRead(.init(status: .cancelled))
             return false
         }
-        if !isSelectionSourceActive(event.app) {
+        if !(await isSelectionSourceActive(event.app)) {
             recordRead(.init(status: .targetChanged))
             return false
         }
@@ -478,7 +481,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             return false
         }
 
-        if !isSelectionSourceActive(event.app) {
+        if !(await isSelectionSourceActive(event.app)) {
             recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
@@ -513,7 +516,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             return false
         }
 
-        if !isSelectionSourceActive(event.app) {
+        if !(await isSelectionSourceActive(event.app)) {
             recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
@@ -528,7 +531,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                     recordRead(.init(status: .cancelled))
                     return false
                 }
-                if !isSelectionSourceActive(event.app) {
+                if !(await isSelectionSourceActive(event.app)) {
                     recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
                     return false
                 }
@@ -573,7 +576,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             pasteTargetAvailable: canPaste
         )
 
-        if !isSelectionSourceActive(event.app) {
+        if !(await isSelectionSourceActive(event.app)) {
             recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
@@ -585,7 +588,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             recordRead(.init(status: .cancelled))
             return false
         }
-        if !isSelectionSourceActive(event.app) {
+        if !(await isSelectionSourceActive(event.app)) {
             recordRead(.init(status: Task.isCancelled ? .cancelled : .targetChanged))
             return false
         }
@@ -633,13 +636,23 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         ownWindowFrames().contains { $0.contains(point) }
     }
 
-    private func isSelectionSourceActive(_ targetApp: TargetApp) -> Bool {
+    private func isSelectionSourceActive(_ targetApp: TargetApp) async -> Bool {
         guard !Task.isCancelled, !isPaused, !shouldSuppress(for: targetApp.bundleID),
               let frontmost = frontmostAppProvider() else { return false }
+        let frontmostMatches: Bool
         if let pid = targetApp.pid {
-            return frontmost.processIdentifier == pid
+            frontmostMatches = frontmost.processIdentifier == pid
+        } else {
+            frontmostMatches = TargetApp(frontmost).isSameApp(as: targetApp)
         }
-        return TargetApp(frontmost).isSameApp(as: targetApp)
+        if frontmostMatches { return true }
+        guard let focused = await focusedAppProvider() else { return false }
+        guard !Task.isCancelled, !isPaused, !shouldSuppress(for: targetApp.bundleID),
+              frontmostAppProvider() != nil else { return false }
+        if let pid = targetApp.pid {
+            return focused.processIdentifier == pid
+        }
+        return TargetApp(focused).isSameApp(as: targetApp)
     }
 
     private func notePasteboardAccessDenied() {

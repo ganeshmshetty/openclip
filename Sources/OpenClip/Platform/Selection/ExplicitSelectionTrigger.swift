@@ -24,12 +24,61 @@ internal enum ExplicitSelectionTrigger {
         let currentMouseLocation: @MainActor () -> CGPoint
         let now: @MainActor () -> Date
         let isAuthorized: @MainActor (_ frontApp: NSRunningApplication, _ requiredPID: pid_t, _ generation: UInt64?) -> Bool
+        let isAsyncAuthorized: (@MainActor () async -> Bool)?
         let deniedStatus: @MainActor (_ frontApp: NSRunningApplication) -> SelectionTriggerStatus
         let allowsCachedClipboardFallback: Bool
         let probePasteWhenCachedCanPasteMissing: Bool
         let allowsClipboardFallback: Bool
         let allowsEmptyText: Bool
         let onClipboardFallback: (@MainActor (_ changeCount: Int, _ text: String) -> Void)?
+
+        init(
+            frontmostApp: NSRunningApplication?,
+            requestedPID: pid_t?,
+            selectionMonitor: (any SelectionMonitoring)?,
+            popupController: PopupWindowController?,
+            selectionCenter: SelectionCenter,
+            captureSelection: (@MainActor (NSRunningApplication) async -> CaptureOutcome)?,
+            pasteboardAccessProvider: @escaping @MainActor () -> PasteboardAccess,
+            clipboardPasteboard: NSPasteboard,
+            didLogPasteboardDenied: Bool,
+            updatePasteboardDeniedFlag: @escaping @MainActor (_ didLogDenied: Bool) -> Void,
+            policyResolver: @escaping @MainActor (TargetApp) -> AppPolicyContext,
+            documentURLProvider: @escaping @MainActor (NSRunningApplication) async -> URL?,
+            currentMouseLocation: @escaping @MainActor () -> CGPoint,
+            now: @escaping @MainActor () -> Date,
+            isAuthorized: @escaping @MainActor (_ frontApp: NSRunningApplication, _ requiredPID: pid_t, _ generation: UInt64?) -> Bool,
+            isAsyncAuthorized: (@MainActor () async -> Bool)? = nil,
+            deniedStatus: @escaping @MainActor (_ frontApp: NSRunningApplication) -> SelectionTriggerStatus,
+            allowsCachedClipboardFallback: Bool,
+            probePasteWhenCachedCanPasteMissing: Bool,
+            allowsClipboardFallback: Bool,
+            allowsEmptyText: Bool,
+            onClipboardFallback: (@MainActor (_ changeCount: Int, _ text: String) -> Void)?
+        ) {
+            self.frontmostApp = frontmostApp
+            self.requestedPID = requestedPID
+            self.selectionMonitor = selectionMonitor
+            self.popupController = popupController
+            self.selectionCenter = selectionCenter
+            self.captureSelection = captureSelection
+            self.pasteboardAccessProvider = pasteboardAccessProvider
+            self.clipboardPasteboard = clipboardPasteboard
+            self.didLogPasteboardDenied = didLogPasteboardDenied
+            self.updatePasteboardDeniedFlag = updatePasteboardDeniedFlag
+            self.policyResolver = policyResolver
+            self.documentURLProvider = documentURLProvider
+            self.currentMouseLocation = currentMouseLocation
+            self.now = now
+            self.isAuthorized = isAuthorized
+            self.isAsyncAuthorized = isAsyncAuthorized
+            self.deniedStatus = deniedStatus
+            self.allowsCachedClipboardFallback = allowsCachedClipboardFallback
+            self.probePasteWhenCachedCanPasteMissing = probePasteWhenCachedCanPasteMissing
+            self.allowsClipboardFallback = allowsClipboardFallback
+            self.allowsEmptyText = allowsEmptyText
+            self.onClipboardFallback = onClipboardFallback
+        }
     }
 
     static func collect(_ request: Request) async -> SelectionTriggerResponse {
@@ -41,6 +90,12 @@ internal enum ExplicitSelectionTrigger {
         let requiredPID = request.requestedPID ?? frontApp.processIdentifier
         let isTriggerAuthorized: @MainActor () -> Bool = {
             !Task.isCancelled && request.isAuthorized(frontApp, requiredPID, generation)
+        }
+        let isTriggerAuthorizedAsync: @MainActor () async -> Bool = {
+            guard isTriggerAuthorized() else { return false }
+            guard let check = request.isAsyncAuthorized else { return true }
+            guard await check() else { return false }
+            return isTriggerAuthorized()
         }
 
         func denied() -> SelectionTriggerResponse {
@@ -56,7 +111,7 @@ internal enum ExplicitSelectionTrigger {
         var policy = request.policyResolver(targetApp)
         if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: targetApp.bundleID, policy: policy) {
             let url = await request.documentURLProvider(frontApp)
-            guard isTriggerAuthorized() else { return denied() }
+            guard await isTriggerAuthorizedAsync() else { return denied() }
             policy = request.policyResolver(targetApp)
             if policy.disabled || WebsitePolicyGate.isDisabled(url: url, policy: policy) {
                 return SelectionTriggerResponse(status: .policyBlocked)
@@ -64,7 +119,7 @@ internal enum ExplicitSelectionTrigger {
         }
 
         if let monitored = await request.selectionMonitor?.currentSelection(for: targetApp) {
-            guard isTriggerAuthorized() else { return denied() }
+            guard await isTriggerAuthorizedAsync() else { return denied() }
             let text = monitored.context.text
             let cacheAllowed = request.allowsCachedClipboardFallback || !monitored.context.isClipboardFallback
             if cacheAllowed,
@@ -75,7 +130,7 @@ internal enum ExplicitSelectionTrigger {
                     canPaste = cachedCanPaste
                 } else if request.probePasteWhenCachedCanPasteMissing {
                     canPaste = await request.popupController?.preparePasteProbe(for: frontApp, policy: policy).value
-                    guard isTriggerAuthorized() else { return denied() }
+                    guard await isTriggerAuthorizedAsync() else { return denied() }
                 } else {
                     canPaste = nil
                 }
@@ -109,7 +164,7 @@ internal enum ExplicitSelectionTrigger {
             await request.selectionCenter.capture(in: frontApp, formats: .text, policy: policy.capture)
         }
 
-        guard isTriggerAuthorized() else { return denied() }
+        guard await isTriggerAuthorizedAsync() else { return denied() }
 
         var retrievedText = ""
         var selectionBounds: CGRect?
@@ -191,7 +246,7 @@ internal enum ExplicitSelectionTrigger {
         )
         let canPaste = await probeTask?.value
         context = context.with(pasteTargetAvailable: canPaste)
-        guard isTriggerAuthorized() else { return denied() }
+        guard await isTriggerAuthorizedAsync() else { return denied() }
         return SelectionTriggerResponse(
             context: context,
             canPaste: canPaste,
