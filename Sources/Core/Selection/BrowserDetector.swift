@@ -84,7 +84,8 @@ public enum BrowserDetector: Sendable {
 
     private static let otherBrowserPatterns: [String] = [
         "com.duckduckgo.macos.browser",
-        "net.imput.SigmaOS"
+        "net.imput.SigmaOS",
+        "dk.kildahl.cra.*"
     ]
 
     private static let browserPatterns: [String] =
