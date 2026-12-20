@@ -49,6 +49,7 @@ public enum PopupHoverTarget: Hashable, Sendable {
 struct PopupHoverFrameSnapshot: Equatable, Sendable {
     var frames: [PopupHoverTarget: CGRect] = [:]
     var spaceWidth: CGFloat = 0
+    var spaceMinX: CGFloat? = nil
 }
 
 struct PopupHoverFramePreferenceKey: PreferenceKey {
@@ -59,6 +60,9 @@ struct PopupHoverFramePreferenceKey: PreferenceKey {
         value.frames.merge(next.frames, uniquingKeysWith: { _, new in new })
         if next.spaceWidth > 0 {
             value.spaceWidth = next.spaceWidth
+        }
+        if let spaceMinX = next.spaceMinX {
+            value.spaceMinX = spaceMinX
         }
     }
 }
@@ -83,16 +87,19 @@ extension View {
         }
     }
 
-    /// Declares the bar-local `popupHoverSpace` coordinate space and reports its width in the
-    /// same preference pass as button frames so panel-local pointer coordinates can be mapped
-    /// without drift while the outer transparent panel pre-expands or settles during pagination.
+    /// Declares the bar-local `popupHoverSpace` coordinate space and reports its width and origin
+    /// inside `popupPanelSpace` in the same preference pass as button frames so panel-local
+    /// coordinates stay atomic while the outer transparent panel pre-expands or settles.
     func popupHoverSpace() -> some View {
         coordinateSpace(name: "popupHoverSpace")
             .background {
                 GeometryReader { proxy in
                     Color.clear.preference(
                         key: PopupHoverFramePreferenceKey.self,
-                        value: PopupHoverFrameSnapshot(spaceWidth: proxy.size.width)
+                        value: PopupHoverFrameSnapshot(
+                            spaceWidth: proxy.size.width,
+                            spaceMinX: proxy.frame(in: .named("popupPanelSpace")).minX
+                        )
                     )
                 }
             }

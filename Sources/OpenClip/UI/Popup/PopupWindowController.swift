@@ -186,6 +186,7 @@ public class PopupWindowController {
     private var isPageWidthMorphing = false
     private var pendingPageTargetSize: CGSize?
     private var pageWidthSettleTask: Task<Void, Never>?
+    private var pageWidthSettleGeneration = 0
     var pageMorphSettleDelayNanoseconds: UInt64 = PopupMetrics.pageMorphSettleNanoseconds
     var reduceMotionProvider: @MainActor () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
@@ -1262,11 +1263,13 @@ public class PopupWindowController {
             }
         }
         pageWidthSettleTask?.cancel()
+        pageWidthSettleGeneration += 1
+        let settleGeneration = pageWidthSettleGeneration
         let settleDelay = pageMorphSettleDelayNanoseconds
         pageWidthSettleTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(nanoseconds: settleDelay) }
             catch { return }
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.pageWidthSettleGeneration == settleGeneration else { return }
             if let pending = self.pendingPageTargetSize {
                 self.settlePageWidthMorph(to: pending)
             } else if let contentView = self.panel?.contentView as? PopupPanel.ContentView {
@@ -1302,6 +1305,7 @@ public class PopupWindowController {
         pendingPageTargetSize = targetSize
         pageWidthSettleTask?.cancel()
         pageWidthSettleTask = nil
+        pageWidthSettleGeneration += 1
 
         if let contentView = panel.contentView as? PopupPanel.ContentView {
             contentView.activeContentWidth = targetSize.width
@@ -1323,11 +1327,12 @@ public class PopupWindowController {
         }
         updatePopupHover(at: pointerLocationProvider())
 
+        let settleGeneration = pageWidthSettleGeneration
         let settleDelay = pageMorphSettleDelayNanoseconds
         pageWidthSettleTask = Task { @MainActor [weak self] in
             do { try await Task.sleep(nanoseconds: settleDelay) }
             catch { return }
-            guard let self else { return }
+            guard let self, !Task.isCancelled, self.pageWidthSettleGeneration == settleGeneration else { return }
             self.settlePageWidthMorph(to: targetSize)
         }
     }
@@ -1335,6 +1340,7 @@ public class PopupWindowController {
     private func settlePageWidthMorph(to targetSize: CGSize) {
         pageWidthSettleTask?.cancel()
         pageWidthSettleTask = nil
+        pageWidthSettleGeneration += 1
         isPageWidthMorphing = false
         pendingPageTargetSize = nil
         guard let panel, panel.isVisible else { return }
@@ -1352,6 +1358,7 @@ public class PopupWindowController {
     private func cancelPageWidthMorph() {
         pageWidthSettleTask?.cancel()
         pageWidthSettleTask = nil
+        pageWidthSettleGeneration += 1
         isPageWidthMorphing = false
         pendingPageTargetSize = nil
         if let contentView = panel?.contentView as? PopupPanel.ContentView,
@@ -1494,6 +1501,7 @@ public class PopupWindowController {
         exitKeyMode() // allowsKey=false + reactivate previousFrontmostApp
         previousFrontmostApp = nil // hide() is the only thing that ends the key-mode session
         panel?.orderOut(nil)
+        panel?.contentView = nil
         removeMonitors()
         currentContext = nil
         currentActionContext = nil

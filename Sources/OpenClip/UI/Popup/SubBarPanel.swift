@@ -10,7 +10,16 @@ import Core
 @MainActor
 public class SubBarPanel: NSPanel {
     /// Controls how horizontal width changes anchor the sub-bar window (e.g. .right for pagination).
-    public var horizontalAnchor: PopupPanel.HorizontalAnchor = .none
+    public var horizontalAnchor: PopupPanel.HorizontalAnchor = .none {
+        didSet {
+            if horizontalAnchor != .center {
+                anchoredCenterX = nil
+            } else if oldValue != .center, frame.width > 0 {
+                anchoredCenterX = frame.midX
+            }
+        }
+    }
+    private var anchoredCenterX: CGFloat?
 
     public init() {
         super.init(
@@ -45,7 +54,9 @@ public class SubBarPanel: NSPanel {
             case .none:
                 unconstrainedX = clamped.origin.x
             case .center:
-                unconstrainedX = self.frame.midX - clamped.width / 2
+                let centerX = anchoredCenterX ?? self.frame.midX
+                anchoredCenterX = centerX
+                unconstrainedX = centerX - clamped.width / 2
             case .left:
                 unconstrainedX = self.frame.minX
             case .right:

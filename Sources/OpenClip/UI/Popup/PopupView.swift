@@ -110,6 +110,7 @@ public struct PopupView: View {
     
     @State private var currentPage = 0
     @State private var pageDirection: Int = 1
+    @State private var pageFlipGeneration: Int = 0
     /// Deliberately not `@ObservedObject`: `location` publishes on every mouse move. Subscribing only to
     /// `hoverState.$location` keeps `hoveredTarget` changing only when the hit-test result changes.
     private let hoverState: PopupHoverState
@@ -128,6 +129,7 @@ public struct PopupView: View {
     @State private var hoveredTarget: PopupHoverTarget?
     @State private var hoverFrames: [PopupHoverTarget: CGRect] = [:]
     @State private var hoverSpaceWidth: CGFloat = 0
+    @State private var hoverSpaceMinX: CGFloat? = nil
     @State private var isShowingCompletions: Bool
     @State private var isProcessingAI: Bool = false
     @State private var aiTask: Task<Void, Never>? = nil
@@ -411,7 +413,11 @@ public struct PopupView: View {
         let clamped = max(0, min(targetPage, totalPages - 1))
         guard clamped != currentPage else { return }
         pageDirection = explicitDirection ?? (clamped > currentPage ? 1 : -1)
+        pageFlipGeneration += 1
+        let generation = pageFlipGeneration
         let performFlip = {
+            guard generation == pageFlipGeneration else { return }
+            tooltipPresenter.reset { onHideTooltip?() }
             withAnimation(PopupMetrics.pageSpring) {
                 currentPage = clamped
             }
@@ -419,7 +425,7 @@ public struct PopupView: View {
         let didPreExpand = onPaginationAnchor?(anchor, expectedPanelWidth(forPage: clamped)) ?? false
         if didPreExpand {
             // Wait one run-loop tick so CoreAnimation commits the non-animated NSHostingView
-            // bounds expansion before SwiftUI opens the spring transaction.
+            // bounds expansion before SwiftUI opens the transition transaction.
             DispatchQueue.main.async(execute: performFlip)
         } else {
             performFlip()
@@ -430,7 +436,7 @@ public struct PopupView: View {
         guard !isStatic, delta != 0 else { return }
         let target = PopupPageLayout.steppedPage(currentPage: currentPage, delta: delta, pageCount: totalPages)
         guard target != currentPage else { return }
-        transitionMainBarPage(to: target, anchor: .center, direction: delta > 0 ? 1 : -1)
+        transitionMainBarPage(to: target, anchor: modeStore.paginationHorizontalAnchor, direction: delta > 0 ? 1 : -1)
     }
 
     /// True when the contextual island is drawn after (to the right of) the standard island.
@@ -474,14 +480,19 @@ public struct PopupView: View {
                 maxWidth: (!isStatic && modeStore.mode == .actions) ? .infinity : nil,
                 alignment: modeStore.paginationHorizontalAnchor.swiftUIAlignment
             )
+            .coordinateSpace(name: "popupPanelSpace")
             .animation(nil, value: modeStore.paginationHorizontalAnchor)
             .onPreferenceChange(PopupHoverFramePreferenceKey.self) { snapshot in
                 MainActor.assumeIsolated {
+                    let framesChanged = snapshot.frames != hoverFrames
+                        || snapshot.spaceWidth != hoverSpaceWidth
+                        || snapshot.spaceMinX != hoverSpaceMinX
                     hoverFrames = snapshot.frames
                     hoverSpaceWidth = snapshot.spaceWidth
-                    updateHoveredTarget(for: hoverState.location)
+                    hoverSpaceMinX = snapshot.spaceMinX
+                    updateHoveredTarget(for: hoverState.location, allowPointerOverride: false)
                     publishNavigationContext(visiblePage: syncedNavigationPage)
-                    if modeStore.keyboardNavigation.isActive {
+                    if modeStore.keyboardNavigation.isActive || (framesChanged && tooltipPresenter.isHot && hoveredTarget != nil) {
                         updateTooltip(for: hoveredTarget)
                     }
                 }
@@ -495,15 +506,15 @@ public struct PopupView: View {
                 syncKeyboardHighlight()
             }
             .onReceive(hoverState.$location) { location in
-                updateHoveredTarget(for: location)
+                updateHoveredTarget(for: location, allowPointerOverride: true)
             }
             .onChange(of: modeStore.paginationHorizontalAnchor) { _, _ in
-                updateHoveredTarget(for: hoverState.location)
+                updateHoveredTarget(for: hoverState.location, allowPointerOverride: false)
             }
             .onChange(of: modeStore.keyboardNavigation) { _, nav in
                 guard !isStatic else { return }
                 if nav.isActive && nav.mainBarPage != currentPage {
-                    transitionMainBarPage(to: nav.mainBarPage, anchor: .center)
+                    transitionMainBarPage(to: nav.mainBarPage, anchor: modeStore.paginationHorizontalAnchor)
                 }
                 syncKeyboardHighlight()
             }
@@ -514,7 +525,7 @@ public struct PopupView: View {
             .onChange(of: modeStore.completionToggleRequest) { _, request in
                 guard !isStatic, let request, hasCompletions else { return }
                 guard isShowingCompletions != request.show else { return }
-                onPaginationAnchor?(.left)
+                _ = onPaginationAnchor?(.left, nil)
                 isShowingCompletions = request.show
             }
             .onChange(of: inCompletionMode) { _, _ in
@@ -631,36 +642,27 @@ public struct PopupView: View {
 
     @ViewBuilder
     private var mainBarStyled: some View {
-        if inCompletionMode {
-            completionHStack
-                .popupCardChrome(
-                    cornerRadius: cornerRadius,
-                    effectiveTheme: effectiveTheme,
-                    colorScheme: effectiveColorScheme
-                )
-                .environment(\.colorScheme, effectiveColorScheme)
-        } else {
-            MainBarIslandLayout(
-                showsContextual: !visibleContextualIslandActions.isEmpty,
-                contextualTrailing: contextualIslandTrailing,
-                spacing: islandGap
-            ) {
-                if !visibleContextualIslandActions.isEmpty {
-                    contextualIsland
-                        .layoutValue(key: MainBarIslandLayout.RoleKey.self, value: .contextual)
-                        .allowsHitTesting(currentPage == 0)
-                        .transformPreference(PopupHoverFramePreferenceKey.self) { snapshot in
-                            if currentPage != 0 {
-                                snapshot.frames.removeAll()
-                            }
+        let showsContextual = !inCompletionMode && !visibleContextualIslandActions.isEmpty
+        MainBarIslandLayout(
+            showsContextual: showsContextual,
+            contextualTrailing: contextualIslandTrailing,
+            spacing: islandGap
+        ) {
+            if showsContextual {
+                contextualIsland
+                    .layoutValue(key: MainBarIslandLayout.RoleKey.self, value: .contextual)
+                    .allowsHitTesting(currentPage == 0)
+                    .transformPreference(PopupHoverFramePreferenceKey.self) { snapshot in
+                        if currentPage != 0 {
+                            snapshot.frames.removeAll()
                         }
-                        .transition(DirectionalPageTransition(direction: pageDirection))
-                }
-                standardIsland
-                    .layoutValue(key: MainBarIslandLayout.RoleKey.self, value: .standard)
+                    }
+                    .transition(DirectionalPageTransition(direction: pageDirection))
             }
-            .environment(\.colorScheme, effectiveColorScheme)
+            standardIsland
+                .layoutValue(key: MainBarIslandLayout.RoleKey.self, value: .standard)
         }
+        .environment(\.colorScheme, effectiveColorScheme)
     }
 
     /// Search palette with card chrome matching ResultCardView in content mode.
@@ -819,25 +821,13 @@ public struct PopupView: View {
 
     // MARK: - Completion Mode Bar Layout
 
-    private var completionHStack: some View {
+    private var completionItems: some View {
         HStack(spacing: 0) {
-            // Far Left: Up Arrow button toggles to normal actions mode
-            chevronButton(systemImage: "chevron.up", label: "Back to actions") {
-                _ = onPaginationAnchor?(.left, nil)
-                withAnimation(PopupMetrics.pageSpring) {
-                    isShowingCompletions = false
-                }
-            }
-            
-            // Horizontal Completion Word Items
-            let list = cachedCompletions
-            ForEach(Array(list.enumerated()), id: \.offset) { index, word in
+            ForEach(Array(cachedCompletions.enumerated()), id: \.offset) { index, word in
                 let isHovered = hoveredTarget == .completion(index)
                 completionButton(word: word, index: index, isHovered: isHovered)
             }
         }
-        .fixedSize()
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 
     // MARK: - Normal Actions Bar Layout
@@ -879,76 +869,71 @@ public struct PopupView: View {
     private var standardIsland: some View {
         let digits = visibleKeyboardDigitByActionID
         return HStack(spacing: 0) {
-            // Completion toggle on the far left; pagination chevrons together on the right.
-            if showsInlineCompletionChevron {
-                chevronButton(systemImage: "chevron.down", label: "Show completions") {
-                    _ = onPaginationAnchor?(.left, nil)
-                    withAnimation(PopupMetrics.pageSpring) {
-                        isShowingCompletions = true
-                    }
-                }
-            }
-
-            PagedStripLayout(activePage: currentPage) {
-                HStack(spacing: 0) {
-                    ForEach(Array(pagedStandardActions.enumerated()), id: \.element.id) { offset, action in
-                        let index = contextualIslandTrailing ? offset : visibleContextualIslandActions.count + offset
-                        let isDirectlyHovered = hoveredTarget == .action(index)
-                        let isActiveParent = modeStore.activeSubGroupID == action.id && !isDirectlyHovered
-                        actionButton(action: action, index: index, isHovered: isDirectlyHovered, isActiveParent: isActiveParent, leadingEdge: offset == 0 && !showsInlineCompletionChevron, trailingEdge: offset == pagedStandardActions.count - 1 && !hasLeftChevron && !hasRightChevron && !showSearchAllActions, shortcutDigit: digits[action.id])
-                    }
-                }
-                .id(currentPage)
-                .layoutValue(key: PagedStripLayout.PageIndexKey.self, value: currentPage)
-                .transition(DirectionalPageTransition(direction: pageDirection))
-            }
-            .clipped()
-
-            // The AI launcher is a normal action row; its click opens AI mode via actionButton.
-
-            if hasLeftChevron || hasRightChevron {
-                ChevronStripLayout(
-                    hasLeft: hasLeftChevron,
-                    hasRight: hasRightChevron,
-                    chevronWidth: chevronWidth
+            // Persistent completion toggle on the far left so expand/compact keeps it fixed without fading.
+            if inCompletionMode || showsInlineCompletionChevron {
+                let collapsing = inCompletionMode
+                chevronButton(
+                    systemImage: collapsing ? "chevron.up" : "chevron.down",
+                    label: collapsing ? "Back to actions" : "Show completions"
                 ) {
-                    if hasLeftChevron {
-                        chevronButton(systemImage: "chevron.left", label: "Previous page") {
-                            transitionMainBarPage(to: currentPage - 1, anchor: .right)
-                        }
-                        .layoutValue(key: ChevronStripLayout.SlotKey.self, value: .left)
-                        .transition(.opacity)
+                    let expectedWidth = collapsing ? expectedPanelWidth(forPage: currentPage) : nil
+                    _ = onPaginationAnchor?(.left, expectedWidth)
+                    withAnimation(PopupMetrics.pageSpring) {
+                        isShowingCompletions = !collapsing
                     }
-                    if hasRightChevron {
-                        chevronButton(systemImage: "chevron.right", label: "Next page") {
-                            transitionMainBarPage(to: currentPage + 1, anchor: .right)
-                        }
-                        .layoutValue(key: ChevronStripLayout.SlotKey.self, value: .right)
-                        .transition(.opacity)
-                    }
-                }
-            }
-
-            // Command glyph sits outside the paged actions, so it stays at the far right on every page.
-            if showSearchAllActions {
-                let isHovered = hoveredTarget == .search
-                let affordanceForeground: Color = isHovered ? .white : PopupThemeModel.restForeground(for: effectiveTheme)
-                Button {
-                    onEnterSearch(panelFrame(for: .search))
-                } label: {
-                    Image(systemName: "command")
-                        .font(.system(size: 15 * scale, weight: .regular))
-                        .foregroundColor(affordanceForeground)
-                        .frame(width: buttonWidth, height: barButtonHeight)
-                        .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, trailingEdge: true, isHovered: isHovered, namespace: hoverHighlightNamespace, matchedID: nil)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Search all actions")
-                .popupHoverTarget(.search)
-                .onHover { isHovering in
-                    useLocalHoverFallback(for: .search, isHovering: isHovering)
                 }
                 .zIndex(2)
+            }
+
+            if inCompletionMode {
+                completionItems
+                    .transition(.identity)
+            } else {
+                PagedStripLayout(activePage: currentPage) {
+                    HStack(spacing: 0) {
+                        ForEach(Array(pagedStandardActions.enumerated()), id: \.element.id) { offset, action in
+                            let index = contextualIslandTrailing ? offset : visibleContextualIslandActions.count + offset
+                            let isDirectlyHovered = hoveredTarget == .action(index)
+                            let isActiveParent = modeStore.activeSubGroupID == action.id && !isDirectlyHovered
+                            actionButton(action: action, index: index, isHovered: isDirectlyHovered, isActiveParent: isActiveParent, leadingEdge: offset == 0 && !showsInlineCompletionChevron, trailingEdge: offset == pagedStandardActions.count - 1 && !hasLeftChevron && !hasRightChevron && !showSearchAllActions, shortcutDigit: digits[action.id])
+                        }
+                    }
+                    .id(currentPage)
+                    .layoutValue(key: PagedStripLayout.PageIndexKey.self, value: currentPage)
+                    .transition(DirectionalPageTransition(direction: pageDirection))
+                }
+                .clipped()
+                .transition(.identity)
+
+                // The AI launcher is a normal action row; its click opens AI mode via actionButton.
+
+                if hasLeftChevron || hasRightChevron {
+                    paginationChevrons
+                        .transition(.identity)
+                }
+
+                // Command glyph sits outside the paged actions, so it stays at the far right on every page.
+                if showSearchAllActions {
+                    let isHovered = hoveredTarget == .search
+                    let affordanceForeground: Color = isHovered ? .white : PopupThemeModel.restForeground(for: effectiveTheme)
+                    Button {
+                        onEnterSearch(panelFrame(for: .search))
+                    } label: {
+                        Image(systemName: "command")
+                            .font(.system(size: 15 * scale, weight: .regular))
+                            .foregroundColor(affordanceForeground)
+                            .frame(width: buttonWidth, height: barButtonHeight)
+                            .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, trailingEdge: true, isHovered: isHovered, namespace: hoverHighlightNamespace, matchedID: nil)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Search all actions")
+                    .popupHoverTarget(.search)
+                    .onHover { isHovering in
+                        useLocalHoverFallback(for: .search, isHovering: isHovering)
+                    }
+                    .transition(.identity)
+                    .zIndex(2)
+                }
             }
         }
         .fixedSize()
@@ -958,6 +943,44 @@ public struct PopupView: View {
             effectiveTheme: effectiveTheme,
             colorScheme: effectiveColorScheme
         )
+    }
+
+    /// Keeps the trailing chevron mounted with a single structural identity so it stays fixed beside the
+    /// command button during page-width morphs; on middle pages of 3+ page bars the extra `<` fades in place.
+    private var paginationChevrons: some View {
+        let showsRight = hasRightChevron
+        let showsSecondaryLeft = hasLeftChevron && hasRightChevron
+        return HStack(spacing: 0) {
+            if showsSecondaryLeft {
+                Color.clear
+                    .frame(width: chevronWidth, height: barButtonHeight)
+            }
+            chevronButton(
+                systemImage: showsRight ? "chevron.right" : "chevron.left",
+                label: showsRight ? "Next page" : "Previous page"
+            ) {
+                transitionMainBarPage(
+                    to: showsRight ? currentPage + 1 : currentPage - 1,
+                    anchor: .right
+                )
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if showsSecondaryLeft {
+                chevronButton(systemImage: "chevron.left", label: "Previous page") {
+                    transitionMainBarPage(to: currentPage - 1, anchor: .right)
+                }
+                .padding(.trailing, chevronWidth)
+                .allowsHitTesting(showsSecondaryLeft)
+                .transformPreference(PopupHoverFramePreferenceKey.self) { snapshot in
+                    if !showsSecondaryLeft {
+                        snapshot.frames.removeAll()
+                    }
+                }
+                .transition(.opacity)
+            }
+        }
+        .zIndex(2)
     }
 
     private var completionGroupTitle: String {
@@ -1266,6 +1289,9 @@ public struct PopupView: View {
     /// Horizontal offset of the bar-local `popupHoverSpace` inside the hosting `contentView`.
     private var barOriginX: CGFloat {
         guard !isStatic, modeStore.mode == .actions else { return 0 }
+        if let hoverSpaceMinX {
+            return max(0, hoverSpaceMinX)
+        }
         return modeStore.paginationHorizontalAnchor.barOriginX(
             panelWidth: hoverState.boundsWidth,
             contentWidth: hoverSpaceWidth
@@ -1297,6 +1323,22 @@ public struct PopupView: View {
         guard !isStatic, modeStore.mode == .actions else { return }
         let nav = modeStore.keyboardNavigation
         guard nav.isActive else { return }
+        let originX = barOriginX
+        let pointerTarget = hoverState.location.flatMap { point -> PopupHoverTarget? in
+            let localPoint = CGPoint(x: point.x - originX, y: point.y)
+            return hoverFrames.first(where: { $0.value.contains(localPoint) })?.key
+        }
+        if let pointerTarget {
+            switch pointerTarget {
+            case .chevron, .search:
+                if hoveredTarget != pointerTarget {
+                    hoveredTarget = pointerTarget
+                }
+                return
+            case .action, .subAction, .completion:
+                break
+            }
+        }
         let desiredTarget: PopupHoverTarget? = (nav.zone == .mainBar) ? nav.mainBarTarget : nil
         if hoveredTarget != desiredTarget {
             hoveredTarget = desiredTarget
@@ -1305,7 +1347,7 @@ public struct PopupView: View {
         updateTooltip(for: desiredTarget)
     }
 
-    private func updateHoveredTarget(for location: CGPoint?) {
+    private func updateHoveredTarget(for location: CGPoint?, allowPointerOverride: Bool = true) {
         guard !isStatic else { return }
         let originX = barOriginX
         let target = location.flatMap { point -> PopupHoverTarget? in
@@ -1313,13 +1355,24 @@ public struct PopupView: View {
             return hoverFrames.first(where: { $0.value.contains(localPoint) })?.key
         }
         if modeStore.keyboardNavigation.isActive {
-            guard let target else {
-                // Keep keyboard focus highlight when pointer sits outside the bar or leaves without hitting another item.
-                syncKeyboardHighlight()
-                return
+            if let target {
+                switch target {
+                case .chevron, .search:
+                    // Keep hover on pagination/search chrome directly under the pointer instead of snapping back to keyboard focus.
+                    setHoveredTarget(target)
+                    return
+                case .action, .subAction, .completion:
+                    guard allowPointerOverride else {
+                        syncKeyboardHighlight()
+                        return
+                    }
+                    onPointerSelectedTarget?(target, currentPage)
+                    setHoveredTarget(target)
+                    return
+                }
             }
-            onPointerSelectedTarget?(target, currentPage)
-            setHoveredTarget(target)
+            // Keep keyboard focus highlight when layout shifts or pointer sits outside the bar.
+            syncKeyboardHighlight()
             return
         }
         setHoveredTarget(target)
@@ -1437,14 +1490,8 @@ public struct PopupView: View {
             return nil
         case .search:
             return String(localized: "Search all actions")
-        case .chevron(let glyph):
-            switch glyph {
-            case "chevron.left", "chevron.left.sub": return String(localized: "Previous page")
-            case "chevron.right", "chevron.right.sub": return String(localized: "Next page")
-            case "chevron.down": return String(localized: "Show completions")
-            case "chevron.up": return String(localized: "Back to actions")
-            default: return glyph
-            }
+        case .chevron:
+            return nil
         case .completion(let index):
             guard index < cachedCompletions.count else { return nil }
             return cachedCompletions[index]
@@ -1452,16 +1499,17 @@ public struct PopupView: View {
     }
 
     private func updateTooltip(for target: PopupHoverTarget?) {
-        let resolved: (text: String, frame: CGRect)? = {
-            guard !isStatic, modeStore.mode == .actions, let target,
-                  let text = tooltipText(for: target), let targetFrame = panelFrame(for: target) else { return nil }
-            return (text, targetFrame)
+        let text: String? = {
+            guard !isStatic, modeStore.mode == .actions, let target else { return nil }
+            return tooltipText(for: target)
         }()
         tooltipPresenter.update(
-            text: resolved?.text,
+            text: text,
             show: { [onShowTooltip, effectiveTheme, isDark = effectiveColorScheme == .dark] in
-                guard let resolved else { return }
-                onShowTooltip?(resolved.text, resolved.frame, effectiveTheme, isDark)
+                guard !isStatic, modeStore.mode == .actions, let target,
+                      let text = tooltipText(for: target),
+                      let targetFrame = panelFrame(for: target) else { return }
+                onShowTooltip?(text, targetFrame, effectiveTheme, isDark)
             },
             hide: { [onHideTooltip] in
                 onHideTooltip?()

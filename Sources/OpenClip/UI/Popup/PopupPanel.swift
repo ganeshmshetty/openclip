@@ -55,7 +55,16 @@ public class PopupPanel: NSPanel {
     /// - `.center`: preserve frame.midX (re-center)
     /// - `.left`: preserve frame.minX (grow/shrink from right)
     /// - `.right`: preserve frame.maxX (grow/shrink from left, chevrons stay under cursor)
-    public var horizontalAnchor: HorizontalAnchor = .none
+    public var horizontalAnchor: HorizontalAnchor = .none {
+        didSet {
+            if horizontalAnchor != .center {
+                anchoredCenterX = nil
+            } else if oldValue != .center, frame.width > 0 {
+                anchoredCenterX = frame.midX
+            }
+        }
+    }
+    private var anchoredCenterX: CGFloat?
 
     /// Backwards-compatible property for `.center` anchoring.
     public var recenterXOnResize: Bool {
@@ -87,6 +96,7 @@ public class PopupPanel: NSPanel {
     /// `mouseDown` and AppKit's `performDrag` is unreachable. A user-placed panel turns off re-centering until `hide()`.
     public func prepareForUserDrag() {
         horizontalAnchor = .none
+        anchoredCenterX = nil
         isUserDragging = true
     }
 
@@ -267,7 +277,9 @@ public class PopupPanel: NSPanel {
             case .none:
                 unconstrainedX = clamped.origin.x
             case .center:
-                unconstrainedX = self.frame.midX - clamped.width / 2
+                let centerX = anchoredCenterX ?? self.frame.midX
+                anchoredCenterX = centerX
+                unconstrainedX = centerX - clamped.width / 2
             case .left:
                 unconstrainedX = self.frame.minX
             case .right:
