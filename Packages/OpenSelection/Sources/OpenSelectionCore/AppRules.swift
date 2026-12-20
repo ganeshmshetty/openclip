@@ -160,7 +160,8 @@ package enum AppCatalog: Sendable {
         "com.microsoft.teams*",
         "com.insomnia.app",
         "com.tencent.xinWeChat*",
-        "com.tencent.WeChat*"
+        "com.tencent.WeChat*",
+        "com.openai.codex"
     ]
 
     package static let microsoftOfficeGroup: [String] = [

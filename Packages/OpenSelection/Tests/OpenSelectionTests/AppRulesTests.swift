@@ -89,6 +89,10 @@ final class AppRulesTests: XCTestCase {
         XCTAssertTrue(word.capture.allowed.contains(.script))
         XCTAssertFalse(word.capture.preferCopy)
 
+        let codex = AppRules.builtIn.rule(for: TargetApp(bundleID: "com.openai.codex"))
+        XCTAssertTrue(AppCatalog.isMultiProcess("com.openai.codex"))
+        XCTAssertEqual(codex.capture, .automatic)
+
         let unknown = AppRules.builtIn.rule(for: TargetApp(bundleID: "com.example.Unknown"))
         XCTAssertEqual(unknown, .default)
     }
