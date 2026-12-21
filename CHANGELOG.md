@@ -4,6 +4,42 @@ All notable user-facing changes to OpenClip.
 
 ---
 
+## v1.13.0 - 2026-12-21
+
+OpenClip 1.13 adds swipe paging for the popup bar, complete localization in 19 languages, extension-level locale catalogs, and a dedicated Extension Updates popover. Selection handling now targets AX-focused non-activating panels, recognizes Cra Browser and the Codex desktop app, and runs through a locally vendored OpenSelection package with a tighter SDK boundary.
+
+### Popup & Settings
+- Swipe horizontally with two fingers over the main popup bar or group sub-bar to step one page per gesture; horizontal scrolling no longer dismisses the popup, while vertical scrolling still does.
+- Keyboard navigation recovers off-Space action bars, delays Command shortcut hints so double-tap does not flash digits, and lets Escape exit inline word completions.
+- Result card and command palette footer buttons are now capsule-shaped.
+- Loading toasts and in-bar AI indicators honor Reduce Motion with static indicators instead of spinning or pulsing.
+- Store and Actions pages gain an Extension Updates popover with per-extension **Update** buttons and an **Update All** action.
+
+### Localization & Extensions
+- OpenClip is now localized in 19 languages: Czech, Danish, German, Spanish, French, Italian, Japanese, Korean, Dutch, Polish, Brazilian Portuguese, Romanian, Russian, Slovak, Swedish, Turkish, Ukrainian, Simplified Chinese, and Traditional Chinese, including permission prompts.
+- Extensions can ship per-language `locales/<bcp47>.json` catalogs for manifest strings, option choices, and scripts via `%key%` tokens and `openclip.t`.
+- Extension icon updates now appear immediately after install or hot reload.
+- Extension manifest validation, install/uninstall lifecycle, archive staging, symlink checks, and URL/JS handling were hardened.
+
+### Selection & Actions
+- Selections in AX-focused non-activating panels now target the focused panel instead of the underlying app.
+- ChatGPT desktop's Codex/Electron build is classified correctly for selection capture and explicit copy.
+- Cra Browser is recognized as a browser and opens new tabs through its AppleScript dictionary.
+- Raster-image and RTFD selections are read more reliably while slow pasteboard types stay gated.
+- Selection capture and replacement were migrated to a locally vendored OpenSelection package with a tightened public SDK surface.
+
+### AI
+- Anthropic streaming errors are now surfaced as an error card or toast instead of returning a partial answer.
+- Refreshing local model lists keeps the selected model; a saved model omitted by the server stays selectable with a warning.
+- CLI output no longer loses text when multibyte UTF-8 characters span pipe reads.
+
+### Contributors
+- **Giovanni (@Iconprojet)** — Italian translation contribution.
+- **Mehdi Fanai (@mehdifanai)** — Anthropic streaming errors, local model discovery, CLI UTF-8 handling, and Reduce Motion loading indicators (#335, #337, #338, #340).
+- **Hang (@bebound)** — fixing the extension documentation link (#331).
+
+---
+
 ## v1.12.0 - 2026-12-09
 
 OpenClip 1.12 focuses on the popup: a new default Frosted theme, native Liquid Glass on macOS 26, keyboard navigation, a two-card command palette, and a refreshed onboarding flow. Extensions gain icon/title display modes and safer trust handling, and AI presets move off retired models.
