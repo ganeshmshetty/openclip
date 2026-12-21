@@ -354,11 +354,7 @@ internal final class DoubleTapModifierMonitor {
         guard let context = response.context else {
             let bundleID = resolvedApp.bundleIdentifier ?? "unknown"
             let readOutcome = response.retrievalStatus?.rawValue ?? "unknown"
-            if let traceID = response.traceID {
-                Log.selection.debug("[Trace#\(traceID, privacy: .public)] doubleTap delivery outcome: \(response.status.rawValue, privacy: .public); readOutcome=\(readOutcome, privacy: .public) bundleID=\(bundleID, privacy: .public)")
-            } else {
-                Log.selection.debug("doubleTap delivery outcome: \(response.status.rawValue, privacy: .public); readOutcome=\(readOutcome, privacy: .public) bundleID=\(bundleID, privacy: .public)")
-            }
+            Log.selection.debug("doubleTap delivery outcome: \(response.status.rawValue, privacy: .public); readOutcome=\(readOutcome, privacy: .public) bundleID=\(bundleID, privacy: .public)")
             return
         }
         showActionBar(for: context, pasteAvailable: response.canPaste, enterKeyboardNavigation: true)
