@@ -269,10 +269,14 @@ internal final class DoubleTapModifierMonitor {
         let isNonActivating = resolvedApp.processIdentifier != frontApp.processIdentifier
         let initialFrontPID = frontApp.processIdentifier
         if let bundleID = resolvedApp.bundleIdentifier, isExcludedBundle(bundleID) {
+            Log.selection.debug("doubleTap blocked: excluded bundleID=\(bundleID, privacy: .public)")
             return
         }
         guard resolvedTarget.ruleIdentifier != nil else { return }
-        guard !policyResolver(resolvedTarget).disabled else { return }
+        guard !policyResolver(resolvedTarget).disabled else {
+            Log.selection.debug("doubleTap blocked: policy disabled bundleID=\(resolvedApp.bundleIdentifier ?? "unknown", privacy: .public)")
+            return
+        }
 
         let asyncAuth: (@MainActor () async -> Bool)?
         if isNonActivating {
@@ -347,7 +351,12 @@ internal final class DoubleTapModifierMonitor {
             allowsEmptyText: false,
             onClipboardFallback: nil
         ))
-        guard let context = response.context else { return }
+        guard let context = response.context else {
+            let bundleID = resolvedApp.bundleIdentifier ?? "unknown"
+            let readOutcome = response.retrievalStatus?.rawValue ?? "unknown"
+            Log.selection.debug("doubleTap delivery outcome: \(response.status.rawValue, privacy: .public); readOutcome=\(readOutcome, privacy: .public) bundleID=\(bundleID, privacy: .public)")
+            return
+        }
         showActionBar(for: context, pasteAvailable: response.canPaste, enterKeyboardNavigation: true)
     }
 
