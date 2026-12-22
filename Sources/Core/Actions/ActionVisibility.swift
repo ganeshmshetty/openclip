@@ -45,7 +45,6 @@ public enum ActionVisibility {
         context: ActionContext
     ) -> (enabled: Bool, match: ActionMatchInfo) {
         let text = context.selection.text
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let sourceBundleID = context.selection.sourceApp.bundleID
         let noMatch = ActionMatchInfo(text: text, matchedText: text, captures: [], sourceBundleID: sourceBundleID)
 
@@ -84,6 +83,7 @@ public enum ActionVisibility {
         var matched = contentMatch
         var regexEnabled: Bool? = nil
         if let pattern, !pattern.isEmpty {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             do {
                 guard let regex = Self.regexCache.regex(for: pattern) else {
                     throw NSError(domain: "ActionVisibility", code: 1, userInfo: [NSLocalizedDescriptionKey: "Malformed regular expression"])
