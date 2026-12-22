@@ -487,6 +487,88 @@ final class InlineResultEvaluatorTests: XCTestCase {
         XCTAssertNil(evaluator.prewarmedResult(for: action, context: context))
     }
 
+    func testMemoKeyConsistencyAndScriptCodeHashStability() async {
+        let evaluator = InlineResultEvaluator()
+        let optionStore = SettingsActionOptionStore(store: MemorySettingsStore())
+        let option = ExtensionOption(identifier: "suffix", label: "Suffix")
+        let script = "function action(){ return openclip.input.text + (openclip.option('suffix') || ''); }"
+        let action = JavaScriptAction(
+            id: "test.memo-key",
+            title: "Memo",
+            scriptCode: script,
+            options: [option],
+            chrome: ActionChrome(isInlineResult: true),
+            optionStore: optionStore
+        )
+        let otherAction = JavaScriptAction(
+            id: "test.memo-key",
+            title: "Memo",
+            scriptCode: "function action(){ return 'other'; }",
+            options: [option],
+            chrome: ActionChrome(isInlineResult: true),
+            optionStore: optionStore
+        )
+        XCTAssertEqual(action.scriptCodeHash, script.hashValue)
+        XCTAssertEqual(
+            action.scriptCodeHash,
+            JavaScriptAction(id: "test.memo-key", title: "Memo", scriptCode: script).scriptCodeHash
+        )
+        XCTAssertNotEqual(action.scriptCodeHash, otherAction.scriptCodeHash)
+
+        optionStore.setStringValue("!", actionID: action.id, option: option)
+        let baseSelection = SelectionContext(
+            text: "same",
+            sourceApp: TargetApp(bundleID: "com.test.app", name: "Test"),
+            cursorPosition: .zero,
+            timestamp: Date(),
+            appPolicy: .default,
+            html: "<b>one</b>",
+            rtf: "{\\rtf1 one}"
+        )
+        let context = ActionContext(selection: baseSelection)
+        evaluator.prewarm(actions: [action], context: context)
+        await evaluator.awaitPrewarmed(timeout: 2.0)
+        XCTAssertEqual(evaluator.prewarmedResult(for: action, context: context), .text("same!"))
+
+        let sameMemoContext = ActionContext(selection: baseSelection, visibilityMemo: context.visibilityMemo)
+        XCTAssertEqual(evaluator.prewarmedResult(for: action, context: sameMemoContext), .text("same!"))
+        XCTAssertNil(evaluator.prewarmedResult(for: action, context: ActionContext(selection: SelectionContext(text: "changed", sourceApp: baseSelection.sourceApp, cursorPosition: .zero, timestamp: Date(), appPolicy: .default, html: "<b>one</b>", rtf: "{\\rtf1 one}"))))
+        XCTAssertNil(evaluator.prewarmedResult(for: action, context: ActionContext(selection: SelectionContext(text: "same", sourceApp: baseSelection.sourceApp, cursorPosition: .zero, timestamp: Date(), appPolicy: .default, html: "<b>two</b>", rtf: "{\\rtf1 one}"))))
+        XCTAssertNil(evaluator.prewarmedResult(for: action, context: ActionContext(selection: SelectionContext(text: "same", sourceApp: baseSelection.sourceApp, cursorPosition: .zero, timestamp: Date(), appPolicy: .default, html: "<b>one</b>", rtf: "{\\rtf1 two}"))))
+        XCTAssertNil(evaluator.prewarmedResult(for: otherAction, context: context))
+
+        optionStore.setStringValue("?", actionID: action.id, option: option)
+        XCTAssertNil(evaluator.prewarmedResult(for: action, context: context))
+    }
+
+    func testMatchInfoResolvedOncePerPresentation() async {
+        final class MatchCountingAction: Action, @unchecked Sendable {
+            let id = "test.match-count"
+            let title = "Match Count"
+            let icon = ActionIcon.symbol("bolt")
+            let chrome = ActionChrome(isInlineResult: true)
+            private(set) var matchCalls = 0
+
+            @MainActor func isEnabled(for context: ActionContext) -> Bool { true }
+            @MainActor func matchInfo(for context: ActionContext) -> ActionMatchInfo? {
+                matchCalls += 1
+                return ActionMatchInfo(text: context.selection.text, matchedText: "matched", captures: [], sourceBundleID: nil)
+            }
+            @MainActor func perform(_ context: ActionContext) async throws -> ActionResult {
+                .text(context.match?.matchedText ?? "none")
+            }
+        }
+
+        let evaluator = InlineResultEvaluator()
+        let action = MatchCountingAction()
+        let context = ActionContext(selection: SelectionContext(text: "input"))
+        let first = await evaluator.evaluateAsync(action: action, context: context)
+        let second = await evaluator.evaluateAsync(action: action, context: context)
+        XCTAssertEqual(first, .text("matched"))
+        XCTAssertEqual(second, .text("matched"))
+        XCTAssertEqual(action.matchCalls, 1, "Match info should be reused from VisibilityMemo for the same ActionContext")
+    }
+
     func testOptionChangeInvalidatesWarmCache() async {
         let evaluator = InlineResultEvaluator()
         let optionStore = SettingsActionOptionStore(store: MemorySettingsStore())
