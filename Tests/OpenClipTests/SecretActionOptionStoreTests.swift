@@ -44,6 +44,7 @@ final class SecretActionOptionStoreTests: XCTestCase {
         for key in writtenDefaultsKeys {
             UserDefaults.standard.removeObject(forKey: key)
         }
+        DefaultSettingsStore.shared.invalidateCache()
         writtenAccounts = []
         writtenDefaultsKeys = []
         SecretStore.setFileURLForTesting(Constants.secretsFileURL)

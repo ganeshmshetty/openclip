@@ -14,6 +14,7 @@ final class SettingsStoreTests: XCTestCase {
     }
 
     override func tearDown() {
+        store?.invalidateCache()
         userDefaults?.removePersistentDomain(forName: #file)
         super.tearDown()
     }
@@ -181,5 +182,158 @@ final class SettingsStoreTests: XCTestCase {
         let key = SettingKey<String>("test.versioned", defaultValue: "", schemaVersion: 3)
         store.set(key, value: "value")
         XCTAssertEqual(store.metadata(for: key)?.version, 3)
+    }
+
+    // MARK: - Read and metadata caching
+
+    @MainActor
+    func testCachesSetScalarAndOptionalDataReads() {
+        let setKey = SettingKey<Set<String>>("test.cache.set", defaultValue: [])
+        let scalarKey = SettingKey<Int>("test.cache.int", defaultValue: 0)
+        let dataKey = SettingKey<Data?>("test.cache.data", defaultValue: nil)
+        let backend = CountingSettingsBackend(userDefaults: userDefaults)
+        let cachedStore = DefaultSettingsStore(backend: backend)
+
+        XCTAssertEqual(cachedStore.get(setKey), [])
+        XCTAssertEqual(backend.arrayReads(for: setKey.name), 1)
+        XCTAssertEqual(cachedStore.get(setKey), [])
+        XCTAssertEqual(backend.arrayReads(for: setKey.name), 1)
+        cachedStore.set(setKey, value: ["x", "y"])
+        XCTAssertEqual(cachedStore.get(setKey), ["x", "y"])
+        XCTAssertEqual(backend.arrayReads(for: setKey.name), 1)
+
+        XCTAssertEqual(cachedStore.get(scalarKey), 0)
+        XCTAssertEqual(backend.objectReads(for: scalarKey.name), 1)
+        XCTAssertEqual(cachedStore.get(scalarKey), 0)
+        XCTAssertEqual(backend.objectReads(for: scalarKey.name), 1)
+        cachedStore.set(scalarKey, value: 42)
+        XCTAssertEqual(cachedStore.get(scalarKey), 42)
+        XCTAssertEqual(backend.objectReads(for: scalarKey.name), 1)
+
+        cachedStore.setRawObject(7, forKey: scalarKey.name)
+        XCTAssertEqual(cachedStore.get(scalarKey), 7)
+        XCTAssertEqual(backend.objectReads(for: scalarKey.name), 2)
+        XCTAssertEqual(cachedStore.get(scalarKey), 7)
+        XCTAssertEqual(backend.objectReads(for: scalarKey.name), 2)
+
+        cachedStore.invalidateCache()
+        XCTAssertEqual(cachedStore.get(scalarKey), 7)
+        XCTAssertEqual(backend.objectReads(for: scalarKey.name), 3)
+        XCTAssertEqual(cachedStore.get(setKey), ["x", "y"])
+        XCTAssertEqual(backend.arrayReads(for: setKey.name), 2)
+
+        XCTAssertNil(cachedStore.get(dataKey))
+        XCTAssertEqual(backend.dataReads(for: dataKey.name), 1)
+        XCTAssertNil(cachedStore.get(dataKey))
+        XCTAssertEqual(backend.dataReads(for: dataKey.name), 1)
+        cachedStore.set(dataKey, value: Data([1, 2]))
+        XCTAssertEqual(cachedStore.get(dataKey), Data([1, 2]))
+        XCTAssertEqual(backend.dataReads(for: dataKey.name), 1)
+        cachedStore.set(dataKey, value: nil)
+        XCTAssertNil(cachedStore.get(dataKey))
+        XCTAssertEqual(backend.dataReads(for: dataKey.name), 1)
+    }
+
+    @MainActor
+    func testCachesMetadataAcrossRepeatedWritesAndReads() throws {
+        let keyA = SettingKey<Int>("test.meta.a", defaultValue: 0, schemaVersion: 1)
+        let keyB = SettingKey<String>("test.meta.b", defaultValue: "", schemaVersion: 2)
+        let backend = CountingSettingsBackend(userDefaults: userDefaults)
+        let cachedStore = DefaultSettingsStore(backend: backend)
+
+        XCTAssertNil(cachedStore.metadata(for: keyA))
+        XCTAssertNil(cachedStore.metadata(for: keyA))
+        XCTAssertEqual(backend.dataReads(for: SettingMetadata.storageKey), 1)
+
+        cachedStore.set(keyA, value: 5)
+        XCTAssertEqual(cachedStore.metadata(for: keyA)?.version, 1)
+        cachedStore.set(keyB, value: "b")
+        XCTAssertEqual(cachedStore.metadata(for: keyB)?.version, 2)
+        XCTAssertEqual(cachedStore.metadata(for: keyA)?.version, 1)
+        XCTAssertEqual(backend.dataReads(for: SettingMetadata.storageKey), 1)
+
+        let rawMetadata = try JSONEncoder().encode([
+            keyA.name: SettingMetadata(version: 9, lastModified: Date())
+        ])
+        cachedStore.setRawObject(rawMetadata, forKey: SettingMetadata.storageKey)
+        XCTAssertEqual(cachedStore.metadata(for: keyA)?.version, 9)
+        XCTAssertEqual(backend.dataReads(for: SettingMetadata.storageKey), 2)
+    }
+
+    @MainActor
+    func testExternalUserDefaultsChangeInvalidatesCache() {
+        let key = SettingKey<String>("test.cache.external", defaultValue: "")
+        let cachedStore = DefaultSettingsStore(userDefaults: userDefaults)
+
+        XCTAssertEqual(cachedStore.get(key), "")
+        userDefaults.set("external", forKey: key.name)
+        XCTAssertEqual(cachedStore.get(key), "external")
+    }
+}
+
+private final class CountingSettingsBackend: SettingsBackend, @unchecked Sendable {
+    private let base: UserDefaultsBackend
+    private let lock = NSLock()
+    private var objectReadCounts: [String: Int] = [:]
+    private var arrayReadCounts: [String: Int] = [:]
+    private var dataReadCounts: [String: Int] = [:]
+
+    init(userDefaults: UserDefaults) {
+        base = UserDefaultsBackend(userDefaults: userDefaults)
+    }
+
+    func object(forKey key: String) -> Any? {
+        lock.lock()
+        objectReadCounts[key, default: 0] += 1
+        lock.unlock()
+        return base.object(forKey: key)
+    }
+
+    func stringArray(forKey key: String) -> [String]? {
+        lock.lock()
+        arrayReadCounts[key, default: 0] += 1
+        lock.unlock()
+        return base.stringArray(forKey: key)
+    }
+
+    func data(forKey key: String) -> Data? {
+        lock.lock()
+        dataReadCounts[key, default: 0] += 1
+        lock.unlock()
+        return base.data(forKey: key)
+    }
+
+    func set(_ value: Any?, forKey key: String) {
+        base.set(value, forKey: key)
+    }
+
+    func removeObject(forKey key: String) {
+        base.removeObject(forKey: key)
+    }
+
+    func allKeys() -> [String] {
+        base.allKeys()
+    }
+
+    func dictionaryRepresentation() -> [String: Any] {
+        base.dictionaryRepresentation()
+    }
+
+    func objectReads(for key: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return objectReadCounts[key, default: 0]
+    }
+
+    func arrayReads(for key: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return arrayReadCounts[key, default: 0]
+    }
+
+    func dataReads(for key: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return dataReadCounts[key, default: 0]
     }
 }

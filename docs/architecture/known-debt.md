@@ -105,7 +105,12 @@ areas; stale debt notes are worse than none.
 ## Settings migration (UserDefaults → SettingsStore)
 
 - The typed settings abstraction is `SettingsStore` + `SettingKey<T>` (see `Sources/Core/Settings/`).
-  New settings code must route through it.
+  New settings code must route through it. `DefaultSettingsStore` caches decoded values (including
+  materialized `Set<String>` values and a missing-optional sentinel) and metadata behind its recursive
+  lock, reuses its JSON encoder/decoder, and invalidates on `setRawObject`, external
+  `UserDefaults.didChangeNotification`, or `invalidateCache()` (also called by `TestIsolation.reset()`).
+  `ActionUsageStore` updates recency synchronously in memory and debounces persistence; `flush()`
+  writes pending changes at quit and on reset.
 - The AI-config `@AppStorage` surface remains (`AIServiceManager` keys), and `completionCopyToClipboard`
   / popup theme still read via `@AppStorage`, but the theme keys (`popupTheme`,
   `popupThemeColor`) now reference `SettingKey` definitions instead of raw literals. Migrating to
