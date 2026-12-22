@@ -90,9 +90,13 @@ normalized, primary-language, English, and `default` fallbacks. External locale 
 tokens, `openclip.t`, and `options[].choices` require `minOpenClipVersion: "1.13.0"`.
 Inline dictionaries remain supported and require `minOpenClipVersion: "1.1.0"`.
 
-Top-level `name` and `description` accept `%key%` tokens at runtime, but the current extension
-catalog publisher copies them as literal strings. Keep those two fields plain in catalog packages
-until the publisher resolves `locales/` files.
+The app and extension catalog share the supported-language roster in `scripts/supported-languages.json`:
+`en`, `de`, `es`, `fr`, `ja`, `ko`, `nl`, `pt-BR`, `zh-Hans`, and `zh-Hant`. External locale
+packages include one `locales/<bcp47>.json` file for each roster language.
+
+Top-level `name` and `description` accept `%key%` tokens at runtime and in the extension catalog
+publisher, which resolves them from `locales/en.json`. Include `locales/en.json` with every key
+referenced from `openclip.json`.
 
 ## Manifest fields reference
 
