@@ -3,6 +3,7 @@
 //
 // AI text processing via local command-line tools. Preset details live in CLIToolCatalog.
 import Foundation
+import Darwin
 import Core
 
 /// Result of an install command run by the settings UI.
@@ -472,6 +473,11 @@ public final class CLIProvider: AIProvider {
         do {
             try process.run()
         } catch {
+            _ = stdoutBuffer.finish(grace: 0)
+            _ = stderrBuffer.finish(grace: 0)
+            try? stdinPipe.fileHandleForWriting.close()
+            try? stdoutPipe.fileHandleForWriting.close()
+            try? stderrPipe.fileHandleForWriting.close()
             return CommandCapture(exitCode: 1, timedOut: false, stdout: "", stderr: error.localizedDescription)
         }
         try? stdinPipe.fileHandleForWriting.close()
@@ -484,8 +490,9 @@ public final class CLIProvider: AIProvider {
         } else {
             exited = true
         }
-        let stdout = String(data: stdoutBuffer.finish(), encoding: .utf8) ?? ""
-        let stderr = String(data: stderrBuffer.finish(), encoding: .utf8) ?? ""
+        let grace: TimeInterval = exited ? 2.0 : 0.2
+        let stdout = String(data: stdoutBuffer.finish(grace: grace), encoding: .utf8) ?? ""
+        let stderr = String(data: stderrBuffer.finish(grace: grace), encoding: .utf8) ?? ""
         if !exited {
             return CommandCapture(exitCode: 1, timedOut: true, stdout: stdout, stderr: stderr)
         }
@@ -555,7 +562,7 @@ public final class CLIProvider: AIProvider {
         outAccumulator.start()
         errAccumulator.start()
 
-        try await withTaskCancellationHandler {
+        await withTaskCancellationHandler {
             do {
                 try process.run()
                 if Task.isCancelled {
@@ -568,8 +575,9 @@ public final class CLIProvider: AIProvider {
                 try? stdInPipe.fileHandleForWriting.close()
 
                 await termination.wait()
-                outAccumulator.finish()
-                let errStr = errAccumulator.finish().trimmingCharacters(in: .whitespacesAndNewlines)
+                let grace: TimeInterval = Task.isCancelled ? 0.2 : 2.0
+                outAccumulator.finish(grace: grace)
+                let errStr = errAccumulator.finish(grace: grace).trimmingCharacters(in: .whitespacesAndNewlines)
                 let stdoutText = outAccumulator.capturedText()
 
                 if Task.isCancelled {
@@ -584,6 +592,11 @@ public final class CLIProvider: AIProvider {
 
                 continuation.finish()
             } catch {
+                outAccumulator.finish(grace: 0)
+                _ = errAccumulator.finish(grace: 0)
+                try? stdInPipe.fileHandleForWriting.close()
+                try? stdOutPipe.fileHandleForWriting.close()
+                try? stdErrPipe.fileHandleForWriting.close()
                 continuation.finish(throwing: error)
             }
         } onCancel: {
@@ -651,33 +664,86 @@ public final class CLIProvider: AIProvider {
 
 // MARK: - Thread-safe Accumulators
 
+/// Drains bytes already buffered on a pipe without blocking, for use once the EOF grace window
+/// has elapsed and a child or grandchild may still hold the write end open.
+private func drainPipedBytesWithoutBlocking(_ handle: FileHandle) -> Data {
+    var drained = Data()
+    let fd = handle.fileDescriptor
+    guard fd >= 0 else { return drained }
+    let flags = fcntl(fd, F_GETFL)
+    if flags >= 0 {
+        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+    }
+
+    var buffer = [UInt8](repeating: 0, count: 16384)
+    var iterations = 0
+    while iterations < 256 {
+        let bytesRead = read(fd, &buffer, buffer.count)
+        if bytesRead > 0 {
+            drained.append(contentsOf: buffer[0..<bytesRead])
+            iterations += 1
+        } else if bytesRead < 0 && errno == EINTR {
+            continue
+        } else {
+            break
+        }
+    }
+    return drained
+}
+
 private final class DataBuffer: @unchecked Sendable {
     private let handle: FileHandle
     private let lock = NSLock()
     private var data = Data()
+    private let eofGroup = DispatchGroup()
+    private var eofPending = false
+    private var isFinished = false
 
     init(handle: FileHandle) {
         self.handle = handle
     }
 
     func start() {
+        lock.lock()
+        eofPending = true
+        eofGroup.enter()
+        lock.unlock()
         handle.readabilityHandler = { [weak self] fh in
             guard let self else { return }
-            let available = fh.availableData
-            guard !available.isEmpty else { return }
             self.lock.lock()
-            self.data.append(available)
-            self.lock.unlock()
+            defer { self.lock.unlock() }
+            guard !self.isFinished else { return }
+            let available = fh.availableData
+            if available.isEmpty {
+                self.isFinished = true
+                fh.readabilityHandler = nil
+                if self.eofPending {
+                    self.eofPending = false
+                    self.eofGroup.leave()
+                }
+            } else {
+                self.data.append(available)
+            }
         }
     }
 
-    func finish() -> Data {
-        handle.readabilityHandler = nil
-        let tail = handle.availableData
+    func finish(grace: TimeInterval = 2.0) -> Data {
+        _ = eofGroup.wait(timeout: .now() + grace)
         lock.lock()
-        data.append(tail)
+        if !isFinished {
+            isFinished = true
+            handle.readabilityHandler = nil
+            if eofPending {
+                eofPending = false
+                eofGroup.leave()
+            }
+            data.append(drainPipedBytesWithoutBlocking(handle))
+        } else {
+            handle.readabilityHandler = nil
+        }
         let result = data
         data.removeAll(keepingCapacity: false)
+        try? handle.close()
         lock.unlock()
         return result
     }
@@ -719,6 +785,8 @@ private final class LineStreamAccumulator: @unchecked Sendable {
     private let lock = NSLock()
     private var lineBuffer = CLIOutputLineBuffer()
     private var captured = Data()
+    private let eofGroup = DispatchGroup()
+    private var eofPending = false
     private var isFinished = false
     private let onLine: @Sendable (String) -> Void
 
@@ -728,13 +796,22 @@ private final class LineStreamAccumulator: @unchecked Sendable {
     }
 
     func start() {
+        lock.withLock {
+            eofPending = true
+            eofGroup.enter()
+        }
         handle.readabilityHandler = { [weak self] fh in
             guard let self else { return }
             self.lock.withLock {
                 guard !self.isFinished else { return }
                 let bytes = fh.availableData
                 if bytes.isEmpty {
+                    self.isFinished = true
                     fh.readabilityHandler = nil
+                    if self.eofPending {
+                        self.eofPending = false
+                        self.eofGroup.leave()
+                    }
                     self.finishLocked()
                 } else {
                     self.consumeLocked(bytes)
@@ -743,12 +820,26 @@ private final class LineStreamAccumulator: @unchecked Sendable {
         }
     }
 
-    func finish() {
-        handle.readabilityHandler = nil
+    func finish(grace: TimeInterval = 2.0) {
+        _ = eofGroup.wait(timeout: .now() + grace)
         lock.withLock {
-            guard !isFinished else { return }
-            consumeLocked(handle.availableData)
+            if isFinished {
+                handle.readabilityHandler = nil
+                try? handle.close()
+                return
+            }
+            isFinished = true
+            handle.readabilityHandler = nil
+            if eofPending {
+                eofPending = false
+                eofGroup.leave()
+            }
+            let tail = drainPipedBytesWithoutBlocking(handle)
+            if !tail.isEmpty {
+                consumeLocked(tail)
+            }
             finishLocked()
+            try? handle.close()
         }
     }
 
@@ -775,28 +866,54 @@ private final class StderrAccumulator: @unchecked Sendable {
     private let handle: FileHandle
     private let lock = NSLock()
     private var data = Data()
+    private let eofGroup = DispatchGroup()
+    private var eofPending = false
+    private var isFinished = false
 
     init(handle: FileHandle) {
         self.handle = handle
     }
 
     func start() {
+        lock.lock()
+        eofPending = true
+        eofGroup.enter()
+        lock.unlock()
         handle.readabilityHandler = { [weak self] fh in
             guard let self else { return }
-            let available = fh.availableData
-            guard !available.isEmpty else { return }
             self.lock.lock()
-            self.data.append(available)
-            self.lock.unlock()
+            defer { self.lock.unlock() }
+            guard !self.isFinished else { return }
+            let available = fh.availableData
+            if available.isEmpty {
+                self.isFinished = true
+                fh.readabilityHandler = nil
+                if self.eofPending {
+                    self.eofPending = false
+                    self.eofGroup.leave()
+                }
+            } else {
+                self.data.append(available)
+            }
         }
     }
 
-    func finish() -> String {
-        handle.readabilityHandler = nil
-        let tail = handle.availableData
+    func finish(grace: TimeInterval = 2.0) -> String {
+        _ = eofGroup.wait(timeout: .now() + grace)
         lock.lock()
-        data.append(tail)
+        if !isFinished {
+            isFinished = true
+            handle.readabilityHandler = nil
+            if eofPending {
+                eofPending = false
+                eofGroup.leave()
+            }
+            data.append(drainPipedBytesWithoutBlocking(handle))
+        } else {
+            handle.readabilityHandler = nil
+        }
         let result = data
+        try? handle.close()
         lock.unlock()
         return String(data: result, encoding: .utf8) ?? ""
     }
