@@ -62,4 +62,99 @@ final class CLIOutputParsingTests: XCTestCase {
             "\n[Error: quota exceeded]"
         )
     }
+
+    func testReusedDecoderParsesMultipleCodexLines() {
+        let decoder = JSONDecoder()
+        let lines = [
+            #"{"item":{"type":"message","text":"Hello"}}"#,
+            #"{"delta":"wor"}"#,
+            #"{"type":"turn.failed","error":{"message":"quota exceeded"}}"#
+        ]
+        XCTAssertEqual(
+            lines.map { CLIProvider.parseOutputLine($0, output: .codexJSONL, jsonDecoder: decoder) },
+            ["Hello", "wor", "\n[Error: quota exceeded]"]
+        )
+    }
+
+    func testRunStreamingProcessYieldsCodexLinesAndFinishes() async throws {
+        let invocation = CLIProvider.ProcessInvocation(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", #"printf '%s\n' '{"item":{"type":"message","text":"Hello"}}' '{"delta":"wor"}'"#],
+            environment: ProcessInfo.processInfo.environment,
+            stdinText: nil,
+            output: .codexJSONL
+        )
+        let stream = AsyncThrowingStream<String, Error> { continuation in
+            let producer = Task {
+                do {
+                    try await CLIProvider.runStreamingProcess(invocation: invocation, continuation: continuation)
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in producer.cancel() }
+        }
+        var lines: [String] = []
+        for try await line in stream {
+            lines.append(line)
+        }
+        XCTAssertEqual(lines, ["Hello", "wor"])
+    }
+
+    func testRunStreamingProcessCancellationFinishesPromptly() async throws {
+        let invocation = CLIProvider.ProcessInvocation(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "echo start; sleep 5; echo never"],
+            environment: ProcessInfo.processInfo.environment,
+            stdinText: nil,
+            output: .plainText
+        )
+        let stream = AsyncThrowingStream<String, Error> { continuation in
+            let producer = Task {
+                do {
+                    try await CLIProvider.runStreamingProcess(invocation: invocation, continuation: continuation)
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in producer.cancel() }
+        }
+        let consumer = Task { () -> [String] in
+            var lines: [String] = []
+            do {
+                for try await line in stream { lines.append(line) }
+            } catch {}
+            return lines
+        }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let started = Date()
+        consumer.cancel()
+        _ = await consumer.value
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1.5)
+    }
+
+    func testCaptureCommandFastExitAndTimeout() {
+        let fastStarted = Date()
+        let fast = CLIProvider.captureCommand(
+            executable: "/bin/sh",
+            arguments: ["-c", "printf ok"],
+            timeout: 2,
+            environment: .inherit
+        )
+        XCTAssertFalse(fast.timedOut)
+        XCTAssertEqual(fast.exitCode, 0)
+        XCTAssertEqual(fast.stdout, "ok")
+        XCTAssertLessThan(Date().timeIntervalSince(fastStarted), 1.0)
+
+        let timeoutStarted = Date()
+        let slow = CLIProvider.captureCommand(
+            executable: "/bin/sh",
+            arguments: ["-c", "sleep 5"],
+            timeout: 0.15,
+            environment: .inherit
+        )
+        XCTAssertTrue(slow.timedOut)
+        XCTAssertEqual(slow.exitCode, 1)
+        XCTAssertLessThan(Date().timeIntervalSince(timeoutStarted), 1.5)
+    }
 }

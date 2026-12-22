@@ -273,6 +273,34 @@ final class AIProviderTests: XCTestCase {
         XCTAssertEqual(CLITool.tool(for: .codex)?.documentedAliases, [])
     }
 
+    func testConfiguredCLIModelFoldsIntoResolvedModels() {
+        let codex = AIConfigureForm.resolvedCLIModels(
+            fetched: [],
+            preset: .codex,
+            configured: "gpt-configured",
+            current: ""
+        )
+        XCTAssertEqual(codex, ["default", "gpt-configured"])
+
+        let copilot = AIConfigureForm.resolvedCLIModels(
+            fetched: [],
+            preset: .copilot,
+            configured: "kimi-k3",
+            current: "custom-choice"
+        )
+        XCTAssertEqual(copilot.prefix(2).map { $0 }, ["default", "kimi-k3"])
+        XCTAssertTrue(copilot.contains("auto"))
+        XCTAssertEqual(copilot.last, "custom-choice")
+
+        let fetched = AIConfigureForm.resolvedCLIModels(
+            fetched: ["live-model"],
+            preset: .codex,
+            configured: "gpt-configured",
+            current: ""
+        )
+        XCTAssertEqual(fetched, ["default", "gpt-configured", "live-model"])
+    }
+
     func testCLIPresetsDisableThinkingWhereSupported() {
         XCTAssertEqual(CLIPreset.claude.thinkingDisabledEnvironment["MAX_THINKING_TOKENS"], "0")
         XCTAssertEqual(CLIPreset.codex.thinkingDisabledArguments, ["-c", "model_reasoning_effort=none"])

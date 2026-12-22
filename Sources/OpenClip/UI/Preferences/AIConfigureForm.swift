@@ -29,6 +29,7 @@ public struct AIConfigureForm: View {
 
     @State private var fetchedCLIModels: [String] = []
     @State private var isFetchingCLIModels: Bool = false
+    @State private var configuredCLIModel: String?
 
     @State private var cliReadiness: [CLIPreset: CLIReadiness] = [:]
     @State private var checkingCLI: Set<CLIPreset> = []
@@ -356,6 +357,9 @@ public struct AIConfigureForm: View {
                 refreshCloudModelsIfStale()
             }
         }
+        .task(id: aiManager.cliPreset) {
+            await loadConfiguredCLIModel(for: aiManager.cliPreset)
+        }
         .onDisappear {
             cloudKeyDebounceTask?.cancel()
             cloudURLDebounceTask?.cancel()
@@ -426,15 +430,41 @@ public struct AIConfigureForm: View {
     }
 
     private var resolvedCLIModels: [String] {
-        let source = fetchedCLIModels.isEmpty ? aiManager.cliPreset.defaultModels : fetchedCLIModels
+        Self.resolvedCLIModels(
+            fetched: fetchedCLIModels,
+            preset: aiManager.cliPreset,
+            configured: configuredCLIModel,
+            current: aiManager.cliModel
+        )
+    }
+
+    nonisolated static func resolvedCLIModels(
+        fetched: [String],
+        preset: CLIPreset,
+        configured: String?,
+        current: String
+    ) -> [String] {
+        let source = fetched.isEmpty ? preset.defaultModels : fetched
         var list = ["default"]
+        if let configured, !configured.isEmpty, configured != "default", !list.contains(configured) {
+            list.append(configured)
+        }
         for model in source where model != "default" && model != "custom" && !list.contains(model) {
             list.append(model)
         }
-        if !aiManager.cliModel.isEmpty && aiManager.cliModel != "custom" && !list.contains(aiManager.cliModel) {
-            list.append(aiManager.cliModel)
+        if !current.isEmpty && current != "custom" && !list.contains(current) {
+            list.append(current)
         }
         return list
+    }
+
+    private func loadConfiguredCLIModel(for preset: CLIPreset) async {
+        configuredCLIModel = nil
+        let model = await Task.detached(priority: .utility) {
+            CLIProvider.inspectConfiguredModel(for: preset)
+        }.value
+        guard !Task.isCancelled, aiManager.cliPreset == preset else { return }
+        configuredCLIModel = model
     }
 
     private var resolvedCloudModels: [String] {

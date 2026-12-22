@@ -477,19 +477,11 @@ public enum CLIPreset: String, CaseIterable, Identifiable, Sendable {
         CLITool.tool(for: self)?.binaries.first ?? ""
     }
 
-    /// "Default" plus documented aliases. Live model lists replace this when the CLI can print one.
+    /// "Default" plus documented aliases. Disk-backed configured models are resolved asynchronously
+    /// by the UI and folded into the picker list rather than read synchronously here.
     public var defaultModels: [String] {
         guard let tool = CLITool.tool(for: self) else { return ["default"] }
-        var aliases = tool.documentedAliases
-        switch tool.models {
-        case .codexConfig, .copilotConfig:
-            if let configured = CLIProvider.inspectConfiguredModel(for: self), !aliases.contains(configured) {
-                aliases.insert(configured, at: 0)
-            }
-        case .none, .command:
-            break
-        }
-        return ["default"] + aliases
+        return ["default"] + tool.documentedAliases
     }
 
     public var primaryModel: String { "default" }
