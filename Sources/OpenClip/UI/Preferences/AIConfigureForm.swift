@@ -682,9 +682,14 @@ public struct AIConfigureForm: View {
         let preset = aiManager.cliPreset
         isFetchingCLIModels = true
         Task {
+            async let configuredModel = Task.detached(priority: .utility) {
+                CLIProvider.inspectConfiguredModel(for: preset)
+            }.value
             let models = await CLIProvider.fetchAvailableModels(for: preset)
+            let configured = await configuredModel
             await MainActor.run {
                 guard aiManager.cliPreset == preset else { return }
+                self.configuredCLIModel = configured
                 self.fetchedCLIModels = models
                 self.isFetchingCLIModels = false
             }
