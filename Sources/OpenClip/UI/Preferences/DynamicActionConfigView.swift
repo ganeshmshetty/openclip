@@ -48,7 +48,12 @@ struct DynamicOptionRowView: View {
     var missingOptionIDs: Set<String> = []
 
     @State private var storedValue: String
+    @State private var persistedValue: String
+    @State private var pendingWriteTask: Task<Void, Never>?
     @State private var isSecretRevealed = false
+    @FocusState private var isFieldFocused: Bool
+
+    private static let writeDebounceNanoseconds: UInt64 = 350_000_000
 
     init(
         actionID: String,
@@ -60,19 +65,67 @@ struct DynamicOptionRowView: View {
         self.option = option
         self.optionStore = optionStore
         self.missingOptionIDs = missingOptionIDs
-        _storedValue = State(initialValue: optionStore.stringValue(actionID: actionID, option: option))
+        let initialValue = optionStore.stringValue(actionID: actionID, option: option)
+        _storedValue = State(initialValue: initialValue)
+        _persistedValue = State(initialValue: initialValue)
     }
 
     private var isMissing: Bool { missingOptionIDs.contains(option.identifier) }
 
-    private var binding: Binding<String> {
+    private var immediateBinding: Binding<String> {
+        Binding(
+            get: { storedValue },
+            set: { writeImmediately($0) }
+        )
+    }
+
+    private var debouncedBinding: Binding<String> {
         Binding(
             get: { storedValue },
             set: { newValue in
                 storedValue = newValue
-                optionStore.setStringValue(newValue, actionID: actionID, option: option)
+                schedulePendingWrite()
             }
         )
+    }
+
+    private func schedulePendingWrite() {
+        pendingWriteTask?.cancel()
+        pendingWriteTask = nil
+        guard storedValue != persistedValue else { return }
+        pendingWriteTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: Self.writeDebounceNanoseconds)
+            guard !Task.isCancelled else { return }
+            pendingWriteTask = nil
+            flushPendingWrite()
+        }
+    }
+
+    private func flushPendingWrite() {
+        pendingWriteTask?.cancel()
+        pendingWriteTask = nil
+        guard storedValue != persistedValue else { return }
+        persist(storedValue)
+    }
+
+    private func writeImmediately(_ newValue: String) {
+        pendingWriteTask?.cancel()
+        pendingWriteTask = nil
+        storedValue = newValue
+        guard newValue != persistedValue else { return }
+        persist(newValue)
+    }
+
+    private func persist(_ value: String) {
+        optionStore.setStringValue(value, actionID: actionID, option: option)
+        let readback = optionStore.stringValue(actionID: actionID, option: option)
+        if Self.writeSucceeded(value: value, readback: readback, defaultValue: option.defaultValue) {
+            persistedValue = value
+        }
+    }
+
+    nonisolated static func writeSucceeded(value: String, readback: String, defaultValue: String?) -> Bool {
+        readback == value || (value.isEmpty && readback == (defaultValue ?? ""))
     }
 
     var body: some View {
@@ -97,13 +150,11 @@ struct DynamicOptionRowView: View {
         guard let clipboardText = NSPasteboard.general.string(forType: .string) else { return }
         let textToPaste = isSecret ? clipboardText.trimmingCharacters(in: .whitespacesAndNewlines) : clipboardText
         guard !textToPaste.isEmpty else { return }
-        storedValue = textToPaste
-        optionStore.setStringValue(textToPaste, actionID: actionID, option: option)
+        writeImmediately(textToPaste)
     }
 
     private func clearField() {
-        storedValue = ""
-        optionStore.setStringValue("", actionID: actionID, option: option)
+        writeImmediately("")
     }
 
     @ViewBuilder
@@ -128,9 +179,13 @@ struct DynamicOptionRowView: View {
         HStack(spacing: 5) {
             Group {
                 if isSecretRevealed {
-                    TextField("", text: binding, prompt: Text(option.label))
+                    TextField("", text: debouncedBinding, prompt: Text(option.label))
+                        .focused($isFieldFocused)
+                        .onSubmit { flushPendingWrite() }
                 } else {
-                    SecureField("", text: binding, prompt: Text(option.label))
+                    SecureField("", text: debouncedBinding, prompt: Text(option.label))
+                        .focused($isFieldFocused)
+                        .onSubmit { flushPendingWrite() }
                 }
             }
             .textFieldStyle(.roundedBorder)
@@ -157,7 +212,9 @@ struct DynamicOptionRowView: View {
 
     @ViewBuilder
     private func stringInputField(isSecret: Bool) -> some View {
-        TextField("", text: binding, prompt: Text(option.label))
+        TextField("", text: debouncedBinding, prompt: Text(option.label))
+            .focused($isFieldFocused)
+            .onSubmit { flushPendingWrite() }
             .textFieldStyle(.roundedBorder)
             .labelsHidden()
             .frame(maxWidth: 200)
@@ -188,10 +245,7 @@ struct DynamicOptionRowView: View {
             case .boolean:
                 Toggle("", isOn: Binding(
                     get: { storedValue == "true" },
-                    set: {
-                        storedValue = $0 ? "true" : "false"
-                        optionStore.setStringValue($0 ? "true" : "false", actionID: actionID, option: option)
-                    }
+                    set: { writeImmediately($0 ? "true" : "false") }
                 ))
                 .toggleStyle(.switch)
                 .labelsHidden()
@@ -199,7 +253,7 @@ struct DynamicOptionRowView: View {
 
             case .multiple:
                 if let structuredChoices = option.choices, !structuredChoices.isEmpty {
-                    Picker("", selection: binding) {
+                    Picker("", selection: immediateBinding) {
                         ForEach(structuredChoices) { choice in
                             Text(choice.label).tag(choice.value)
                         }
@@ -208,7 +262,7 @@ struct DynamicOptionRowView: View {
                     .labelsHidden()
                     .missingFieldHighlight(isMissing)
                 } else if let choices = option.options, !choices.isEmpty {
-                    Picker("", selection: binding) {
+                    Picker("", selection: immediateBinding) {
                         ForEach(choices, id: \.self) { choice in
                             Text(Self.choiceDisplayLabel(choice)).tag(choice)
                         }
@@ -228,6 +282,14 @@ struct DynamicOptionRowView: View {
             }
         }
         .padding(.vertical, 2)
+        .onChange(of: isFieldFocused) { _, focused in
+            if !focused {
+                flushPendingWrite()
+            }
+        }
+        .onDisappear {
+            flushPendingWrite()
+        }
     }
 
     static func choiceDisplayLabel(_ choice: String) -> String {

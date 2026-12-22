@@ -96,6 +96,24 @@ final class ActionOptionStoreTests: XCTestCase {
         XCTAssertEqual(store.stringValue(actionID: "com.test.action", option: option), "DEFAULT: ")
     }
 
+    func testDynamicOptionWriteReadbackDetectsFailedSecretSaves() {
+        XCTAssertTrue(DynamicOptionRowView.writeSucceeded(
+            value: "secret", readback: "secret", defaultValue: nil
+        ))
+        XCTAssertFalse(DynamicOptionRowView.writeSucceeded(
+            value: "secret", readback: "old-secret", defaultValue: nil
+        ))
+        XCTAssertFalse(DynamicOptionRowView.writeSucceeded(
+            value: "secret", readback: "", defaultValue: nil
+        ))
+        XCTAssertTrue(DynamicOptionRowView.writeSucceeded(
+            value: "", readback: "DEFAULT", defaultValue: "DEFAULT"
+        ))
+        XCTAssertFalse(DynamicOptionRowView.writeSucceeded(
+            value: "", readback: "old-secret", defaultValue: "DEFAULT"
+        ))
+    }
+
     func testChoiceDisplayLabelPreservesDigitLeadingLowercaseValues() {
         XCTAssertEqual(DynamicOptionRowView.choiceDisplayLabel("12h"), "12h")
         XCTAssertEqual(DynamicOptionRowView.choiceDisplayLabel("24h"), "24h")

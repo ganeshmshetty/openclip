@@ -18,8 +18,11 @@ public struct AIConfigureForm: View {
     @State private var isFetchingCloudModels: Bool = false
     @State private var cloudFetchError: String? = nil
     @State private var cloudFetchGeneration: Int = 0
+    @State private var draftCloudAPIKey: String
+    @State private var cloudAPIKeyCommitTask: Task<Void, Never>?
     @State private var cloudKeyDebounceTask: Task<Void, Never>?
     @State private var cloudURLDebounceTask: Task<Void, Never>?
+    @FocusState private var cloudAPIKeyFocused: Bool
 
     @State private var fetchedLocalModels: [String]?
     @State private var isFetchingLocalModels: Bool = false
@@ -29,6 +32,7 @@ public struct AIConfigureForm: View {
 
     @State private var fetchedCLIModels: [String] = []
     @State private var isFetchingCLIModels: Bool = false
+    @State private var configuredCLIModel: String?
 
     @State private var cliReadiness: [CLIPreset: CLIReadiness] = [:]
     @State private var checkingCLI: Set<CLIPreset> = []
@@ -40,6 +44,7 @@ public struct AIConfigureForm: View {
 
     public init(embedded: Bool = false) {
         self.embedded = embedded
+        _draftCloudAPIKey = State(initialValue: AIServiceManager.shared.cloudAPIKey)
     }
 
     public var body: some View {
@@ -283,25 +288,40 @@ public struct AIConfigureForm: View {
                         }
                     }
 
-                    SecureField("API Key", text: $aiManager.cloudAPIKey)
-                        .textFieldStyle(.roundedBorder)
-                        .onChange(of: aiManager.cloudAPIKey) { newKey in
-                            cloudKeyDebounceTask?.cancel()
-                            let trimmed = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !trimmed.isEmpty else {
-                                cloudFetchGeneration += 1
-                                isFetchingCloudModels = false
-                                fetchedCloudModels = []
-                                cloudFetchError = nil
-                                return
-                            }
-                            cloudKeyDebounceTask = Task {
-                                try? await Task.sleep(nanoseconds: 500_000_000)
-                                guard !Task.isCancelled else { return }
-                                guard aiManager.activeProviderType == .cloud else { return }
-                                fetchCloudModels()
-                            }
+                    SecureField("API Key", text: Binding(
+                        get: { draftCloudAPIKey },
+                        set: { newValue in
+                            draftCloudAPIKey = newValue
+                            scheduleCloudAPIKeyCommit()
                         }
+                    ))
+                    .focused($cloudAPIKeyFocused)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        commitCloudAPIKeyNow()
+                    }
+                    .onChange(of: cloudAPIKeyFocused) { _, focused in
+                        if !focused {
+                            commitCloudAPIKeyNow()
+                        }
+                    }
+                    .onChange(of: aiManager.cloudAPIKey) { _, newKey in
+                        cloudKeyDebounceTask?.cancel()
+                        let trimmed = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else {
+                            cloudFetchGeneration += 1
+                            isFetchingCloudModels = false
+                            fetchedCloudModels = []
+                            cloudFetchError = nil
+                            return
+                        }
+                        cloudKeyDebounceTask = Task {
+                            try? await Task.sleep(nanoseconds: 500_000_000)
+                            guard !Task.isCancelled else { return }
+                            guard aiManager.activeProviderType == .cloud else { return }
+                            fetchCloudModels()
+                        }
+                    }
 
                     HStack(spacing: 8) {
                         Text("Model")
@@ -347,6 +367,7 @@ public struct AIConfigureForm: View {
             .disabled(!aiManager.isAIEnabled)
         }
         .onAppear {
+            draftCloudAPIKey = aiManager.cloudAPIKey
             if aiManager.activeProviderType == .cli {
                 refreshCLIReadiness()
                 fetchCLIModels()
@@ -356,12 +377,24 @@ public struct AIConfigureForm: View {
                 refreshCloudModelsIfStale()
             }
         }
+        .task(id: aiManager.cliPreset) {
+            await loadConfiguredCLIModel(for: aiManager.cliPreset)
+        }
         .onDisappear {
+            commitCloudAPIKeyNow()
             cloudKeyDebounceTask?.cancel()
             cloudURLDebounceTask?.cancel()
             customReadinessTask?.cancel()
         }
+        .onChange(of: aiManager.cloudAPIKey) { _, newKey in
+            if draftCloudAPIKey != newKey {
+                cloudAPIKeyCommitTask?.cancel()
+                cloudAPIKeyCommitTask = nil
+                draftCloudAPIKey = newKey
+            }
+        }
         .onChange(of: aiManager.activeProviderRaw) { newRaw in
+            commitCloudAPIKeyNow()
             cloudKeyDebounceTask?.cancel()
             if newRaw == AIProviderType.cli.rawValue {
                 refreshCLIReadiness()
@@ -391,6 +424,26 @@ public struct AIConfigureForm: View {
 
     private var canFetchCloudModels: Bool {
         !aiManager.cloudAPIKey.isEmpty || aiManager.cloudServiceProvider == .openrouter
+    }
+
+    private func scheduleCloudAPIKeyCommit() {
+        cloudAPIKeyCommitTask?.cancel()
+        cloudAPIKeyCommitTask = nil
+        guard draftCloudAPIKey != aiManager.cloudAPIKey else { return }
+        cloudAPIKeyCommitTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            cloudAPIKeyCommitTask = nil
+            commitCloudAPIKeyNow()
+        }
+    }
+
+    private func commitCloudAPIKeyNow() {
+        cloudAPIKeyCommitTask?.cancel()
+        cloudAPIKeyCommitTask = nil
+        guard draftCloudAPIKey != aiManager.cloudAPIKey else { return }
+        aiManager.cloudAPIKey = draftCloudAPIKey
+        draftCloudAPIKey = aiManager.cloudAPIKey
     }
 
     private func refreshCloudModelsIfStale() {
@@ -426,15 +479,41 @@ public struct AIConfigureForm: View {
     }
 
     private var resolvedCLIModels: [String] {
-        let source = fetchedCLIModels.isEmpty ? aiManager.cliPreset.defaultModels : fetchedCLIModels
+        Self.resolvedCLIModels(
+            fetched: fetchedCLIModels,
+            preset: aiManager.cliPreset,
+            configured: configuredCLIModel,
+            current: aiManager.cliModel
+        )
+    }
+
+    nonisolated static func resolvedCLIModels(
+        fetched: [String],
+        preset: CLIPreset,
+        configured: String?,
+        current: String
+    ) -> [String] {
+        let source = fetched.isEmpty ? preset.defaultModels : fetched
         var list = ["default"]
+        if let configured, !configured.isEmpty, configured != "default", !list.contains(configured) {
+            list.append(configured)
+        }
         for model in source where model != "default" && model != "custom" && !list.contains(model) {
             list.append(model)
         }
-        if !aiManager.cliModel.isEmpty && aiManager.cliModel != "custom" && !list.contains(aiManager.cliModel) {
-            list.append(aiManager.cliModel)
+        if !current.isEmpty && current != "custom" && !list.contains(current) {
+            list.append(current)
         }
         return list
+    }
+
+    private func loadConfiguredCLIModel(for preset: CLIPreset) async {
+        configuredCLIModel = nil
+        let model = await Task.detached(priority: .utility) {
+            CLIProvider.inspectConfiguredModel(for: preset)
+        }.value
+        guard !Task.isCancelled, aiManager.cliPreset == preset else { return }
+        configuredCLIModel = model
     }
 
     private var resolvedCloudModels: [String] {
@@ -652,9 +731,14 @@ public struct AIConfigureForm: View {
         let preset = aiManager.cliPreset
         isFetchingCLIModels = true
         Task {
+            async let configuredModel = Task.detached(priority: .utility) {
+                CLIProvider.inspectConfiguredModel(for: preset)
+            }.value
             let models = await CLIProvider.fetchAvailableModels(for: preset)
+            let configured = await configuredModel
             await MainActor.run {
                 guard aiManager.cliPreset == preset else { return }
+                self.configuredCLIModel = configured
                 self.fetchedCLIModels = models
                 self.isFetchingCLIModels = false
             }

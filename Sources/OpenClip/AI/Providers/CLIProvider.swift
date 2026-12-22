@@ -279,7 +279,7 @@ public final class CLIProvider: AIProvider {
 
     // MARK: - Invocation Building
 
-    private struct ProcessInvocation: Sendable {
+    struct ProcessInvocation: Sendable {
         let executableURL: URL
         let arguments: [String]
         let environment: [String: String]
@@ -298,20 +298,6 @@ public final class CLIProvider: AIProvider {
             env[key] = value
         }
         return env
-    }
-
-    /// Timeout-bounded: a stuck login shell or auth command counts as a failed check.
-    nonisolated private static func waitForExit(_ process: Process, timeout: TimeInterval) -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while process.isRunning {
-            let remaining = deadline.timeIntervalSinceNow
-            guard remaining > 0 else {
-                ShellProcessRunner.terminateProcessGroup(process)
-                return false
-            }
-            Thread.sleep(forTimeInterval: min(0.05, remaining))
-        }
-        return true
     }
 
     nonisolated public static func resolveBinaryPath(for binary: String) -> String? {
@@ -444,21 +430,30 @@ public final class CLIProvider: AIProvider {
 
     // MARK: - Process Execution
 
-    private struct CommandCapture: Sendable {
+    struct CommandCapture: Sendable {
         var exitCode: Int32
         var timedOut: Bool
         var stdout: String
         var stderr: String
     }
 
-    private enum CapturedEnvironment {
+    enum CapturedEnvironment: Sendable {
         /// Login PATH plus install locations, shared with the status check.
         case cli
         /// Leave the environment alone. The login-shell PATH probe uses this so it cannot recurse into the cache.
         case inherit
     }
 
-    nonisolated private static func runCaptured(
+    nonisolated static func captureCommand(
+        executable: String,
+        arguments: [String],
+        timeout: TimeInterval,
+        environment: CapturedEnvironment = .inherit
+    ) -> CommandCapture {
+        runCaptured(executable: executable, arguments: arguments, timeout: timeout, environment: environment)
+    }
+
+    nonisolated static func runCaptured(
         executable: String,
         arguments: [String],
         timeout: TimeInterval,
@@ -483,6 +478,9 @@ public final class CLIProvider: AIProvider {
         stdoutBuffer.start()
         stderrBuffer.start()
 
+        let exitedSemaphore = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exitedSemaphore.signal() }
+
         do {
             try process.run()
         } catch {
@@ -490,7 +488,14 @@ public final class CLIProvider: AIProvider {
         }
         try? stdinPipe.fileHandleForWriting.close()
 
-        let exited = waitForExit(process, timeout: timeout)
+        let waitResult = exitedSemaphore.wait(timeout: .now() + max(0, timeout))
+        let exited: Bool
+        if waitResult == .timedOut {
+            ShellProcessRunner.terminateProcessGroup(process)
+            exited = false
+        } else {
+            exited = true
+        }
         let stdout = String(data: stdoutBuffer.finish(), encoding: .utf8) ?? ""
         let stderr = String(data: stderrBuffer.finish(), encoding: .utf8) ?? ""
         if !exited {
@@ -499,7 +504,39 @@ public final class CLIProvider: AIProvider {
         return CommandCapture(exitCode: process.terminationStatus, timedOut: false, stdout: stdout, stderr: stderr)
     }
 
-    nonisolated private static func runStreamingProcess(
+    private final class ProcessTerminationSignal: @unchecked Sendable {
+        private let lock = NSLock()
+        private var terminated = false
+        private var continuation: CheckedContinuation<Void, Never>?
+
+        func signal() {
+            lock.lock()
+            guard !terminated else {
+                lock.unlock()
+                return
+            }
+            terminated = true
+            let continuation = continuation
+            self.continuation = nil
+            lock.unlock()
+            continuation?.resume()
+        }
+
+        func wait() async {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                if terminated {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    self.continuation = continuation
+                    lock.unlock()
+                }
+            }
+        }
+    }
+
+    nonisolated static func runStreamingProcess(
         invocation: ProcessInvocation,
         continuation: AsyncThrowingStream<String, Error>.Continuation
     ) async throws {
@@ -517,8 +554,11 @@ public final class CLIProvider: AIProvider {
         process.standardError = stdErrPipe
         process.standardInput = stdInPipe
 
+        let termination = ProcessTerminationSignal()
+        process.terminationHandler = { _ in termination.signal() }
+        let decoder = JSONDecoder()
         let outAccumulator = LineStreamAccumulator(handle: stdOutPipe.fileHandleForReading) { line in
-            if let parsed = parseOutputLine(line, output: invocation.output), !parsed.isEmpty {
+            if let parsed = parseOutputLine(line, output: invocation.output, jsonDecoder: decoder), !parsed.isEmpty {
                 continuation.yield(parsed)
             }
         }
@@ -530,18 +570,24 @@ public final class CLIProvider: AIProvider {
         try await withTaskCancellationHandler {
             do {
                 try process.run()
+                if Task.isCancelled {
+                    ShellProcessRunner.terminateProcessGroup(process)
+                }
 
                 if let stdinText = invocation.stdinText, let data = stdinText.data(using: .utf8) {
                     try? stdInPipe.fileHandleForWriting.write(contentsOf: data)
                 }
                 try? stdInPipe.fileHandleForWriting.close()
 
-                process.waitUntilExit()
-
+                await termination.wait()
                 outAccumulator.finish()
                 let errStr = errAccumulator.finish().trimmingCharacters(in: .whitespacesAndNewlines)
                 let stdoutText = outAccumulator.capturedText()
 
+                if Task.isCancelled {
+                    continuation.finish(throwing: CancellationError())
+                    return
+                }
                 if process.terminationStatus != 0 {
                     let message = failureMessage(stderr: errStr, stdout: stdoutText, status: process.terminationStatus)
                     continuation.finish(throwing: AIError.providerUnavailable(message))
@@ -567,7 +613,11 @@ public final class CLIProvider: AIProvider {
         return raw.count > 500 ? String(raw.prefix(500)) : raw
     }
 
-    nonisolated static func parseOutputLine(_ line: String, output: CLIOutputKind) -> String? {
+    nonisolated static func parseOutputLine(
+        _ line: String,
+        output: CLIOutputKind,
+        jsonDecoder: JSONDecoder? = nil
+    ) -> String? {
         switch output {
         case .plainText:
             // Blank and whitespace-only lines are paragraph structure, not noise.
@@ -594,7 +644,8 @@ public final class CLIProvider: AIProvider {
                 let message: String?
             }
 
-            if let event = try? JSONDecoder().decode(CodexEvent.self, from: data) {
+            let decoder = jsonDecoder ?? JSONDecoder()
+            if let event = try? decoder.decode(CodexEvent.self, from: data) {
                 if let text = event.item?.text, !text.isEmpty {
                     return text
                 }
@@ -775,8 +826,8 @@ private final class CLIExecutableCache: @unchecked Sendable {
     private var capturedAt: Date?
     private var resolved: [String: String] = [:]
     private var logged: Set<String> = []
-    /// Long enough that a status check and the launch that follows agree. Refresh drops it immediately.
-    private let ttl: TimeInterval = 30
+    /// Long enough that repeated launches reuse the login-shell PATH capture. Refresh drops it immediately.
+    private let ttl: TimeInterval = 300
 
     func invalidate() {
         stateLock.lock()
