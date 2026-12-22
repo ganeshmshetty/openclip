@@ -324,7 +324,8 @@ public struct GroupSubActionBarView: View {
                         selection: context.selection,
                         modifiers: context.modifiers,
                         isSecondaryClick: clickIntent == .secondary,
-                        match: match
+                        match: match,
+                        visibilityMemo: context.visibilityMemo
                     )
                     let result = try await action.perform(performContext)
                     onResult(result)
