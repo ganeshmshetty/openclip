@@ -305,7 +305,9 @@ areas; stale debt notes are worse than none.
 - `InlineResultEvaluator` caches at most 200 outcomes and 1 MiB. Only Calculate survives
   `endSession`; extension caches are session-scoped because time and randomness make persistent
   determinism unsafe. `null`/invalid outcomes are cached as not-applicable and are not retried
-  automatically; an explicit activation may start one fresh bounded evaluation.
+  automatically; an explicit activation may start one fresh bounded evaluation. Selection text/markup
+  fingerprints and resolved `matchInfo` are cached per presentation on `VisibilityMemo`, and
+  `JavaScriptAction.scriptCodeHash` avoids re-hashing source on every memo lookup.
 - The shared JavaScript execution gate rejects a request when its in-flight cap is reached rather
   than queueing it; inline queue waiting therefore surfaces as a failed preview. Visible-row
   prioritisation and a bounded queue remain follow-up work.
