@@ -236,20 +236,30 @@ final class InlineResultEvaluatorTests: XCTestCase {
 
     func testAwaitPrewarmedCallerCancellationReturnsPromptlyWithoutCancellingPrewarm() async {
         let evaluator = InlineResultEvaluator()
+        let (gateStream, gateContinuation) = AsyncStream<Void>.makeStream()
+        defer { gateContinuation.finish() }
 
-        struct SlowPrewarmAction: Action {
+        final class GatedAction: Action, @unchecked Sendable {
             let id = "test.cancel-prewarm"
             let title = "Slow Prewarm"
             let icon = ActionIcon.symbol("clock")
             let chrome = ActionChrome(isInlineResult: true)
-            func isEnabled(for context: ActionContext) -> Bool { true }
-            func perform(_ context: ActionContext) async throws -> ActionResult {
-                try await Task.sleep(nanoseconds: 200_000_000)
+            let gateStream: AsyncStream<Void>
+
+            init(gateStream: AsyncStream<Void>) {
+                self.gateStream = gateStream
+            }
+
+            @MainActor func isEnabled(for context: ActionContext) -> Bool { true }
+
+            @MainActor func perform(_ context: ActionContext) async throws -> ActionResult {
+                for await _ in gateStream { break }
+                try Task.checkCancellation()
                 return .text("Still Finished")
             }
         }
 
-        let action = SlowPrewarmAction()
+        let action = GatedAction(gateStream: gateStream)
         let context = ActionContext(selection: SelectionContext(text: "input"))
         evaluator.prewarm(actions: [action], context: context)
 
@@ -266,8 +276,96 @@ final class InlineResultEvaluatorTests: XCTestCase {
             0.25,
             "Caller cancellation must release awaitPrewarmed promptly"
         )
+        XCTAssertNil(
+            evaluator.prewarmedResult(for: action, context: context),
+            "The gated prewarm must still be in flight after caller cancellation"
+        )
+
+        gateContinuation.yield(())
         await evaluator.awaitPrewarmed(timeout: 1.0)
         XCTAssertEqual(evaluator.prewarmedResult(for: action, context: context), .text("Still Finished"))
+    }
+
+    func testSupersededPrewarmTaskDoesNotRemoveReplacementTask() async throws {
+        let evaluator = InlineResultEvaluator()
+
+        final class ControlledAction: Action, @unchecked Sendable {
+            let id = "test.prewarm-replacement"
+            let title = "Controlled"
+            let icon = ActionIcon.symbol("clock")
+            let chrome = ActionChrome(isInlineResult: true)
+            private(set) var calls = 0
+
+            @MainActor func isEnabled(for context: ActionContext) -> Bool { true }
+
+            @MainActor func perform(_ context: ActionContext) async throws -> ActionResult {
+                try Task.checkCancellation()
+                calls += 1
+                try await Task.sleep(nanoseconds: 250_000_000)
+                try Task.checkCancellation()
+                return .text("Replacement Result")
+            }
+        }
+
+        let action = ControlledAction()
+        let contextA = ActionContext(selection: SelectionContext(text: "A"))
+        let contextB = ActionContext(selection: SelectionContext(text: "B"))
+        evaluator.prewarm(actions: [action], context: contextA)
+        evaluator.prewarm(actions: [action], context: contextB)
+        evaluator.prewarm(actions: [action], context: contextA)
+
+        for _ in 0..<200 where action.calls == 0 {
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        XCTAssertEqual(action.calls, 1, "Only the current non-cancelled prewarm should evaluate")
+        try? await Task.sleep(nanoseconds: 20_000_000)
+
+        var published: InlineResultValue?
+        let done = expectation(description: "replacement prewarm result published")
+        evaluator.startEvaluation(action: action, context: contextA, sessionID: UUID()) { result in
+            published = result
+            done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: 2.0)
+
+        XCTAssertEqual(published, .text("Replacement Result"))
+        XCTAssertEqual(action.calls, 1, "Superseded task cleanup must not remove the replacement task")
+    }
+
+    func testFailedPrewarmDoesNotRerunOnStartEvaluation() async {
+        let evaluator = InlineResultEvaluator()
+
+        final class FailingAction: Action, @unchecked Sendable {
+            let id = "test.failed-prewarm"
+            let title = "Failing"
+            let icon = ActionIcon.symbol("clock")
+            let chrome = ActionChrome(isInlineResult: true)
+            private(set) var calls = 0
+
+            @MainActor func isEnabled(for context: ActionContext) -> Bool { true }
+
+            @MainActor func perform(_ context: ActionContext) async throws -> ActionResult {
+                calls += 1
+                throw NSError(domain: "test", code: 1)
+            }
+        }
+
+        let action = FailingAction()
+        let context = ActionContext(selection: SelectionContext(text: "input"))
+        evaluator.prewarm(actions: [action], context: context)
+        await evaluator.awaitPrewarmed(timeout: 1.0)
+        XCTAssertEqual(action.calls, 1)
+
+        var callbackCount = 0
+        let done = expectation(description: "failed prewarm reported")
+        evaluator.startEvaluation(action: action, context: context, sessionID: UUID()) { result in
+            XCTAssertNil(result)
+            callbackCount += 1
+            done.fulfill()
+        }
+        await fulfillment(of: [done], timeout: 1.0)
+        XCTAssertEqual(callbackCount, 1)
+        XCTAssertEqual(action.calls, 1, "A failed prewarm must record the automatic failure instead of rerunning")
     }
 
     func testStartEvaluationReceivesLatePrewarmResultAfterAwaitPrewarmedTimeout() async throws {
