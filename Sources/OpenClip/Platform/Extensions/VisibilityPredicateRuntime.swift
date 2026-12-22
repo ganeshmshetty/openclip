@@ -11,8 +11,8 @@ public final class VisibilityPredicateRuntime: VisibilityPredicateEvaluating, @u
     public static let shared = VisibilityPredicateRuntime()
 
     private struct CacheKey: Hashable {
-        let fileURL: URL
-        let fileHash: String
+        let packageRoot: URL
+        let predicatePath: String
     }
 
     private final class Environment {
@@ -30,6 +30,7 @@ public final class VisibilityPredicateRuntime: VisibilityPredicateEvaluating, @u
     }
 
     @MainActor private var environments: [CacheKey: Environment] = [:]
+    @MainActor private lazy var iso8601Formatter = ISO8601DateFormatter()
 
     private init() {}
 
@@ -43,31 +44,29 @@ public final class VisibilityPredicateRuntime: VisibilityPredicateEvaluating, @u
     @MainActor
     public func evaluate(_ request: VisibilityPredicateRequest) -> Bool? {
         let predicatePath = request.predicatePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = CacheKey(
+            packageRoot: request.packageRoot.standardizedFileURL,
+            predicatePath: predicatePath
+        )
+        if let cached = environments[key] {
+            return call(environment: cached, request: request)
+        }
+
         let fileURL = request.packageRoot
             .appendingPathComponent(predicatePath)
             .resolvingSymlinksInPath()
             .standardizedFileURL
-        guard Constants.isPathSafe(destinationURL: fileURL, baseDirectory: request.packageRoot),
-              let fileHash = ExtensionPackageHashResolver.fileHash(fileURL) else {
+        guard Constants.isPathSafe(destinationURL: fileURL, baseDirectory: request.packageRoot) else {
             Log.extensions.error("Visibility predicate unreadable for \(request.actionID, privacy: .public)")
             return nil
         }
-
-        let key = CacheKey(fileURL: fileURL, fileHash: fileHash)
-        let environment: Environment
-        if let cached = environments[key] {
-            environment = cached
-        } else {
-            guard let built = buildEnvironment(request: request, predicatePath: predicatePath, fileURL: fileURL) else { return nil }
-            environments[key] = built
-            environment = built
-        }
-
-        return call(environment: environment, request: request)
+        guard let built = buildEnvironment(request: request, predicatePath: predicatePath) else { return nil }
+        environments[key] = built
+        return call(environment: built, request: request)
     }
 
     @MainActor
-    private func buildEnvironment(request: VisibilityPredicateRequest, predicatePath: String, fileURL: URL) -> Environment? {
+    private func buildEnvironment(request: VisibilityPredicateRequest, predicatePath: String) -> Environment? {
         let specifier = predicatePath.hasPrefix("./")
             ? predicatePath
             : "./\(predicatePath)"
@@ -205,15 +204,20 @@ public final class VisibilityPredicateRuntime: VisibilityPredicateEvaluating, @u
     private func inputValue(for request: VisibilityPredicateRequest, in context: JSContext) -> JSValue? {
         let selection = request.context.selection
         let detected = selection.detectedContent(for: request.requirements?.content ?? [])
-        let iso8601 = ISO8601DateFormatter()
-        let dates: [[String: Any]] = detected.dates.map { item in
-            var value: [String: Any] = [
-                "text": item.text,
-                "date": iso8601.string(from: item.date),
-                "duration": item.duration
-            ]
-            if let timeZone = item.timeZone { value["timeZone"] = timeZone }
-            return value
+        let dates: [[String: Any]]
+        if detected.dates.isEmpty {
+            dates = []
+        } else {
+            let formatter = iso8601Formatter
+            dates = detected.dates.map { item in
+                var value: [String: Any] = [
+                    "text": item.text,
+                    "date": formatter.string(from: item.date),
+                    "duration": item.duration
+                ]
+                if let timeZone = item.timeZone { value["timeZone"] = timeZone }
+                return value
+            }
         }
         let addresses: [[String: Any]] = detected.addresses.map { item in
             ["text": item.text, "components": item.components]

@@ -210,6 +210,93 @@ final class VisibilityPredicateTests: XCTestCase {
         XCTAssertTrue(action.isContextual)
     }
 
+    private func makeRequest(
+        packageRoot: URL,
+        predicatePath: String = "visible.js",
+        context: ActionContext,
+        requirements: ActionRequirements? = nil
+    ) -> VisibilityPredicateRequest {
+        VisibilityPredicateRequest(
+            actionID: "com.test.predicate.run",
+            predicatePath: predicatePath,
+            packageRoot: packageRoot,
+            packageID: "com.test.predicate",
+            requirements: requirements,
+            legacyRegex: nil,
+            context: context
+        )
+    }
+
+    func testPredicateEnvironmentCacheReusesContextAndSkipsFileReadsUntilInvalidate() throws {
+        let root = tempDir.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let script = root.appendingPathComponent("visible.js")
+        try "module.exports = function() { globalThis.count = (globalThis.count || 0) + 1; return globalThis.count === 1; };"
+            .write(to: script, atomically: true, encoding: .utf8)
+
+        let runtime = VisibilityPredicateRuntime.shared
+        runtime.invalidate()
+        let first = makeRequest(packageRoot: root, context: ActionContext(predicateText: "first"))
+        XCTAssertEqual(runtime.evaluate(first), true)
+
+        // Remove the file: a cache hit must reuse the persistent JSContext without re-reading disk.
+        try FileManager.default.removeItem(at: script)
+        let second = makeRequest(packageRoot: root, context: ActionContext(predicateText: "second"))
+        XCTAssertEqual(runtime.evaluate(second), false)
+
+        runtime.invalidate()
+        let third = makeRequest(packageRoot: root, context: ActionContext(predicateText: "third"))
+        XCTAssertNil(runtime.evaluate(third))
+    }
+
+    func testPredicatePathTraversalIsRejectedOnCacheMiss() throws {
+        let root = tempDir.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try "module.exports = function() { return true; };"
+            .write(to: tempDir.appendingPathComponent("outside.js"), atomically: true, encoding: .utf8)
+
+        let runtime = VisibilityPredicateRuntime.shared
+        runtime.invalidate()
+        let request = makeRequest(
+            packageRoot: root,
+            predicatePath: "../outside.js",
+            context: ActionContext(predicateText: "anything")
+        )
+        XCTAssertNil(runtime.evaluate(request))
+        XCTAssertNil(runtime.evaluate(request), "Rejected predicates must not be cached")
+    }
+
+    func testPredicateInputFormatsDatesAsISO8601AcrossCalls() throws {
+        let root = tempDir.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let script = """
+        module.exports = function(input) {
+            var dates = input.detected.dates;
+            if (!dates.length) return false;
+            return dates.every(function(item) {
+                return typeof item.date === 'string' && !isNaN(Date.parse(item.date));
+            });
+        };
+        """
+        try script.write(to: root.appendingPathComponent("visible.js"), atomically: true, encoding: .utf8)
+        let requirements = ActionRequirements(content: [.date])
+        let runtime = VisibilityPredicateRuntime.shared
+        runtime.invalidate()
+
+        let first = makeRequest(
+            packageRoot: root,
+            context: ActionContext(predicateText: "Meet on December 12, 2030 at 10am."),
+            requirements: requirements
+        )
+        let second = makeRequest(
+            packageRoot: root,
+            context: ActionContext(predicateText: "Meet on December 15, 2030 at 2pm."),
+            requirements: requirements
+        )
+        XCTAssertEqual(runtime.evaluate(first), true)
+        XCTAssertEqual(runtime.evaluate(second), true)
+    }
+
     func testPredicateOnGroupRowKeepsSubActionsResolvable() async throws {
         let dir = tempDir.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
