@@ -105,6 +105,30 @@ public struct ExtensionGatePlan: Sendable {
     }
 }
 
+/// Package metadata gathered during the off-main-actor directory scan so the trust gate does not
+/// re-read manifests or re-hash package contents on the main actor.
+public struct ExtensionPrecomputedPackage: Sendable, Equatable {
+    public let manifest: ExtensionMetadata?
+    public let manifestURL: URL?
+    public let scriptURL: URL?
+    public let minOpenClipVersion: String?
+    public let packageHash: String?
+
+    public init(
+        manifest: ExtensionMetadata? = nil,
+        manifestURL: URL? = nil,
+        scriptURL: URL? = nil,
+        minOpenClipVersion: String? = nil,
+        packageHash: String? = nil
+    ) {
+        self.manifest = manifest
+        self.manifestURL = manifestURL
+        self.scriptURL = scriptURL
+        self.minOpenClipVersion = minOpenClipVersion ?? manifest?.minOpenClipVersion
+        self.packageHash = packageHash
+    }
+}
+
 public enum ExtensionTrustGate {
     public static func evaluate(
         actions: [any Action],
@@ -114,7 +138,32 @@ public enum ExtensionTrustGate {
         sources: [String: String],
         isMigrated: Bool,
         hashSchemes: [String: Int],
+        precomputedPackages: [String: ExtensionPrecomputedPackage],
         appVersion: String
+    ) -> ExtensionGatePlan {
+        evaluate(
+            actions: actions,
+            in: directory,
+            trust: trust,
+            hashes: hashes,
+            sources: sources,
+            isMigrated: isMigrated,
+            hashSchemes: hashSchemes,
+            appVersion: appVersion,
+            precomputedPackages: precomputedPackages
+        )
+    }
+
+    public static func evaluate(
+        actions: [any Action],
+        in directory: URL,
+        trust: [String: String],
+        hashes: [String: String],
+        sources: [String: String],
+        isMigrated: Bool,
+        hashSchemes: [String: Int],
+        appVersion: String,
+        precomputedPackages: [String: ExtensionPrecomputedPackage] = [:]
     ) -> ExtensionGatePlan {
         var trust = trust
         var hashes = hashes
@@ -152,12 +201,20 @@ public enum ExtensionTrustGate {
                 popupBehavior: .perform,
                 source: .extensionPkg(packageID: packageID)
             )
-            let currentHash = ExtensionPackageHashResolver.packageHash(for: representative, in: directory)
+            let precomputed = precomputedPackages[packageID]
+            let currentHash: String?
+            let required: String?
+            if let precomputed {
+                currentHash = precomputed.packageHash
+                required = precomputed.minOpenClipVersion
+            } else {
+                currentHash = ExtensionPackageHashResolver.packageHash(for: representative, in: directory)
+                required = ExtensionManifestStore.manifest(forPackageID: packageID, in: directory)?.minOpenClipVersion
+            }
             let baselineScheme = hashSchemes[packageID] ?? 0
             let record = trust[packageID]
             let source = sources[packageID].flatMap(ExtensionSource.init)
             let isDeveloperSource = source?.isDeveloper ?? false
-            let required = ExtensionManifestStore.manifest(forPackageID: packageID, in: directory)?.minOpenClipVersion
             let compatible = isCompatible(appVersion: appVersion, required: required)
 
             func gated(_ reason: ExtensionGateReason) {

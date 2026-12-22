@@ -6,6 +6,7 @@
 // to the manifest or a script it runs changes the hash. Standalone scripts hash the file bytes.
 // Pure Core — no AppKit/SwiftUI.
 import Foundation
+import CryptoKit
 
 public enum ExtensionPackageHashResolver {
     /// Which files feed `packageHash` and how the payload is framed. Bump this whenever the digest
@@ -29,13 +30,18 @@ public enum ExtensionPackageHashResolver {
         }
     }
 
+    private static let chunkSize = 64 * 1024
+
     private static func digest(manifestURL: URL, manifest: ExtensionMetadata, includeHiddenFiles: Bool) -> String? {
-        guard let manifestData = try? Data(contentsOf: manifestURL) else { return nil }
         let directory = manifestURL.deletingLastPathComponent()
         let canonicalDirectory = directory.resolvingSymlinksInPath().standardizedFileURL
         let canonicalDirPath = canonicalDirectory.path.hasSuffix("/") ? canonicalDirectory.path : canonicalDirectory.path + "/"
-        var payload = Data()
-        appendComponent(&payload, relativePath: manifestURL.lastPathComponent, data: manifestData)
+        var hasher = SHA256()
+        guard appendFileComponent(
+            to: &hasher,
+            relativePath: manifestURL.lastPathComponent,
+            url: manifestURL
+        ) else { return nil }
         
         var visited = Set<String>()
         visited.insert(normalizedRelativePath(manifestURL.lastPathComponent))
@@ -48,9 +54,7 @@ public enum ExtensionPackageHashResolver {
             let rel = String(canonicalScript.path.dropFirst(canonicalDirPath.count))
             let normalized = normalizedRelativePath(rel)
             visited.insert(normalized)
-            if let data = try? Data(contentsOf: canonicalScript) {
-                appendComponent(&payload, relativePath: normalized, data: data)
-            }
+            _ = appendFileComponent(to: &hasher, relativePath: normalized, url: canonicalScript)
         }
 
         if let enumerator = FileManager.default.enumerator(
@@ -78,13 +82,15 @@ public enum ExtensionPackageHashResolver {
             }
             extraFiles.sort { $0.relativePath < $1.relativePath }
             for extra in extraFiles {
-                if let data = try? Data(contentsOf: extra.url) {
-                    appendComponent(&payload, relativePath: extra.relativePath, data: data)
-                }
+                _ = appendFileComponent(
+                    to: &hasher,
+                    relativePath: extra.relativePath,
+                    url: extra.url
+                )
             }
         }
         
-        return ContentFingerprint.sha256Hex(payload)
+        return hexDigest(hasher.finalize())
     }
 
     /// Filesystem/VCS metadata that changes without changing the extension. Hidden files that could be
@@ -96,16 +102,48 @@ public enum ExtensionPackageHashResolver {
         return ignoredMetadataNames.contains(name) || name.hasPrefix("._")
     }
 
-    /// Frames a component as [path length][path][data length][data], lengths 8-byte big-endian.
-    private static func appendComponent(_ payload: inout Data, relativePath: String, data: Data) {
-        appendLengthPrefixed(&payload, Data(normalizedRelativePath(relativePath).utf8))
-        appendLengthPrefixed(&payload, data)
+    /// Frames and streams one file component as [path length][path][data length][data], with lengths
+    /// 8-byte big-endian. Returns false when the file cannot be opened or read completely; the
+    /// caller skips the component.
+    private static func appendFileComponent(
+        to hasher: inout SHA256,
+        relativePath: String,
+        url: URL
+    ) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? handle.close() }
+        let fileSize: UInt64
+        do {
+            fileSize = try handle.seekToEnd()
+            try handle.seek(toOffset: 0)
+        } catch {
+            return false
+        }
+        var updatedHasher = hasher
+        let pathData = Data(normalizedRelativePath(relativePath).utf8)
+        appendLength(UInt64(pathData.count), to: &updatedHasher)
+        updatedHasher.update(data: pathData)
+        appendLength(fileSize, to: &updatedHasher)
+        do {
+            while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
+                updatedHasher.update(data: chunk)
+            }
+        } catch {
+            return false
+        }
+        hasher = updatedHasher
+        return true
     }
 
-    private static func appendLengthPrefixed(_ payload: inout Data, _ bytes: Data) {
-        var length = UInt64(bytes.count).bigEndian
-        withUnsafeBytes(of: &length) { payload.append(contentsOf: $0) }
-        payload.append(bytes)
+    private static func appendLength(_ length: UInt64, to hasher: inout SHA256) {
+        var bigEndian = length.bigEndian
+        withUnsafeBytes(of: &bigEndian) { buffer in
+            hasher.update(bufferPointer: buffer)
+        }
+    }
+
+    private static func hexDigest(_ digest: SHA256.Digest) -> String {
+        digest.map { String(format: "%02x", $0) }.joined()
     }
 
     /// Normalizes to a `/`-separated path relative to the package directory.
@@ -118,8 +156,17 @@ public enum ExtensionPackageHashResolver {
     }
 
     public static func fileHash(_ url: URL) -> String? {
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return ContentFingerprint.sha256Hex(data)
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        do {
+            while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
+                hasher.update(data: chunk)
+            }
+        } catch {
+            return nil
+        }
+        return hexDigest(hasher.finalize())
     }
 
     /// Hash of the package backing an already-loaded action: manifest packages via

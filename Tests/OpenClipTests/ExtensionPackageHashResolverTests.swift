@@ -235,6 +235,99 @@ final class ExtensionPackageHashResolverTests: XCTestCase {
         )
     }
 
+    func testStreamingFileHashMatchesWholeBufferForLargeFile() throws {
+        let file = tempDir.appendingPathComponent("large.bin")
+        var data = Data(capacity: 200_000)
+        for index in 0..<200_000 {
+            data.append(UInt8((index &* 31 &+ 7) % 251))
+        }
+        try data.write(to: file)
+
+        XCTAssertEqual(
+            ExtensionPackageHashResolver.fileHash(file),
+            ContentFingerprint.sha256Hex(data)
+        )
+    }
+
+    @MainActor
+    func testStreamingPackageHashMatchesWholeBufferFramingForLargeMultiFilePackage() async throws {
+        let pkg = tempDir.appendingPathComponent("streaming.openclipext")
+        try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
+        let manifestURL = pkg.appendingPathComponent("openclip.json")
+        try """
+        {"identifier":"com.t.stream","name":"Stream","actions":[
+          {"title":"A","type":"script","script":"main.sh"},
+          {"title":"B","type":"script","script":"sub.sh"}
+        ]}
+        """.write(to: manifestURL, atomically: true, encoding: .utf8)
+
+        func payload(_ count: Int, seed: Int) -> Data {
+            var data = Data(capacity: count)
+            for index in 0..<count {
+                data.append(UInt8((index &* seed &+ 11) % 251))
+            }
+            return data
+        }
+        let mainURL = pkg.appendingPathComponent("main.sh")
+        let subURL = pkg.appendingPathComponent("sub.sh")
+        let hiddenExtraURL = pkg.appendingPathComponent(".helper.js")
+        let notesURL = pkg.appendingPathComponent("notes.txt")
+        try payload(150_000, seed: 31).write(to: mainURL)
+        try payload(80_000, seed: 37).write(to: subURL)
+        try payload(90_000, seed: 41).write(to: hiddenExtraURL)
+        try "notes".write(to: notesURL, atomically: true, encoding: .utf8)
+
+        let manifest = try XCTUnwrap(ExtensionManifestStore.readManifest(at: manifestURL))
+        let currentExpected = ContentFingerprint.sha256Hex(try framedPayload([
+            (manifestURL.lastPathComponent, manifestURL),
+            ("main.sh", mainURL),
+            ("sub.sh", subURL),
+            (".helper.js", hiddenExtraURL),
+            ("notes.txt", notesURL)
+        ]))
+        XCTAssertEqual(
+            ExtensionPackageHashResolver.packageHash(manifestURL: manifestURL, manifest: manifest),
+            currentExpected
+        )
+
+        let actions = await ExtensionManager.scanActionsForTest(in: tempDir)
+        let action = try XCTUnwrap(actions.first)
+        let legacyExpected = ContentFingerprint.sha256Hex(try framedPayload([
+            (manifestURL.lastPathComponent, manifestURL),
+            ("main.sh", mainURL),
+            ("sub.sh", subURL),
+            ("notes.txt", notesURL)
+        ]))
+        XCTAssertEqual(
+            ExtensionPackageHashResolver.baselineHash(for: action, in: tempDir, scheme: 0),
+            legacyExpected
+        )
+    }
+
+    private func framedPayload(_ files: [(relativePath: String, url: URL)]) throws -> Data {
+        var payload = Data()
+        for file in files {
+            let pathData = Data(normalizedRelativePath(file.relativePath).utf8)
+            appendLengthPrefixed(&payload, pathData)
+            appendLengthPrefixed(&payload, try Data(contentsOf: file.url))
+        }
+        return payload
+    }
+
+    private func appendLengthPrefixed(_ payload: inout Data, _ bytes: Data) {
+        var length = UInt64(bytes.count).bigEndian
+        withUnsafeBytes(of: &length) { payload.append(contentsOf: $0) }
+        payload.append(bytes)
+    }
+
+    private func normalizedRelativePath(_ path: String) -> String {
+        var normalized = (path as NSString).standardizingPath
+        if normalized.hasPrefix("/") {
+            normalized = String(normalized.dropFirst())
+        }
+        return normalized
+    }
+
     private func writePackage(identifier: String, manifestURL: URL, scriptURL: URL, script: String) throws {
         try """
         {"identifier":"\(identifier)","name":"Pkg","actions":[{"title":"A","type":"script","script":"main.sh"}]}
