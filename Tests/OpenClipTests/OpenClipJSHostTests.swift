@@ -590,6 +590,57 @@ final class OpenClipJSHostTests: XCTestCase {
         XCTAssertEqual(bodyData.flatMap { String(data: $0, encoding: .utf8) }, "{\"q\":\"hi\"}")
     }
 
+    func testFetchJSONAndTextDecodeRawUTF8Data() async throws {
+        let payload = #"{"message":"héllo ☃","emoji":"🚀"}"#
+        MockURLProtocol.requestHandler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data(payload.utf8))
+        }
+        defer { MockURLProtocol.requestHandler = nil }
+
+        let script = """
+        async function action() {
+            const r = await openclip.fetch('https://example.com/utf8');
+            const body = await r.json();
+            const text = await r.text();
+            return body.message + '|' + body.emoji + '|' + text;
+        }
+        """
+        let started = Date()
+        let result = try await makeMockedHost().run(makeRequest(script: script, isAsync: true, timeout: 3))
+        let elapsed = Date().timeIntervalSince(started)
+        guard case .text(let text) = result else {
+            return XCTFail("Expected .text, got \(result)")
+        }
+        XCTAssertEqual(text, "héllo ☃|🚀|\(payload)")
+        XCTAssertLessThan(elapsed, 1.0, "fetch completion must wake the JS run loop promptly")
+    }
+
+    func testFetchInvalidJSONErrorsAndStillExposesText() async throws {
+        MockURLProtocol.requestHandler = { request in
+            let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (response, Data("not json".utf8))
+        }
+        defer { MockURLProtocol.requestHandler = nil }
+
+        let script = """
+        async function action() {
+            const r = await openclip.fetch('https://example.com/bad-json');
+            try {
+                await r.json();
+                return 'no-error';
+            } catch (e) {
+                return 'error:' + await r.text();
+            }
+        }
+        """
+        let result = try await makeMockedHost().run(makeRequest(script: script, isAsync: true, timeout: 3))
+        guard case .text(let text) = result else {
+            return XCTFail("Expected .text, got \(result)")
+        }
+        XCTAssertEqual(text, "error:not json")
+    }
+
     private static func readStreamBody(_ request: URLRequest) -> Data? {
         guard let stream = request.httpBodyStream else { return nil }
         stream.open()
@@ -1224,17 +1275,23 @@ final class OpenClipJSHostTests: XCTestCase {
         let request = makeRequest(
             script: "function action() { return new Promise(function() {}); }",
             isAsync: true,
-            timeout: 5
+            timeout: 10
         )
         let task = Task {
             try await host.run(request)
         }
         try await Task.sleep(nanoseconds: 80_000_000)
+        let cancelledAt = Date()
         task.cancel()
         do {
             _ = try await task.value
             XCTFail("Expected CancellationError")
         } catch is CancellationError {
+            XCTAssertLessThan(
+                Date().timeIntervalSince(cancelledAt),
+                0.75,
+                "cancellation must wake the run loop instead of waiting for a long polling interval"
+            )
         } catch {
             XCTFail("Expected CancellationError, got \(error)")
         }
