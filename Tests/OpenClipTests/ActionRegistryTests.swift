@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 @testable import Core
 
 struct MockAction: Action {
@@ -826,6 +827,28 @@ final class ActionRegistryTests: XCTestCase {
         XCTAssertTrue(builtins.first { $0.id == "builtin.cut" }?.chrome.requiresLiveSelection == true)
         XCTAssertTrue(builtins.first { $0.id == "builtin.paste" }?.chrome.requiresLiveSelection == false)
         XCTAssertTrue(builtins.first { $0.id == "builtin.search" }?.chrome.requiresLiveSelection == false)
+    }
+
+    @MainActor
+    func testBatchRegistrationSortsAndPublishesOnce() {
+        let store = MemorySettingsStore()
+        store.set(.actionOrder, value: ["mock.batch.a", "mock.batch.b"])
+        let registry = ActionRegistry(settingsStore: store)
+        var publishedIDs: [[String]] = []
+        let cancellable = registry.$actions.dropFirst().sink { actions in
+            publishedIDs.append(actions.map(\.id))
+        }
+        defer { cancellable.cancel() }
+
+        registry.register(actions: [
+            MockAction(id: "mock.batch.b", shouldBeEnabled: true),
+            MockAction(id: "mock.batch.a", shouldBeEnabled: true),
+            MockAction(id: "mock.batch.b", shouldBeEnabled: false)
+        ])
+
+        XCTAssertEqual(publishedIDs, [["mock.batch.a", "mock.batch.b"]])
+        XCTAssertEqual(registry.actions.map(\.id), ["mock.batch.a", "mock.batch.b"])
+        XCTAssertEqual((registry.actions.first { $0.id == "mock.batch.b" } as? MockAction)?.shouldBeEnabled, false)
     }
 
     func testMemorySettingsStorePublisherReentrancyDoesNotDeadlock() {

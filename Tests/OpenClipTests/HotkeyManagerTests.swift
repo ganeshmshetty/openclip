@@ -483,6 +483,51 @@ final class HotkeyManagerTests: XCTestCase {
         XCTAssertNil(trigger)
     }
 
+    func testActionHotkeyRegistrationSkipsUnchangedAndReenablesWithoutDuplicateHandlers() {
+        let manager = HotkeyManager()
+        var enabledNames: [KeyboardShortcuts.Name] = []
+        var disabledNames: [KeyboardShortcuts.Name] = []
+        var handlerInstalls = 0
+        manager.enableActionHotkey = { enabledNames.append($0) }
+        manager.disableActionHotkey = { disabledNames.append($0) }
+        manager.installActionHotkeyHandler = { _, _ in handlerInstalls += 1 }
+
+        let bindableIDs: Set<String> = ["test.hotkey.a", "test.hotkey.b"]
+        manager.registerActionHotkeys([
+            BoundTestAction(id: "test.hotkey.a") {},
+            BoundTestAction(id: "test.hotkey.b") {}
+        ])
+        XCTAssertEqual(Set(enabledNames), Set(bindableIDs.map { KeyboardShortcuts.Name.actionHotkey($0) }))
+        XCTAssertEqual(manager.enabledHotkeyIDs, bindableIDs)
+        XCTAssertEqual(manager.registeredHandlerIDs, bindableIDs)
+        XCTAssertEqual(handlerInstalls, 2)
+        XCTAssertTrue(disabledNames.isEmpty)
+
+        manager.registerActionHotkeys([
+            BoundTestAction(id: "test.hotkey.a") {},
+            BoundTestAction(id: "test.hotkey.b") {}
+        ])
+        XCTAssertEqual(enabledNames.count, 2, "Unchanged bindable IDs must not be re-enabled")
+        XCTAssertEqual(handlerInstalls, 2, "Handlers must not be attached twice for the same ID")
+
+        manager.registerActionHotkeys([BoundTestAction(id: "test.hotkey.a") {}])
+        XCTAssertEqual(disabledNames, [.actionHotkey("test.hotkey.b")])
+        XCTAssertEqual(manager.enabledHotkeyIDs, ["test.hotkey.a"])
+        XCTAssertEqual(manager.registeredHandlerIDs, bindableIDs)
+
+        manager.registerActionHotkeys([BoundTestAction(id: "test.hotkey.a") {}])
+        XCTAssertEqual(disabledNames.count, 1, "Repeated unchanged emissions must not re-disable")
+
+        manager.registerActionHotkeys([
+            BoundTestAction(id: "test.hotkey.a") {},
+            BoundTestAction(id: "test.hotkey.b") {}
+        ])
+        XCTAssertEqual(enabledNames.count, 3)
+        XCTAssertEqual(enabledNames.last, .actionHotkey("test.hotkey.b"))
+        XCTAssertEqual(handlerInstalls, 2, "Re-enabled action keeps its single existing handler")
+        XCTAssertEqual(manager.enabledHotkeyIDs, bindableIDs)
+    }
+
     func testHandleActionHotkeyExecutesWhenEnabled() async throws {
         let manager = HotkeyManager.shared
         let controller = PopupWindowController()
