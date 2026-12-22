@@ -3,6 +3,23 @@ import OpenSelection
 @testable import Core
 @testable import OpenClip
 
+private final class SmartEditEventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [String] = []
+
+    func append(_ event: String) {
+        lock.lock()
+        events.append(event)
+        lock.unlock()
+    }
+
+    var values: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return events
+    }
+}
+
 @MainActor
 final class ActionResultHandlerTests: XCTestCase {
     @MainActor
@@ -411,6 +428,128 @@ final class ActionResultHandlerTests: XCTestCase {
         let smartType = NSPasteboard.PasteboardType(SmartCopyPaste.pasteboardTypeName)
         XCTAssertTrue(board.types?.contains(smartType) ?? false)
         XCTAssertEqual(poster.keys, [Constants.deleteVirtualKey])
+    }
+
+    func testSmartCutWaitsForAXProbeBeforePostingDelete() async throws {
+        let board = NSPasteboard(name: .init("OpenClipCutOrdering-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let poster = RecordingPoster()
+        let log = SmartEditEventLog()
+        let handler = DefaultActionResultHandler(
+            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
+            pasteboardRestoreDelay: 0.01, appActivator: { _ in }, targetActiveChecker: { _ in true },
+            frontmostPID: { 99999 }
+        )
+        handler.smartEditProbe = SmartEditAXProbe(
+            readPasteState: { _, _ in nil },
+            widenSelectionForCut: { _, _ in
+                log.append("probe-start")
+                Thread.sleep(forTimeInterval: 0.02)
+                log.append("probe-end")
+                return true
+            }
+        )
+        poster.onPost = { log.append("post-delete") }
+
+        try await handler.handle(.cut("word"), in: nil, targetApp: SourceApp())
+
+        XCTAssertEqual(poster.keys, [Constants.deleteVirtualKey])
+        XCTAssertEqual(log.values, ["probe-start", "probe-end", "post-delete"])
+    }
+
+    func testSmartCutFailsOpenOnAXTimeoutAndStillPostsDelete() async throws {
+        let board = NSPasteboard(name: .init("OpenClipCutTimeout-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let poster = RecordingPoster()
+        let probeFinished = XCTestExpectation(description: "cut AX probe finishes")
+        let handler = DefaultActionResultHandler(
+            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
+            pasteboardRestoreDelay: 0.01, appActivator: { _ in }, targetActiveChecker: { _ in true },
+            frontmostPID: { 99999 }
+        )
+        handler.smartAXTimeout = 0.03
+        handler.smartEditProbe = SmartEditAXProbe(
+            readPasteState: { _, _ in nil },
+            widenSelectionForCut: { _, _ in
+                Thread.sleep(forTimeInterval: 0.2)
+                probeFinished.fulfill()
+                return true
+            }
+        )
+
+        let started = Date()
+        try await handler.handle(.cut("word"), in: nil, targetApp: SourceApp())
+        let elapsed = Date().timeIntervalSince(started)
+
+        XCTAssertEqual(poster.keys, [Constants.deleteVirtualKey])
+        XCTAssertLessThan(elapsed, 0.12, "a stalled AX probe must fail open quickly")
+        await fulfillment(of: [probeFinished], timeout: 1.0)
+    }
+
+    func testSmartPasteWaitsForAXProbeBeforePostingPaste() async throws {
+        let board = NSPasteboard(name: .init("OpenClipPasteOrdering-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let smartType = NSPasteboard.PasteboardType(SmartCopyPaste.pasteboardTypeName)
+        board.declareTypes([.string, smartType], owner: nil)
+        board.setString("Word", forType: .string)
+        board.setData(Data(), forType: smartType)
+
+        let poster = RecordingPoster()
+        let log = SmartEditEventLog()
+        let handler = DefaultActionResultHandler(
+            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
+            pasteboardRestoreDelay: 0.01, appActivator: { _ in }, targetActiveChecker: { _ in true },
+            frontmostPID: { 99999 }
+        )
+        handler.smartEditProbe = SmartEditAXProbe(
+            readPasteState: { _, _ in
+                log.append("probe-start")
+                Thread.sleep(forTimeInterval: 0.02)
+                log.append("probe-end")
+                return SmartPasteAXSnapshot(value: "one two", selection: NSRange(location: 2, length: 0))
+            },
+            widenSelectionForCut: { _, _ in false }
+        )
+        poster.onPost = { log.append("post-paste") }
+
+        try await handler.handle(.simulatePaste, in: nil, targetApp: SourceApp())
+
+        XCTAssertEqual(poster.keys, [KeyboardEventPoster.pasteVirtualKey])
+        XCTAssertEqual(log.values, ["probe-start", "probe-end", "post-paste"])
+    }
+
+    func testSmartPasteFailsOpenOnAXTimeoutAndStillPostsPaste() async throws {
+        let board = NSPasteboard(name: .init("OpenClipPasteTimeout-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let smartType = NSPasteboard.PasteboardType(SmartCopyPaste.pasteboardTypeName)
+        board.declareTypes([.string, smartType], owner: nil)
+        board.setString("Word", forType: .string)
+        board.setData(Data(), forType: smartType)
+
+        let poster = RecordingPoster()
+        let probeFinished = XCTestExpectation(description: "paste AX probe finishes")
+        let handler = DefaultActionResultHandler(
+            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
+            pasteboardRestoreDelay: 0.01, appActivator: { _ in }, targetActiveChecker: { _ in true },
+            frontmostPID: { 99999 }
+        )
+        handler.smartAXTimeout = 0.03
+        handler.smartEditProbe = SmartEditAXProbe(
+            readPasteState: { _, _ in
+                Thread.sleep(forTimeInterval: 0.2)
+                probeFinished.fulfill()
+                return SmartPasteAXSnapshot(value: "one two", selection: NSRange(location: 2, length: 0))
+            },
+            widenSelectionForCut: { _, _ in false }
+        )
+
+        let started = Date()
+        try await handler.handle(.simulatePaste, in: nil, targetApp: SourceApp())
+        let elapsed = Date().timeIntervalSince(started)
+
+        XCTAssertEqual(poster.keys, [KeyboardEventPoster.pasteVirtualKey])
+        XCTAssertLessThan(elapsed, 0.12, "a stalled AX probe must fail open quickly")
+        await fulfillment(of: [probeFinished], timeout: 1.0)
     }
 
     func testCutDoesNothingWhenTargetCannotBeActivated() async throws {

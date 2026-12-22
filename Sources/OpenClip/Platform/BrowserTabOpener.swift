@@ -35,17 +35,47 @@ public struct BrowserTabOpener {
     /// Whether the app's focused window is a Firefox private window. Firefox only marks this in the
     /// title ("… Private Browsing"), and the suffix is localized, so this is best-effort: other
     /// languages just keep the normal-window path.
-    var isPrivateWindow: @MainActor @Sendable (String) -> Bool = { bundleID in
-        guard let pid = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.processIdentifier else {
-            return false
+    var isPrivateWindow: @Sendable (String) async -> Bool = { bundleID in
+        let pid = await MainActor.run { () -> pid_t? in
+            NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?.processIdentifier
         }
+        guard let pid else { return false }
+        return await BrowserTabOpener.privateWindowProbe(pid: pid)
+    }
+
+    nonisolated static let privateWindowAXTimeout: TimeInterval = 0.2
+    private nonisolated static let privateWindowRunner = BoundedAXRunner(
+        label: "com.openclip.ax-private-window",
+        qos: .utility,
+        maxConcurrent: 2
+    )
+
+    nonisolated static func privateWindowProbe(
+        pid: pid_t,
+        timeout: TimeInterval = privateWindowAXTimeout,
+        runner: BoundedAXRunner? = nil,
+        read: @escaping @Sendable (pid_t, ContinuousClock.Instant) -> Bool = readPrivateWindowTitle
+    ) async -> Bool {
+        guard pid > 0, !Task.isCancelled else { return false }
+        let activeRunner = runner ?? privateWindowRunner
+        return await activeRunner.run(timeout: timeout, fallback: false) { deadline in
+            guard ContinuousClock.now < deadline else { return false }
+            return read(pid, deadline)
+        }
+    }
+
+    nonisolated static func readPrivateWindowTitle(pid: pid_t, deadline: ContinuousClock.Instant) -> Bool {
+        guard AXIsProcessTrusted(), ContinuousClock.now < deadline else { return false }
         let app = AXUIElementCreateApplication(pid)
-        var window: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &window) == .success,
-              let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return false }
-        var title: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(window as! AXUIElement, kAXTitleAttribute as CFString, &title) == .success,
-              let title = title as? String else { return false }
+        guard let window = BoundedAXRunner.elementAttribute(
+            kAXFocusedWindowAttribute,
+            of: app,
+            deadline: deadline
+        ), let title = BoundedAXRunner.attribute(
+            kAXTitleAttribute,
+            of: window,
+            deadline: deadline
+        ) as? String else { return false }
         return title.hasSuffix("Private Browsing")
     }
     /// Runs `firefox --private-window URL` through LaunchServices. A bare executable launch makes
@@ -88,7 +118,7 @@ public struct BrowserTabOpener {
 
     public func open(_ url: URL, inApp bundleID: String) async {
         // Firefox has no tab scripting and sends external URLs to a normal window (#205).
-        if Self.firefoxPrivateCapable.contains(bundleID), isPrivateWindow(bundleID),
+        if Self.firefoxPrivateCapable.contains(bundleID), await isPrivateWindow(bundleID),
            await launchPrivateWindow(url, bundleID) {
             return
         }
