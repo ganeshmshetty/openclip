@@ -72,6 +72,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         @MainActor (
             Set<GestureOption>,
             Bool,
+            @escaping @MainActor () -> Bool,
             @escaping @MainActor (TargetApp) -> Bool,
             (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)?
         ) -> AsyncStream<SelectionEvent>
@@ -195,6 +196,10 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             return
         }
         activeGestures = gestures
+        let shouldMonitor: @MainActor () -> Bool = { [weak self] in
+            guard let self else { return false }
+            return !self.isPaused && !self.isSuppressed()
+        }
         let shouldCapture: @MainActor (TargetApp) -> Bool = { [weak self] targetApp in
             self?.shouldCaptureTarget(targetApp) ?? false
         }
@@ -203,10 +208,11 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             return await self.resolveSelectionRule(for: app, targetApp: targetApp)
         }
 
-        let stream = eventStreamFactory?(gestures, true, shouldCapture, ruleResolver)
+        let stream = eventStreamFactory?(gestures, true, shouldMonitor, shouldCapture, ruleResolver)
             ?? selectionCenter.events(
                 on: gestures,
                 ignoreOwnProcess: true,
+                shouldMonitor: shouldMonitor,
                 shouldCapture: shouldCapture,
                 rule: ruleResolver
             )
