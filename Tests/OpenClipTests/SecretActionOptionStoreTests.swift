@@ -126,6 +126,81 @@ final class SecretActionOptionStoreTests: XCTestCase {
         )
     }
 
+    func testSecretStoreChecksLegacyKeychainAtMostOnce() {
+        let settings = MemorySettingsStore()
+        let readCount = SecretStoreProbeCounter()
+        let deleteCount = SecretStoreProbeCounter()
+        SecretStore.setMigrationStoreForTesting(settings)
+        SecretStore.setLegacyKeychainReaderForTesting {
+            readCount.increment()
+            return nil
+        }
+        SecretStore.setLegacyKeychainDeleterForTesting {
+            deleteCount.increment()
+        }
+        defer {
+            SecretStore.setLegacyKeychainReaderForTesting(nil)
+            SecretStore.setLegacyKeychainDeleterForTesting(nil)
+            SecretStore.setMigrationStoreForTesting(nil)
+        }
+
+        let missingURL = tempDir.appendingPathComponent("missing-secrets.json")
+        SecretStore.setFileURLForTesting(missingURL)
+        SecretStore.clearCacheForTesting()
+
+        XCTAssertNil(SecretStore.get(account: "aiCloudAPIKey"))
+        XCTAssertEqual(readCount.value, 1)
+        XCTAssertEqual(deleteCount.value, 0)
+        XCTAssertEqual(
+            settings.rawObject(forKey: "openclip.secretStore.legacyKeychainMigrated") as? Bool,
+            true
+        )
+
+        SecretStore.clearCacheForTesting()
+        XCTAssertNil(SecretStore.get(account: "aiCloudAPIKey"))
+        XCTAssertEqual(readCount.value, 1, "Persisted completion flag must skip the legacy Keychain lookup")
+    }
+
+    func testSecretStoreMigratesLegacyKeychainItemOnFirstRun() throws {
+        let settings = MemorySettingsStore()
+        let readCount = SecretStoreProbeCounter()
+        let deleteCount = SecretStoreProbeCounter()
+        SecretStore.setMigrationStoreForTesting(settings)
+        SecretStore.setLegacyKeychainReaderForTesting {
+            readCount.increment()
+            return "legacy-key"
+        }
+        SecretStore.setLegacyKeychainDeleterForTesting {
+            deleteCount.increment()
+        }
+        defer {
+            SecretStore.setLegacyKeychainReaderForTesting(nil)
+            SecretStore.setLegacyKeychainDeleterForTesting(nil)
+            SecretStore.setMigrationStoreForTesting(nil)
+        }
+
+        let missingURL = tempDir.appendingPathComponent("legacy-migration-secrets.json")
+        SecretStore.setFileURLForTesting(missingURL)
+        SecretStore.clearCacheForTesting()
+
+        XCTAssertEqual(SecretStore.get(account: "aiCloudAPIKey"), "legacy-key")
+        XCTAssertEqual(readCount.value, 1)
+        XCTAssertEqual(deleteCount.value, 1)
+
+        let data = try Data(contentsOf: missingURL)
+        let json = try JSONSerialization.jsonObject(with: data) as? [String: String]
+        XCTAssertEqual(json?["aiCloudAPIKey"], "legacy-key")
+        XCTAssertEqual(
+            settings.rawObject(forKey: "openclip.secretStore.legacyKeychainMigrated") as? Bool,
+            true
+        )
+
+        SecretStore.clearCacheForTesting()
+        XCTAssertEqual(SecretStore.get(account: "aiCloudAPIKey"), "legacy-key")
+        XCTAssertEqual(readCount.value, 1)
+        XCTAssertEqual(deleteCount.value, 1)
+    }
+
     func testSecretStoreFilePermissions() {
         XCTAssertTrue(SecretStore.set("test-key-value", account: "testAccount"))
         XCTAssertEqual(SecretStore.get(account: "testAccount"), "test-key-value")
@@ -214,4 +289,19 @@ final class SecretActionOptionStoreTests: XCTestCase {
     }
 }
 
+private final class SecretStoreProbeCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
 
+    func increment() {
+        lock.lock()
+        count += 1
+        lock.unlock()
+    }
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+}
