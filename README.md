@@ -77,7 +77,7 @@ Extensions are simple folders in `~/.openclip/extensions/`. A basic URL lookup e
 }
 ```
 
-Install community extensions from **Preferences → Extension Store**, or read the [extension docs](docs/index.md).
+Install community extensions from **Preferences → Extension Store**, or read the [extension docs](https://getopenclip.app/docs).
 
 ## Building from Source
 
@@ -102,7 +102,7 @@ xcodegen generate
 
 ## Community & Support
 
-- **Docs:** [Documentation Hub](docs/index.md)
+- **Docs:** [User & Extension Docs](https://getopenclip.app/docs) · [Engineering Docs](docs/README.md)
 - **Discord:** [Join Community](https://discord.gg/acYYdzM7jR)
 - **Issues:** [Report a bug](https://github.com/ganeshmshetty/openclip/issues)
 - **Sponsor:** [GitHub Sponsors](https://github.com/sponsors/ganeshmshetty) · [Buy Me a Coffee](https://buymeacoffee.com/ganeshmshetty) · [Ko-fi](https://ko-fi.com/ganeshmshetty)

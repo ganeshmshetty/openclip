@@ -99,7 +99,7 @@ languages). `openclip.i18n` and `openclip.t` keep using `language`, not `textLan
 `openclip.t("key", vars)` reads flat keys from `<package>/locales/<bcp47>.json` (for example
 `locales/en.json` and `locales/zh-Hans.json`). A missing key returns the key itself. The same
 `%key%` tokens can be used in manifest fields such as `name`, `description`, action `title`, and
-option `label`; see [`package-format.md`](../developer-guide/package-format.md).
+option `label` (see `Extensions/AGENTS.md` for manifest schema details).
 
 The former canvas bridge (`showContent(tree, { size })` / `h()`) has been **removed**; calling
 those names surfaces a JS error (`.toast(.error)`).
@@ -300,4 +300,4 @@ function action(selection) {
 
 ## Native detected content (1.9.0)
 
-Declare `requirements.content` to receive native recognition results under `openclip.input.detected`: `urls`, `emails`, `dates`, `paths`, `phones`, and `addresses`. All are deeply frozen arrays; only requested types are populated. Native recognition scans the full original selection and shares its snapshot with contextual filtering. See [native content requirements](../developer-guide/native-content-requirements.md) for precise payload shapes and an Open Links example.
+Declare `requirements.content` to receive native recognition results under `openclip.input.detected`: `urls`, `emails`, `dates`, `paths`, `phones`, and `addresses`. All are deeply frozen arrays; only requested types are populated. Native recognition scans the full original selection and shares its snapshot with contextual filtering. Implemented in `Sources/Core/Extensions/NativeContentDetector.swift`.

@@ -3,7 +3,7 @@
 //
 // OpenClip's own blue, taken from the marketing site rather than the app icon: getopenclip.app
 // uses `#0071e3` and the icon uses `#0084FF`, close but not the same, and the site is what the
-// rest of the brand follows (see `docs/dmg.md`).
+// rest of the brand follows (see `docs/release/dmg.md`).
 
 import SwiftUI
 

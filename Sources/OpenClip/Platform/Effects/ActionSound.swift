@@ -1,8 +1,7 @@
 // ActionSound.swift
 // OpenClip
 //
-// The short sounds offered for the "Play Sound" setting: two bundled recordings (see
-// docs/developer-guide/action-sounds.md), two macOS system sounds played from their own files, and the user's own
+// The short sounds offered for the "Play Sound" setting: two bundled recordings two macOS system sounds played from their own files, and the user's own
 // file (see CustomActionSound).
 // `prepareIfEnabled` loads the chosen sound and wakes the audio output ahead of the first action, so the first play
 // is as prompt as later ones.

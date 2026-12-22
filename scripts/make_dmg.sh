@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the styled OpenClip disk image (rendered background, icon layout, volume icon).
-# Layout constants below must stay in sync with assets/dmg/background.html — see docs/dmg.md.
+# Layout constants below must stay in sync with assets/dmg/background.html — see docs/release/dmg.md.
 #
 # Usage: ./scripts/make_dmg.sh <path-to-OpenClip.app> <output.dmg> [volume-name]
 

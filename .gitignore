@@ -1,6 +1,7 @@
 spec/
 reference/
-docs/superpowers/
+docs/plans/
+docs/specs/
 superpowers/
 .superpowers/
 .build/
