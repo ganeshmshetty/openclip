@@ -542,6 +542,74 @@ final class FileOutputTests: XCTestCase {
     }
 
     @MainActor
+    func testSizingMemoComputesOncePerInputUntilInputChanges() {
+        let memo = ResultCardSizingMemo()
+        let input = baseSizingInput()
+        var computeCount = 0
+        let compute: (ResultCardSizingInput) -> ResultCardSizingMetrics = { input in
+            computeCount += 1
+            return ResultCardView.sizingMetrics(for: input)
+        }
+
+        let first = memo.metrics(for: input, compute: compute)
+        let second = memo.metrics(for: input, compute: compute)
+        let third = memo.metrics(for: input, compute: compute)
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(second, third)
+        XCTAssertEqual(computeCount, 1)
+        XCTAssertEqual(memo.calculationCount, 1)
+
+        var changed = input
+        changed.measuredText = String(repeating: "Longer wrapped line ", count: 8)
+        let changedMetrics = memo.metrics(for: changed, compute: compute)
+        XCTAssertNotEqual(changedMetrics, first)
+        XCTAssertEqual(computeCount, 2)
+        XCTAssertEqual(memo.metrics(for: changed, compute: compute), changedMetrics)
+        XCTAssertEqual(computeCount, 2)
+        XCTAssertEqual(memo.calculationCount, 2)
+    }
+
+    @MainActor
+    func testUserSizedFixedMetricsSkipTextMeasurement() {
+        var input = baseSizingInput()
+        input.measuredText = (1...40).map { "Very long wrapped body line \($0)" }.joined(separator: "\n")
+        input.title = String(repeating: "A very long header title ", count: 4)
+        input.maxSize = CGSize(width: 500, height: 450)
+        input.isUserSized = true
+
+        let fixed = ResultCardView.sizingMetrics(for: input)
+        XCTAssertEqual(fixed.width, 500)
+        XCTAssertEqual(fixed.height, 450)
+        XCTAssertEqual(fixed.naturalTextWidth, 0)
+        XCTAssertEqual(fixed.naturalHeaderWidth, 0)
+        XCTAssertEqual(fixed.fileTextNaturalWidth, 0)
+        XCTAssertEqual(fixed.fileTextMeasuredHeight, 0)
+        XCTAssertEqual(fixed.naturalContentHeight, 0)
+
+        var narrow = input
+        narrow.maxSize = CGSize(width: 200, height: 300)
+        let narrowFixed = ResultCardView.sizingMetrics(for: narrow)
+        XCTAssertEqual(narrowFixed.width, PopupMetrics.aiCardMinWidth)
+        XCTAssertEqual(narrowFixed.height, 300)
+
+        var fileInput = input
+        fileInput.fileKind = .text
+        fileInput.previewFileText = String(repeating: "File preview text ", count: 20)
+        let fixedFile = ResultCardView.sizingMetrics(for: fileInput)
+        XCTAssertEqual(fixedFile.width, 500)
+        XCTAssertEqual(fixedFile.height, 450)
+        XCTAssertEqual(fixedFile.fileTextNaturalWidth, 0)
+        XCTAssertEqual(fixedFile.fileTextMeasuredHeight, 0)
+
+        var otherFileInput = input
+        otherFileInput.fileKind = .other
+        otherFileInput.maxSize = CGSize(width: 200, height: 320)
+        let fixedOther = ResultCardView.sizingMetrics(for: otherFileInput)
+        XCTAssertEqual(fixedOther.width, 340)
+        XCTAssertEqual(fixedOther.height, 320)
+    }
+
+    @MainActor
     func testMemoizedSizingMetricsMatchAcrossTextCodeHeaderAndFileCards() {
         let baseInput = baseSizingInput()
         let base = ResultCardView.sizingMetrics(for: baseInput)
@@ -611,6 +679,28 @@ final class FileOutputTests: XCTestCase {
         XCTAssertGreaterThan(image.size.width, 0)
         XCTAssertGreaterThan(image.size.height, 0)
         XCTAssertEqual(image.size.width / image.size.height, 2.0, accuracy: 0.05)
+    }
+
+    @MainActor
+    func testFirstDisplayWaitsForBackgroundPDFDocumentBeforeMountingPreview() {
+        if case .loading = ResultCardView.pdfFilePreviewState(document: nil, loadFailed: false) {
+            // Expected: the placeholder shows instead of mounting PDFPreviewView.
+        } else {
+            XCTFail("Expected loading state while background metadata has not delivered a document")
+        }
+
+        if case .failed = ResultCardView.pdfFilePreviewState(document: nil, loadFailed: true) {
+            // Expected fallback to the generic file body.
+        } else {
+            XCTFail("Expected failed state to fall back to the generic file body")
+        }
+
+        let document = PDFDocument()
+        if case .ready(let resolved) = ResultCardView.pdfFilePreviewState(document: document, loadFailed: false) {
+            XCTAssertTrue(resolved === document)
+        } else {
+            XCTFail("Expected ready state once the background document is available")
+        }
     }
 
     @MainActor
