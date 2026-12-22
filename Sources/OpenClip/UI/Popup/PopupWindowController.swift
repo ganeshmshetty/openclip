@@ -32,8 +32,6 @@ public class PopupWindowController {
     public let modeStore = PopupModeStore()
     private var cancellables = Set<AnyCancellable>()
 
-    /// Records action usage for search recency ranking.
-    private let usageStore = ActionUsageStore()
     /// Frontmost app before the panel became key (search or content); captured once per session in
     /// show(for:), reactivated on exitKeyMode/hide, cleared only by hide().
     var previousFrontmostApp: NSRunningApplication?
@@ -1211,7 +1209,7 @@ public class PopupWindowController {
     }
 
     private func recordActionPerformed(_ actionID: String) {
-        usageStore.record(actionID)
+        ActionUsageStore.shared.record(actionID)
         if isOnboardingVisible {
             NotificationCenter.default.post(name: .openClipSandboxActionPerformed, object: actionID)
         }

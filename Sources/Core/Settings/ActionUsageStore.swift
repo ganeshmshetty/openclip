@@ -14,10 +14,17 @@ public final class ActionUsageStore {
 
     private let settingsStore: SettingsStore
     private var cached: [String: Int]
+    private var flushTask: Task<Void, Never>?
+    private var hasPendingWrite = false
+    private let debounceNanoseconds: UInt64
 
-    public init(settingsStore: SettingsStore = DefaultSettingsStore.shared) {
+    public init(
+        settingsStore: SettingsStore = DefaultSettingsStore.shared,
+        debounceNanoseconds: UInt64 = 1_500_000_000
+    ) {
         self.settingsStore = settingsStore
         self.cached = settingsStore.get(.actionUsageRecency)
+        self.debounceNanoseconds = debounceNanoseconds
     }
 
     /// The current recency map: action ID → counter (higher = more recent). Empty when unused.
@@ -34,12 +41,48 @@ public final class ActionUsageStore {
         } else {
             cached[actionID] = next
         }
+        scheduleFlush()
+    }
+
+    /// Persists any pending in-memory usage updates immediately.
+    public func flush() {
+        flushTask?.cancel()
+        flushTask = nil
+        guard hasPendingWrite else { return }
+        hasPendingWrite = false
         settingsStore.set(.actionUsageRecency, value: cached)
     }
 
     /// Clears all usage history.
     public func reset() {
+        flushTask?.cancel()
+        flushTask = nil
+        hasPendingWrite = false
         cached = [:]
         settingsStore.set(.actionUsageRecency, value: cached)
+    }
+
+    /// Test-isolation hook: cancels delayed writes and clears memory without touching preferences.
+    internal func resetForTesting() {
+        flushTask?.cancel()
+        flushTask = nil
+        hasPendingWrite = false
+        cached = [:]
+    }
+
+    private func scheduleFlush() {
+        hasPendingWrite = true
+        flushTask?.cancel()
+        let delay = debounceNanoseconds
+        flushTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: delay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            self.flushTask = nil
+            self.flush()
+        }
     }
 }
