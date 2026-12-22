@@ -668,6 +668,14 @@ final class RuleEngineTests: XCTestCase {
         XCTAssertFalse(engine.resolvePolicies(for: app).denyPaste)
         XCTAssertEqual(engine.resolutionComputationCount, baseline + 4)
 
+        let cachedRules = engine.selectionRules
+        let rulesApp = TargetApp(bundleID: "com.cache.rules")
+        let beforeSelection = engine.resolutionComputationCount
+        XCTAssertEqual(cachedRules.rule(for: rulesApp), AppRules.builtIn.rule(for: rulesApp))
+        XCTAssertEqual(engine.resolutionComputationCount, beforeSelection + 1)
+        _ = cachedRules.rule(for: rulesApp)
+        XCTAssertEqual(engine.resolutionComputationCount, beforeSelection + 1)
+
         engine.addOrUpdateRule(
             UserAppRule(bundleIdentifiers: ["com.cache.other"], denyPaste: true),
             saveURL: tempURL

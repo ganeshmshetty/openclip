@@ -93,7 +93,7 @@ public final class RuleEngine: ObservableObject, Sendable {
             let resolution = lock.withLock { state in
                 RuleEngine.resolvedApp(for: app, state: &state)
             }
-            guard let resolved = resolution.override else { return nil }
+            guard let resolved = resolution.override else { return resolution.builtInRule }
             guard resolved.hotkeyOnly else {
                 return resolved.selectionRule
             }
