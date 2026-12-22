@@ -14,14 +14,76 @@ import AppKit
 /// Stateless facade over a URLSession, one JS run per call. `@unchecked Sendable`: only `let session`
 /// is shared; evaluation state lives in locals.
 public final class OpenClipJSHost: @unchecked Sendable {
-    public struct PasteboardContent: Sendable {
-        public let text: String
-        public let html: String
-        public let rtf: String
-        public let hasContent: Bool
-        public let hasHtml: Bool
-        public let hasRtf: Bool
-        public let types: [String]
+    public final class PasteboardContent: @unchecked Sendable {
+        private final class LazySource: @unchecked Sendable {
+            private let lock = NSLock()
+            private let textReader: () -> String
+            private let htmlReader: () -> String
+            private let rtfReader: () -> String
+            private var textLoaded = false
+            private var htmlLoaded = false
+            private var rtfLoaded = false
+            private var textCache = ""
+            private var htmlCache = ""
+            private var rtfCache = ""
+            let hasContent: Bool
+            let hasHtml: Bool
+            let hasRtf: Bool
+            let types: [String]
+
+            init(
+                textReader: @escaping () -> String,
+                htmlReader: @escaping () -> String,
+                rtfReader: @escaping () -> String,
+                hasContent: Bool,
+                hasHtml: Bool,
+                hasRtf: Bool,
+                types: [String]
+            ) {
+                self.textReader = textReader
+                self.htmlReader = htmlReader
+                self.rtfReader = rtfReader
+                self.hasContent = hasContent
+                self.hasHtml = hasHtml
+                self.hasRtf = hasRtf
+                self.types = types
+            }
+
+            func text() -> String {
+                lock.lock(); defer { lock.unlock() }
+                if !textLoaded { textCache = textReader(); textLoaded = true }
+                return textCache
+            }
+
+            func html() -> String {
+                lock.lock(); defer { lock.unlock() }
+                if !htmlLoaded { htmlCache = htmlReader(); htmlLoaded = true }
+                return htmlCache
+            }
+
+            func rtf() -> String {
+                lock.lock(); defer { lock.unlock() }
+                if !rtfLoaded { rtfCache = rtfReader(); rtfLoaded = true }
+                return rtfCache
+            }
+        }
+
+        private let fixedText: String?
+        private let fixedHtml: String?
+        private let fixedRtf: String?
+        private let fixedHasContent: Bool
+        private let fixedHasHtml: Bool
+        private let fixedHasRtf: Bool
+        private let fixedTypes: [String]
+        private let source: LazySource?
+
+        public var text: String { fixedText ?? source?.text() ?? "" }
+        public var html: String { fixedHtml ?? source?.html() ?? "" }
+        public var rtf: String { fixedRtf ?? source?.rtf() ?? "" }
+        public var hasContent: Bool { source?.hasContent ?? fixedHasContent }
+        public var hasHtml: Bool { source?.hasHtml ?? fixedHasHtml }
+        public var hasRtf: Bool { source?.hasRtf ?? fixedHasRtf }
+        public var types: [String] { source?.types ?? fixedTypes }
 
         public init(
             text: String = "",
@@ -32,13 +94,14 @@ public final class OpenClipJSHost: @unchecked Sendable {
             hasRtf: Bool = false,
             types: [String] = []
         ) {
-            self.text = text
-            self.html = html
-            self.rtf = rtf
-            self.hasContent = hasContent
-            self.hasHtml = hasHtml
-            self.hasRtf = hasRtf
-            self.types = types
+            self.fixedText = text
+            self.fixedHtml = html
+            self.fixedRtf = rtf
+            self.fixedHasContent = hasContent
+            self.fixedHasHtml = hasHtml
+            self.fixedHasRtf = hasRtf
+            self.fixedTypes = types
+            self.source = nil
         }
 
         public static func read(from pasteboard: NSPasteboard = .general) -> PasteboardContent {
@@ -46,29 +109,65 @@ public final class OpenClipJSHost: @unchecked Sendable {
                 return PasteboardContent()
             }
 
+            let firstTypes = firstItem.types
             let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
             let onePasswordType = NSPasteboard.PasteboardType("com.agilebits.onepassword")
-            let isConcealed = firstItem.types.contains(concealedType) || firstItem.types.contains(onePasswordType)
-
-            if isConcealed {
-                return PasteboardContent(types: firstItem.types.map(\.rawValue))
+            let types = firstTypes.map(\.rawValue)
+            if firstTypes.contains(concealedType) || firstTypes.contains(onePasswordType) {
+                return PasteboardContent(types: types)
             }
 
-            let text = pasteboard.string(forType: .string) ?? ""
-            let html = pasteboard.string(forType: .html) ?? ""
-            let rtf = pasteboard.string(forType: .rtf) ?? ""
-            let types = firstItem.types.map(\.rawValue)
-
-            let hasContent = !text.isEmpty || !html.isEmpty || !rtf.isEmpty
-            return PasteboardContent(
-                text: text,
-                html: html,
-                rtf: rtf,
+            let hasHtml = firstTypes.contains(.html)
+            let hasRtf = firstTypes.contains(.rtf)
+            let hasContent = firstTypes.contains(.string) || hasHtml || hasRtf
+            let source = LazySource(
+                textReader: { pasteboard.string(forType: .string) ?? "" },
+                htmlReader: { hasHtml ? (pasteboard.string(forType: .html) ?? "") : "" },
+                rtfReader: { hasRtf ? (pasteboard.string(forType: .rtf) ?? "") : "" },
                 hasContent: hasContent,
-                hasHtml: !html.isEmpty,
-                hasRtf: !rtf.isEmpty,
+                hasHtml: hasHtml,
+                hasRtf: hasRtf,
                 types: types
             )
+            return PasteboardContent(source: source)
+        }
+
+        internal init(
+            textProvider: @escaping () -> String,
+            htmlProvider: @escaping () -> String,
+            rtfProvider: @escaping () -> String,
+            hasContent: Bool,
+            hasHtml: Bool,
+            hasRtf: Bool,
+            types: [String]
+        ) {
+            self.fixedText = nil
+            self.fixedHtml = nil
+            self.fixedRtf = nil
+            self.fixedHasContent = hasContent
+            self.fixedHasHtml = hasHtml
+            self.fixedHasRtf = hasRtf
+            self.fixedTypes = types
+            self.source = LazySource(
+                textReader: textProvider,
+                htmlReader: htmlProvider,
+                rtfReader: rtfProvider,
+                hasContent: hasContent,
+                hasHtml: hasHtml,
+                hasRtf: hasRtf,
+                types: types
+            )
+        }
+
+        private init(source: LazySource) {
+            self.fixedText = nil
+            self.fixedHtml = nil
+            self.fixedRtf = nil
+            self.fixedHasContent = false
+            self.fixedHasHtml = false
+            self.fixedHasRtf = false
+            self.fixedTypes = []
+            self.source = source
         }
     }
 
@@ -190,11 +289,30 @@ public final class OpenClipJSHost: @unchecked Sendable {
         self.session = session
     }
 
+    private struct CachedTextLanguage: Sendable {
+        let code: String
+    }
+
+    private static let textLanguageSlot = VisibilityMemo.Slot<CachedTextLanguage>("openclip.js.textLanguage.v1")
+
+    private static func cachedTextLanguage(for request: Request) async -> String {
+        if let cached = request.context.visibilityMemo.cached(textLanguageSlot) {
+            return cached.code
+        }
+        let code = await TextLanguageDetector.detectLanguageCode(for: request.context.selection.text) ?? ""
+        request.context.visibilityMemo.store(CachedTextLanguage(code: code), in: textLanguageSlot)
+        return code
+    }
+
     public func run(_ request: Request) async throws -> ActionResult {
         let session = self.session
-        // Spell checking is main-thread-only. Capture the tag before the script hops off main.
-        let textLanguage = await MainActor.run {
-            TextLanguageDetector.textLanguageCode(for: request.context.selection.text) ?? ""
+        // Compute text language only when the script may read it, off the main actor, and cache it
+        // on the presentation memo so repeated runs for the same selection skip recognition.
+        let textLanguage: String
+        if request.scriptCode.contains("textLanguage") {
+            textLanguage = await Self.cachedTextLanguage(for: request)
+        } else {
+            textLanguage = ""
         }
 
         // Every run enters the gate, since async scripts also run synchronously first.
@@ -854,14 +972,32 @@ public final class OpenClipJSHost: @unchecked Sendable {
         (function() {
             var _pb = openclip.pasteboard;
             if (!_pb) return;
-            var _text = _pb.text;
-            var _html = _pb.html;
-            var _rtf = _pb.rtf;
+            var __readText = _pb.__readText;
+            var __readHtml = _pb.__readHtml;
+            var __readRtf = _pb.__readRtf;
+            delete _pb.__readText;
+            delete _pb.__readHtml;
+            delete _pb.__readRtf;
+            var _text, _html, _rtf;
+            var _textLoaded = false, _htmlLoaded = false, _rtfLoaded = false;
+            function getText() {
+                if (!_textLoaded) { _text = __readText(); _textLoaded = true; }
+                return _text;
+            }
+            function getHtml() {
+                if (!_htmlLoaded) { _html = __readHtml(); _htmlLoaded = true; }
+                return _html;
+            }
+            function getRtf() {
+                if (!_rtfLoaded) { _rtf = __readRtf(); _rtfLoaded = true; }
+                return _rtf;
+            }
 
             Object.defineProperty(openclip.pasteboard, 'text', {
-                get: function() { return _text; },
+                get: function() { return getText(); },
                 set: function(v) {
                     _text = (v === null || v === undefined) ? "" : String(v);
+                    _textLoaded = true;
                     openclip.copy(_text);
                 },
                 configurable: true,
@@ -869,9 +1005,10 @@ public final class OpenClipJSHost: @unchecked Sendable {
             });
 
             Object.defineProperty(openclip.pasteboard, 'html', {
-                get: function() { return _html; },
+                get: function() { return getHtml(); },
                 set: function(v) {
                     _html = (v === null || v === undefined) ? "" : String(v);
+                    _htmlLoaded = true;
                     openclip.copyContent({ html: _html });
                 },
                 configurable: true,
@@ -879,9 +1016,10 @@ public final class OpenClipJSHost: @unchecked Sendable {
             });
 
             Object.defineProperty(openclip.pasteboard, 'rtf', {
-                get: function() { return _rtf; },
+                get: function() { return getRtf(); },
                 set: function(v) {
                     _rtf = (v === null || v === undefined) ? "" : String(v);
+                    _rtfLoaded = true;
                     openclip.copyContent({ rtf: _rtf });
                 },
                 configurable: true,
@@ -891,22 +1029,22 @@ public final class OpenClipJSHost: @unchecked Sendable {
             Object.defineProperty(openclip.pasteboard, 'content', {
                 get: function() {
                     return {
-                        'public.utf8-plain-text': _text,
-                        'public.html': _html,
-                        'public.rtf': _rtf
+                        'public.utf8-plain-text': getText(),
+                        'public.html': getHtml(),
+                        'public.rtf': getRtf()
                     };
                 },
                 set: function(v) {
                     if (v && typeof v === 'object') {
-                        if (v['public.utf8-plain-text'] !== undefined) _text = String(v['public.utf8-plain-text']);
-                        else if (v.text !== undefined) _text = String(v.text);
-                        else if (v.plainText !== undefined) _text = String(v.plainText);
+                        if (v['public.utf8-plain-text'] !== undefined) { _text = String(v['public.utf8-plain-text']); _textLoaded = true; }
+                        else if (v.text !== undefined) { _text = String(v.text); _textLoaded = true; }
+                        else if (v.plainText !== undefined) { _text = String(v.plainText); _textLoaded = true; }
 
-                        if (v['public.html'] !== undefined) _html = String(v['public.html']);
-                        else if (v.html !== undefined) _html = String(v.html);
+                        if (v['public.html'] !== undefined) { _html = String(v['public.html']); _htmlLoaded = true; }
+                        else if (v.html !== undefined) { _html = String(v.html); _htmlLoaded = true; }
 
-                        if (v['public.rtf'] !== undefined) _rtf = String(v['public.rtf']);
-                        else if (v.rtf !== undefined) _rtf = String(v.rtf);
+                        if (v['public.rtf'] !== undefined) { _rtf = String(v['public.rtf']); _rtfLoaded = true; }
+                        else if (v.rtf !== undefined) { _rtf = String(v.rtf); _rtfLoaded = true; }
                     }
                     openclip.copyContent(v);
                 },
@@ -1220,11 +1358,10 @@ public final class OpenClipJSHost: @unchecked Sendable {
         input.setObject(matchedText, forKeyedSubscript: "matchedText")
         input.setObject(captures, forKeyedSubscript: "captures")
         input.setObject(isSecondaryClick, forKeyedSubscript: "isSecondaryClick")
-        let dateFormatter = ISO8601DateFormatter()
         let detectedValues: [String: Any] = [
             "urls": detected.urls, "emails": detected.emails, "paths": detected.paths, "phones": detected.phones,
             "dates": detected.dates.map { item -> [String: Any] in
-                var value: [String: Any] = ["text": item.text, "date": dateFormatter.string(from: item.date),
+                var value: [String: Any] = ["text": item.text, "date": item.date.ISO8601Format(),
                                             "duration": item.duration]
                 if let zone = item.timeZone { value["timeZone"] = zone }
                 return value
@@ -1239,9 +1376,12 @@ public final class OpenClipJSHost: @unchecked Sendable {
         let activeTag = AppLocale.primaryLocaleIdentifier(preferredTags: preferredTags)
         let fullLangTag = AppLocale.primaryLanguageTag(preferredTags: preferredTags)
 
-        pasteboard.setObject(pasteboardContent.text, forKeyedSubscript: "text")
-        pasteboard.setObject(pasteboardContent.html, forKeyedSubscript: "html")
-        pasteboard.setObject(pasteboardContent.rtf, forKeyedSubscript: "rtf")
+        let readTextBlock: @convention(block) () -> String = { pasteboardContent.text }
+        let readHtmlBlock: @convention(block) () -> String = { pasteboardContent.html }
+        let readRtfBlock: @convention(block) () -> String = { pasteboardContent.rtf }
+        pasteboard.setObject(readTextBlock, forKeyedSubscript: "__readText" as NSString)
+        pasteboard.setObject(readHtmlBlock, forKeyedSubscript: "__readHtml" as NSString)
+        pasteboard.setObject(readRtfBlock, forKeyedSubscript: "__readRtf" as NSString)
         pasteboard.setObject(pasteboardContent.hasContent, forKeyedSubscript: "hasContent")
         pasteboard.setObject(pasteboardContent.hasHtml, forKeyedSubscript: "hasHtml")
         pasteboard.setObject(pasteboardContent.hasRtf, forKeyedSubscript: "hasRtf")
