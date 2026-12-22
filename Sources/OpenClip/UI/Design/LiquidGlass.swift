@@ -10,13 +10,6 @@
 import SwiftUI
 import AppKit
 
-public enum LiquidGlassVariant {
-    /// Adaptive glass that maintains legibility over any content. Default.
-    case regular
-    /// Permanently more transparent; for media-rich backgrounds only.
-    case clear
-}
-
 @MainActor
 public struct LayeredGlassBackground: View {
     public let cornerRadius: CGFloat
@@ -121,113 +114,6 @@ public struct NativeGlassBorder: View {
             )
         }
         .allowsHitTesting(false)
-    }
-}
-
-public struct LayeredGlassBorder: View {
-    public let cornerRadius: CGFloat
-    public let colorScheme: ColorScheme
-
-    public init(cornerRadius: CGFloat = 14, colorScheme: ColorScheme) {
-        self.cornerRadius = cornerRadius
-        self.colorScheme = colorScheme
-    }
-
-    private var shape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-    }
-
-    public var strokeGradient: LinearGradient {
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            return LinearGradient(
-                colors: [Color.primary.opacity(0.15), Color.primary.opacity(0.08)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-        return LinearGradient(
-            colors: colorScheme == .dark
-                ? [
-                    Color.white.opacity(0.40),
-                    Color.white.opacity(0.14),
-                    Color.black.opacity(0.22)
-                ]
-                : [
-                    Color.white.opacity(0.70),
-                    Color.white.opacity(0.25),
-                    Color.black.opacity(0.16)
-                ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
-    }
-
-    public var body: some View {
-        shape.stroke(strokeGradient, lineWidth: 1.0)
-    }
-}
-
-@MainActor
-public extension View {
-    /// Frosted glass surface: scrim, Liquid Glass material, specular rim, and depth shadows.
-    func layeredGlassSurface(
-        cornerRadius: CGFloat = 14,
-        colorScheme: ColorScheme
-    ) -> some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        return self
-            .background(LayeredGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
-            .clipShape(shape)
-            .overlay(LayeredGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
-            .overlay(
-                shape.inset(by: 0.5).stroke(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(colorScheme == .dark ? 0.35 : 0.65),
-                            Color.white.opacity(0.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    ),
-                    lineWidth: 1.0
-                )
-                .allowsHitTesting(false)
-            )
-            .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.14),
-                radius: PopupMetrics.cardShadowContactRadius,
-                x: 0,
-                y: PopupMetrics.cardShadowContactYOffset
-            )
-            .shadow(
-                color: Color.black.opacity(colorScheme == .dark ? 0.30 : 0.16),
-                radius: PopupMetrics.cardShadowAmbientRadius,
-                x: 0,
-                y: PopupMetrics.cardShadowAmbientYOffset
-            )
-    }
-
-    /// Liquid Glass on macOS 26+, thin material on 14-15; solid background under Reduce Transparency.
-    @ViewBuilder
-    func glassSurface(
-        _ variant: LiquidGlassVariant = .regular,
-        cornerRadius: CGFloat = 14
-    ) -> some View {
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            background(
-                Color(nsColor: .windowBackgroundColor),
-                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            )
-        } else {
-            if #available(macOS 26.0, *) {
-                self.glassEffect(variant == .clear ? .clear : .regular, in: .rect(cornerRadius: cornerRadius))
-            } else {
-                background(
-                    variant == .clear ? .ultraThinMaterial : .thinMaterial,
-                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                )
-            }
-        }
     }
 }
 

@@ -27,9 +27,6 @@ extension Notification.Name {
     /// Posted when an action is performed while the onboarding sandbox is visible.
     static let openClipSandboxActionPerformed = Notification.Name("OpenClipSandboxActionPerformed")
 
-    /// Posted to switch the active tab in the Preferences window. The target `PreferenceTab` travels in `object`.
-    static let openClipSelectPreferencesTab = Notification.Name("OpenClipSelectPreferencesTab")
-
     /// Posted each time the Settings window is shown. Reused windows skip `onAppear`, so the sidebar scrolls on this.
     static let openClipPreferencesWindowDidShow = Notification.Name("OpenClipPreferencesWindowDidShow")
 }

@@ -216,11 +216,6 @@ public final class AppUpdateManager: NSObject, ObservableObject, SPUUpdaterDeleg
         finishInteractiveUpdatePresentation()
     }
 
-    /// Opens Sparkle's flow, including updates staged for install.
-    public func installUpdateNow() {
-        checkForUpdates()
-    }
-
     public var lastUpdateCheckDate: Date? {
         controller?.updater.lastUpdateCheckDate
     }

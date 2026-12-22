@@ -406,13 +406,6 @@ public final class ExtensionManager: Sendable {
         settings.set(.extensionSources, value: sources)
     }
 
-    public func setSource(_ source: String, for packageID: String) {
-        guard let settings = self.settingsStore else { return }
-        var sources = settings.get(.extensionSources)
-        sources[packageID] = source
-        settings.set(.extensionSources, value: sources)
-    }
-    
     /// Records the current content hash, marks the package trusted, and reloads. Fail-closed: persists
     /// nothing unless the fingerprint resolves.
     public func enablePackage(packageID: String, in directory: URL = Constants.extensionsDirectory) async {
@@ -430,15 +423,6 @@ public final class ExtensionManager: Sendable {
         await loadExtensions(from: directory)
     }
     
-    /// Marks the package revoked (explicit user "no"); reload swaps its actions for the gated placeholder.
-    public func disablePackage(packageID: String, in directory: URL = Constants.extensionsDirectory) async {
-        guard let settings = self.settingsStore else { return }
-        var trust = settings.get(.extensionTrust)
-        trust[packageID] = ExtensionTrustState.revoked.rawValue
-        settings.set(.extensionTrust, value: trust)
-        await loadExtensions(from: directory)
-    }
-
     /// Re-records the fingerprint after an authorized in-app edit. Only `trusted` packages are re-trusted;
     /// `revoked` and never-enabled (`seen`) packages keep their state, since a save is not consent.
     public func retrustAfterAuthorizedEdit(packageID: String, in directory: URL = Constants.extensionsDirectory) async {

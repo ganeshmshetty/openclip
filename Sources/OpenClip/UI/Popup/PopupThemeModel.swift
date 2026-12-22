@@ -88,15 +88,6 @@ enum PopupThemeModel {
         }
     }
 
-    /// The divider color between rows for the given effective theme token.
-    static func dividerColor(for effectiveTheme: String) -> Color {
-        switch effectiveTheme {
-        case "light": return .black.opacity(0.12)
-        case "dark": return .white.opacity(0.14)
-        default: return .primary.opacity(0.14)
-        }
-    }
-
     /// The background fill for the classic (solid) popup surface.
     @ViewBuilder
     public static func classicSurfaceBackground(for colorScheme: ColorScheme, in shape: RoundedRectangle) -> some View {
@@ -107,80 +98,6 @@ enum PopupThemeModel {
                 blue: colorScheme == .dark ? 0.165 : 0.96
             )
         )
-    }
-}
-
-// MARK: - Edge Fade
-
-/// Fades the fixed chrome (search field, card header/footer) over scrolling rows. Glass blurs and
-/// tints the fade; classic fades its opaque colour since there is nothing to blur.
-struct PopupEdgeFade: View {
-    enum Edge {
-        case top
-        case bottom
-    }
-
-    let edge: Edge
-    let effectiveTheme: String
-    let colorScheme: ColorScheme
-    let height: CGFloat
-    /// The card's own colour: the tint blended over the blur for glass, the fill faded for classic.
-    let cardColor: Color
-
-    var body: some View {
-        Group {
-            if PopupThemeModel.isTranslucent(effectiveTheme) && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-                LayeredGlassBackground(cornerRadius: 0, colorScheme: colorScheme)
-                    .mask(fadeMask)
-            } else {
-                LinearGradient(stops: solidStops, startPoint: .top, endPoint: .bottom)
-            }
-        }
-        .frame(height: height)
-        .allowsHitTesting(false)
-    }
-
-    /// Opaque at the edge, clear away from it, so the blur dissolves without a hard line.
-    private var fadeMask: LinearGradient {
-        switch edge {
-        case .top:
-            return LinearGradient(
-                stops: [
-                    .init(color: .black, location: 0.0),
-                    .init(color: .black.opacity(0.9), location: 0.5),
-                    .init(color: .clear, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        case .bottom:
-            return LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .black.opacity(0.9), location: 0.5),
-                    .init(color: .black, location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
-    }
-
-    private var solidStops: [Gradient.Stop] {
-        switch edge {
-        case .top:
-            return [
-                .init(color: cardColor, location: 0.0),
-                .init(color: cardColor.opacity(0.85), location: 0.55),
-                .init(color: cardColor.opacity(0.0), location: 1.0)
-            ]
-        case .bottom:
-            return [
-                .init(color: cardColor.opacity(0.0), location: 0.0),
-                .init(color: cardColor.opacity(0.85), location: 0.45),
-                .init(color: cardColor, location: 1.0)
-            ]
-        }
     }
 }
 

@@ -67,12 +67,6 @@ extension View {
             }
         }
     }
-
-    /// Applies the action's title as the tooltip. (Replaced native help with custom overlay in PopupView)
-    @MainActor
-    func applyContentTooltip(for action: any Action, fallback: String) -> some View {
-        self
-    }
 }
 
 /// A lightweight, native-styled tooltip bubble, rendered by TooltipPanelController in its own

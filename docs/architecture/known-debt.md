@@ -127,7 +127,7 @@ areas; stale debt notes are worse than none.
   `"aiCloudAPIKey"` key, then deletes it. The legacy Keychain read is guarded by a persisted
   completion flag (`openclip.secretStore.legacyKeychainMigrated`), set only after a confirmed missing
   item or a successful disk migration; failed reads and failed saves stay retryable. Preferences
-  secret text fields (`AIConfigureForm`, `DynamicActionConfigView`) update their drafts per
+  secret text fields (`AIConfigureForm`, `DynamicOptionRowView`) update their drafts per
   keystroke but debounce `SecretStore` writes and flush on submit, focus loss, and disappear;
   programmatic `AIServiceManager.cloudAPIKey` writes stay synchronous with the failed-persistence
   rollback guard intact, and option rows only advance their persisted baseline after readback
@@ -154,7 +154,7 @@ areas; stale debt notes are worse than none.
   write-only). Removing it also dropped the only UI that wrote `SettingKey.searchURL` /
   `SettingKey.calculateMode`; the actions still read those keys (defaults apply). Search-engine
   configurability is restored via the built-in Search action's preset picker in the Preferences
-  edit sheet (`DynamicActionConfigView`, Google / DuckDuckGo / Kagi / Brave / Bing / Ecosia /
+  edit sheet (`DynamicOptionRowView`, Google / DuckDuckGo / Kagi / Brave / Bing / Ecosia /
   Custom), which writes the option-store key `action.builtin.search.option.url`
   (`SearchEnginePreset` in Core holds the curated catalog); calculate-result-mode still has no
   Preferences surface.

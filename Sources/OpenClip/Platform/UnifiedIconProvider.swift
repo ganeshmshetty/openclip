@@ -232,12 +232,6 @@ enum IconifyFetchPolicy {
         guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else { return nil }
         return URL(string: "https://api.iconify.design/\(parts[0])/\(parts[1]).svg")
     }
-
-    static func isMulticolor(iconId: String) -> Bool {
-        let parts = iconId.split(separator: ":", maxSplits: 1)
-        guard parts.count == 2 else { return false }
-        return multicolorPrefixes.contains(String(parts[0]))
-    }
 }
 
 /// Which Iconify sets are multicolor, asked of the collections endpoint once per prefix.

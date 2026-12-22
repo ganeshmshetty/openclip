@@ -42,7 +42,7 @@ final class ExtensionManifestTests: XCTestCase {
         XCTAssertTrue(requirements.regexNegated)
         XCTAssertEqual(requirements.apps, ["Safari", "Chrome"])
         XCTAssertEqual(requirements.appsMode, .deny)
-        XCTAssertTrue(requirements.requiresSelection)
+        XCTAssertEqual(requirements.input, .text)
         XCTAssertEqual(requirements.requiredOptions, ["prefix", "suffix"])
     }
 
@@ -171,7 +171,7 @@ final class ExtensionManifestTests: XCTestCase {
         }
         """.data(using: .utf8)!
 
-        let manifest = try JSONDecoder().decode(ExtensionManifest.self, from: json)
+        let manifest = try JSONDecoder().decode(ExtensionMetadata.self, from: json)
         XCTAssertEqual(manifest.identifier, "com.example.translator")
         XCTAssertEqual(manifest.actions.count, 1)
         XCTAssertEqual(manifest.actions[0].kind, .url)

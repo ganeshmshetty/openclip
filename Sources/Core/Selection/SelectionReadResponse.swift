@@ -45,30 +45,6 @@ public enum SelectionTriggerStatus: String, Sendable, Equatable, Codable {
     }
 }
 
-public struct TextReadResponse: Sendable {
-    public let result: TextResult?
-    public let isEditable: Bool
-    /// True when the winning retrieval strategy was copy fallback, so Accessibility
-    /// could not expose the selection and the app's Paste command is the only editability evidence.
-    public let usedKeyboardCopy: Bool
-    public let traceID: UInt64?
-    public let status: SelectionTriggerStatus
-
-    public init(
-        result: TextResult? = nil,
-        isEditable: Bool = false,
-        usedKeyboardCopy: Bool = false,
-        status: SelectionTriggerStatus,
-        traceID: UInt64? = nil
-    ) {
-        self.result = result
-        self.isEditable = isEditable
-        self.usedKeyboardCopy = usedKeyboardCopy
-        self.traceID = traceID
-        self.status = status
-    }
-}
-
 /// Clipboard fallback is a successful trigger with the original read outcome retained.
 public struct SelectionTriggerResponse: Sendable {
     public let context: SelectionContext?

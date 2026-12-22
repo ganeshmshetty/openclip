@@ -105,23 +105,6 @@ public enum SettingsToolbarAccessories {
         return items
     }
 
-    /// Catalogue-wide actions. Installing from disk lives here because the Store is where extensions come from.
-    public static func storeMenuItems(isRefreshing: Bool) -> [SettingsToolbarMenuItem] {
-        [
-            SettingsToolbarMenuItem(
-                id: SettingsToolbarCommand.storeInstallFile,
-                title: String(localized: "Install from File…"),
-                symbol: "square.and.arrow.down"
-            ),
-            SettingsToolbarMenuItem(
-                id: SettingsToolbarCommand.storeRefresh,
-                title: String(localized: "Refresh Catalog"),
-                symbol: "arrow.clockwise",
-                isEnabled: !isRefreshing
-            ),
-        ]
-    }
-
     public struct ActionMenuContext: Equatable, Sendable {
         public var canDuplicate: Bool
         public var canDelete: Bool

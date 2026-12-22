@@ -274,14 +274,6 @@ public final class SubBarPanelController {
         )
     }
 
-    /// Keeps the active sub-bar open until explicitly closed or an action runs.
-    public func pin() {
-        if let current = activeState {
-            activeState = current.pinned()
-            cancelGrace()
-        }
-    }
-
     /// Whether an action index is adjacent to the active parent action.
     public func isImmediateNeighbor(actionIndex: Int) -> Bool {
         guard let parentIndex = activeState?.parentIndex else { return false }

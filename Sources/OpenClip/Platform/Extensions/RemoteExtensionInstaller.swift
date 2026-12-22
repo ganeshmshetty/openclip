@@ -162,22 +162,6 @@ public final class RemoteExtensionInstaller: Sendable {
         return url.port == nil || url.port == 443
     }
     
-    private nonisolated func checkURLExists(_ url: URL, session: URLSession) async -> Bool {
-        var request = URLRequest(url: url)
-        request.httpMethod = "HEAD"
-        do {
-            let (_, response) = try await session.data(for: request)
-            guard let http = response as? HTTPURLResponse else {
-                Log.extensions.error("HEAD check for \(url, privacy: .public) returned a non-HTTP response")
-                return false
-            }
-            return http.statusCode == 200
-                && Self.isAllowedResponse(response, allowsGitHubAssets: Self.isOfficialGitHubReleaseURL(url))
-        } catch {
-            Log.extensions.error("HEAD check failed for \(url, privacy: .public): \(error.localizedDescription)")
-            return false
-        }
-    }
 }
 
 /// Refuses redirects that leave the HTTPS allowlist.

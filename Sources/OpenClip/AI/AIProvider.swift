@@ -218,12 +218,6 @@ enum AIRequestSupport {
         return (trimmedPrompt, trimmedText)
     }
 
-    static func requireNonEmptyText(_ text: String) throws -> String {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw AIError.emptyInput }
-        return trimmed
-    }
-
     static func normalizedBaseURL(_ raw: String, fallback: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = trimmed.isEmpty ? fallback : trimmed
