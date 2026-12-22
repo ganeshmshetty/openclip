@@ -45,7 +45,7 @@ public final class InlineResultEvaluator {
 
     private var prewarmedResults: [String: MemoKey] = [:]
     private var prewarmedOrder: [String] = []
-    private var prewarmedTasks: [String: (task: Task<Outcome?, Never>, key: MemoKey)] = [:]
+    private var prewarmedTasks: [String: (task: Task<Outcome?, Never>, key: MemoKey, token: UUID)] = [:]
     private var runningTasks: [UUID: [String: (task: Task<Outcome?, Never>, key: MemoKey)]] = [:]
 
     public init() {}
@@ -299,21 +299,25 @@ public final class InlineResultEvaluator {
             if automaticFailures.contains(key) { continue }
             if let existing = prewarmedTasks[action.id], existing.key == key { continue }
             prewarmedTasks[action.id]?.task.cancel()
+            let token = UUID()
             let task = Task { @MainActor [weak self] () -> Outcome? in
                 guard let self else { return nil }
                 defer {
-                    if self.prewarmedTasks[action.id]?.key == key {
+                    if self.prewarmedTasks[action.id]?.token == token {
                         self.prewarmedTasks.removeValue(forKey: action.id)
                     }
                 }
                 let outcome = await self.evaluateOutcome(action: action, context: context, timeout: PopupMetrics.inlineEvaluationTimeout)
                 guard !Task.isCancelled else { return nil }
-                guard let outcome else { return nil }
+                guard let outcome else {
+                    self.recordAutomaticFailure(key)
+                    return nil
+                }
                 self.storePrewarmed(actionID: action.id, key: key)
                 self.storeCached(key: key, outcome: outcome)
                 return outcome
             }
-            prewarmedTasks[action.id] = (task: task, key: key)
+            prewarmedTasks[action.id] = (task: task, key: key, token: token)
         }
     }
 
