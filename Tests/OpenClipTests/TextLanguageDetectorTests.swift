@@ -18,6 +18,30 @@ final class StubTextSpellChecker: TextSpellChecking {
 }
 
 @MainActor
+final class CountingLanguageSpellChecker: TextSpellChecking {
+    var preferredCalls = 0
+    var assessmentCalls = 0
+    var spellOnlyCalls = 0
+
+    func preferredLanguages() -> [String] {
+        preferredCalls += 1
+        return ["sv"]
+    }
+
+    func assessments(for text: String) -> [SpellLanguageAssessment] {
+        assessmentCalls += 1
+        return []
+    }
+
+    func firstCorrectlySpelledLanguage(for text: String) -> String? {
+        spellOnlyCalls += 1
+        return "sv"
+    }
+
+    var totalCalls: Int { preferredCalls + assessmentCalls + spellOnlyCalls }
+}
+
+@MainActor
 final class TextLanguageDetectorTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
@@ -156,14 +180,59 @@ final class TextLanguageDetectorTests: XCTestCase {
         XCTAssertFalse(TextLanguageDetector.prefersSpellCheck(for: String(repeating: "字", count: 40)))
     }
 
+    func testBoundedSampleAvoidsScanningFullMultiMegabyteInput() {
+        let huge = String(repeating: " ", count: 48)
+            + String(repeating: "The quick brown fox jumps over the lazy dog. ", count: 100_000)
+        let sample = TextLanguageDetector.boundedSample(huge)
+        XCTAssertLessThanOrEqual(sample?.count ?? Int.max, 400)
+        XCTAssertTrue(sample?.hasPrefix("The quick brown fox") == true)
+        XCTAssertEqual(TextLanguageDetector.boundedSample("   hello   "), "hello")
+        XCTAssertNil(TextLanguageDetector.boundedSample("    12345   "))
+    }
+
+    func testSpellOnlyAPIAvoidsAssessments() async {
+        let checker = CountingLanguageSpellChecker()
+        TextSpellCheckerRegistry.checker = checker
+        XCTAssertEqual(TextLanguageDetector.textLanguageCode(for: "hej"), "sv")
+        XCTAssertEqual(checker.spellOnlyCalls, 1)
+        XCTAssertEqual(checker.assessmentCalls, 0)
+
+        let first = await TextLanguageDetector.detectLanguageCode(for: "hej")
+        XCTAssertEqual(first, "sv")
+        XCTAssertEqual(checker.assessmentCalls, 0)
+    }
+
+    func testSystemSpellCheckerSpellOnlySkipsAssessAndCompletions() {
+        var assessCalls = 0
+        var spellOnlyCalls = 0
+        let checker = SystemTextSpellChecker(
+            availableLanguages: { ["en", "sv"] },
+            inputLanguages: { _ in ["en", "sv"] },
+            unknownWordProbe: { _ in "xyzzyplugh" },
+            assess: { _, language, _ in
+                assessCalls += 1
+                return SpellLanguageAssessment(language: language, checked: true, misspelled: false, completions: ["x"], guesses: ["y"])
+            },
+            spellOnly: { _, language, _ in
+                spellOnlyCalls += 1
+                return (wordCount: 1, misspelled: language != "en")
+            }
+        )
+        XCTAssertEqual(checker.firstCorrectlySpelledLanguage(for: "hello"), "en")
+        XCTAssertEqual(spellOnlyCalls, 1)
+        XCTAssertEqual(assessCalls, 0)
+    }
+
     func testLongEnglishTextIsRecognizedAsEnglish() {
         let text = "The quick brown fox jumps over the lazy dog near the river after breakfast today."
         XCTAssertEqual(TextLanguageDetector.textLanguageCode(for: text), "en")
     }
 
-    func testLongSwedishTextIsRecognizedAsSwedish() {
+    func testLongSwedishTextIsRecognizedAsSwedish() async {
         let text = "Jag bor i Sverige och jag talar svenska varje dag med min familj hemma i köket."
         XCTAssertEqual(TextLanguageDetector.textLanguageCode(for: text), "sv")
+        let detected = await TextLanguageDetector.detectLanguageCode(for: text)
+        XCTAssertEqual(detected, "sv")
     }
 
     func testAssessmentCacheHitAvoidsProbeAndLanguageWork() {
