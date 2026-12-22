@@ -23,6 +23,9 @@ public final class ExtensionUpdateManager: ObservableObject {
 
     private let settings: any SettingsStore
     private let appVersionProvider: @MainActor () -> String
+    private let extensionsDirectory: @MainActor () -> URL
+    private let fetchStorePage: @MainActor (_ page: Int, _ limit: Int) async -> ExtensionsPageResponse?
+    private let installRemote: @MainActor (_ url: URL, _ packageID: String) async throws -> [any Action]
     private var automaticUpdateTask: Task<Void, Never>?
 
     @Published public var automaticallyUpdatesExtensions: Bool {
@@ -33,10 +36,24 @@ public final class ExtensionUpdateManager: ObservableObject {
 
     init(
         settings: any SettingsStore = DefaultSettingsStore.shared,
-        appVersionProvider: @escaping @MainActor () -> String = { ExtensionManager.shared.appVersionProvider() }
+        appVersionProvider: @escaping @MainActor () -> String = { ExtensionManager.shared.appVersionProvider() },
+        extensionsDirectory: @escaping @MainActor () -> URL = { Constants.extensionsDirectory },
+        fetchPage: (@MainActor (_ page: Int, _ limit: Int) async -> ExtensionsPageResponse?)? = nil,
+        installRemote: (@MainActor (_ url: URL, _ packageID: String) async throws -> [any Action])? = nil
     ) {
         self.settings = settings
         self.appVersionProvider = appVersionProvider
+        self.extensionsDirectory = extensionsDirectory
+        self.fetchStorePage = fetchPage ?? { page, limit in
+            try? await ExtensionsAPIClient.shared.fetchExtensions(page: page, limit: limit)
+        }
+        self.installRemote = installRemote ?? { url, packageID in
+            try await RemoteExtensionInstaller.shared.installFromRemoteURL(
+                url,
+                extensionID: packageID,
+                requireCompatibleAppVersion: true
+            )
+        }
         automaticallyUpdatesExtensions = settings.get(.automaticallyUpdatesExtensions)
     }
 
@@ -83,19 +100,30 @@ public final class ExtensionUpdateManager: ObservableObject {
         defer { isChecking = false }
 
         let sources = settings.get(.extensionSources)
+        let directory = extensionsDirectory()
 
         let fm = FileManager.default
-        let items = (try? fm.contentsOfDirectory(at: Constants.extensionsDirectory, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
+        let items = ((try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+            .sorted(by: { $0.lastPathComponent < $1.lastPathComponent })
         var candidateIDs = Set<String>()
+        var installedVersions: [String: String] = [:]
+        var seenManifestIDs = Set<String>()
         for item in items {
             let name = item.lastPathComponent
             guard !name.hasPrefix("."), name != "__MACOSX" else { continue }
-            let manifestURL = ExtensionManifestStore.manifestFileURL(in: item) ?? {
+            let recognizedManifestURL = ExtensionManifestStore.manifestFileURL(in: item)
+            let manifestURL = recognizedManifestURL ?? {
                 let legacy = item.appendingPathComponent("extension.json")
                 return fm.fileExists(atPath: legacy.path) ? legacy : nil
             }()
             if let manifestURL, let manifest = ExtensionManifestStore.readManifest(at: manifestURL) {
                 candidateIDs.insert(manifest.identifier)
+                // Only the manifest names the loader recognizes define the installed package version.
+                if manifestURL == recognizedManifestURL,
+                   seenManifestIDs.insert(manifest.identifier).inserted,
+                   let version = manifest.version {
+                    installedVersions[manifest.identifier] = version
+                }
             } else {
                 candidateIDs.insert("\(Constants.customIdentifierPrefix)\(name)")
             }
@@ -106,8 +134,11 @@ public final class ExtensionUpdateManager: ObservableObject {
 
         var installed: [InstalledPackageVersion] = []
         for packageID in candidateIDs.sorted() {
-            let version = ExtensionManifestStore.manifest(forPackageID: packageID, in: Constants.extensionsDirectory)?.version
-            installed.append(InstalledPackageVersion(packageID: packageID, installedVersion: version, source: "store"))
+            installed.append(InstalledPackageVersion(
+                packageID: packageID,
+                installedVersion: installedVersions[packageID],
+                source: "store"
+            ))
         }
 
         var allItems: [ExtensionItem] = []
@@ -117,7 +148,7 @@ public final class ExtensionUpdateManager: ObservableObject {
         while page <= totalPages {
             // Bounds the loop against a pathological server-reported totalPages.
             guard page <= maxPages,
-                  let response = try? await ExtensionsAPIClient.shared.fetchExtensions(page: page, limit: 50) else { break }
+                  let response = await fetchStorePage(page, 50) else { break }
             allItems.append(contentsOf: response.extensions)
             totalPages = response.totalPages
             page += 1
@@ -133,7 +164,7 @@ public final class ExtensionUpdateManager: ObservableObject {
 
     /// Re-installs from the store URL and re-trusts the package, except a revoked package stays revoked.
     /// Rejects updates whose `minOpenClipVersion` exceeds the running app version before touching disk.
-    public func update(packageID: String) async throws {
+    public func update(packageID: String, refreshAfter: Bool = true) async throws {
         guard updatingPackageIDs.insert(packageID).inserted else {
             throw NSError(domain: "ExtensionUpdateManager", code: 409,
                           userInfo: [NSLocalizedDescriptionKey: "An update is already in progress for \(packageID)."])
@@ -149,12 +180,10 @@ public final class ExtensionUpdateManager: ObservableObject {
                           userInfo: [NSLocalizedDescriptionKey: String(localized: "This extension requires OpenClip \(required) or newer.")])
         }
         ExtensionManager.shared.prepareInstall(source: "store", packageID: packageID)
-        _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(
-            url,
-            extensionID: packageID,
-            requireCompatibleAppVersion: true
-        )
-        await checkForUpdates()
+        _ = try await installRemote(url, packageID)
+        if refreshAfter {
+            await checkForUpdates()
+        }
     }
 
     /// Failures are logged and collected, not allowed to abort the batch.
@@ -169,7 +198,7 @@ public final class ExtensionUpdateManager: ObservableObject {
         var failed: [String: String] = [:]
         for id in updatablePackageIDs {
             do {
-                try await update(packageID: id)
+                try await update(packageID: id, refreshAfter: false)
                 succeeded.append(id)
             } catch {
                 failed[id] = error.localizedDescription
@@ -186,7 +215,7 @@ public final class ExtensionUpdateManager: ObservableObject {
         var page = 1
         var totalPages = 1
         while page <= totalPages {
-            guard let response = try? await ExtensionsAPIClient.shared.fetchExtensions(page: page, limit: 50) else { break }
+            guard let response = await fetchStorePage(page, 50) else { break }
             if let match = response.extensions.first(where: { $0.id == packageID }) { return match }
             totalPages = response.totalPages
             page += 1
