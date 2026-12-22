@@ -18,6 +18,13 @@ public final class SystemTextSpellChecker: TextSpellChecking {
         let value: [SpellLanguageAssessment]
     }
 
+    private struct Hooks {
+        let availableLanguages: (@MainActor () -> Set<String>)?
+        let inputLanguages: (@MainActor (Set<String>) -> [String])?
+        let unknownWordProbe: (@MainActor (String) -> String?)?
+        let assess: (@MainActor (String, String, String?) -> SpellLanguageAssessment)?
+    }
+
     /// Whether `language` flags a nonsense probe. Languages that never do still report "not misspelled".
     private var unknownWordFlags: [String: Bool] = [:]
 
@@ -26,9 +33,12 @@ public final class SystemTextSpellChecker: TextSpellChecking {
     private var assessmentCache: AssessmentCache?
 
     private var cachedPreferredLanguages: [String]?
+    private var cachedAvailableLanguages: Set<String>?
     private var inputSourcesObserver: NSObjectProtocol?
+    private let hooks: Hooks
 
     private init() {
+        self.hooks = Hooks(availableLanguages: nil, inputLanguages: nil, unknownWordProbe: nil, assess: nil)
         inputSourcesObserver = DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String),
             object: nil,
@@ -36,14 +46,36 @@ public final class SystemTextSpellChecker: TextSpellChecking {
         ) { [weak self] _ in
             Task { @MainActor in
                 self?.cachedPreferredLanguages = nil
+                self?.cachedAvailableLanguages = nil
             }
         }
     }
 
+    internal init(
+        availableLanguages: @escaping @MainActor () -> Set<String>,
+        inputLanguages: @escaping @MainActor (Set<String>) -> [String],
+        unknownWordProbe: @escaping @MainActor (String) -> String?,
+        assess: @escaping @MainActor (String, String, String?) -> SpellLanguageAssessment
+    ) {
+        self.hooks = Hooks(
+            availableLanguages: availableLanguages,
+            inputLanguages: inputLanguages,
+            unknownWordProbe: unknownWordProbe,
+            assess: assess
+        )
+    }
+
+    private func currentAvailableLanguages() -> Set<String> {
+        if let cachedAvailableLanguages { return cachedAvailableLanguages }
+        let available = hooks.availableLanguages?() ?? Set(NSSpellChecker.shared.availableLanguages)
+        cachedAvailableLanguages = available
+        return available
+    }
+
     public func preferredLanguages() -> [String] {
         if let cachedPreferredLanguages { return cachedPreferredLanguages }
-        let available = Set(NSSpellChecker.shared.availableLanguages)
-        let languages = Self.keyboardInputLanguages(available: available)
+        let available = currentAvailableLanguages()
+        let languages = hooks.inputLanguages?(available) ?? Self.keyboardInputLanguages(available: available)
         let result = languages.isEmpty ? ["en"] : languages
         cachedPreferredLanguages = result
         return result
@@ -69,23 +101,30 @@ public final class SystemTextSpellChecker: TextSpellChecking {
     }
 
     public func assessments(for text: String) -> [SpellLanguageAssessment] {
-        let available = Set(NSSpellChecker.shared.availableLanguages)
+        let available = currentAvailableLanguages()
         let usable = Self.unique(preferredLanguages()).filter { Self.isAvailable($0, available: available) }
-        let probe = Self.unknownWordProbe(for: text)
         // The legacy path resolves `NSSpellChecker.language()` per call, so caching it by text alone
         // would keep a stale language after the user changes the spelling language.
         if usable.isEmpty {
+            let probe = currentUnknownWordProbe(for: text)
             return [legacyAssessment(for: text, probe: probe)]
         }
         if let cached = assessmentCache, cached.text == text, cached.languages == usable {
             return cached.value
         }
+        let probe = currentUnknownWordProbe(for: text)
         let value = usable.map { assess(text, language: $0, probe: probe) }
         assessmentCache = AssessmentCache(text: text, languages: usable, value: value)
         return value
     }
 
+    private func currentUnknownWordProbe(for text: String) -> String? {
+        if let provider = hooks.unknownWordProbe { return provider(text) }
+        return Self.unknownWordProbe(for: text)
+    }
+
     private func assess(_ text: String, language: String, probe: String?) -> SpellLanguageAssessment {
+        if let hook = hooks.assess { return hook(text, language, probe) }
         let checker = NSSpellChecker.shared
         let range = NSRange(location: 0, length: text.utf16.count)
         var wordCount = 0

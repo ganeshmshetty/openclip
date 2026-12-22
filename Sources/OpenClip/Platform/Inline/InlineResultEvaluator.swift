@@ -210,7 +210,8 @@ public final class InlineResultEvaluator {
                     selection: context.selection,
                     modifiers: context.modifiers,
                     isSecondaryClick: false,
-                    match: context.match
+                    match: context.match,
+                    visibilityMemo: context.visibilityMemo
                 )
             } else if let match = action.matchInfo(for: context) {
                 matchedContext = ActionContext(
@@ -224,7 +225,8 @@ public final class InlineResultEvaluator {
                 matchedContext = ActionContext(
                     selection: context.selection,
                     modifiers: context.modifiers,
-                    isSecondaryClick: false
+                    isSecondaryClick: false,
+                    visibilityMemo: context.visibilityMemo
                 )
             }
             let result: ActionResult

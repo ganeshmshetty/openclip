@@ -407,7 +407,8 @@ public struct PopupSearchView: View {
             selection: activeSelectionContext,
             modifiers: context.modifiers,
             isSecondaryClick: context.isSecondaryClick,
-            match: context.match
+            match: context.match,
+            visibilityMemo: context.visibilityMemo
         )
     }
 
@@ -1053,7 +1054,8 @@ public struct PopupSearchView: View {
                     selection: activeContext.selection,
                     modifiers: activeContext.modifiers,
                     isSecondaryClick: clickIntent == .secondary,
-                    match: match
+                    match: match,
+                    visibilityMemo: activeContext.visibilityMemo
                 )
                 let result = try await action.perform(performContext)
                 onResult(result)
