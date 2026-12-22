@@ -30,25 +30,42 @@ internal struct CopyEvidence: Sendable, Equatable {
     }
 }
 
+package struct CopyFallbackGateResult: Sendable, Equatable {
+    package let blockStatus: InternalReadStatus?
+    package let overlayPresent: Bool
+    package let safetyPrechecked: Bool
+
+    package static let allowed = CopyFallbackGateResult(blockStatus: nil, overlayPresent: false, safetyPrechecked: true)
+
+    package static func blocked(_ status: InternalReadStatus, overlayPresent: Bool = false) -> CopyFallbackGateResult {
+        CopyFallbackGateResult(blockStatus: status, overlayPresent: overlayPresent, safetyPrechecked: false)
+    }
+}
+
+package typealias CopyFallbackGate = @MainActor @Sendable () -> CopyFallbackGateResult
+
 internal struct CopyRequest: Sendable {
     let trigger: PasteboardCopyEngine.CopyTrigger
     let asyncTrigger: (@MainActor @Sendable (_ isAuthorized: @MainActor () -> Bool) async -> Void)?
     let isTargetActive: (@MainActor @Sendable () -> Bool)?
     let evidence: CopyEvidence
     let requiresEnabledCopyMenu: Bool
+    let gateResult: CopyFallbackGateResult?
 
     init(
         trigger: @escaping PasteboardCopyEngine.CopyTrigger,
         asyncTrigger: (@MainActor @Sendable (_ isAuthorized: @MainActor () -> Bool) async -> Void)? = nil,
         isTargetActive: (@MainActor @Sendable () -> Bool)? = nil,
         evidence: CopyEvidence,
-        requiresEnabledCopyMenu: Bool = false
+        requiresEnabledCopyMenu: Bool = false,
+        gateResult: CopyFallbackGateResult? = nil
     ) {
         self.trigger = trigger
         self.asyncTrigger = asyncTrigger
         self.isTargetActive = isTargetActive
         self.evidence = evidence
         self.requiresEnabledCopyMenu = requiresEnabledCopyMenu
+        self.gateResult = gateResult
     }
 
     @MainActor
@@ -293,6 +310,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         gate: SelectionGate = .default,
         cursor: SelectionCursor = .unknown,
         options: InternalReadOptions = .default,
+        copyFallbackGate: CopyFallbackGate? = nil,
         trace: SelectionTrace? = nil,
         diagnostics: (any DiagnosticSink)? = nil
     ) async -> InternalReadResponse {
@@ -304,6 +322,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 gate: gate,
                 cursor: cursor,
                 options: options,
+                copyFallbackGate: copyFallbackGate,
                 trace: activeTrace
             )
         }
@@ -315,6 +334,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         gate: SelectionGate = .default,
         cursor: SelectionCursor = .unknown,
         options: InternalReadOptions = .default,
+        copyFallbackGate: CopyFallbackGate? = nil,
         trace: SelectionTrace? = nil,
         diagnostics: (any DiagnosticSink)? = nil
     ) async -> InternalReadResponse {
@@ -324,6 +344,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
             gate: gate,
             cursor: cursor,
             options: options,
+            copyFallbackGate: copyFallbackGate,
             trace: trace,
             diagnostics: diagnostics
         )
@@ -335,6 +356,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         gate: SelectionGate,
         cursor: SelectionCursor,
         options: InternalReadOptions,
+        copyFallbackGate: CopyFallbackGate?,
         trace activeTrace: SelectionTrace
     ) async -> InternalReadResponse {
         let bundleToken: FieldValue = app.bundleID.map(FieldValue.privateToken) ?? .sentinel(.unknown)
@@ -487,6 +509,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
             allowCopyFallback: options.allowCopyFallback,
             requireCopyEvidence: options.requireCopyEvidence,
             isExplicitPull: isExplicitPull,
+            copyFallbackGate: copyFallbackGate,
             trace: activeTrace
         ))
 
@@ -505,6 +528,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         allowCopyFallback: Bool = true,
         requireCopyEvidence: Bool = true,
         isExplicitPull: Bool = false,
+        copyFallbackGate: CopyFallbackGate? = nil,
         trace: SelectionTrace
     ) async -> CapturedSelection? {
         let bundleToken: FieldValue = app.bundleID.map(FieldValue.privateToken) ?? .sentinel(.unknown)
@@ -520,10 +544,10 @@ package struct SelectionRetrievalCoordinator: Sendable {
             }
             let nonCopy = strategies.filter { $0 != .keyboardCopy && $0 != .menuCopy }
             if nonCopy.isEmpty {
-                // Overlay/accessibility-only gate forbids synthetic ⌘C, not non-destructive AX reading.
+                // Copy fallback is unavailable, not non-destructive AX reading.
                 if rule.capture.allowed.contains(.accessibility) || strategies.contains(.keyboardCopy) || strategies.contains(.menuCopy) {
                     strategies = [.axTextControl, .axWebArea]
-                    trace.log(.debug, .gate, "overlay gate active, trying ax only", fields: ["bundleID": bundleToken])
+                    trace.log(.debug, .gate, "copy fallback disabled, trying ax only", fields: ["bundleID": bundleToken])
                 } else {
                     strategies = []
                 }
@@ -533,8 +557,12 @@ package struct SelectionRetrievalCoordinator: Sendable {
         }
 
         var ranAXAndFoundEmpty = false
+        var evaluatedCopyGate: CopyFallbackGateResult?
 
-        for (index, strategy) in strategies.enumerated() {
+        var index = 0
+        while index < strategies.count {
+            defer { index += 1 }
+            let strategy = strategies[index]
             guard !Task.isCancelled else { trace.recordReadStatus(.cancelled); return nil }
             let attemptStart = UInt32(min(UInt64(UInt32.max), trace.elapsedMicros))
             if index > 0 {
@@ -547,6 +575,25 @@ package struct SelectionRetrievalCoordinator: Sendable {
 
             var evidence: CopyEvidence? = nil
             if strategy == .keyboardCopy || strategy == .menuCopy {
+                if let copyFallbackGate {
+                    let gateResult: CopyFallbackGateResult
+                    if let cachedGate = evaluatedCopyGate {
+                        gateResult = cachedGate
+                    } else {
+                        gateResult = await copyFallbackGate()
+                        evaluatedCopyGate = gateResult
+                    }
+                    if let blockStatus = gateResult.blockStatus {
+                        if trace.readStatus == .noSelection || trace.readStatus == .copyBlocked {
+                            trace.recordReadStatus(blockStatus)
+                        }
+                        if !strategies.contains(where: { $0 == .axTextControl || $0 == .axWebArea }) {
+                            strategies.append(contentsOf: [.axTextControl, .axWebArea])
+                            trace.log(.debug, .gate, "copy fallback blocked, trying ax only", fields: ["bundleID": bundleToken])
+                        }
+                        continue
+                    }
+                }
                 if requireCopyEvidence {
                     if let initial = Self.copyEvidence(
                         strategy,
@@ -606,6 +653,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 settleWebArea: !(allowCopyFallback && requireCopyEvidence
                     && Self.canAvoidWebAreaSettle(target, cursor: cursor, trigger: trace.trigger)),
                 isExplicitPull: isExplicitPull,
+                gateResult: evaluatedCopyGate,
                 trace: trace
             )
             if trace.readStatus == .targetChanged || trace.readStatus == .cancelled {
@@ -743,6 +791,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         requiresEnabledCopyMenu: Bool,
         settleWebArea: Bool = true,
         isExplicitPull: Bool = false,
+        gateResult: CopyFallbackGateResult? = nil,
         trace: SelectionTrace? = nil
     ) async -> (result: CapturedSelection?, outcome: SelectionTrace.AttemptOutcome) {
         if let stage = strategy.cascadeStage {
@@ -879,7 +928,8 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 asyncTrigger: asyncTrigger,
                 isTargetActive: isTargetActive,
                 evidence: evidence ?? CopyEvidence(.unspecified, .weak),
-                requiresEnabledCopyMenu: requiresEnabledCopyMenu
+                requiresEnabledCopyMenu: requiresEnabledCopyMenu,
+                gateResult: gateResult
             )
             let response = await copyCapture(request)
             guard let captured = response.result else {
