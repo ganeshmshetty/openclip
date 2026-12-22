@@ -14,6 +14,7 @@ public struct JavaScriptAction: ConfigurableAction, ActionWithRules {
     public let icon: ActionIcon
     public let preferenceIconName: String
     public let scriptCode: String
+    public let scriptCodeHash: Int
     public let actionOptions: [ExtensionOption]
     public let chrome: ActionChrome
     public let optionStore: any ActionOptionReading
@@ -51,6 +52,7 @@ public struct JavaScriptAction: ConfigurableAction, ActionWithRules {
         case .text(let txt): txt
         }
         self.scriptCode = scriptCode
+        self.scriptCodeHash = scriptCode.hashValue
         self.actionOptions = options
         self.chrome = chrome ?? ActionChrome(badge: .script, rowStyle: .standard, popupBehavior: .perform, source: .extensionPkg(packageID: id))
         self.optionStore = optionStore
