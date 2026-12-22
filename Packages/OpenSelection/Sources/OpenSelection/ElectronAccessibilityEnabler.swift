@@ -12,16 +12,17 @@ internal final class ElectronAccessibilityEnabler {
 
     nonisolated static let attribute = "AXManualAccessibility"
 
-    private let isElectron: @MainActor (NSRunningApplication) -> Bool
+    private let isElectron: @Sendable (URL?) -> Bool
     private let setter: Setter
     private let diagnostics: (any DiagnosticSink)?
     private var decided: Set<String> = []
+    private var electronCache: [URL?: Bool] = [:]
 
     init(
         axTimeout: TimeInterval = InternalConfiguration.default.axReadTimeout,
         diagnostics: (any DiagnosticSink)? = nil,
-        isElectron: @escaping @MainActor (NSRunningApplication) -> Bool = {
-            ElectronAccessibilityEnabler.isElectronApp(bundleURL: $0.bundleURL)
+        isElectron: @escaping @Sendable (URL?) -> Bool = {
+            ElectronAccessibilityEnabler.isElectronApp(bundleURL: $0)
         },
         setter: Setter? = nil
     ) {
@@ -36,12 +37,23 @@ internal final class ElectronAccessibilityEnabler {
         guard let app, app.processIdentifier > 0,
               app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
         let key = Self.key(for: app)
-        guard decided.insert(key).inserted, isElectron(app) else { return }
+        guard decided.insert(key).inserted else { return }
         let pid = app.processIdentifier
+        let bundleURL = app.bundleURL
         let bundleID = app.bundleIdentifier
+        let cached = electronCache[bundleURL]
+        let isElectron = self.isElectron
         let setter = self.setter
         let diagnostics = self.diagnostics
         Task.detached(priority: .utility) { [weak self] in
+            let electron: Bool
+            if let cached {
+                electron = cached
+            } else {
+                electron = isElectron(bundleURL)
+                await self?.cacheElectron(electron, for: bundleURL)
+            }
+            guard electron else { return }
             let error = setter(pid)
             SelectionTrace.emit(
                 to: diagnostics,
@@ -56,6 +68,10 @@ internal final class ElectronAccessibilityEnabler {
             guard error != .success else { return }
             await self?.forget(key)
         }
+    }
+
+    private func cacheElectron(_ electron: Bool, for bundleURL: URL?) {
+        electronCache[bundleURL] = electron
     }
 
     private func forget(_ key: String) {
