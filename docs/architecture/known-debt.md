@@ -220,8 +220,9 @@ areas; stale debt notes are worse than none.
   redirect-validating `PolicySession` built from `URLSession.shared`; a non-shared injected session
   lazily builds its own `PolicySession` on first fetch and invalidates it through
   `FetchTaskBox.setCloseHandler` when the run ends, so non-fetch runs allocate no session and custom
-  sessions do not leak a delegate/worker threads/Mach ports. `cancelAll()` still cancels in-flight
-  tasks for the run. Response bodies stay raw `Data` (no `Data → String → Data` round-trip), with
+  sessions do not leak a delegate/worker threads/Mach ports. Normal `finish()` cleanup cancels any
+  request still in flight without invalidating the shared session, and `cancelAll()` cancels them
+  on abort. Response bodies stay raw `Data` (no `Data → String → Data` round-trip), with
   `text()` and `json()` decoding lazily. Fetch completions post to the JS `CFRunLoop` and wake it
   immediately; the async pump sleeps in at most 0.5 s slices (shorter near the deadline) while
   cancellation and the timeout watchdog wake that same run loop rather than polling 20 times a

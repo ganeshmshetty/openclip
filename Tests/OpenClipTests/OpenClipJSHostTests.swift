@@ -985,6 +985,20 @@ final class OpenClipJSHostTests: XCTestCase {
         XCTAssertEqual(c.state, .canceling)
     }
 
+    /// Normal run completion cancels requests still in flight, even when the shared session stays alive.
+    func testFetchTaskBoxFinishCancelsUnfinishedTasks() {
+        let box = FetchTaskBox()
+        let session = URLSession(configuration: .ephemeral)
+        let task = session.dataTask(with: URLRequest(url: URL(string: "https://example.com/unawaited")!))
+        box.add(task)
+        box.finish()
+        let lateTask = session.dataTask(with: URLRequest(url: URL(string: "https://example.com/late")!))
+        box.add(lateTask)
+
+        XCTAssertEqual(task.state, .canceling)
+        XCTAssertEqual(lateTask.state, .canceling, "tasks added after finish must be cancelled immediately")
+    }
+
     /// Close handler runs exactly once on `finish()` or `cancelAll()`, never while open (issue #46).
     func testFetchTaskBoxCloseHandlerRunsOnce() {
         let finished = FetchTaskBox()
