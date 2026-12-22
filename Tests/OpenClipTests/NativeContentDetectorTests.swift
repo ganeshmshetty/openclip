@@ -76,4 +76,74 @@ final class NativeContentDetectorTests: XCTestCase {
         XCTAssertEqual(selection.with(cursorPosition: CGPoint(x: 10, y: 20)).detectedContent(for: [.date]), detected)
         XCTAssertEqual(selection.with(isEditable: true).detectedContent(for: [.date]), detected)
     }
+
+    func testWithRichContentPreservesContentDetectionCacheAndClipboardFallback() {
+        let selection = SelectionContext(
+            text: "Tomorrow at 10am",
+            cursorPosition: .zero,
+            timestamp: Date(),
+            appPolicy: .default,
+            isClipboardFallback: true
+        )
+        let detected = selection.detectedContent(for: [.date])
+        XCTAssertFalse(detected.dates.isEmpty)
+
+        let enriched = selection.withRichContent(
+            html: "<b>Tomorrow</b>",
+            rtf: "{\\rtf1 Tomorrow}",
+            flavors: []
+        )
+        XCTAssertEqual(enriched.detectedContent(for: [.date]), detected)
+        XCTAssertEqual(enriched.html, "<b>Tomorrow</b>")
+        XCTAssertEqual(enriched.rtf, "{\\rtf1 Tomorrow}")
+        XCTAssertTrue(enriched.isClipboardFallback)
+        XCTAssertEqual(enriched.source, .clipboard)
+    }
+
+    func testOversizedInputsRespectScanBound() {
+        let filler = String(repeating: "lorem ipsum dolor sit amet ", count: 4_000)
+        let text = filler + " https://example.com/tail 2030-12-12 /tmp/tail.txt"
+        XCTAssertGreaterThan(text.utf16.count, NativeContentDetector.maxScanUTF16Length * 2)
+
+        XCTAssertTrue(NativeContentDetector.urls(in: text).isEmpty)
+        XCTAssertTrue(NativeContentDetector.detect(text, type: .date).dates.isEmpty)
+        XCTAssertTrue(NativeContentDetector.paths(in: text).isEmpty)
+    }
+
+    func testOversizedInputAtMultibyteBoundariesDoesNotSplitCharacters() {
+        for boundaryCharacter in ["😀", "e\u{301}"] {
+            let prefix = String(
+                repeating: "a",
+                count: NativeContentDetector.maxScanUTF16Length - 1
+            )
+            let text = prefix + boundaryCharacter + " https://example.com/tail 2030-12-12 /tmp/tail.txt"
+            XCTAssertGreaterThan(text.utf16.count, NativeContentDetector.maxScanUTF16Length)
+
+            XCTAssertTrue(NativeContentDetector.urls(in: text).isEmpty)
+            XCTAssertTrue(NativeContentDetector.detect(text, type: .date).dates.isEmpty)
+            XCTAssertTrue(NativeContentDetector.paths(in: text).isEmpty)
+
+            let withLeadingURL = "https://example.com/start " + text
+            XCTAssertEqual(
+                NativeContentDetector.urls(in: withLeadingURL).map(\.absoluteString),
+                ["https://example.com/start"]
+            )
+        }
+    }
+
+    func testPathsShortCircuitPlainProseAndStillMatchSlashTildeAndFileURLs() {
+        XCTAssertTrue(NativeContentDetector.paths(in: "Just some plain prose without path markers.").isEmpty)
+        XCTAssertEqual(
+            NativeContentDetector.paths(in: "Open /tmp/alpha.txt now"),
+            ["/tmp/alpha.txt"]
+        )
+        XCTAssertEqual(
+            NativeContentDetector.paths(in: "Open ~/beta.txt now"),
+            [("~/beta.txt" as NSString).expandingTildeInPath]
+        )
+        XCTAssertEqual(
+            NativeContentDetector.paths(in: "file:///tmp/gamma%20file.txt"),
+            ["/tmp/gamma file.txt"]
+        )
+    }
 }
