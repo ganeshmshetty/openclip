@@ -60,8 +60,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         )
 
         // Remove temp calendar .ics files left by a previous session (crash or quit before its deferred cleanup).
+        let launchCutoff = Date()
         Task.detached(priority: .utility) {
-            DefaultActionResultHandler.purgeStaleCalendarTempFiles()
+            DefaultActionResultHandler.purgeStaleCalendarTempFiles(olderThan: launchCutoff)
         }
 
         switch DebugLogCommand.parse(CommandLine.arguments) {

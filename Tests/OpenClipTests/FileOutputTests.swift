@@ -490,6 +490,40 @@ final class FileOutputTests: XCTestCase {
         XCTAssertNotNil(try Self.decodeImage(png, expectedType: .png))
     }
 
+    func testRasterImageCopyEncodingAppliesSourceOrientation() throws {
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 4,
+            pixelsHigh: 2,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let sourceImage = try XCTUnwrap(rep.cgImage)
+        let output = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(
+            output, UTType.jpeg.identifier as CFString, 1, nil
+        ))
+        CGImageDestinationAddImage(
+            destination,
+            sourceImage,
+            [kCGImagePropertyOrientation: 6] as CFDictionary
+        )
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+
+        let encoding = try XCTUnwrap(DefaultActionResultHandler.encodeRasterImageForCopy(output as Data))
+        let tiffImage = try XCTUnwrap(try Self.decodeImage(try XCTUnwrap(encoding.tiff), expectedType: .tiff))
+        let pngImage = try XCTUnwrap(try Self.decodeImage(try XCTUnwrap(encoding.png), expectedType: .png))
+        XCTAssertEqual(tiffImage.width, 2)
+        XCTAssertEqual(tiffImage.height, 4)
+        XCTAssertEqual(pngImage.width, 2)
+        XCTAssertEqual(pngImage.height, 4)
+    }
+
     private static func decodeImage(_ data: Data, expectedType: UTType) throws -> CGImage? {
         let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
         XCTAssertEqual(CGImageSourceGetType(source) as String?, expectedType.identifier)
