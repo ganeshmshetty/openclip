@@ -372,6 +372,35 @@ final class AutomaticCopyCaptureTests: XCTestCase {
         XCTAssertEqual(board.changeCount, changeCount)
     }
 
+    func testSlowPasteboardTypeArrivingDuringMenuWaitBlocksBeforeSnapshot() async {
+        let board = pasteboard()
+        defer { board.releaseGlobally() }
+        let pbCoordinator = PasteboardCoordinator()
+        var triggers = 0
+        let request = CopyRequest(
+            trigger: { triggers += 1 },
+            evidence: CopyEvidence(.test, .weak)
+        )
+        let response = await AutomaticCopyCapture.captureResponse(
+            configuration: InternalConfiguration(pasteboard: board),
+            coordinator: pbCoordinator,
+            request: request,
+            pasteboard: board,
+            frontmostPID: { 42 },
+            menuState: { _ in
+                board.clearContents()
+                let item = NSPasteboardItem()
+                item.setData(Data([0x25]), forType: .pdf)
+                board.writeObjects([item])
+                return .enabled
+            },
+            overlayPresent: { false }
+        )
+        XCTAssertEqual(response.status, .slowPasteboard)
+        XCTAssertEqual(triggers, 0)
+        XCTAssertEqual(pbCoordinator.snapshotCaptureCount, 0)
+    }
+
     func testCopyMenuProbeEnforcesDeadlineWhenWorkerBlocks() async {
         let probe = CopyMenuProbe()
         let start = Date()

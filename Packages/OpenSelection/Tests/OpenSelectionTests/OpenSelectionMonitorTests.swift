@@ -649,7 +649,7 @@ final class OpenSelectionMonitorTests: XCTestCase {
         }
     }
 
-    func testCopyFallbackGateChecksOverlaySafetyAndSnapshotOnceWithoutDuplicateSafetyReads() async {
+    func testCopyFallbackGateChecksOverlaySafetyAndSnapshotOncePerGateEvaluation() async {
         var overlayCalls = 0
         var safetyCalls = 0
         let monitor = makeMonitor(rule: { _, _ in self.axFirstRule() })
@@ -675,7 +675,7 @@ final class OpenSelectionMonitorTests: XCTestCase {
             XCTFail("Expected copy fallback selection, got \(String(describing: received?.outcome))")
         }
         XCTAssertEqual(overlayCalls, 1)
-        XCTAssertEqual(safetyCalls, 1, "captureSafetyDecision must run once per copy attempt")
+        XCTAssertEqual(safetyCalls, 1, "the deferred gate must evaluate its probes once")
     }
 
     func testOverlayBlockedCopyFirstRuleStillFallsBackToAXRead() async {
@@ -713,6 +713,46 @@ final class OpenSelectionMonitorTests: XCTestCase {
         XCTAssertEqual(overlayCalls, 1)
     }
 
+    func testCopyOnlyRuleWithOverlayOrSafetyBlockedStillReturnsAXText() async {
+        let cases: [(Bool, PasteboardCopySafety.CaptureDecision)] = [
+            (true, .allowed),
+            (false, .deniedByAccessPolicy),
+            (false, .blockedBySlowTypes([.pdf]))
+        ]
+        for (overlayPresent, decision) in cases {
+            let monitor = makeMonitor(rule: { _, _ in
+                AppRule(
+                    capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true),
+                    gate: .lenient
+                )
+            })
+            monitor.frontmostAppProvider = { .current }
+            monitor.isSystemChrome = { _ in false }
+            monitor.currentCursorProvider = { .beam }
+            monitor.isOverlayPresent = { _ in overlayPresent }
+            monitor.captureSafetyDecision = { decision }
+            monitor.coordinator = SelectionRetrievalCoordinator(
+                inspect: { Self.textTarget(selectedText: "AX copy-only text") },
+                copyCapture: { _ in
+                    XCTFail("Blocked copy gate must suppress copy fallback")
+                    return nil
+                }
+            )
+
+            var received: SelectionEvent?
+            monitor.onEvent = { received = $0 }
+            monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+            monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+            await monitor.debounceTask?.value
+
+            if case .selected(let selection) = received?.outcome {
+                XCTAssertEqual(selection.text, "AX copy-only text")
+            } else {
+                XCTFail("Expected AX fallback for copy-only rule, got \(String(describing: received?.outcome))")
+            }
+        }
+    }
+
     func testCanSnapshotPasteboardSeamStillBlocksCopyFallback() async {
         var snapshotCalls = 0
         let monitor = makeMonitor(rule: { _, _ in self.axFirstRule() })
@@ -738,6 +778,101 @@ final class OpenSelectionMonitorTests: XCTestCase {
 
         XCTAssertEqual(received?.outcome, .blocked(.copyBlocked))
         XCTAssertEqual(snapshotCalls, 1)
+    }
+
+    func testCaptureAutomaticCopyRechecksOverlayLiveDuringMenuWait() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("com.openselection.tests.monitor-overlay.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("Original", forType: .string)
+        let initialChangeCount = board.changeCount
+        let entered = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        let probe = CopyMenuProbe(discover: { _, _, _ in
+            entered.signal()
+            _ = proceed.wait(timeout: .now() + 2)
+            return .found(AXUIElementCreateApplication(42), isEnabled: true)
+        })
+        let monitor = OpenSelectionMonitor(
+            configuration: InternalConfiguration(pasteboard: board),
+            pasteboardCoordinator: PasteboardCoordinator(),
+            menuProbe: probe,
+            gestures: [.drag]
+        )
+        monitor.frontmostAppProvider = { StubRunningApp(bundleID: "com.example.editor", pid: 42) }
+        final class Flag: @unchecked Sendable {
+            var value = false
+        }
+        let overlay = Flag()
+        monitor.isOverlayPresent = { _ in overlay.value }
+        DispatchQueue.global().async {
+            entered.wait()
+            Task { @MainActor in
+                overlay.value = true
+                proceed.signal()
+            }
+        }
+        var triggered = false
+        let request = CopyRequest(
+            trigger: { triggered = true },
+            evidence: CopyEvidence(.test, .weak)
+        )
+        let response = await monitor.captureAutomaticCopy(request)
+        XCTAssertEqual(response.status, .overlayActive)
+        XCTAssertFalse(triggered)
+        XCTAssertEqual(board.changeCount, initialChangeCount)
+        XCTAssertEqual(board.string(forType: .string), "Original")
+    }
+
+    func testCaptureAutomaticCopyRechecksSafetyLiveBeforeSnapshot() async {
+        let cases: [(PasteboardCopySafety.CaptureDecision, InternalReadStatus)] = [
+            (.deniedByAccessPolicy, .pasteboardDenied),
+            (.blockedBySlowTypes([.pdf]), .slowPasteboard)
+        ]
+        for (blockedDecision, expectedStatus) in cases {
+            let board = NSPasteboard(name: NSPasteboard.Name("com.openselection.tests.monitor-safety.\(UUID().uuidString)"))
+            defer { board.releaseGlobally() }
+            board.setString("Original", forType: .string)
+            let initialChangeCount = board.changeCount
+            let entered = DispatchSemaphore(value: 0)
+            let proceed = DispatchSemaphore(value: 0)
+            let probe = CopyMenuProbe(discover: { _, _, _ in
+                entered.signal()
+                _ = proceed.wait(timeout: .now() + 2)
+                return .found(AXUIElementCreateApplication(42), isEnabled: true)
+            })
+            let pbCoordinator = PasteboardCoordinator()
+            let monitor = OpenSelectionMonitor(
+                configuration: InternalConfiguration(pasteboard: board),
+                pasteboardCoordinator: pbCoordinator,
+                menuProbe: probe,
+                gestures: [.drag]
+            )
+            monitor.frontmostAppProvider = { StubRunningApp(bundleID: "com.example.editor", pid: 42) }
+            monitor.isOverlayPresent = { _ in false }
+            final class SafetyBox: @unchecked Sendable {
+                var decision: PasteboardCopySafety.CaptureDecision = .allowed
+            }
+            let safety = SafetyBox()
+            monitor.captureSafetyDecision = { safety.decision }
+            DispatchQueue.global().async {
+                entered.wait()
+                Task { @MainActor in
+                    safety.decision = blockedDecision
+                    proceed.signal()
+                }
+            }
+            var triggered = false
+            let request = CopyRequest(
+                trigger: { triggered = true },
+                evidence: CopyEvidence(.test, .weak)
+            )
+            let response = await monitor.captureAutomaticCopy(request)
+            XCTAssertEqual(response.status, expectedStatus)
+            XCTAssertFalse(triggered)
+            XCTAssertEqual(pbCoordinator.snapshotCaptureCount, 0)
+            XCTAssertEqual(board.changeCount, initialChangeCount)
+            XCTAssertEqual(board.string(forType: .string), "Original")
+        }
     }
 
     func testNoCopyPolicyAndIneligibleGestureSkipCopyGateProbes() async {
