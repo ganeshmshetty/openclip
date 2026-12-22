@@ -49,13 +49,13 @@ public class PopupWindowController {
 
     private var hoveredAction: (any Action)?
     /// Stable ID of the hovered main-bar control (action ID, `"bar.search"`, or `"bar.chevron.*"`).
-    private var hoveredBarTargetID: String?
+    private(set) var hoveredBarTargetID: String?
     /// Left-to-right visual slot index of the hovered main-bar control, matching `ActiveSubGroupState.parentIndex`.
     private var hoveredBarSlotIndex: Int?
     /// Latest rendered button frames keyed by target in `popupHoverSpace`, reported by `PopupView`.
-    private var barHoverFrames: [PopupHoverTarget: CGRect] = [:]
+    private(set) var barHoverFrames: [PopupHoverTarget: CGRect] = [:]
     /// Latest page index rendered by `PopupView` so double-tap and chevron clicks stay in sync.
-    private var lastVisibleMainBarPage: Int = 0
+    private(set) var lastVisibleMainBarPage: Int = 0
     /// Screen-space cursor location frozen on the last keyboard action so resize/page-shift relayout under a stationary pointer doesn't hijack focus.
     private var keyboardPointerFreezeOrigin: CGPoint? = nil
     private var commandHintsDelayTask: Task<Void, Never>?
