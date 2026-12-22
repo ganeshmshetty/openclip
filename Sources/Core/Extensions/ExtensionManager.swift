@@ -9,6 +9,11 @@ import Foundation
 
 
 
+private struct ExtensionScanResult: Sendable {
+    let actions: [any Action]
+    let packages: [String: ExtensionPrecomputedPackage]
+}
+
 @MainActor
 public final class ExtensionManager: Sendable {
     public static let shared = ExtensionManager()
@@ -73,10 +78,11 @@ public final class ExtensionManager: Sendable {
 
     private func performLoadExtensions(from url: URL) async {
         let factory = self.actionFactory
-        let scanned = await Task.detached {
+        let scan = await Task.detached {
             // Use the type name, not `Self`: `Self.X` in a Task.detached closure trips a Swift 6 isolation bug.
             return await ExtensionManager.scanDirectory(url, factory: factory)
         }.value
+        let scanned = scan.actions
         
         let finalActions: [any Action]
         if let settings = self.settingsStore {
@@ -88,7 +94,8 @@ public final class ExtensionManager: Sendable {
                 sources: settings.get(.extensionSources),
                 isMigrated: settings.get(.extensionTrustMigrated),
                 hashSchemes: settings.get(.extensionTrustHashSchemes),
-                appVersion: self.appVersionProvider()
+                appVersion: self.appVersionProvider(),
+                precomputedPackages: scan.packages
             )
             if plan.trustChanged { settings.set(.extensionTrust, value: plan.trust) }
             if plan.hashesChanged { settings.set(.extensionTrustHashes, value: plan.hashes) }
@@ -832,17 +839,18 @@ public final class ExtensionManager: Sendable {
     
     /// Test-only: raw scan results, bypassing trust gating.
     nonisolated public static func scanActionsForTest(in url: URL, factory: (any ActionFactory)? = nil) async -> [any Action] {
-        await scanDirectory(url, factory: factory)
+        await scanDirectory(url, factory: factory).actions
     }
 
-    nonisolated private static func scanDirectory(_ extensionsURL: URL, factory: (any ActionFactory)? = nil) async -> [any Action] {
+    nonisolated private static func scanDirectory(_ extensionsURL: URL, factory: (any ActionFactory)? = nil) async -> ExtensionScanResult {
         var newActions: [any Action] = []
+        var packages: [String: ExtensionPrecomputedPackage] = [:]
         var seenPackageIDs = Set<String>()
         let fileManager = FileManager.default
         
         guard let items = try? fileManager.contentsOfDirectory(at: extensionsURL, includingPropertiesForKeys: [.isDirectoryKey])
             .sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) else {
-            return []
+            return ExtensionScanResult(actions: [], packages: [:])
         }
         
         for itemURL in items {
@@ -862,6 +870,7 @@ public final class ExtensionManager: Sendable {
                                 Log.extensions.error("Skipping duplicate extension package identifier '\(loaded.packageID, privacy: .public)' at \(itemURL.path, privacy: .public)")
                                 continue
                             }
+                            packages[loaded.packageID] = loaded.package
                             newActions.append(contentsOf: loaded.actions)
                         }
                     } else {
@@ -876,6 +885,10 @@ public final class ExtensionManager: Sendable {
                                             Log.extensions.error("Skipping duplicate standalone extension identifier '\(pkgID, privacy: .public)' at \(childURL.path, privacy: .public)")
                                             continue
                                         }
+                                        packages[pkgID] = ExtensionPrecomputedPackage(
+                                            scriptURL: childURL,
+                                            packageHash: ExtensionPackageHashResolver.fileHash(childURL)
+                                        )
                                         newActions.append(action)
                                     }
                                 }
@@ -889,6 +902,10 @@ public final class ExtensionManager: Sendable {
                             Log.extensions.error("Skipping duplicate standalone extension identifier '\(pkgID, privacy: .public)' at \(itemURL.path, privacy: .public)")
                             continue
                         }
+                        packages[pkgID] = ExtensionPrecomputedPackage(
+                            scriptURL: itemURL,
+                            packageHash: ExtensionPackageHashResolver.fileHash(itemURL)
+                        )
                         newActions.append(action)
                     }
                 }
@@ -898,10 +915,10 @@ public final class ExtensionManager: Sendable {
             }
         }
         
-        return newActions
+        return ExtensionScanResult(actions: newActions, packages: packages)
     }
     
-    nonisolated private static func loadManifestExtension(manifestURL: URL, directoryURL: URL, factory: (any ActionFactory)? = nil) async -> (packageID: String, actions: [any Action])? {
+    nonisolated private static func loadManifestExtension(manifestURL: URL, directoryURL: URL, factory: (any ActionFactory)? = nil) async -> (packageID: String, actions: [any Action], package: ExtensionPrecomputedPackage)? {
         let data: Data
         do {
             data = try Data(contentsOf: manifestURL)
@@ -971,7 +988,17 @@ public final class ExtensionManager: Sendable {
             }
         }
         
-        return (manifest.identifier, actions)
+        let packageHash = ExtensionPackageHashResolver.packageHash(manifestURL: manifestURL, manifest: manifest)
+        return (
+            manifest.identifier,
+            actions,
+            ExtensionPrecomputedPackage(
+                manifest: manifest,
+                manifestURL: manifestURL,
+                minOpenClipVersion: manifest.minOpenClipVersion,
+                packageHash: packageHash
+            )
+        )
     }
 
     nonisolated private static func loadStandaloneScriptExtension(scriptURL: URL) async -> (any Action)? {

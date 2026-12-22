@@ -253,6 +253,41 @@ final class ExtensionTrustGateTests: XCTestCase {
     }
 
     @MainActor
+    func testPrecomputedPackageAvoidsDiskLookups() async throws {
+        let actions = await scannedActions(
+            for: "com.t.precomputed",
+            name: "Precomputed",
+            minOpenClipVersion: "2.0.0"
+        )
+        let pkg = tempDir.appendingPathComponent("Precomputed.openclipext")
+        let manifestURL = pkg.appendingPathComponent("openclip.json")
+        let manifest = try XCTUnwrap(ExtensionManifestStore.readManifest(at: manifestURL))
+        let suppliedHash = String(repeating: "b", count: 64)
+        let precomputed = ExtensionPrecomputedPackage(
+            manifest: manifest,
+            manifestURL: manifestURL,
+            packageHash: suppliedHash
+        )
+        try FileManager.default.removeItem(at: pkg)
+
+        let p = ExtensionTrustGate.evaluate(
+            actions: actions,
+            in: tempDir,
+            trust: [:],
+            hashes: [:],
+            sources: ["com.t.precomputed": "store"],
+            isMigrated: true,
+            hashSchemes: [:],
+            appVersion: "1.4.0",
+            precomputedPackages: ["com.t.precomputed": precomputed]
+        )
+        XCTAssertEqual(p.hashes["com.t.precomputed"], suppliedHash)
+        XCTAssertEqual(p.trust["com.t.precomputed"], "trusted")
+        let gated = try XCTUnwrap(p.actions[0] as? GatedExtensionAction)
+        XCTAssertEqual(gated.reason, .needsNewerApp(required: "2.0.0"))
+    }
+
+    @MainActor
     func testFreshStoreInstallFailsClosedWhenFingerprintUnresolvable() async throws {
         // Scan a valid package, then delete it so fingerprinting returns nil at evaluate time.
         // A fresh store install must not auto-trust or run without a hash.
