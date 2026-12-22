@@ -55,28 +55,45 @@ public final class RuleEngine: ObservableObject, Sendable {
 
     nonisolated private static let menuCopyMacro = ":menu-copy-apps:"
 
-    private let userRulesLock = OSAllocatedUnfairLock<[UserAppRule]>(initialState: [])
+    private struct UserRuleCacheState: Sendable {
+        var rules: [UserAppRule] = []
+        var resolutions: [AppLookupKey: CachedAppResolution] = [:]
+        var computationCount = 0
+    }
+
+    private let userRulesLock = OSAllocatedUnfairLock<UserRuleCacheState>(initialState: UserRuleCacheState())
+    nonisolated public let selectionRules: AppRules
 
     @Published public private(set) var userRules: [UserAppRule] = [] {
         didSet {
             let snapshot = userRules
-            userRulesLock.withLock { $0 = snapshot }
+            userRulesLock.withLock { state in
+                state.rules = snapshot
+                state.resolutions.removeAll(keepingCapacity: true)
+            }
         }
     }
-    @Published public private(set) var websiteRules: [WebsiteRule] = []
+    @Published public private(set) var websiteRules: [WebsiteRule] = [] {
+        didSet {
+            userRulesLock.withLock { $0.resolutions.removeAll(keepingCapacity: true) }
+        }
+    }
 
     public var websitePatterns: [String] {
         websiteRules.map(\.pattern)
     }
 
-    /// Selection rules layered onto `AppRules.builtIn` using the current user overrides.
-    nonisolated public var selectionRules: AppRules {
+    internal var resolutionComputationCount: Int {
+        userRulesLock.withLock { $0.computationCount }
+    }
+
+    private init() {
         let lock = userRulesLock
-        return AppRules.builtIn.overriding { app in
-            let snapshot = lock.withLock { $0 }
-            guard let resolved = Self.resolveOverride(for: app, userRules: snapshot) else {
-                return nil
+        self.selectionRules = AppRules.builtIn.overriding { app in
+            let resolution = lock.withLock { state in
+                RuleEngine.resolvedApp(for: app, state: &state)
             }
+            guard let resolved = resolution.override else { return resolution.builtInRule }
             guard resolved.hotkeyOnly else {
                 return resolved.selectionRule
             }
@@ -87,9 +104,6 @@ public final class RuleEngine: ObservableObject, Sendable {
             )
             return passiveRule
         }
-    }
-
-    private init() {
     }
 
     public func loadRules(from url: URL) async {
@@ -255,7 +269,10 @@ public final class RuleEngine: ObservableObject, Sendable {
     }
 
     public func resolvePolicies(for app: TargetApp) -> AppPolicyContext {
-        if let resolved = Self.resolveOverride(for: app, userRules: userRules) {
+        let resolution = userRulesLock.withLock { state in
+            Self.resolvedApp(for: app, state: &state)
+        }
+        if let resolved = resolution.override {
             return AppPolicyContext(
                 selectionRule: resolved.selectionRule,
                 hotkeyOnly: resolved.hotkeyOnly,
@@ -267,17 +284,36 @@ public final class RuleEngine: ObservableObject, Sendable {
             )
         }
         return AppPolicyContext(
-            selectionRule: AppRules.builtIn.rule(for: app),
+            selectionRule: resolution.builtInRule,
             hotkeyOnly: false,
             useMenuCopy: false,
-            denyPaste: AppPolicyContext.isBuiltInPasteDenied(for: app),
+            denyPaste: resolution.denyPaste,
             gate: .default,
             websiteRules: websiteRules,
-            explicitWebArea: BrowserDetector.isBrowser(bundleIdentifier: app.bundleID)
+            explicitWebArea: resolution.explicitWebArea
         )
     }
 
-    private struct ResolvedUserOverride {
+    private struct AppLookupKey: Hashable, Sendable {
+        let bundleID: String?
+        let processName: String?
+        let executablePath: String?
+
+        init(app: TargetApp) {
+            self.bundleID = app.bundleID
+            self.processName = app.processName
+            self.executablePath = app.executablePath
+        }
+    }
+
+    private struct CachedAppResolution: Sendable {
+        let override: ResolvedUserOverride?
+        let builtInRule: OpenSelectionCore.AppRule
+        let denyPaste: Bool
+        let explicitWebArea: Bool
+    }
+
+    private struct ResolvedUserOverride: Sendable {
         let selectionRule: OpenSelectionCore.AppRule
         let hotkeyOnly: Bool
         let useMenuCopy: Bool
@@ -286,12 +322,33 @@ public final class RuleEngine: ObservableObject, Sendable {
         let explicitWebArea: Bool
     }
 
+    nonisolated private static func resolvedApp(
+        for app: TargetApp,
+        state: inout UserRuleCacheState
+    ) -> CachedAppResolution {
+        let key = AppLookupKey(app: app)
+        if let cached = state.resolutions[key] {
+            return cached
+        }
+        state.computationCount += 1
+        let builtIn = AppRules.builtIn.rule(for: app)
+        let resolved = resolveOverride(for: app, userRules: state.rules, builtIn: builtIn)
+        let resolution = CachedAppResolution(
+            override: resolved,
+            builtInRule: builtIn,
+            denyPaste: resolved?.denyPaste ?? AppPolicyContext.isBuiltInPasteDenied(for: app),
+            explicitWebArea: resolved?.explicitWebArea ?? BrowserDetector.isBrowser(bundleIdentifier: app.bundleID)
+        )
+        state.resolutions[key] = resolution
+        return resolution
+    }
+
     nonisolated private static func resolveOverride(
         for app: TargetApp,
-        userRules: [UserAppRule]
+        userRules: [UserAppRule],
+        builtIn: OpenSelectionCore.AppRule
     ) -> ResolvedUserOverride? {
         guard !userRules.isEmpty else { return nil }
-        let builtIn = AppRules.builtIn.rule(for: app)
         var currentRule = builtIn
         var hotkeyOnly = false
         var useMenuCopy = false

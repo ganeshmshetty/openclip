@@ -1125,7 +1125,10 @@ emulators, and canvas-first apps. It is a normal rule layer: a user rule with `d
 overrides it, and the menu bar's **Disable in <App>** item writes exactly that override. `AppFilter`
 is now only the never-target tier (OpenClip itself, Dock, SystemUIServer, the character palette,
 PopClip, and the bundle-less Java launcher); it runs before the rules engine, so those identities
-cannot be re-enabled from a rule file.
+cannot be re-enabled from a rule file. `RuleEngine` stores one `AppRules` wrapper for `selectionRules`
+and caches per-app built-in/user resolution inside its locked rule state; user-rule and website-rule
+mutations invalidate that cache. `AppCatalog` partitions built-in patterns into exact bundle-ID sets
+and wildcard/scoped patterns so exact matches avoid scanning wildcard lists.
 
 Known UI gap: the Rules page lists only user rules. A default-blocked app therefore shows
 "No App Rules Configured" there until the menu bar writes an override, and the row switch reads the
