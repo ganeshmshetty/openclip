@@ -87,6 +87,8 @@ public final class PermissionManager: ObservableObject {
             reconcilePolling()
             return
         }
+        // Refresh current TCC state first so a stale published grant can't discard the deadline.
+        checkStatus()
         let deadline = Date().addingTimeInterval(timeout)
         if let existing = requestDeadlines[kind], existing > deadline {
             // Keep the later deadline already in flight.
