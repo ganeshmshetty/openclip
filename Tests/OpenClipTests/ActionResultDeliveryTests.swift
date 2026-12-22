@@ -2316,4 +2316,84 @@ extension ActionResultDeliveryTests {
         XCTAssertEqual(activations, [300, 300], "Must still call activate() for .regular apps")
         XCTAssertEqual(poster.count, 4)
     }
+
+    @MainActor
+    func testStreamingResultCardUpdatesInPlaceAndResizesOnlyOnEntryAndCompletion() async throws {
+        final class CountingContentView: NSView {
+            var fittingSizeToReturn: NSSize
+            var fittingSizeCalls = 0
+
+            init(size: NSSize) {
+                fittingSizeToReturn = size
+                super.init(frame: NSRect(origin: .zero, size: size))
+            }
+
+            required init?(coder: NSCoder) { nil }
+
+            override var fittingSize: NSSize {
+                fittingSizeCalls += 1
+                return fittingSizeToReturn
+            }
+        }
+
+        final class VisibleTestPanel: PopupPanel {
+            override var isVisible: Bool { true }
+        }
+
+        let panel = VisibleTestPanel()
+        let content = CountingContentView(size: NSSize(width: 300, height: 140))
+        panel.contentView = content
+        let controller = PopupWindowController(settingsStore: MemorySettingsStore())
+        controller.panel = panel
+        controller.startTestSession(for: SelectionContext(
+            text: "source",
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
+            cursorPosition: CGPoint(x: 300, y: 300),
+            timestamp: Date(),
+            appPolicy: .default
+        ))
+        defer { controller.hide() }
+        let session = controller.aiSessionID
+
+        controller.showResultCard(
+            text: "First chunk",
+            isError: false,
+            title: "AI",
+            isStreaming: true,
+            session: session
+        )
+        XCTAssertEqual(controller.modeStore.mode, .content)
+        XCTAssertEqual(controller.modeStore.resultCard?.text, "First chunk")
+        XCTAssertTrue(controller.modeStore.resultCard?.isStreaming ?? false)
+        XCTAssertGreaterThan(content.fittingSizeCalls, 0)
+        try await Task.sleep(nanoseconds: 120_000_000)
+        let streamingFrame = panel.frame.size
+        content.fittingSizeCalls = 0
+
+        controller.showResultCard(
+            text: "Second chunk",
+            isError: false,
+            title: "AI",
+            isStreaming: true,
+            session: session
+        )
+        XCTAssertEqual(controller.modeStore.mode, .content)
+        XCTAssertEqual(controller.modeStore.resultCard?.text, "Second chunk")
+        XCTAssertEqual(content.fittingSizeCalls, 0, "Steady-state streaming chunks must not re-fit the panel")
+        XCTAssertEqual(panel.frame.size, streamingFrame)
+
+        content.fittingSizeToReturn = NSSize(width: 420, height: 260)
+        controller.showResultCard(
+            text: "Final answer",
+            isError: false,
+            title: "AI",
+            isStreaming: false,
+            session: session
+        )
+        XCTAssertEqual(controller.modeStore.mode, .content)
+        XCTAssertEqual(controller.modeStore.resultCard?.text, "Final answer")
+        XCTAssertFalse(controller.modeStore.resultCard?.isStreaming ?? true)
+        XCTAssertGreaterThan(content.fittingSizeCalls, 0, "Completion must re-fit the settled card")
+        XCTAssertNotEqual(panel.frame.size, streamingFrame)
+    }
 }

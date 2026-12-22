@@ -901,6 +901,7 @@ public class PopupWindowController {
     /// Space changes and explicit close/copy/paste still dismiss them.
     public var cardIsModal: Bool { modeStore.mode == .content && modeStore.isCardPinned }
     public private(set) var hasUserMovedCard: Bool = false
+    private var resultCardLayoutGeneration: UInt64 = 0
 
     /// Applies a streaming "processing" flag only for its own session, so a stale stream can't re-stick isProcessingAI.
     func setAIProcessing(_ active: Bool, session: UUID) {
@@ -925,6 +926,7 @@ public class PopupWindowController {
         color: InlineColor? = nil
     ) {
         guard session == aiSessionID else { return }
+        let enteringContentMode = modeStore.mode != .content
         let showsVersions = canFollowUp && !isError && !isStreaming && file == nil && color == nil
         let versionCount = showsVersions ? (cardConversation.map { $0.steps.count + redoSteps.count } ?? 1) : 1
         let versionIndex = showsVersions ? (cardConversation?.steps.count ?? 1) : 1
@@ -956,7 +958,7 @@ public class PopupWindowController {
                 self.focusResultCard()
             }
         }
-        if modeStore.mode != .content {
+        if enteringContentMode {
             hasUserMovedCard = false
             PaletteRowShortcuts.setActive(false)
             panel?.pinBottomEdgeOnResize = modeStore.searchResultsAbove
@@ -979,19 +981,26 @@ public class PopupWindowController {
             enterKeyMode()
         }
 
-        // Nudge the hosting view to re-measure; NSHostingView won't re-measure on its own.
-        fitPanelToContent()
-        // Retry after the display cycle (DispatchQueue.main.async, not Task.yield, which doesn't guarantee a display pass).
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.modeStore.mode == .content else { return }
-            self.fitPanelToContent()
-            if !isStreaming { self.focusResultCard() }
-        }
-        // Safety-net retry: SwiftUI swaps the whole view tree on first content-mode entry.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-            guard let self, self.modeStore.mode == .content else { return }
-            self.fitPanelToContent()
-            if !isStreaming { self.focusResultCard() }
+        // Steady-state streaming chunks update text in place; the card's size is locked on entry.
+        if enteringContentMode || !isStreaming {
+            resultCardLayoutGeneration &+= 1
+            let layoutGeneration = resultCardLayoutGeneration
+            // Nudge the hosting view to re-measure; NSHostingView won't re-measure on its own.
+            fitPanelToContent()
+            // Retry after the display cycle (DispatchQueue.main.async, not Task.yield, which doesn't guarantee a display pass).
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.modeStore.mode == .content,
+                      self.resultCardLayoutGeneration == layoutGeneration else { return }
+                self.fitPanelToContent()
+                if !isStreaming { self.focusResultCard() }
+            }
+            // Safety-net retry: SwiftUI swaps the whole view tree on first content-mode entry.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                guard let self, self.modeStore.mode == .content,
+                      self.resultCardLayoutGeneration == layoutGeneration else { return }
+                self.fitPanelToContent()
+                if !isStreaming { self.focusResultCard() }
+            }
         }
     }
 
@@ -2426,13 +2435,16 @@ public class PopupWindowController {
             do {
                 let provider = AIServiceManager.shared.provider(forPresetID: self.activeAIPresetID)
                 var accumulated = ""
+                var didExtractTitle = false
                 for try await chunk in provider.processStream(prompt: prompt, text: selectionText) {
                     guard !Task.isCancelled, session == self.aiSessionID else {
                         self.toastController.hide()
                         return
                     }
                     accumulated += chunk
-                    if let generated = AIRequestSupport.extractTitleText(accumulated), !generated.isEmpty {
+                    if !didExtractTitle,
+                       let generated = AIRequestSupport.extractTitleText(accumulated), !generated.isEmpty {
+                        didExtractTitle = true
                         onGeneratedTitle?(generated)
                     }
                 }
@@ -2440,7 +2452,9 @@ public class PopupWindowController {
                     self.toastController.hide()
                     return
                 }
-                if let generated = AIRequestSupport.extractTitleText(accumulated), !generated.isEmpty {
+                if !didExtractTitle,
+                   let generated = AIRequestSupport.extractTitleText(accumulated), !generated.isEmpty {
+                    didExtractTitle = true
                     onGeneratedTitle?(generated)
                 }
                 let answer = AIRequestSupport.extractResultText(accumulated)
@@ -2698,6 +2712,7 @@ public class PopupWindowController {
 
             var hasYielded = false
             var activeTitle = title
+            var didExtractTitle = false
 
             do {
                 let provider = AIServiceManager.shared.provider(forPresetID: self.activeAIPresetID)
@@ -2710,7 +2725,9 @@ public class PopupWindowController {
                         return
                     }
                     accumulated += chunk
-                    if let newTitle = AIRequestSupport.extractTitleText(accumulated), !newTitle.isEmpty {
+                    if !didExtractTitle,
+                       let newTitle = AIRequestSupport.extractTitleText(accumulated), !newTitle.isEmpty {
+                        didExtractTitle = true
                         activeTitle = newTitle
                         onGeneratedTitle?(newTitle)
                     }
@@ -2732,7 +2749,9 @@ public class PopupWindowController {
                     return
                 }
                 self.toastController.hide()
-                if let newTitle = AIRequestSupport.extractTitleText(accumulated), !newTitle.isEmpty {
+                if !didExtractTitle,
+                   let newTitle = AIRequestSupport.extractTitleText(accumulated), !newTitle.isEmpty {
+                    didExtractTitle = true
                     activeTitle = newTitle
                     onGeneratedTitle?(newTitle)
                 }
