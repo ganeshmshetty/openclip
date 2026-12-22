@@ -49,12 +49,55 @@ public enum ContextualActionClassifier {
     }
 
     static func isBuiltInContextual(_ actionID: String) -> Bool {
-        builtInTriggerDescription(for: actionID) != nil
+        switch actionID.lowercased() {
+        case "builtin.calculate",
+             "builtin.openurl", "builtin.open_url",
+             "builtin.calendar",
+             "builtin.reveal_in_finder", "builtin.revealinfinder",
+             "builtin.define":
+            return true
+        default:
+            return false
+        }
     }
 
-    /// Automatic triggers that are not built-in identities: content, regex, legacy regex, menu relevance.
+    /// True when the action has any trigger condition: menu relevance, built-in identity,
+    /// content requirements, URL-template regex, or rules regex/legacy regex.
     static func hasAutomaticTrigger(_ action: any Action) -> Bool {
-        triggerDescription(for: action) != nil
+        if let decorated = action as? MenuDecoratedAction,
+           let pattern = decorated.menuRelevanceRegex, !pattern.isEmpty {
+            return true
+        }
+
+        let underlying = unwrap(action)
+
+        if isBuiltInContextual(underlying.id) {
+            return true
+        }
+
+        if let withRules = underlying as? any ActionWithRules,
+           let types = withRules.rules?.requirements?.content, !types.isEmpty {
+            return true
+        }
+
+        if let template = underlying as? URLTemplateAction,
+           let pattern = template.regexPattern, !pattern.isEmpty {
+            return true
+        }
+
+        if let custom = underlying as? CustomAction,
+           case .openURL = custom.type,
+           let pattern = custom.rules?.requirements?.regex ?? custom.rules?.legacyRegex, !pattern.isEmpty {
+            return true
+        }
+
+        if let withRules = underlying as? any ActionWithRules,
+           let pattern = withRules.rules?.requirements?.regex ?? withRules.rules?.legacyRegex,
+           !pattern.isEmpty {
+            return true
+        }
+
+        return false
     }
 
     /// User-facing description of what triggers this action (e.g. "Math expressions", "Web links and URLs").
