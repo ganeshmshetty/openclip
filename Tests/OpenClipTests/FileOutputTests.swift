@@ -3,6 +3,7 @@
 
 import XCTest
 import AppKit
+import PDFKit
 @testable import Core
 @testable import OpenClip
 
@@ -496,5 +497,134 @@ final class FileOutputTests: XCTestCase {
         let rotated = CGSize(width: 792, height: 612)
         XCTAssertEqual(ResultCardView.displayPageSize(cropBox: portrait, rotation: 90), rotated)
         XCTAssertEqual(ResultCardView.displayPageSize(cropBox: portrait, rotation: 270), rotated)
+    }
+
+    private func writePNG(named name: String, width: Int, height: Int) throws -> URL {
+        let url = tempDir.appendingPathComponent(name)
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        try data.write(to: url)
+        return url
+    }
+
+    private func baseSizingInput() -> ResultCardSizingInput {
+        ResultCardSizingInput(
+            measuredText: "Hello",
+            title: "AI Tools",
+            presentation: nil,
+            showsDiff: false,
+            hasDiff: false,
+            showsFollowUp: false,
+            rendersMarkdown: false,
+            isTypedVisualResult: false,
+            hasFile: false,
+            fileKind: nil,
+            previewFileText: nil,
+            previewFileTextFailed: false,
+            previewImageSize: nil,
+            previewPDFPageSize: nil,
+            scale: 1.0,
+            maxSize: nil,
+            isUserSized: false,
+            renderedBodyHeight: nil
+        )
+    }
+
+    @MainActor
+    func testMemoizedSizingMetricsMatchAcrossTextCodeHeaderAndFileCards() {
+        let baseInput = baseSizingInput()
+        let base = ResultCardView.sizingMetrics(for: baseInput)
+        XCTAssertEqual(base, ResultCardView.sizingMetrics(for: baseInput))
+        XCTAssertEqual(base.width, PopupMetrics.aiCardMinWidth)
+        XCTAssertEqual(base.height, PopupMetrics.aiCardMinHeight)
+
+        var codeInput = baseInput
+        codeInput.presentation = .code
+        codeInput.measuredText = "let value = " + String(repeating: "longIdentifier", count: 12)
+        let code = ResultCardView.sizingMetrics(for: codeInput)
+        XCTAssertGreaterThan(code.naturalTextWidth, base.naturalTextWidth)
+        XCTAssertGreaterThan(code.width, base.width)
+        XCTAssertEqual(code.width, PopupMetrics.aiCardIdealWidth)
+
+        var headerInput = baseInput
+        headerInput.title = String(repeating: "Very long header title ", count: 5)
+        let header = ResultCardView.sizingMetrics(for: headerInput)
+        XCTAssertGreaterThan(header.naturalHeaderWidth, base.naturalHeaderWidth)
+        XCTAssertGreaterThan(header.width, base.width)
+
+        var fileInput = baseInput
+        fileInput.fileKind = .text
+        fileInput.previewFileText = String(repeating: "wide ", count: 30) + "\n" + (1...30).map { "Line \($0)" }.joined(separator: "\n")
+        let file = ResultCardView.sizingMetrics(for: fileInput)
+        XCTAssertGreaterThan(file.fileTextNaturalWidth, 0)
+        XCTAssertGreaterThan(file.height, base.height)
+        XCTAssertEqual(file.width, PopupMetrics.aiCardIdealWidth)
+
+        var changedText = baseInput
+        changedText.measuredText = (1...20).map { "Wrapped line \($0)" }.joined(separator: "\n")
+        let changed = ResultCardView.sizingMetrics(for: changedText)
+        XCTAssertGreaterThan(changed.height, base.height)
+        XCTAssertNotEqual(changed, base)
+
+        var sized = baseInput
+        sized.maxSize = CGSize(width: 500, height: 450)
+        sized.isUserSized = true
+        let userSized = ResultCardView.sizingMetrics(for: sized)
+        XCTAssertEqual(userSized.width, 500)
+        XCTAssertEqual(userSized.height, 450)
+    }
+
+    @MainActor
+    func testImagePreviewDownsamplesLargeRasterAndDoesNotUpscaleSmallImages() throws {
+        let largeURL = try writePNG(named: "large.png", width: 2_000, height: 1_000)
+        let large = try XCTUnwrap(ResultCardImagePreview.downsampledImage(at: largeURL))
+        XCTAssertEqual(large.size.width, 1_600)
+        XCTAssertEqual(large.size.height, 800)
+        XCTAssertEqual(large.size.width / large.size.height, 2.0, accuracy: 0.01)
+
+        let smallURL = try writePNG(named: "small.png", width: 120, height: 80)
+        let small = try XCTUnwrap(ResultCardImagePreview.downsampledImage(at: smallURL))
+        XCTAssertLessThanOrEqual(small.size.width, 120)
+        XCTAssertLessThanOrEqual(small.size.height, 80)
+        XCTAssertEqual(small.size.width / small.size.height, 1.5, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testImagePreviewStillDecodesSVG() throws {
+        let svgURL = tempDir.appendingPathComponent("vector.svg")
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>"#
+        try Data(svg.utf8).write(to: svgURL)
+
+        XCTAssertTrue(ResultCardImagePreview.isSVG(svgURL))
+        let image = try XCTUnwrap(ResultCardImagePreview.loadPreviewImage(at: svgURL))
+        XCTAssertGreaterThan(image.size.width, 0)
+        XCTAssertGreaterThan(image.size.height, 0)
+        XCTAssertEqual(image.size.width / image.size.height, 2.0, accuracy: 0.05)
+    }
+
+    @MainActor
+    func testPDFPreviewUsesProvidedDocumentWithoutReparsingFromDisk() {
+        let missingURL = tempDir.appendingPathComponent("missing.pdf")
+        let provided = PDFDocument()
+        XCTAssertTrue(
+            PDFPreviewView.documentToUse(url: missingURL, provided: provided, current: nil) === provided
+        )
+
+        let other = PDFDocument()
+        XCTAssertTrue(
+            PDFPreviewView.documentToUse(url: missingURL, provided: provided, current: other) === provided
+        )
+        XCTAssertNil(PDFPreviewView.documentToUse(url: missingURL, provided: nil, current: nil))
     }
 }
