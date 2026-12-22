@@ -575,6 +575,12 @@ areas; stale debt notes are worse than none.
 
 - Anthropic in-stream error events fail the request, even after text deltas. The error card or
   toast uses a localized message without the provider error body.
+- CLI process waits are event-driven (`Process.terminationHandler` with a semaphore for captured
+  commands and a checked continuation for streaming) instead of polling; cancellation and timeout
+  terminate the process group. Streaming reuses one `JSONDecoder` for Codex JSONL lines.
+  `CLIExecutableCache` keeps its login-shell PATH for five minutes and still invalidates on refresh.
+  Configured Codex/Copilot models are loaded off-main by `AIConfigureForm`'s `.task` and folded into
+  its resolved model list, keeping `defaultModels` free of synchronous config-file reads.
 - The custom loading toast spinner respects macOS Reduce Motion. Reduced motion uses a static hourglass, and the animation is discarded if the setting changes during a run.
 - Apple Intelligence is gated by one availability source. `AppleIntelligenceAvailability`
   (`Sources/OpenClip/AI/AppleIntelligenceAvailability.swift`) folds the `#available(macOS 26.0, *)`
