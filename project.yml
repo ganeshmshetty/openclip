@@ -2,7 +2,7 @@ name: OpenClip
 options:
   bundleIdPrefix: com.openclip
   developmentLanguage: en
-  knownRegions: [en, Base, de, es, fr, ja, ko, nl, pt-BR, zh-Hans, zh-Hant]
+  knownRegions: [en, Base, de, es, fr, it, ja, ko, nl, pt-BR, zh-Hans, zh-Hant]
 targets:
   Core:
     type: framework
@@ -68,6 +68,7 @@ targets:
           - de
           - es
           - fr
+          - it
           - ja
           - ko
           - nl

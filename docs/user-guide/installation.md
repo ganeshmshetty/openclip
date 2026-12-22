@@ -8,7 +8,7 @@ This page covers installing OpenClip on macOS, granting the permission it needs,
 - Apple Silicon (M1 through M4) or Intel. The app is a universal binary.
 - Accessibility permission, so OpenClip can detect when you select text.
 
-The interface follows the macOS system language. English is the source locale; the supported-language roster is tracked in `scripts/supported-languages.json` and shared with the extension catalog (`en`, `de`, `es`, `fr`, `ja`, `ko`, `nl`, `pt-BR`, `zh-Hans`, `zh-Hant`).
+The interface follows the macOS system language. English is the source locale; the supported-language roster is tracked in `scripts/supported-languages.json` and shared with the extension catalog (`en`, `de`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pt-BR`, `zh-Hans`, `zh-Hant`).
 
 ## Installation steps
 
