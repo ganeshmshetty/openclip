@@ -629,4 +629,53 @@ final class RuleEngineTests: XCTestCase {
         let zedExplicit = RuleEngine.shared.resolvePolicies(for: "dev.zed.Zed")
         XCTAssertEqual(zedExplicit.capture, CapturePolicy(allowed: [.keyboardCopy], preferCopy: true))
     }
+
+    @MainActor
+    func testResolvedPoliciesAndSelectionRulesUseCacheAndInvalidateOnMutations() {
+        let engine = RuleEngine.shared
+        let tempURL = tempRulesURL()
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        let app = TargetApp(bundleID: "com.cache.test")
+
+        let baseline = engine.resolutionComputationCount
+        let first = engine.resolvePolicies(for: app)
+        XCTAssertEqual(engine.resolutionComputationCount, baseline + 1)
+        let second = engine.resolvePolicies(for: app)
+        XCTAssertEqual(engine.resolutionComputationCount, baseline + 1)
+        XCTAssertEqual(first.capture, second.capture)
+
+        let rules = engine.selectionRules
+        XCTAssertEqual(rules.rule(for: app).capture, first.capture)
+        XCTAssertEqual(engine.resolutionComputationCount, baseline + 1)
+
+        engine.addOrUpdateRule(
+            UserAppRule(bundleIdentifiers: ["com.cache.test"], denyPaste: true),
+            saveURL: tempURL
+        )
+        XCTAssertTrue(engine.resolvePolicies(for: app).denyPaste)
+        XCTAssertEqual(engine.resolutionComputationCount, baseline + 2)
+        _ = engine.resolvePolicies(for: app)
+        XCTAssertEqual(engine.resolutionComputationCount, baseline + 2)
+
+        engine.addWebsite("example.com", saveURL: tempURL)
+        let afterWebsite = engine.resolvePolicies(for: app)
+        XCTAssertEqual(engine.resolutionComputationCount, baseline + 3)
+        XCTAssertEqual(afterWebsite.blockedWebsitePatterns, ["example.com"])
+        XCTAssertEqual(engine.selectionRules.rule(for: app).capture, first.capture)
+        XCTAssertEqual(engine.resolutionComputationCount, baseline + 3)
+
+        engine.reset()
+        XCTAssertFalse(engine.resolvePolicies(for: app).denyPaste)
+        XCTAssertEqual(engine.resolutionComputationCount, baseline + 4)
+
+        engine.addOrUpdateRule(
+            UserAppRule(bundleIdentifiers: ["com.cache.other"], denyPaste: true),
+            saveURL: tempURL
+        )
+        let afterOtherRule = engine.resolutionComputationCount
+        XCTAssertFalse(engine.resolvePolicies(for: app).denyPaste)
+        XCTAssertEqual(engine.resolutionComputationCount, afterOtherRule + 1)
+        _ = engine.resolvePolicies(for: app)
+        XCTAssertEqual(engine.resolutionComputationCount, afterOtherRule + 1)
+    }
 }
