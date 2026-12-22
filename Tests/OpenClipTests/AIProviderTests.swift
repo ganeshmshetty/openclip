@@ -393,6 +393,29 @@ final class AIProviderTests: XCTestCase {
         XCTAssertEqual(AIRequestSupport.extractTitleText("<title>In progress title..."), nil)
     }
 
+    func testParsingFastPathsAndCompleteOrUnclosedTags() {
+        let thinkOpen = "\u{3C}think\u{3E}"
+        let thinkClose = "\u{3C}/think\u{3E}"
+        XCTAssertEqual(AIRequestSupport.extractResultText("  Plain text without markup  "), "Plain text without markup")
+        XCTAssertNil(AIRequestSupport.extractTitleText("Plain text without markup"))
+        XCTAssertEqual(AIRequestSupport.extractResultText("Keep <b>inline</b> markup"), "Keep <b>inline</b> markup")
+
+        XCTAssertEqual(
+            AIRequestSupport.extractResultText(thinkOpen + "reasoning" + thinkClose + "<result>Complete result</result>"),
+            "Complete result"
+        )
+        XCTAssertEqual(AIRequestSupport.extractResultText(thinkOpen + "still reasoning"), "")
+        XCTAssertEqual(AIRequestSupport.extractResultText("<title>Complete Title</title><result>Body</result>"), "Body")
+        XCTAssertEqual(AIRequestSupport.extractTitleText("<title>Complete Title</title><result>Body</result>"), "Complete Title")
+        XCTAssertEqual(AIRequestSupport.extractResultText("<title>Incomplete title"), "")
+        XCTAssertNil(AIRequestSupport.extractTitleText("<title>Incomplete title"))
+        XCTAssertEqual(AIRequestSupport.extractResultText("<result>Complete result</result>"), "Complete result")
+        XCTAssertEqual(AIRequestSupport.extractResultText("<result>Unclosed result"), "Unclosed result")
+        XCTAssertEqual(AIRequestSupport.extractResultText("<output>Complete output</output>"), "Complete output")
+        XCTAssertEqual(AIRequestSupport.extractResultText("<output>Unclosed output"), "Unclosed output")
+        XCTAssertEqual(AIRequestSupport.extractResultText("<RESULT>Uppercase tags</RESULT>"), "Uppercase tags")
+    }
+
     func testTitleSanitization() {
         XCTAssertEqual(AIRequestSupport.extractTitleText("<title>  \"Clean Title\"  </title>"), "Clean Title")
         XCTAssertEqual(AIRequestSupport.extractTitleText("<title>«French Translator»</title>"), "French Translator")

@@ -186,6 +186,7 @@ public final class CloudAPIProvider: AIProvider {
                         let choices: [Choice]?
                     }
 
+                    let decoder = JSONDecoder()
                     for try await line in bytes.lines {
                         guard !Task.isCancelled else { break }
                         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -193,7 +194,7 @@ public final class CloudAPIProvider: AIProvider {
                         let dataStr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
                         if dataStr == "[DONE]" { break }
                         guard let chunkData = dataStr.data(using: .utf8) else { continue }
-                        if let decoded = try? JSONDecoder().decode(StreamChunk.self, from: chunkData),
+                        if let decoded = try? decoder.decode(StreamChunk.self, from: chunkData),
                            let content = decoded.choices?.first?.delta?.content, !content.isEmpty {
                             continuation.yield(content)
                         }
@@ -340,13 +341,14 @@ public final class CloudAPIProvider: AIProvider {
                         return
                     }
 
+                    let decoder = JSONDecoder()
                     for try await line in bytes.lines {
                         guard !Task.isCancelled else { break }
                         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard trimmed.hasPrefix("data:") else { continue }
                         let dataStr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
                         guard let chunkData = dataStr.data(using: .utf8) else { continue }
-                        if let decoded = try? JSONDecoder().decode(GeminiChatResponse.self, from: chunkData),
+                        if let decoded = try? decoder.decode(GeminiChatResponse.self, from: chunkData),
                            let text = decoded.candidates?.first?.content?.parts?.first?.text, !text.isEmpty {
                             continuation.yield(text)
                         }
