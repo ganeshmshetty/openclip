@@ -52,6 +52,34 @@ final class ActionDuplicationTests: XCTestCase {
         XCTAssertEqual(order, [original.id, duplicate!.id])
     }
 
+    func testDuplicateGroupedCustomActionStaysAfterOriginalWhenOrderOmitsOriginal() {
+        let original = CustomAction(
+            id: "custom.grouped_original",
+            title: "Grouped",
+            iconName: "star",
+            type: .textSnippet(template: "x")
+        )
+        let other = CustomAction(
+            id: "custom.other",
+            title: "Other",
+            iconName: "star",
+            type: .textSnippet(template: "y")
+        )
+        coordinator.saveCustomAction(original)
+        coordinator.saveCustomAction(other)
+        coordinator.createGroup(title: "Group", iconName: "folder", memberActionIDs: [original.id])
+        settingsStore.set(.actionOrder, value: [other.id])
+
+        let duplicate = coordinator.duplicateCustomAction(actionID: original.id)
+        let duplicateID = duplicate?.id ?? ""
+        let ids = coordinator.actions.map(\.id)
+        guard let originalIndex = ids.firstIndex(of: original.id),
+              let duplicateIndex = ids.firstIndex(of: duplicateID) else {
+            return XCTFail("Expected original and duplicate in catalog: \(ids)")
+        }
+        XCTAssertEqual(duplicateIndex, originalIndex + 1, "copy must stay immediately after its original: \(ids)")
+    }
+
     func testDeleteCustomActionRemovesActionAndCleansState() {
         let customAction = CustomAction(
             id: "custom.delete_test",

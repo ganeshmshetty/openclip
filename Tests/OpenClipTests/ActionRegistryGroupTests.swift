@@ -189,6 +189,39 @@ final class ActionRegistryGroupTests: XCTestCase {
         let ids = registry.actions.map(\.id)
         XCTAssertEqual(ids, ["action.1", "action.2", "vgroup.g1"])
     }
+
+    func testSortActionsPreservesGroupOrderingWithMultipleGroups() {
+        let a1 = DummyAction(id: "action.1", title: "Action 1")
+        let a2 = DummyAction(id: "action.2", title: "Action 2")
+        let a3 = DummyAction(id: "action.3", title: "Action 3")
+        let a4 = DummyAction(id: "action.4", title: "Action 4")
+        registry.register(builtIns: [a1, a2, a3, a4])
+        settingsStore.set(.actionOrder, value: ["action.4", "action.2", "action.1", "action.3"])
+
+        let def1 = ActionGroupDef(id: "vgroup.g1", title: "Group 1", iconName: "folder", memberActionIDs: ["action.1", "action.3"])
+        let def2 = ActionGroupDef(id: "vgroup.g2", title: "Group 2", iconName: "star", memberActionIDs: ["action.2", "action.4"])
+        registry.setGroupDefs([def1, def2])
+
+        XCTAssertEqual(
+            registry.actions.map(\.id),
+            ["vgroup.g2", "action.4", "action.2", "vgroup.g1", "action.1", "action.3"]
+        )
+    }
+
+    func testSortActionsFirstGroupWinsOverlappingMember() {
+        let a1 = DummyAction(id: "action.1", title: "Action 1")
+        let a2 = DummyAction(id: "action.2", title: "Action 2")
+        registry.register(builtIns: [a1, a2])
+
+        let def1 = ActionGroupDef(id: "vgroup.g1", title: "Group 1", iconName: "folder", memberActionIDs: ["action.1"])
+        let def2 = ActionGroupDef(id: "vgroup.g2", title: "Group 2", iconName: "star", memberActionIDs: ["action.1", "action.2"])
+        registry.setGroupDefs([def1, def2])
+
+        XCTAssertEqual(
+            registry.actions.map(\.id),
+            ["vgroup.g1", "action.1", "vgroup.g2", "action.2"]
+        )
+    }
 }
 
 private struct DummyAction: Action, Sendable {

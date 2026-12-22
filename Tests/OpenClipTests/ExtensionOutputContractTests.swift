@@ -433,6 +433,25 @@ final class ExtensionOutputContractTests: XCTestCase {
         XCTAssertFalse(ScriptOutputSniffers.shellProducesText(code: "swift main.swift >/dev/null"))
     }
 
+    func testShellSnifferStdoutProducerPatternsAndGUIRunners() {
+        XCTAssertFalse(ScriptOutputSniffers.shellProducesText(code: "largetype hello"))
+        XCTAssertTrue(ScriptOutputSniffers.shellProducesText(code: "largetype hello\nprintf done"))
+        XCTAssertFalse(ScriptOutputSniffers.shellProducesText(code: "sleep 1 >/dev/null &"))
+        XCTAssertTrue(ScriptOutputSniffers.shellProducesText(code: "sleep 1 >/dev/null &\necho done"))
+        XCTAssertFalse(ScriptOutputSniffers.shellProducesText(code: "echo hi | open file.txt"))
+        XCTAssertFalse(ScriptOutputSniffers.shellProducesText(code: "cat data | /usr/bin/open file.txt"))
+        XCTAssertFalse(ScriptOutputSniffers.shellProducesText(code: "open -a Calculator"))
+        XCTAssertFalse(ScriptOutputSniffers.shellProducesText(code: "open -f draft.txt"))
+        XCTAssertFalse(ScriptOutputSniffers.shellProducesText(code: "open -g preview.png"))
+        XCTAssertTrue(ScriptOutputSniffers.shellProducesText(code: "open -a Calculator\necho done"))
+        XCTAssertFalse(ScriptOutputSniffers.shellProducesText(code: #"{"type":"toast","message":"hi"}"#))
+        XCTAssertTrue(ScriptOutputSniffers.shellProducesText(code: #"{"type":"toast","message":"hi"} | jq . | implode"#))
+        XCTAssertTrue(ScriptOutputSniffers.shellProducesText(code: #"{"type":"copy","value":"x"}"#))
+        XCTAssertTrue(ScriptOutputSniffers.shellProducesText(code: "cat file"))
+        XCTAssertTrue(ScriptOutputSniffers.shellProducesText(code: "cat"))
+        XCTAssertTrue(ScriptOutputSniffers.shellProducesText(code: "printf hi"))
+    }
+
     func testJSSnifferIgnoresBracesInStringsCommentsAndRegexes() {
         XCTAssertTrue(ScriptOutputSniffers.jsProducesText(code: #"function action(t) { const s = "}"; return t; }"#))
         XCTAssertTrue(ScriptOutputSniffers.jsProducesText(code: #"function action(t) { /* } */ return t; }"#))

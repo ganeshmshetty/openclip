@@ -11,14 +11,17 @@ import Core
 public final class DefaultActionFactory: ActionFactory, Sendable {
     private let optionStore: any ActionOptionReading
     private let captureRichSelection: @MainActor @Sendable (SelectionContext) async throws -> SelectionContext
+    private let scriptFileReader: @Sendable (URL) throws -> String
 
     public init(optionStore: any ActionOptionReading = SettingsActionOptionStore(),
                 isSelectionCurrent: @escaping @MainActor @Sendable (SelectionContext) -> Bool = { _ in true },
-                captureRichSelection: (@MainActor @Sendable (SelectionContext) async throws -> SelectionContext)? = nil) {
+                captureRichSelection: (@MainActor @Sendable (SelectionContext) async throws -> SelectionContext)? = nil,
+                scriptFileReader: @escaping @Sendable (URL) throws -> String = { try String(contentsOf: $0, encoding: .utf8) }) {
         self.optionStore = optionStore
         self.captureRichSelection = captureRichSelection ?? { selection in
             try await ActionSelectionCapture(isSelectionCurrent: isSelectionCurrent).capture(selection)
         }
+        self.scriptFileReader = scriptFileReader
     }
 
     /// Reduces any `ActionIcon` to the plain symbol name `CustomAction` stores in `iconName`.
@@ -264,6 +267,16 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
         let declaredResult = metadata.result
         let hasExplicitDeclaration = (declaredOutput != nil || declaredResult != nil || manifest.output != nil || manifest.result != nil || metadata.inline == true)
 
+        var cachedScriptFile: (url: URL, content: String?)?
+        func readScriptFile(_ url: URL) -> String? {
+            if let cachedScriptFile, cachedScriptFile.url == url {
+                return cachedScriptFile.content
+            }
+            let content = try? scriptFileReader(url)
+            cachedScriptFile = (url, content)
+            return content
+        }
+
         let resolvedOutputKind: ActionOutputKind
         let resolvedResult: ActionResultDeliveryMode?
 
@@ -286,7 +299,7 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
                 resolvedOutputKind = .none
                 resolvedResult = nil
             case .applescript, .shellInline, .scriptFile, .js:
-                let code = scriptContent(for: metadata, directoryURL: directoryURL)
+                let code = scriptContent(for: metadata, directoryURL: directoryURL, readFile: readScriptFile)
                 let producesText: Bool
                 if let code {
                     switch metadata.kind {
@@ -477,7 +490,7 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
 
         switch ext {
         case "js":
-            guard let code = try? String(contentsOf: scriptURL, encoding: .utf8), !code.isEmpty else {
+            guard let code = readScriptFile(scriptURL), !code.isEmpty else {
                 Log.factory.error("Failed to read JS script file at \(scriptURL.path, privacy: .public)")
                 return nil
             }
@@ -495,7 +508,7 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
                 entryDirectory: scriptURL.deletingLastPathComponent()
             )
         case "applescript", "scpt":
-            guard let code = try? String(contentsOf: scriptURL, encoding: .utf8), !code.isEmpty else {
+            guard let code = readScriptFile(scriptURL), !code.isEmpty else {
                 Log.factory.error("Failed to read AppleScript file at \(scriptURL.path, privacy: .public)")
                 return nil
             }
@@ -522,7 +535,11 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
         }
     }
 
-    private func scriptContent(for metadata: ExtensionActionMetadata, directoryURL: URL) -> String? {
+    private func scriptContent(
+        for metadata: ExtensionActionMetadata,
+        directoryURL: URL,
+        readFile: (URL) -> String?
+    ) -> String? {
         if let scriptCode = metadata.scriptCode, !scriptCode.isEmpty {
             return scriptCode
         }
@@ -534,7 +551,7 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
                   Constants.isPathSafe(destinationURL: fileURL, baseDirectory: directoryURL) else {
                 return nil
             }
-            return try? String(contentsOf: fileURL, encoding: .utf8)
+            return readFile(fileURL)
         }
         return nil
     }

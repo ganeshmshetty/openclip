@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 @testable import Core
 
 final class ActionCoordinatorTests: XCTestCase {
@@ -60,5 +61,39 @@ final class ActionCoordinatorTests: XCTestCase {
         
         coordinator.register(action: MockAction())
         XCTAssertTrue(coordinator.actions.contains(where: { $0.id == "test.mock" }))
+    }
+
+    @MainActor
+    func testCoordinatorPublishesActionsOncePerMutation() throws {
+        let settingsStore = MemorySettingsStore()
+        let registry = ActionRegistry(settingsStore: settingsStore)
+        let coordinator = ActionCoordinator(registry: registry, settingsStore: settingsStore)
+        var emissions = 0
+        let cancellable = coordinator.$actions.dropFirst().sink { _ in emissions += 1 }
+        defer { cancellable.cancel() }
+
+        func action(_ id: String) -> CustomAction {
+            CustomAction(id: id, title: id, iconName: "star", type: .textSnippet(template: id))
+        }
+
+        coordinator.replaceActions(matching: { _ in true }, with: [action("custom.base")])
+        XCTAssertEqual(emissions, 1)
+        XCTAssertEqual(coordinator.actions.map(\.id), ["custom.base"])
+
+        emissions = 0
+        coordinator.saveCustomAction(action("custom.save"))
+        XCTAssertEqual(emissions, 1)
+        XCTAssertTrue(coordinator.actions.contains { $0.id == "custom.save" })
+
+        emissions = 0
+        let duplicate = coordinator.duplicateCustomAction(actionID: "custom.save")
+        let duplicateID = try XCTUnwrap(duplicate?.id)
+        XCTAssertEqual(emissions, 1)
+        XCTAssertTrue(coordinator.actions.contains { $0.id == duplicateID })
+
+        emissions = 0
+        coordinator.deleteCustomAction(actionID: "custom.save")
+        XCTAssertEqual(emissions, 1)
+        XCTAssertFalse(coordinator.actions.contains { $0.id == "custom.save" })
     }
 }

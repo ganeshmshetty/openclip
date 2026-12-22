@@ -180,10 +180,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             await ActionCoordinator.shared.loadInitialState(
                 dictionaryLookup: DictionaryLookupFactory.systemLookup
             )
-            ActionCoordinator.shared.register(action: OpenURLAction())
-            ActionCoordinator.shared.register(action: RevealInFinderAction())
-            ActionCoordinator.shared.register(action: CompletionAction())
-            ActionCoordinator.shared.register(action: AIToolsAction())
+            ActionCoordinator.shared.register(actions: [
+                OpenURLAction(),
+                RevealInFinderAction(),
+                CompletionAction(),
+                AIToolsAction()
+            ])
             // Register each AI preset as an individual action (palette + Preferences → Actions).
             aiActionSync = AIActionSync.shared
 
@@ -455,9 +457,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             await ActionCoordinator.shared.loadInitialState(
                 dictionaryLookup: DictionaryLookupFactory.systemLookup
             )
-            ActionCoordinator.shared.register(action: OpenURLAction())
-            ActionCoordinator.shared.register(action: RevealInFinderAction())
-            ActionCoordinator.shared.register(action: CompletionAction())
+            ActionCoordinator.shared.register(actions: [
+                OpenURLAction(),
+                RevealInFinderAction(),
+                CompletionAction()
+            ])
             if options.collectSeconds > 0 {
                 try? await Task.sleep(for: .seconds(options.collectSeconds))
             }

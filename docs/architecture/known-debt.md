@@ -165,6 +165,13 @@ areas; stale debt notes are worse than none.
   to the registry via `onRegister`/`onUnregister`; the manager never calls `ActionRegistry.shared`
   directly. GUI-authored actions persist as manifest packages (via `CustomActionManifestWriter`);
   `custom_actions.json`/`CustomActionManager` are retired.
+- Action catalog mutations batch through `ActionRegistry.register(actions:)` and
+  `performBatchUpdate(_:)`, sorting and publishing once; group materialization resolves each member
+  through a first-group-wins map. `ActionCoordinator` relies on `registry.$actions` mirroring rather
+  than assigning `actions` again. `HotkeyManager` tracks enabled action IDs separately from installed
+  `onKeyUp` handler IDs, skips unchanged bindable ID sets, and enables/disables only deltas.
+  `ScriptOutputSniffers` uses precompiled regular expressions, and `DefaultActionFactory` reads each
+  script file once per action creation.
 - Shell runtimes share one executor. `ScriptAction` script files and `CustomAction.shellScript`
   both run through `ShellProcessRunner` (one watchdog; `TimeoutFlag`/`OnceGate` live in
   `ShellProcessRunner.swift`) and translate stdout JSON via `ShellResultMapper`; `NSUserNotification`
