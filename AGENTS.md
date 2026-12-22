@@ -1,6 +1,6 @@
 # AGENTS.md
 
-OpenClip is a macOS floating-popup utility (Swift 6, macOS 14+, AppKit + SwiftUI) that turns selected text into actions. The repository is the app plus a Swift test target. The Next.js marketing site and the extension-catalog repo are **separate repositories** that are gitignored here, and the OpenSelection package is a separate repository pinned by `project.yml` — see "Repositories" below, because they are commonly mistaken for part of this one.
+OpenClip is a macOS floating-popup utility (Swift 6, macOS 14+, AppKit + SwiftUI) that turns selected text into actions. The repository contains the app, its Swift tests, contributor tooling, and the vendored OpenSelection Swift package under `Packages/OpenSelection`. The Next.js marketing site and the extension-catalog repo are **separate repositories** that are gitignored here. See "Repositories" below.
 
 ## Build & test
 
@@ -61,18 +61,17 @@ tail -f ~/Library/Logs/OpenClip/openclip.log
 
 ## Repositories
 
-Four codebases, and only one of them is this repository. `git ls-files` is the fastest way to
+Three codebases, and only one of them is this repository. `git ls-files` is the fastest way to
 remember which is which — anything it does not list is not committable here.
 
 | Codebase | What it actually is |
 | :--- | :--- |
-| `Sources/`, `Tests/`, `scripts/`, `docs/` | **This repository.** The app, its tests, and the contributor tooling. |
+| `Sources/`, `Tests/`, `scripts/`, `docs/`, `Packages/OpenSelection/` | **This repository.** The app, its tests, the vendored OpenSelection package, and the contributor tooling. Read `Packages/OpenSelection/AGENTS.md` before changing the package. |
 | `Extensions/` | A **separate local clone** of the extension catalog (`openclip-extensions`), with its own remote and history. Not a git submodule — there is no `.gitmodules` — and gitignored here, so nothing under it can be committed to `openclip`. |
 | `web/` | The Next.js marketing site. Also a separate checkout, gitignored. `web/AGENTS.md` is its own agent contract. |
-| `OpenSelection` | A separate repository (`ganeshmshetty/OpenSelection`) fetched as an SPM dependency and pinned by `exactVersion` in `project.yml`. Never edit `SourcePackages/checkouts` or DerivedData; clone it to a sibling path for a local fix, then restore the remote pin before committing. |
 
-The practical consequence: an app change goes in this repository; an extension, website, or
-OpenSelection change goes to its own repository. `git submodule update --init` is a no-op here —
+The practical consequence: an app or OpenSelection change goes in this repository; extension or
+website changes go to their separate checkouts. `git submodule update --init` is a no-op here —
 if you author extensions, clone the catalog into `Extensions/` yourself.
 
 ## Extensions
