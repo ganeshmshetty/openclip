@@ -17,7 +17,7 @@ extension Notification.Name {
 public final class AIServiceManager: ObservableObject {
     public static let shared = AIServiceManager()
 
-    private let settingsStore = DefaultSettingsStore.shared
+    private let settingsStore: any SettingsStore
 
     // Settings-backed properties route through SettingsStore and forward `objectWillChange` so Preferences refresh.
     public var isAIEnabled: Bool {
@@ -211,7 +211,7 @@ public final class AIServiceManager: ObservableObject {
         cachedPresets = presets
         var byID: [String: AIActionPreset] = [:]
         byID.reserveCapacity(presets.count)
-        for preset in presets {
+        for preset in presets where byID[preset.id] == nil {
             byID[preset.id] = preset
         }
         cachedPresetsByID = byID
@@ -345,6 +345,7 @@ public final class AIServiceManager: ObservableObject {
     private static let cloudAPIKeyAccount = "aiCloudAPIKey"
 
     private init() {
+        self.settingsStore = DefaultSettingsStore.shared
         Self.importSiblingBuildSettings(into: settingsStore)
         CloudEndpointSettings.migrateLegacyCustomURLIfNeeded(store: settingsStore)
         if let stored = SecretStore.get(account: Self.cloudAPIKeyAccount) {
@@ -374,6 +375,11 @@ public final class AIServiceManager: ObservableObject {
         if cloudCustomURL.isEmpty, let replacement = cloudServiceProvider.replacementForRetiredModel(cloudModel) {
             cloudModel = replacement
         }
+    }
+
+    init(settingsStore: any SettingsStore) {
+        self.settingsStore = settingsStore
+        self.cloudAPIKey = ""
     }
 
     /// The Dev and release builds keep separate preferences domains but share the API key file, so a build that was

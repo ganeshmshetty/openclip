@@ -9,6 +9,7 @@ import Core
 /// Registry action for one AI preset. Bar and palette selections route through the popup's AI flow, not `perform`.
 public struct AIAction: ConfigurableAction {
     public let presetID: String
+    private let manager: AIServiceManager?
 
     public var id: String { "ai.preset.\(presetID)" }
     public let title: String
@@ -39,12 +40,21 @@ public struct AIAction: ConfigurableAction {
     public init(presetID: String, title: String) {
         self.presetID = presetID
         self.title = title
+        self.manager = nil
+    }
+
+    @MainActor
+    init(presetID: String, title: String, manager: AIServiceManager) {
+        self.presetID = presetID
+        self.title = title
+        self.manager = manager
     }
 
     /// Off when AI is disabled globally or this preset is toggled off; every surface gates on this.
     @MainActor
     public func isEnabled(for context: ActionContext) -> Bool {
-        guard AIServiceManager.shared.isAIEnabled else { return false }
+        let serviceManager = manager ?? AIServiceManager.shared
+        guard serviceManager.isAIEnabled else { return false }
         return preset()?.isEnabled ?? false
     }
 
@@ -56,6 +66,6 @@ public struct AIAction: ConfigurableAction {
 
     @MainActor
     private func preset() -> AIActionPreset? {
-        AIServiceManager.shared.preset(id: presetID)
+        (manager ?? AIServiceManager.shared).preset(id: presetID)
     }
 }
