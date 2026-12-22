@@ -14,6 +14,8 @@ public final class ActionRegistry: ObservableObject, Sendable {
     private var registeredActions: [any Action] = []
     private var groupDefs: [ActionGroupDef] = []
     private let settingsStore: SettingsStore
+    private var batchDepth = 0
+    private var needsSortAfterBatch = false
     
     public init(settingsStore: SettingsStore = DefaultSettingsStore.shared) {
         self.settingsStore = settingsStore
@@ -38,6 +40,34 @@ public final class ActionRegistry: ObservableObject, Sendable {
         }
         sortActions()
     }
+
+    /// Registers or replaces each action and sorts the catalog once for the whole batch.
+    public func register(actions: [any Action]) {
+        guard !actions.isEmpty else { return }
+        var indexByID = Dictionary(
+            registeredActions.enumerated().map { ($1.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        for action in actions {
+            if let index = indexByID[action.id] {
+                registeredActions[index] = action
+            } else {
+                indexByID[action.id] = registeredActions.count
+                registeredActions.append(action)
+            }
+        }
+        sortActions()
+    }
+
+    /// Coalesces multiple mutations into a single catalog sort and `actions` publication.
+    public func performBatchUpdate(_ update: () -> Void) {
+        batchDepth += 1
+        update()
+        batchDepth -= 1
+        guard batchDepth == 0, needsSortAfterBatch else { return }
+        needsSortAfterBatch = false
+        sortActions()
+    }
     
     /// Maps each sub-action to its provider row (`SubActionProviding`) so `sortActions` keeps children with their parent.
     /// An explicit `action.order` entry outranks inheritance for non-group providers. First claim wins; one level only.
@@ -59,6 +89,10 @@ public final class ActionRegistry: ObservableObject, Sendable {
     }
 
     public func sortActions() {
+        if batchDepth > 0 {
+            needsSortAfterBatch = true
+            return
+        }
         let order = settingsStore.get(.actionOrder)
         let orderIndexMap: [String: Int] = Dictionary(
             order.enumerated().map { ($1, $0) },
@@ -130,37 +164,38 @@ public final class ActionRegistry: ObservableObject, Sendable {
             return
         }
 
-        let allGroupedIDs = Set(groupDefs.flatMap(\.memberActionIDs))
+        // First group in definition order owns a shared member ID.
+        var groupByMemberID: [String: ActionGroupDef] = [:]
+        for def in groupDefs {
+            for memberID in def.memberActionIDs where groupByMemberID[memberID] == nil {
+                groupByMemberID[memberID] = def
+            }
+        }
 
         // Pre-collect each group's members in sorted order for contiguous injection after the header.
         var groupMembers: [String: [any Action]] = [:]
-        for def in groupDefs {
-            let memberSet = Set(def.memberActionIDs)
-            groupMembers[def.id] = sortedBase.filter { memberSet.contains($0.id) }
+        for action in sortedBase {
+            if let def = groupByMemberID[action.id] {
+                groupMembers[def.id, default: []].append(action)
+            }
         }
 
         var result: [any Action] = []
         var injectedGroupIDs = Set<String>()
 
         for action in sortedBase {
-            if allGroupedIDs.contains(action.id) {
+            if let def = groupByMemberID[action.id] {
                 // Inject group header + all members on first member encounter
-                for def in groupDefs where !injectedGroupIDs.contains(def.id) {
-                    if def.memberActionIDs.contains(action.id) {
-                        injectedGroupIDs.insert(def.id)
-                        result.append(CustomGroupAction(
-                            id: def.id,
-                            title: def.title,
-                            iconName: def.iconName,
-                            memberActionIDs: def.memberActionIDs
-                        ))
-                        if let members = groupMembers[def.id] {
-                            result.append(contentsOf: members)
-                        }
-                        break
-                    }
+                guard injectedGroupIDs.insert(def.id).inserted else { continue }
+                result.append(CustomGroupAction(
+                    id: def.id,
+                    title: def.title,
+                    iconName: def.iconName,
+                    memberActionIDs: def.memberActionIDs
+                ))
+                if let members = groupMembers[def.id] {
+                    result.append(contentsOf: members)
                 }
-                // Skip — already emitted during group injection above
                 continue
             }
             result.append(action)

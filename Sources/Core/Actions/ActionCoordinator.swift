@@ -84,6 +84,10 @@ public final class ActionCoordinator: ObservableObject, Sendable {
     public func register(action: any Action) {
         registry.register(action: action)
     }
+
+    public func register(actions: [any Action]) {
+        registry.register(actions: actions)
+    }
     
     public func unregister(actionID: String) {
         registry.unregister(actionID: actionID)
@@ -91,7 +95,6 @@ public final class ActionCoordinator: ObservableObject, Sendable {
 
     public func replaceActions(matching isMatch: @escaping (any Action) -> Bool, with newActions: [any Action]) {
         registry.replaceRegisteredActions(matching: isMatch, with: newActions)
-        self.actions = registry.actions
         syncGroupMemberOrder()
     }
     
@@ -122,7 +125,6 @@ public final class ActionCoordinator: ObservableObject, Sendable {
 
     public func setExtensionGroupMemberOrder(groupID: String, memberIDs: [String]) {
         registry.setExtensionGroupMemberOrder(groupID: groupID, memberIDs: memberIDs)
-        self.actions = registry.actions
     }
 
     private func syncGroupMemberOrder() {
@@ -174,9 +176,7 @@ public final class ActionCoordinator: ObservableObject, Sendable {
         } else {
             self.customActions = []
         }
-        for action in customActions {
-            registry.register(action: action)
-        }
+        registry.register(actions: customActions)
     }
 
     public func saveCustomAction(_ action: CustomAction) {
@@ -188,7 +188,6 @@ public final class ActionCoordinator: ObservableObject, Sendable {
         }
         persistCustomActions(updated)
         registry.register(action: action)
-        self.actions = registry.actions
         syncGroupMemberOrder()
     }
 
@@ -197,7 +196,6 @@ public final class ActionCoordinator: ObservableObject, Sendable {
         updated.removeAll(where: { $0.id == actionID })
         persistCustomActions(updated)
         registry.unregister(actionID: actionID)
-        self.actions = registry.actions
 
         // Drop the id from every group, as removeFromGroup does, or a group keeps a phantom member until the next edit.
         if !actionGroupDefs.isEmpty {
@@ -239,15 +237,37 @@ public final class ActionCoordinator: ObservableObject, Sendable {
             rules: original.rules
         )
 
-        saveCustomAction(duplicated)
-        insertActionOrderAfter(newID: newID, originalID: actionID)
+        persistCustomActions(customActions + [duplicated])
 
-        for def in actionGroupDefs {
-            if let idx = def.memberActionIDs.firstIndex(of: actionID) {
-                addToGroup(actionID: newID, groupID: def.id, atIndex: idx + 1)
-                break
+        var order = settingsStore.get(.actionOrder)
+        if order.isEmpty {
+            order = registry.actions.map(\.id)
+        }
+        order.removeAll(where: { $0 == newID })
+        if let idx = order.firstIndex(of: actionID) {
+            order.insert(newID, at: idx + 1)
+        } else {
+            order.append(newID)
+        }
+        settingsStore.set(.actionOrder, value: order)
+
+        var updatedGroupDefs = actionGroupDefs
+        var didUpdateGroupDefs = false
+        if let defIndex = updatedGroupDefs.firstIndex(where: { $0.memberActionIDs.contains(actionID) }),
+           let memberIndex = updatedGroupDefs[defIndex].memberActionIDs.firstIndex(of: actionID) {
+            updatedGroupDefs[defIndex].memberActionIDs.insert(newID, at: memberIndex + 1)
+            actionGroupDefs = updatedGroupDefs
+            saveGroupDefs(updatedGroupDefs)
+            didUpdateGroupDefs = true
+        }
+
+        registry.performBatchUpdate {
+            registry.register(action: duplicated)
+            if didUpdateGroupDefs {
+                registry.setGroupDefs(updatedGroupDefs)
             }
         }
+        syncGroupMemberOrder()
 
         return duplicated
     }
@@ -265,7 +285,6 @@ public final class ActionCoordinator: ObservableObject, Sendable {
         }
         settingsStore.set(.actionOrder, value: order)
         registry.sortActions()
-        self.actions = registry.actions
         syncGroupMemberOrder()
     }
 

@@ -47,9 +47,9 @@ public final class AIActionSync {
             )
         } else {
             // Same order: an in-place refresh leaves the catalog undisturbed.
-            for preset in presets {
-                coordinator.register(action: AIAction(presetID: preset.id, title: preset.title))
-            }
+            coordinator.register(actions: presets.map {
+                AIAction(presetID: $0.id, title: $0.title)
+            })
         }
 
         registeredOrder = currentOrder
