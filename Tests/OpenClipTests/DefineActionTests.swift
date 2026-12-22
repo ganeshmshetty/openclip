@@ -182,6 +182,39 @@ final class DefineActionTests: XCTestCase {
     }
 
     @MainActor
+    func testDefineActionCachesLookupAcrossIsEnabledAndPerform() async throws {
+        final class LookupCounter: @unchecked Sendable {
+            var calls = 0
+        }
+        let definition = "a moment of sudden and great revelation or realization."
+        let counter = LookupCounter()
+        let action = DefineAction(lookup: { word in
+            counter.calls += 1
+            return word == "epiphany" ? definition : nil
+        }, settingsStore: makeStore())
+        let context = self.context(for: "epiphany")
+
+        XCTAssertTrue(action.isEnabled(for: context))
+        let result = try await action.perform(context)
+        guard case .text(let returned) = result else {
+            return XCTFail("Expected text result, got \(result)")
+        }
+        XCTAssertEqual(returned, definition)
+        XCTAssertEqual(counter.calls, 1)
+
+        let missCounter = LookupCounter()
+        let missAction = DefineAction(lookup: { _ in
+            missCounter.calls += 1
+            return nil
+        }, settingsStore: makeStore())
+        let missContext = self.context(for: "nonexistentword")
+
+        XCTAssertFalse(missAction.isEnabled(for: missContext))
+        _ = try await missAction.perform(missContext)
+        XCTAssertEqual(missCounter.calls, 1, "A cached nil lookup must not repeat the dictionary probe")
+    }
+
+    @MainActor
     func testMigrationLeavesExplicitPickerUntouched() async throws {
         let store = MemorySettingsStore()
         store.set(SettingKey.actionOption(actionID: DefineAction.actionID, optionID: "definitionDisplay"), value: "popover")

@@ -21,6 +21,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     internal var onReadOutcome: ((SelectionTriggerResponse) -> Void)?
 
     internal var onSelection: ((SelectionContext, Bool?) -> Void)?
+    internal var onSelectionWithPrewarm: ((SelectionContext, Bool?, PopupPrewarmHandoff?) -> Void)?
     internal var preparePasteProbe: ((NSRunningApplication, AppPolicyContext) -> Task<Bool?, Never>?)?
     public internal(set) var latestSelection: (context: SelectionContext, canPaste: Bool?)?
 
@@ -432,8 +433,9 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             pasteTargetAvailable: canPaste
         )
 
+        var prewarm: PopupPrewarmHandoff?
         if presents {
-            prewarmInlineActions(for: context)
+            prewarm = prewarmInlineActions(for: context)
             await InlineResultEvaluator.shared.awaitPrewarmed(timeout: 0.025)
         }
         guard !Task.isCancelled, gestureGeneration == targetGeneration else {
@@ -453,7 +455,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         ))
 
         if presents {
-            onSelection?(context, canPaste)
+            emitSelection(context, canPaste: canPaste, prewarm: prewarm)
             return true
         }
         Log.selection.debug("presentation blocked hotkeyOnly=\(policy.hotkeyOnly, privacy: .public) enabled=\(self.settingsStore.get(.isAppEnabled), privacy: .public)")
@@ -581,7 +583,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             return false
         }
 
-        prewarmInlineActions(for: context)
+        let prewarm = prewarmInlineActions(for: context)
         await InlineResultEvaluator.shared.awaitPrewarmed(timeout: 0.025)
 
         guard !Task.isCancelled, gestureGeneration == expectedGeneration else {
@@ -600,7 +602,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             status: isClipboardFallback ? .clipboardFallback : .selection,
             retrievalStatus: retrievalStatus
         ))
-        onSelection?(context, canPaste)
+        emitSelection(context, canPaste: canPaste, prewarm: prewarm)
         return true
     }
 
@@ -689,7 +691,15 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         return (policy, siteMode)
     }
 
-    private func prewarmInlineActions(for context: SelectionContext) {
+    private func emitSelection(_ context: SelectionContext, canPaste: Bool?, prewarm: PopupPrewarmHandoff?) {
+        if let onSelectionWithPrewarm {
+            onSelectionWithPrewarm(context, canPaste, prewarm)
+        } else {
+            onSelection?(context, canPaste)
+        }
+    }
+
+    private func prewarmInlineActions(for context: SelectionContext) -> PopupPrewarmHandoff {
         let actionContext = ActionContext(selection: context, modifiers: [])
         let catalog = ActionCoordinator.shared.searchCatalog(for: actionContext)
         PopupSearchView.prewarmIndex(catalog: catalog)
@@ -697,5 +707,12 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         if !inlineActions.isEmpty {
             InlineResultEvaluator.shared.prewarm(actions: inlineActions, context: actionContext)
         }
+        return PopupPrewarmHandoff(
+            selectionText: context.text,
+            sourceBundleID: context.sourceApp.bundleID,
+            pasteTargetAvailable: context.pasteTargetAvailable,
+            visibilityMemo: actionContext.visibilityMemo,
+            searchCatalog: catalog
+        )
     }
 }

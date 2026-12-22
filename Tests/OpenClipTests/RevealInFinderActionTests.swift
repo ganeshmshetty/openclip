@@ -68,6 +68,37 @@ final class RevealInFinderActionTests: XCTestCase {
         XCTAssertTrue(action.isEnabled(for: ActionContext(selection: selection, modifiers: [])))
     }
 
+    func testPathResolutionIsCachedAcrossIsEnabledAndPerform() async throws {
+        final class ProbeState: @unchecked Sendable {
+            var probes = 0
+            var revealed: [String] = []
+        }
+        let state = ProbeState()
+        let existing = "/tmp/openclip-reveal-cache-test"
+        let action = RevealInFinderAction(
+            fileExists: { path in
+                state.probes += 1
+                return path == existing
+            },
+            reveal: { state.revealed.append($0) }
+        )
+        let context = ActionContext(
+            selection: SelectionContext(
+                text: existing,
+                sourceApp: TargetApp(bundleID: "com.test.app", name: "TestApp")
+            ),
+            modifiers: []
+        )
+
+        XCTAssertTrue(action.isEnabled(for: context))
+        let result = try await action.perform(context)
+        guard case .success = result else {
+            return XCTFail("Expected success, got \(result)")
+        }
+        XCTAssertEqual(state.revealed, [existing])
+        XCTAssertEqual(state.probes, 1)
+    }
+
     func testIsEnabledOnlyForExistingPaths() {
         let action = RevealInFinderAction()
         let currentDir = FileManager.default.currentDirectoryPath

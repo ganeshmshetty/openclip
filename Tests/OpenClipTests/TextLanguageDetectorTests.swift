@@ -166,6 +166,54 @@ final class TextLanguageDetectorTests: XCTestCase {
         XCTAssertEqual(TextLanguageDetector.textLanguageCode(for: text), "sv")
     }
 
+    func testAssessmentCacheHitAvoidsProbeAndLanguageWork() {
+        final class Counters: @unchecked Sendable {
+            var available = 0
+            var input = 0
+            var probe = 0
+            var assess = 0
+        }
+        let counters = Counters()
+        let checker = SystemTextSpellChecker(
+            availableLanguages: {
+                counters.available += 1
+                return ["en"]
+            },
+            inputLanguages: { _ in
+                counters.input += 1
+                return ["en"]
+            },
+            unknownWordProbe: { _ in
+                counters.probe += 1
+                return "xyzzyplugh"
+            },
+            assess: { _, language, _ in
+                counters.assess += 1
+                return SpellLanguageAssessment(
+                    language: language,
+                    checked: true,
+                    misspelled: true,
+                    completions: ["hello"],
+                    guesses: []
+                )
+            }
+        )
+
+        let first = checker.assessments(for: "hello")
+        let second = checker.assessments(for: "hello")
+
+        XCTAssertEqual(first, second)
+        XCTAssertEqual(counters.available, 1)
+        XCTAssertEqual(counters.input, 1)
+        XCTAssertEqual(counters.probe, 1)
+        XCTAssertEqual(counters.assess, 1)
+
+        _ = checker.assessments(for: "world")
+        XCTAssertEqual(counters.available, 1)
+        XCTAssertEqual(counters.probe, 2)
+        XCTAssertEqual(counters.assess, 2)
+    }
+
     func testLanguageAvailabilityMatchesPrimarySubtags() {
         let available: Set<String> = ["en_US", "sv", "zh-Hans"]
         XCTAssertTrue(SystemTextSpellChecker.isAvailable("en", available: available))
