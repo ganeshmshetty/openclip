@@ -294,8 +294,13 @@ final class FetchTaskBox: @unchecked Sendable {
     func finish() {
         lock.lock()
         ended = true
+        let currentTasks = tasks
+        tasks.removeAll()
         let handler = takeCloseHandlerLocked()
         lock.unlock()
+        for task in currentTasks {
+            task.cancel()
+        }
         handler?()
     }
 
