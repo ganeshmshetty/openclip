@@ -5,6 +5,12 @@ public enum NativeContentDetector {
     private static let dateDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue)
     private static let phoneDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.phoneNumber.rawValue)
     private static let addressDetector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.address.rawValue)
+    static let maxScanUTF16Length = 32_768
+
+    private static let urlTrailingPunctuation = CharacterSet(charactersIn: ".,;:!?>\"'”’")
+    private static let leadingPathWrappers = CharacterSet(charactersIn: "\"‘“'<([")
+    private static let trailingPathWrappers = CharacterSet(charactersIn: "\"'”’)>]")
+    private static let pathTrailingPunctuation = CharacterSet(charactersIn: ".,;:!?\"'”’)]>")
 
     public static func detect(_ text: String, type: ContentType) -> DetectedContent {
         var result = DetectedContent()
@@ -52,7 +58,28 @@ public enum NativeContentDetector {
     }
 
     private static func nativeMatches(_ detector: NSDataDetector?, in text: String) -> [NSTextCheckingResult] {
-        detector?.matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
+        guard let detector else { return [] }
+        return detector.matches(in: text, range: boundedScanNSRange(in: text))
+    }
+
+    private static func boundedScanRange(in text: String) -> Range<String.Index> {
+        let utf16 = text.utf16
+        guard let limit = utf16.index(utf16.startIndex, offsetBy: maxScanUTF16Length, limitedBy: utf16.endIndex),
+              limit < utf16.endIndex else {
+            return text.startIndex..<text.endIndex
+        }
+        var candidate = limit
+        while candidate > utf16.startIndex {
+            if let stringIndex = candidate.samePosition(in: text) {
+                return text.startIndex..<stringIndex
+            }
+            candidate = utf16.index(before: candidate)
+        }
+        return text.startIndex..<text.startIndex
+    }
+
+    private static func boundedScanNSRange(in text: String) -> NSRange {
+        NSRange(boundedScanRange(in: text), in: text)
     }
 
     private static func linkMatches(in text: String) -> [NSTextCheckingResult] {
@@ -72,7 +99,8 @@ public enum NativeContentDetector {
     }
 
     private static func webURLs(in text: String, matches: [NSTextCheckingResult]) -> [URL] {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let scanRange = boundedScanRange(in: text)
+        let trimmed = text[scanRange].trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
         
         if trimmed.lowercased() == "localhost" {
@@ -80,7 +108,7 @@ public enum NativeContentDetector {
         }
         
         let textToScan = text
-        let range = NSRange(location: 0, length: textToScan.utf16.count)
+        let range = NSRange(scanRange, in: text)
         var candidates: [(range: NSRange, url: URL)] = []
         
         // 1. Scan for standard web URLs and bare domains via NSDataDetector
@@ -166,8 +194,7 @@ public enum NativeContentDetector {
                     continue
                 }
             }
-            let trailingChars = CharacterSet(charactersIn: ".,;:!?>\"'”’")
-            if let scalar = last.unicodeScalars.first, trailingChars.contains(scalar) {
+            if let scalar = last.unicodeScalars.first, urlTrailingPunctuation.contains(scalar) {
                 s.removeLast()
                 continue
             }
@@ -185,7 +212,8 @@ public enum NativeContentDetector {
     }
 
     private static func rawPaths(in text: String) -> [String] {
-        pathPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
+        guard text.contains("/") || text.contains("~") else { return [] }
+        return pathPattern.matches(in: text, range: boundedScanNSRange(in: text)).compactMap { match in
             let range = match.range(at: 1).location == NSNotFound ? match.range : match.range(at: 1)
             guard let swiftRange = Range(range, in: text) else { return nil }
             return String(text[swiftRange])
@@ -227,12 +255,10 @@ public enum NativeContentDetector {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
-        let leadingWrappers = CharacterSet(charactersIn: "\"‘“'<([")
-        while let first = s.unicodeScalars.first, leadingWrappers.contains(first) {
+        while let first = s.unicodeScalars.first, leadingPathWrappers.contains(first) {
             s.removeFirst()
         }
-        let trailingWrappers = CharacterSet(charactersIn: "\"'”’)>]")
-        while let last = s.unicodeScalars.last, trailingWrappers.contains(last) {
+        while let last = s.unicodeScalars.last, trailingPathWrappers.contains(last) {
             s.removeLast()
         }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -241,8 +267,7 @@ public enum NativeContentDetector {
     private static func stripLineNumbersAndPunctuation(_ raw: String) -> String {
         var s = raw
         // 1. Strip trailing sentence punctuation
-        let trailingChars = CharacterSet(charactersIn: ".,;:!?\"'”’)]>")
-        while let last = s.unicodeScalars.last, trailingChars.contains(last) {
+        while let last = s.unicodeScalars.last, pathTrailingPunctuation.contains(last) {
             s.removeLast()
         }
         
