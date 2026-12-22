@@ -260,56 +260,77 @@ enum AIRequestSupport {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static let thinkBlockRegex = try? NSRegularExpression(pattern: "<think>[\\s\\S]*?</think>", options: [.caseInsensitive])
+    private static let unclosedThinkRegex = try? NSRegularExpression(pattern: "^<think>[\\s\\S]*$", options: [.caseInsensitive])
+    private static let titleBlockRegex = try? NSRegularExpression(pattern: "<title>[\\s\\S]*?</title>", options: [.caseInsensitive])
+    private static let unclosedTitleRegex = try? NSRegularExpression(pattern: "^<title>[\\s\\S]*$", options: [.caseInsensitive])
+    private static let resultTagRegex = try? NSRegularExpression(pattern: "<result>([\\s\\S]*?)</result>", options: [.caseInsensitive])
+    private static let outputTagRegex = try? NSRegularExpression(pattern: "<output>([\\s\\S]*?)</output>", options: [.caseInsensitive])
+    private static let titleCaptureRegex = try? NSRegularExpression(pattern: "<title>([\\s\\S]*?)</title>", options: [.caseInsensitive])
+
+    private static func containsTag(_ tag: String, in text: String) -> Bool {
+        text.range(of: tag, options: .caseInsensitive) != nil
+    }
+
     static func extractResultText(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        
+        guard text.contains("<") else { return text }
+
         // 1. Strip reasoning / thinking tags (<think>...</think>) from reasoning models
-        if let thinkRegex = try? NSRegularExpression(pattern: "<think>[\\s\\S]*?</think>", options: [.caseInsensitive]) {
-            text = thinkRegex.stringByReplacingMatches(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count), withTemplate: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasThinkTag = containsTag("<think>", in: text)
+        if hasThinkTag, containsTag("</think>", in: text), let thinkBlockRegex {
+            text = thinkBlockRegex.stringByReplacingMatches(
+                in: text,
+                options: [],
+                range: NSRange(location: 0, length: text.utf16.count),
+                withTemplate: ""
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        
+
         // Suppress incomplete in-progress thinking block while streaming
-        if let unclosedThinkRegex = try? NSRegularExpression(pattern: "^<think>[\\s\\S]*$", options: [.caseInsensitive]) {
-            if unclosedThinkRegex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count)) != nil {
-                return ""
-            }
+        if hasThinkTag, containsTag("<think>", in: text), let unclosedThinkRegex,
+           unclosedThinkRegex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count)) != nil {
+            return ""
         }
 
         // 2. Strip title tags so they never leak into the body
-        if let titleRegex = try? NSRegularExpression(pattern: "<title>[\\s\\S]*?</title>", options: [.caseInsensitive]) {
-            text = titleRegex.stringByReplacingMatches(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count), withTemplate: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasTitleTag = containsTag("<title>", in: text)
+        if hasTitleTag, containsTag("</title>", in: text), let titleBlockRegex {
+            text = titleBlockRegex.stringByReplacingMatches(
+                in: text,
+                options: [],
+                range: NSRange(location: 0, length: text.utf16.count),
+                withTemplate: ""
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
         }
 
         // Suppress incomplete in-progress title block while streaming
-        if let unclosedTitleRegex = try? NSRegularExpression(pattern: "^<title>[\\s\\S]*$", options: [.caseInsensitive]) {
-            if unclosedTitleRegex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count)) != nil {
-                return ""
-            }
+        if hasTitleTag, let unclosedTitleRegex,
+           unclosedTitleRegex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count)) != nil {
+            return ""
         }
-        
+
         // 3. Look for complete <result>...</result> or <output>...</output> XML tag boundaries
-        let tagPatterns = [
-            "<result>([\\s\\S]*?)</result>",
-            "<output>([\\s\\S]*?)</output>"
+        let tagRegexes: [(String, NSRegularExpression?)] = [
+            ("<result>", resultTagRegex),
+            ("<output>", outputTagRegex)
         ]
-        
-        for pattern in tagPatterns {
-            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-               let match = regex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count)),
-               match.numberOfRanges > 1,
-               let range = Range(match.range(at: 1), in: text) {
-                let extracted = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
-                if !extracted.isEmpty {
-                    return extracted
-                }
+        for (openTag, regex) in tagRegexes {
+            guard containsTag(openTag, in: text),
+                  let regex,
+                  let match = regex.firstMatch(in: text, options: [], range: NSRange(location: 0, length: text.utf16.count)),
+                  match.numberOfRanges > 1,
+                  let range = Range(match.range(at: 1), in: text) else { continue }
+            let extracted = String(text[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !extracted.isEmpty {
+                return extracted
             }
         }
-        
+
         // 4. Handle unclosed opening tag while streaming (e.g. "<result>In progress...")
         let tagPairs = [("<result>", "</result>"), ("<output>", "</output>")]
         for (openTag, closeTag) in tagPairs {
+            guard containsTag(openTag, in: text) else { continue }
             if let openRange = text.range(of: openTag, options: .caseInsensitive) {
                 if let closeRange = text.range(of: closeTag, options: .caseInsensitive, range: openRange.upperBound..<text.endIndex) {
                     let inside = String(text[openRange.upperBound..<closeRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -319,7 +340,7 @@ enum AIRequestSupport {
                     // Closed but empty result/output — skip unclosed handling and fall through to fallback
                     continue
                 }
-                
+
                 var afterOpen = String(text[openRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
                 if let closeRange = afterOpen.range(of: closeTag, options: .caseInsensitive) {
                     afterOpen = String(afterOpen[..<closeRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -329,17 +350,13 @@ enum AIRequestSupport {
                 }
             }
         }
-        
+
         return text
     }
 
     static func extractTitleText(_ raw: String) -> String? {
-        extractTagContent(raw, tag: "title")
-    }
-
-    private static func extractTagContent(_ raw: String, tag: String) -> String? {
-        let pattern = "<\(tag)>([\\s\\S]*?)</\(tag)>"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+        guard raw.contains("<"), containsTag("<title>", in: raw),
+              let regex = titleCaptureRegex,
               let match = regex.firstMatch(in: raw, options: [], range: NSRange(location: 0, length: raw.utf16.count)),
               match.numberOfRanges > 1,
               let range = Range(match.range(at: 1), in: raw) else {
