@@ -80,9 +80,13 @@ public final class DefaultSettingsStore: SettingsStore, @unchecked Sendable {
         // Conditional casts with defaultValue fallback: stored prefs may be corrupt; never crash.
         let value: T
         if T.self == Set<String>.self {
-            let array = backend.stringArray(forKey: key.name) ?? []
-            value = (Set(array) as? T) ?? key.defaultValue
-            valueCache[key.name] = value
+            if let array = backend.stringArray(forKey: key.name), let typed = Set(array) as? T {
+                value = typed
+                valueCache[key.name] = typed
+            } else {
+                value = key.defaultValue
+                valueCache[key.name] = Self.cachedNil
+            }
         } else if T.self == Data?.self {
             if let data = backend.data(forKey: key.name), let typed = data as? T {
                 value = typed
@@ -92,8 +96,13 @@ public final class DefaultSettingsStore: SettingsStore, @unchecked Sendable {
                 valueCache[key.name] = Self.cachedNil
             }
         } else {
-            value = (backend.object(forKey: key.name) as? T) ?? key.defaultValue
-            valueCache[key.name] = value
+            if let raw = backend.object(forKey: key.name), let typed = raw as? T {
+                value = typed
+                valueCache[key.name] = typed
+            } else {
+                value = key.defaultValue
+                valueCache[key.name] = Self.cachedNil
+            }
         }
         return value
     }
