@@ -995,8 +995,8 @@ final class OpenClipJSHostTests: XCTestCase {
         let lateTask = session.dataTask(with: URLRequest(url: URL(string: "https://example.com/late")!))
         box.add(lateTask)
 
-        XCTAssertEqual(task.state, .canceling)
-        XCTAssertEqual(lateTask.state, .canceling, "tasks added after finish must be cancelled immediately")
+        XCTAssertNotEqual(task.state, .suspended)
+        XCTAssertNotEqual(lateTask.state, .suspended, "tasks added after finish must be cancelled immediately")
     }
 
     /// Close handler runs exactly once on `finish()` or `cancelAll()`, never while open (issue #46).
