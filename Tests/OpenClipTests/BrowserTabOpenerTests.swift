@@ -64,6 +64,28 @@ final class BrowserTabOpenerTests: XCTestCase {
         XCTAssertEqual(calls.launchServices.map(\.1), ["org.mozilla.firefox"])
     }
 
+    func testPrivateWindowProbeFailsOpenOnAXTimeout() async {
+        let finished = XCTestExpectation(description: "AX probe finishes")
+        let runner = BoundedAXRunner(label: "test.private-window-probe", qos: .utility, maxConcurrent: 1)
+        let started = Date()
+        let isPrivate = await BrowserTabOpener.privateWindowProbe(
+            pid: 4242,
+            timeout: 0.03,
+            runner: runner,
+            read: { _, _ in
+                Thread.sleep(forTimeInterval: 0.12)
+                finished.fulfill()
+                return true
+            }
+        )
+        let elapsed = Date().timeIntervalSince(started)
+
+        XCTAssertFalse(isPrivate, "AX timeout must fail open to the normal-window path")
+        XCTAssertLessThan(elapsed, 0.1)
+        XCTAssertLessThanOrEqual(BrowserTabOpener.privateWindowAXTimeout, 0.2)
+        await fulfillment(of: [finished], timeout: 1.0)
+    }
+
     func testCraAppleScriptOmitsActiveTabIndex() {
         for bundleID in ["dk.kildahl.cra", "dk.kildahl.cra.dev"] {
             let script = BrowserTabOpener.appleScript(url: url, bundleID: bundleID)
