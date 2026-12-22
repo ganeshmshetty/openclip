@@ -10,6 +10,9 @@ import Darwin
 import Core
 
 enum JSNativeFetch {
+    /// Production fetch session shared across runs so TLS/HTTP2 connections are reusable.
+    private static let sharedPolicySession = PolicySession(from: .shared)
+
     /// Installs `openclip.__nativeFetch` and the `openclip.fetch` polyfill. All JS VM access
     /// stays on the context's creating thread; URLSession completions only schedule work onto its CFRunLoop.
     @discardableResult
@@ -23,10 +26,11 @@ enum JSNativeFetch {
         let resolvers = FetchResolvers()
         // Boxed so CFRunLoopGetCurrent() stays out of the @Sendable capture region.
         let runLoopBox = RunLoopBox(CFRunLoopGetCurrent())
-        // Rebuilt with a redirect-validating delegate, keeping the caller's configuration (e.g. MockURLProtocol in tests).
-        let policySession = PolicySession(from: session)
-        // Invalidate at run end so the session, delegate, and Mach ports are released (issue #46).
-        fetchTasks.setCloseHandler { policySession.session.invalidateAndCancel() }
+        // Shared sessions stay alive; custom sessions are rebuilt lazily on first fetch and invalidated at run end.
+        let policySessionBox = PolicySessionBox(from: session)
+        if session !== URLSession.shared {
+            fetchTasks.setCloseHandler { policySessionBox.invalidateAndCancel() }
+        }
 
         let nativeFetchBlock: @convention(block) (String, JSValue, JSValue, JSValue) -> Void = { urlString, options, resolve, reject in
             guard let url = URL(string: urlString) else {
@@ -43,15 +47,21 @@ enum JSNativeFetch {
                 return
             }
             let request = JSNativeFetch.makeURLRequest(url: url, options: options)
+            guard let activeSession = policySessionBox.session() else {
+                guard let currentContext = JSContext.current(),
+                      let err = JSNativeFetch.jsError("Fetch failed: evaluation ended", in: currentContext) else { return }
+                reject.call(withArguments: [err])
+                return
+            }
             let taskID = TaskIdentifierBox()
             // The completion runs on a worker thread: capture only Sendable scalars and weak boxes (issue #47).
             let weakResolvers = WeakRef(resolvers)
-            let task = policySession.session.dataTask(with: request) { data, response, error in
+            let task = activeSession.dataTask(with: request) { data, response, error in
                 // Remove by identifier; reading the mutable `task` here would cross threads.
                 fetchTasks.remove(taskID.value)
                 // Also fires for cancelled tasks, and after the evaluation has ended.
                 guard !fetchTasks.isEnded else { return }
-                let body = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                let bodyData = data ?? Data()
                 let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                 let errorMessage = error.map { "Fetch failed: \($0.localizedDescription)" }
                 CFRunLoopPerformBlock(runLoopBox.runLoop, CFRunLoopMode.defaultMode.rawValue) {
@@ -63,9 +73,11 @@ enum JSNativeFetch {
                         if let err = JSNativeFetch.jsError(errorMessage, in: currentContext) {
                             pending.reject.call(withArguments: [err])
                         }
-                    } else if let resp = JSNativeFetch.fetchResponse(status: status, body: body, context: currentContext) {
+                    } else if let resp = JSNativeFetch.fetchResponse(status: status, data: bodyData, context: currentContext) {
                         pending.resolve.call(withArguments: [resp])
                     }
+                    // WakeUp alone only wakes the loop; stopping returns CFRunLoopRunInMode immediately.
+                    CFRunLoopStop(CFRunLoopGetCurrent())
                 }
                 CFRunLoopWakeUp(runLoopBox.runLoop)
             }
@@ -117,19 +129,20 @@ enum JSNativeFetch {
     }
 
     /// Builds the JS response object: `{ status, ok, text(), json() }`.
-    static func fetchResponse(status: Int, body: String, context: JSContext) -> JSValue? {
+    static func fetchResponse(status: Int, data: Data, context: JSContext) -> JSValue? {
         guard let response = JSValue(newObjectIn: context) else { return nil }
         response.setObject(status, forKeyedSubscript: "status")
         response.setObject(status >= 200 && status < 300, forKeyedSubscript: "ok")
 
-        let textBlock: @convention(block) () -> String = { body }
+        let textBlock: @convention(block) () -> String = {
+            String(data: data, encoding: .utf8) ?? ""
+        }
         response.setObject(textBlock, forKeyedSubscript: "text")
 
         // Must not capture the context: context -> JSValue -> block -> context keeps the VM alive (issue #47).
         let jsonBlock: @convention(block) () -> Any = {
             guard let currentContext = JSContext.current() else { return NSNull() }
-            if let data = body.data(using: .utf8),
-               let object = try? JSONSerialization.jsonObject(with: data) {
+            if let object = try? JSONSerialization.jsonObject(with: data) {
                 return object
             }
             Log.js.debug("response.json() received non-JSON body")
@@ -140,6 +153,10 @@ enum JSNativeFetch {
         }
         response.setObject(jsonBlock, forKeyedSubscript: "json")
         return response
+    }
+
+    static func fetchResponse(status: Int, body: String, context: JSContext) -> JSValue? {
+        fetchResponse(status: status, data: Data(body.utf8), context: context)
     }
 
     /// Creates a JS `Error`, or a plain object if the constructor is gone.
@@ -246,7 +263,8 @@ enum JSNativeFetch {
         return false
     }
 
-    /// URLSession rebuilt with the redirect-validating delegate; invalidated when the evaluation ends (issue #46).
+    /// URLSession rebuilt with the redirect-validating delegate. The shared instance lives for the app;
+    /// custom sessions are owned by one run and invalidated when it ends (issue #46).
     private final class PolicySession: @unchecked Sendable {
         let session: URLSession
         let delegate: JSNativeFetchRedirectDelegate
@@ -254,6 +272,39 @@ enum JSNativeFetch {
             let delegate = JSNativeFetchRedirectDelegate()
             self.delegate = delegate
             self.session = URLSession(configuration: base.configuration, delegate: delegate, delegateQueue: nil)
+        }
+    }
+
+    /// Allocates a custom session's `PolicySession` on first fetch and invalidates it at run end.
+    private final class PolicySessionBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private let base: URLSession?
+        private var policy: PolicySession?
+        private var invalidated = false
+
+        init(from session: URLSession) {
+            base = session === URLSession.shared ? nil : session
+        }
+
+        func session() -> URLSession? {
+            guard let base else { return JSNativeFetch.sharedPolicySession.session }
+            lock.lock()
+            defer { lock.unlock() }
+            guard !invalidated else { return nil }
+            if let policy { return policy.session }
+            let created = PolicySession(from: base)
+            policy = created
+            return created.session
+        }
+
+        func invalidateAndCancel() {
+            guard base != nil else { return }
+            lock.lock()
+            invalidated = true
+            let policy = policy
+            self.policy = nil
+            lock.unlock()
+            policy?.session.invalidateAndCancel()
         }
     }
 
