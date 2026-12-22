@@ -148,7 +148,7 @@ public final class ExtensionUpdateManager: ObservableObject {
         while page <= totalPages {
             // Bounds the loop against a pathological server-reported totalPages.
             guard page <= maxPages,
-                  let response = await fetchStorePage(page, 50) else { break }
+                  let response = await fetchStorePage(page, Constants.storeFullCatalogLimit) else { break }
             allItems.append(contentsOf: response.extensions)
             totalPages = response.totalPages
             page += 1
@@ -215,7 +215,7 @@ public final class ExtensionUpdateManager: ObservableObject {
         var page = 1
         var totalPages = 1
         while page <= totalPages {
-            guard let response = await fetchStorePage(page, 50) else { break }
+            guard let response = await fetchStorePage(page, Constants.storeFullCatalogLimit) else { break }
             if let match = response.extensions.first(where: { $0.id == packageID }) { return match }
             totalPages = response.totalPages
             page += 1

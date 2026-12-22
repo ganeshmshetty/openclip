@@ -251,7 +251,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             }
             showPostOnboardingCoachMark()
             Task {
-                _ = try? await ExtensionsAPIClient.shared.fetchExtensions()
+                _ = try? await ExtensionsAPIClient.shared.fetchExtensions(limit: Constants.storeFullCatalogLimit)
             }
         }
 

@@ -8,12 +8,15 @@ import XCTest
 final class ElectronAccessibilityEnablerTests: XCTestCase {
     private final class StubApp: NSRunningApplication, @unchecked Sendable {
         private let pid: pid_t
-        init(pid: pid_t) {
+        private let url: URL?
+        init(pid: pid_t, bundleURL: URL? = nil) {
             self.pid = pid
+            self.url = bundleURL
             super.init()
         }
         override var bundleIdentifier: String? { "com.example.electron" }
         override var processIdentifier: pid_t { pid }
+        override var bundleURL: URL? { url }
     }
 
     private final class SetterLog: @unchecked Sendable {
@@ -21,7 +24,19 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         var count: Int { pids.withLock { $0.count } }
     }
 
+    private final class CheckLog: @unchecked Sendable {
+        let urls = OSAllocatedUnfairLock<[URL?]>(initialState: [])
+        let onMainThread = OSAllocatedUnfairLock<[Bool]>(initialState: [])
+        var count: Int { urls.withLock { $0.count } }
+    }
+
     private func waitForCalls(_ log: SetterLog, count: Int) async {
+        for _ in 0..<200 where log.count < count {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
+    private func waitForChecks(_ log: CheckLog, count: Int) async {
         for _ in 0..<200 where log.count < count {
             try? await Task.sleep(nanoseconds: 5_000_000)
         }
@@ -82,22 +97,47 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
 
     func testSkipsNonElectronAndOwnProcess() async {
         let log = SetterLog()
-        var checked: [pid_t] = []
-        let enabler = ElectronAccessibilityEnabler(isElectron: { app in
-            checked.append(app.processIdentifier)
+        let checks = CheckLog()
+        let bundleURL = URL(fileURLWithPath: "/Applications/Test.app")
+        let enabler = ElectronAccessibilityEnabler(isElectron: { url in
+            checks.urls.withLock { $0.append(url) }
+            checks.onMainThread.withLock { $0.append(Thread.isMainThread) }
             return false
         }, setter: { pid in
             log.pids.withLock { $0.append(pid) }
             return .success
         })
-        enabler.enableIfNeeded(for: StubApp(pid: 777))
-        enabler.enableIfNeeded(for: StubApp(pid: 777))
-        enabler.enableIfNeeded(for: StubApp(pid: ProcessInfo.processInfo.processIdentifier))
+        enabler.enableIfNeeded(for: StubApp(pid: 777, bundleURL: bundleURL))
+        enabler.enableIfNeeded(for: StubApp(pid: 777, bundleURL: bundleURL))
+        enabler.enableIfNeeded(for: StubApp(pid: ProcessInfo.processInfo.processIdentifier, bundleURL: bundleURL))
         enabler.enableIfNeeded(for: nil)
+        await waitForChecks(checks, count: 1)
         try? await Task.sleep(nanoseconds: 50_000_000)
 
         XCTAssertEqual(log.count, 0)
-        XCTAssertEqual(checked, [777], "the bundle check runs once per process and never for the host process itself")
+        XCTAssertEqual(checks.urls.withLock { $0 }, [bundleURL], "the bundle check runs once per process and never for the host process itself")
+        XCTAssertEqual(checks.onMainThread.withLock { $0 }, [false], "filesystem checks run off the main actor")
+    }
+
+    func testCachesElectronResultByBundleURL() async {
+        let log = SetterLog()
+        let checks = CheckLog()
+        let bundleURL = URL(fileURLWithPath: "/Applications/Cached.app")
+        let enabler = ElectronAccessibilityEnabler(isElectron: { url in
+            checks.urls.withLock { $0.append(url) }
+            return true
+        }, setter: { pid in
+            log.pids.withLock { $0.append(pid) }
+            return .success
+        })
+        enabler.enableIfNeeded(for: StubApp(pid: 1001, bundleURL: bundleURL))
+        await waitForCalls(log, count: 1)
+        enabler.enableIfNeeded(for: StubApp(pid: 1002, bundleURL: bundleURL))
+        await waitForCalls(log, count: 2)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+
+        XCTAssertEqual(checks.urls.withLock { $0 }, [bundleURL], "restarted apps with the same bundle URL reuse the cached check")
+        XCTAssertEqual(log.pids.withLock { $0 }, [1001, 1002])
     }
 
     func testSetsManualAccessibilityOnceAndRetriesFailure() async {
