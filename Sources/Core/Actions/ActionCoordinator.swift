@@ -247,6 +247,8 @@ public final class ActionCoordinator: ObservableObject, Sendable {
         if let idx = order.firstIndex(of: actionID) {
             order.insert(newID, at: idx + 1)
         } else {
+            // Keep the copy immediately after its original even when actionOrder omitted the original.
+            order.append(actionID)
             order.append(newID)
         }
         settingsStore.set(.actionOrder, value: order)
