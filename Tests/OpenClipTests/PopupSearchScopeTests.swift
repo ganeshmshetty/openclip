@@ -314,4 +314,31 @@ final class PopupSearchScopeTests: XCTestCase {
         XCTAssertGreaterThan(counter.count, aliasBuildReads, "Catalog changes must invalidate the cache")
     }
 
+    func testPrewarmIndexRebuildsWhenActionContentChangesWithSameID() throws {
+        let original = CustomAction(
+            id: "custom.warm",
+            title: "Warm Action",
+            iconName: "terminal",
+            type: .shellScript(script: "echo old", replaceSelection: false)
+        )
+        let edited = CustomAction(
+            id: "custom.warm",
+            title: "Warm Action",
+            iconName: "terminal",
+            type: .shellScript(script: "echo new", replaceSelection: false)
+        )
+
+        let first = PopupSearchView.prewarmIndex(catalog: [original])
+        let firstAction = try XCTUnwrap(first.first?.action as? CustomAction)
+        XCTAssertEqual(firstAction.type, .shellScript(script: "echo old", replaceSelection: false))
+
+        let second = PopupSearchView.prewarmIndex(catalog: [edited])
+        let secondAction = try XCTUnwrap(second.first?.action as? CustomAction)
+        XCTAssertEqual(
+            secondAction.type,
+            .shellScript(script: "echo new", replaceSelection: false),
+            "Same-ID content edits must rebuild the index instead of reusing the stale action"
+        )
+    }
+
 }

@@ -332,6 +332,15 @@ areas; stale debt notes are worse than none.
   context, cleared by `hide()`, and `PopupView` performs with the same shared memo so built-in
   lookups/stat/assessment caches survive from visibility checks through execution. Inline-result
   prewarm values stay in `InlineResultEvaluator`'s separate session-scoped cache.
+  `PopupSearchView` also keeps one static `PrewarmedIndexCache` for the unscoped palette, populated
+  by `prewarmIndex(catalog:)` during passive selection monitoring and reused on palette entry only
+  while the catalog IDs and reflected action content fingerprints (so same-ID custom-action snippet,
+  URL, or script edits invalidate it), `ActionUsageStore.recency`, `ActionBindingStore.aliases`, and
+  the presenter's display titles all match. A mismatch rebuilds and replaces the cache entry; it is
+  process-wide and has no explicit clear, and scoped palettes always build their own index. When
+  `PopupMetrics.searchPaletteMinWidth >= PopupMetrics.searchPanelContentWidth`, the palette uses
+  the fixed content width and skips natural row-width measurement for entry and query changes
+  (`naturalRowWidth` stays 0); otherwise it measures the widest row once per result set.
 
 - Classic popup shadows use a separate padded rendering buffer. `PopupCardChromeModifier`
   rasterizes only the solid rounded surface and its contact/ambient shadows, with
