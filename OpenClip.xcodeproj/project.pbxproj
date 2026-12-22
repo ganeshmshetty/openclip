@@ -2057,6 +2057,7 @@
 				en,
 				es,
 				fr,
+				it,
 				ja,
 				ko,
 				nl,

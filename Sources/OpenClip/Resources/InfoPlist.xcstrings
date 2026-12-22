@@ -47,6 +47,12 @@
             "value" : "OpenClip necesita controlar otras apps para ejecutar tus acciones de AppleScript y para pegar los resultados de nuevo en la app que estabas usando."
           }
         },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OpenClip deve controllare altre app per eseguire le tue azioni AppleScript e per incollare i risultati nell’app che stavi usando."
+          }
+        },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
@@ -111,6 +117,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copyright © 2026 Ganesh M y colaboradores de OpenClip. Con licencia AGPL-3.0."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copyright © 2026 Ganesh M e i collaboratori di OpenClip. Con licenza AGPL-3.0."
           }
         },
         "ko" : {
