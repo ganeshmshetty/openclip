@@ -1095,7 +1095,9 @@ lines by height interleaved multi-column text.
   defensive parses and transient network hiccups (filtered out by default in Console).
 - The `chrome` category is reserved but unused. No popup-window-chrome code logs yet.
 - `RotatingFileLogSink` keeps all non-`Sendable` state on its serial queue, including
-  its `DateFormatter`. Its `@unchecked Sendable` depends on that rule (#45).
+  its `DateFormatter`. Its `@unchecked Sendable` depends on that rule (#45). Initial log-file
+  preparation is queued asynchronously so launch does not block on directory/file I/O and stats;
+  later `record`/`flush` work stays ordered after it on the serial queue.
 
 # Popup appearance preview and pagination
 
