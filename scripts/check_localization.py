@@ -104,6 +104,13 @@ def check_catalog(path: Path, check_placeholders: bool = True) -> list[str]:
         if entry.get("shouldTranslate") is False:
             continue
         locs = entry.get("localizations", {})
+        allowed_locales = set(SUPPORTED_LOCALES) | {SOURCE_LOCALE}
+        for lang in locs:
+            if lang not in allowed_locales:
+                errors.append(
+                    f"{rel}: unsupported locale '{lang}' for {key!r} "
+                    f"(not in {ROSTER_PATH.relative_to(ROOT)})"
+                )
         en_specs = extract_specs(key) if check_placeholders else []
         for lang in REQUIRED_LOCALES:
             loc = locs.get(lang)

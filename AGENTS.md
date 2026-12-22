@@ -108,10 +108,10 @@ Default to no comment. Code and names say *what*; a comment earns its place only
 
 ## Localization
 
-User-facing copy lives directly in `Sources/OpenClip/Resources/Localizable.xcstrings` (English source), and Info.plist permission strings live in `Sources/OpenClip/Resources/InfoPlist.xcstrings`. The fixed supported-language roster lives in `scripts/supported-languages.json`; `check_localization.py` requires every key in each locale listed under `complete`, while the remaining roster entries are translation targets. SwiftUI string literals look up the catalog automatically; AppKit titles, interpolated strings, and Core builtin action titles use `String(localized:)`. Multi-lingual search keywords live in `ActionSearchKeywords.swift`. When adding copy:
+User-facing copy lives directly in `Sources/OpenClip/Resources/Localizable.xcstrings` (English source), and Info.plist permission strings live in `Sources/OpenClip/Resources/InfoPlist.xcstrings`. The fixed supported-language roster lives in `scripts/supported-languages.json` and is shared with the extension catalog (`openclip-extensions`): `en`, `de`, `es`, `fr`, `ja`, `ko`, `nl`, `pt-BR`, `zh-Hans`, and `zh-Hant`. `check_localization.py` requires every key in each locale listed under `complete` and rejects localizations outside the roster. Add a new language to the app roster, extension catalog docs/validator, and `project.yml` together. SwiftUI string literals look up the catalog automatically; AppKit titles, interpolated strings, and Core builtin action titles use `String(localized:)`. Multi-lingual search keywords live in `ActionSearchKeywords.swift`. When adding copy:
 
 1. Use a stable English literal as the key (don't concatenate fragments) and use `.xcstrings` plural variations for count-dependent strings.
-2. Add translations directly to `Sources/OpenClip/Resources/Localizable.xcstrings` and run `python3 scripts/check_localization.py` to verify completeness, placeholders, and stale keys across both `Sources/OpenClip` and `Sources/Core`.
+2. Add translations directly to `Sources/OpenClip/Resources/Localizable.xcstrings` and `Sources/OpenClip/Resources/InfoPlist.xcstrings` for the shared roster, then run `python3 scripts/check_localization.py` to verify completeness, placeholders, and stale keys across both `Sources/OpenClip` and `Sources/Core`.
 3. AppKit / ternary / interpolated strings must wrap `String(localized:)` — a `String` variable passed to `Text(...)` will not localize.
 
 ## Docs & housekeeping
