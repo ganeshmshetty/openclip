@@ -202,33 +202,62 @@ public final class AIServiceManager: ObservableObject {
     ]
 
     private static let presetDecodeFailureLogged = OSAllocatedUnfairLock(initialState: false)
+    private var cachedPresetsRawJSON: String?
+    private var cachedPresets: [AIActionPreset] = []
+    private var cachedPresetsByID: [String: AIActionPreset] = [:]
 
-    public var presets: [AIActionPreset] {
-        get {
-            guard !actionPresetsJSON.isEmpty,
-                  let data = actionPresetsJSON.data(using: .utf8) else {
-                return Self.defaultPresets
-            }
-            if let decoded = try? JSONDecoder().decode([AIActionPreset].self, from: data) {
-                return decoded
-            }
+    private func updatePresetCache(rawJSON: String, presets: [AIActionPreset]) {
+        cachedPresetsRawJSON = rawJSON
+        cachedPresets = presets
+        var byID: [String: AIActionPreset] = [:]
+        byID.reserveCapacity(presets.count)
+        for preset in presets {
+            byID[preset.id] = preset
+        }
+        cachedPresetsByID = byID
+    }
+
+    private func refreshPresetCacheIfNeeded() {
+        let raw = actionPresetsJSON
+        guard raw != cachedPresetsRawJSON else { return }
+        let decoded: [AIActionPreset]
+        if raw.isEmpty {
+            decoded = Self.defaultPresets
+        } else if let data = raw.data(using: .utf8),
+                  let parsed = try? JSONDecoder().decode([AIActionPreset].self, from: data) {
+            decoded = parsed
+        } else {
             Self.presetDecodeFailureLogged.withLock { alreadyLogged in
                 guard !alreadyLogged else { return }
                 alreadyLogged = true
                 Log.ai.error("Failed to decode saved AI action presets; using defaults")
             }
-            return Self.defaultPresets
+            decoded = Self.defaultPresets
+        }
+        updatePresetCache(rawJSON: raw, presets: decoded)
+    }
+
+    public var presets: [AIActionPreset] {
+        get {
+            refreshPresetCacheIfNeeded()
+            return cachedPresets
         }
         set {
             if let data = try? JSONEncoder().encode(newValue),
                let str = String(data: data, encoding: .utf8) {
                 actionPresetsJSON = str
+                updatePresetCache(rawJSON: str, presets: newValue)
             } else {
                 Log.ai.error("Failed to encode AI action presets for persistence")
             }
             // Post after the write commits so observers read the new list.
             NotificationCenter.default.post(name: .aiActionPresetsDidChange, object: self)
         }
+    }
+
+    public func preset(id: String) -> AIActionPreset? {
+        refreshPresetCacheIfNeeded()
+        return cachedPresetsByID[id]
     }
 
     public var enabledPresets: [AIActionPreset] {
@@ -302,7 +331,7 @@ public final class AIServiceManager: ObservableObject {
         let prefix = "ai.preset."
         guard actionID.hasPrefix(prefix) else { return nil }
         let presetID = String(actionID.dropFirst(prefix.count))
-        return presets.first { $0.id == presetID }
+        return preset(id: presetID)
     }
 
     public func resetPresetsToDefault() {
@@ -410,9 +439,9 @@ public final class AIServiceManager: ObservableObject {
         if let providerOverride {
             return providerOverride
         }
-        let preset = presetID.flatMap { id in presets.first { $0.id == id } }
-        let type = Self.resolvedProviderType(override: preset?.provider, fallback: activeProviderType)
-        let model = preset?.model?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        let selectedPreset = presetID.flatMap { self.preset(id: $0) }
+        let type = Self.resolvedProviderType(override: selectedPreset?.provider, fallback: activeProviderType)
+        let model = selectedPreset?.model?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
         let guidelines = effectiveCustomSystemPrompt
         switch type {
         case .apple:
