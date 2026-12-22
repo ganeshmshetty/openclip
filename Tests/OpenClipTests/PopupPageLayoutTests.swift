@@ -183,6 +183,105 @@ final class PopupPageLayoutTests: XCTestCase {
         XCTAssertEqual(withChevrons, PopupPageLayout.chevronWidth + PopupMetrics.actionButtonWidth + 2 * PopupMetrics.actionButtonWidth + 2 * PopupPageLayout.chevronWidth)
     }
 
+    private func makePopupContext(text: String = "hello") -> ActionContext {
+        ActionContext(selection: SelectionContext(
+            text: text,
+            sourceApp: TargetApp(bundleID: "com.test", name: "Test"),
+            cursorPosition: CGPoint(x: 300, y: 300)
+        ))
+    }
+
+    @MainActor
+    func testPopupViewCachesDisplayActionsPagesAndVisibleBarActions() {
+        let settings = MemorySettingsStore()
+        settings.set(.popupPageSize, value: 2)
+        settings.set(.showSearchAllActions, value: false)
+        let actions: [any Action] = (0..<5).map {
+            StubAction(id: "act.\($0)", title: "Action \($0)", icon: .symbol("star"))
+        }
+        let modeStore = PopupModeStore()
+        let view = PopupView(
+            settingsStore: settings,
+            actions: actions,
+            context: makePopupContext(),
+            screenWidth: 1200,
+            modeStore: modeStore,
+            onResult: { _ in }
+        )
+
+        XCTAssertEqual(view.displayActions.map(\.id), actions.map(\.id))
+        XCTAssertEqual(view.pages.map(\.count), [2, 2, 1])
+        XCTAssertEqual(view.pagedStandardActions.map(\.id), ["act.0", "act.1"])
+        XCTAssertEqual(view.visibleBarActions.map(\.id), ["act.0", "act.1"])
+        XCTAssertEqual(view.pages.flatMap { $0 }.map(\.id), actions.map(\.id))
+        // Repeated reads are served from the memoized layout snapshot.
+        XCTAssertEqual(view.visibleBarActions.map(\.id), ["act.0", "act.1"])
+    }
+
+    @MainActor
+    func testPopupViewCachedPagesUpdateWithInlineResults() {
+        let settings = MemorySettingsStore()
+        settings.set(.popupPageSize, value: 6)
+        settings.set(.showSearchAllActions, value: false)
+        let actions: [any Action] = (0..<5).map {
+            InlineStubAction(id: "inline.\($0)", title: "Inline \($0)")
+        }
+        let modeStore = PopupModeStore()
+        let view = PopupView(
+            settingsStore: settings,
+            actions: actions,
+            context: makePopupContext(),
+            screenWidth: 700,
+            modeStore: modeStore,
+            onResult: { _ in }
+        )
+        XCTAssertEqual(view.pages.count, 1)
+        XCTAssertEqual(view.pages.flatMap { $0 }.map(\.id), actions.map(\.id))
+
+        modeStore.inlineResults = Dictionary(uniqueKeysWithValues: actions.map {
+            ($0.id, InlineResultValue.text("1,234,567.89 USD"))
+        })
+        XCTAssertGreaterThan(view.pages.count, 1, "Inline preview updates must invalidate and re-pack the cached pages")
+        XCTAssertEqual(view.pages.flatMap { $0 }.map(\.id), actions.map(\.id))
+        XCTAssertFalse(view.pagedStandardActions.isEmpty)
+    }
+
+    @MainActor
+    func testPopupViewCachedVisibleBarActionsRespectContextualIslandPosition() {
+        let actions: [any Action] = [
+            StubAction(id: "std.a", title: "A", icon: .symbol("star")),
+            StubAction(id: "builtin.calculate", title: "Calculate", icon: .symbol("plus")),
+            StubAction(id: "std.b", title: "B", icon: .symbol("star"))
+        ]
+
+        func visibleIDs(position: ContextualPillPosition) -> (visible: [String], contextual: [String]) {
+            let settings = MemorySettingsStore()
+            settings.set(.contextualActionsEnabled, value: true)
+            settings.set(.contextualPillPosition, value: position.rawValue)
+            settings.set(.showSearchAllActions, value: false)
+            let view = PopupView(
+                settingsStore: settings,
+                actions: actions,
+                context: makePopupContext(),
+                screenWidth: 1200,
+                modeStore: PopupModeStore(),
+                onResult: { _ in }
+            )
+            return (
+                view.visibleBarActions.map(\.id),
+                view.visibleContextualIslandActions.map(\.id)
+            )
+        }
+
+        let leading = visibleIDs(position: .left)
+        XCTAssertEqual(leading.contextual, ["builtin.calculate"])
+        XCTAssertEqual(leading.visible, ["builtin.calculate", "std.a", "std.b"])
+
+        let trailing = visibleIDs(position: .right)
+        XCTAssertEqual(trailing.contextual, ["builtin.calculate"])
+        XCTAssertEqual(trailing.visible, ["std.a", "std.b", "builtin.calculate"])
+    }
+
     func testMaxScreenFractionAndMaxBarWidth() {
         XCTAssertEqual(PopupMetrics.maxScreenFraction, 0.50)
         XCTAssertEqual(PopupMetrics.maxBarWidth(for: 1440.0), 720.0)

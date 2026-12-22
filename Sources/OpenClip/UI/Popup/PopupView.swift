@@ -11,10 +11,56 @@ import SDWebImageSwiftUI
 
 // MARK: - Popup View
 
+struct PopupBarLayoutKey: Equatable {
+    let sessionID: UUID
+    let inlineResults: [String: InlineResultValue]
+    let pageSize: Int
+    let scale: CGFloat
+    let screenWidth: CGFloat
+    let showSearchAllActions: Bool
+    let contextualActionsEnabled: Bool
+    let disabledContextualIDs: Set<String>
+    let contextualPillPosition: String
+    let popupAlignment: String
+    let completionPresentationRaw: String
+    let isShowingCompletions: Bool
+    let cachedCompletions: [String]
+    let currentPage: Int
+}
+
+struct PopupBarLayoutSnapshot {
+    let pages: [[any Action]]
+    let pagedStandardActions: [any Action]
+    let visibleContextualIslandActions: [any Action]
+    let visibleBarActions: [any Action]
+    let contextualIslandTrailing: Bool
+}
+
+@MainActor
+final class PopupBarLayoutCache {
+    private var key: PopupBarLayoutKey?
+    private var snapshot: PopupBarLayoutSnapshot?
+
+    func snapshot(
+        for key: PopupBarLayoutKey,
+        build: () -> PopupBarLayoutSnapshot
+    ) -> PopupBarLayoutSnapshot {
+        if key == self.key, let snapshot {
+            return snapshot
+        }
+        let snapshot = build()
+        self.key = key
+        self.snapshot = snapshot
+        return snapshot
+    }
+}
+
 @MainActor
 public struct PopupView: View {
     public let actions: [any Action]
     public let allActions: [any Action]
+    /// Resolved once at init: filters children/containers and evaluates each group's sub-actions once.
+    let displayActions: [any Action]
     public let context: ActionContext
     private let precomputedSearchCatalog: [any Action]?
     public let onResult: @MainActor (ActionResult) -> Void
@@ -134,6 +180,7 @@ public struct PopupView: View {
     /// Computed once per show and cached, so NSSpellChecker never runs inside `body`.
     @State private var cachedCompletions: [String]
     @State private var tooltipPresenter = TooltipPresenter()
+    private let layoutCache = PopupBarLayoutCache()
 
     private var scale: CGFloat { PopupMetrics.scaleMultiplier(for: popupScale) }
     @Namespace private var hoverHighlightNamespace
@@ -206,6 +253,7 @@ public struct PopupView: View {
         _completionDisplayModeRaw = Setting(SettingKey.completionDisplayMode, store: settingsStore)
         self.actions = actions
         self.allActions = allActions ?? actions
+        self.displayActions = Self.resolveDisplayActions(actions: actions, isStatic: isStatic)
         self.context = context
         self.precomputedSearchCatalog = searchCatalog
         self.onResult = onResult
@@ -284,17 +332,20 @@ public struct PopupView: View {
 
     /// Bar rows: everything except the completion pseudo-action and `SubActionProviding` children.
     /// A group row appears only when a sub-action is applicable; Paste/Cut drop when the target can't paste.
-    var displayActions: [any Action] {
+    static func resolveDisplayActions(actions: [any Action], isStatic: Bool) -> [any Action] {
         let resolver = SubActionResolver()
-        let subActionIDs = Set(
-            actions.flatMap { parent in
-                resolver.subActions(of: parent, in: actions).map(\.id)
-            }
-        )
+        var subActionIDs: Set<String> = []
+        var groupsWithChildren: Set<String> = []
+        for parent in actions {
+            let children = resolver.subActions(of: parent, in: actions)
+            guard !children.isEmpty else { continue }
+            groupsWithChildren.insert(parent.id)
+            subActionIDs.formUnion(children.map(\.id))
+        }
         return actions.filter { action in
             guard !ActionIdentity.isCompletionPseudoAction(action) else { return false }
             if action.chrome.popupBehavior == .showSubActions || action.chrome.launchesAI {
-                return isStatic || !resolver.subActions(of: action, in: actions).isEmpty
+                return isStatic || groupsWithChildren.contains(action.id)
             }
             return !subActionIDs.contains(action.id)
         }
@@ -323,16 +374,7 @@ public struct PopupView: View {
         )
     }
 
-    private var contextualIslandActions: [any Action] {
-        guard let contextualCompletionAction else { return contextualActions }
-        return [contextualCompletionAction] + contextualActions
-    }
-
     /// Suggested actions are only shown on the first page; paginating away hides the contextual island.
-    private var visibleContextualIslandActions: [any Action] {
-        currentPage == 0 ? contextualIslandActions : []
-    }
-
     /// Remaining non-contextual actions shown in the standard actions island.
     private var standardActions: [any Action] {
         if contextualActions.isEmpty {
@@ -343,32 +385,67 @@ public struct PopupView: View {
         }
     }
 
-    private var pages: [[any Action]] {
-        let leadingWidth = showsInlineCompletionChevron ? (chevronWidth) : 0
-        let trailingWidth = showSearchAllActions ? buttonWidth : 0
-        // Reads `inlineResults` so a preview landing re-packs the page at the button's real width.
-        return PopupPageLayout.computePages(
-            actions: standardActions,
+    private var currentLayoutKey: PopupBarLayoutKey {
+        PopupBarLayoutKey(
+            sessionID: sessionID,
             inlineResults: modeStore.inlineResults,
-            leadingWidth: leadingWidth,
-            trailingWidth: trailingWidth,
-            // The contextual island has its own width and does not consume main-bar slots.
-            maxBudget: maxBarBudget,
-            maxItemsPerPage: max(2, min(24, pageSize)),
+            pageSize: pageSize,
             scale: scale,
-            presenter: presenter
+            screenWidth: screenWidth,
+            showSearchAllActions: showSearchAllActions,
+            contextualActionsEnabled: contextualActionsEnabled,
+            disabledContextualIDs: disabledContextualIDs,
+            contextualPillPosition: contextualPillPosition,
+            popupAlignment: popupAlignment,
+            completionPresentationRaw: completionDisplayModeRaw,
+            isShowingCompletions: isShowingCompletions,
+            cachedCompletions: cachedCompletions,
+            currentPage: currentPage
         )
+    }
+
+    private var barLayoutSnapshot: PopupBarLayoutSnapshot {
+        layoutCache.snapshot(for: currentLayoutKey) {
+            let contextual = contextualActions
+            let contextualIsland = contextualCompletionAction.map { [$0] + contextual } ?? contextual
+            let leadingWidth = showsInlineCompletionChevron ? chevronWidth : 0
+            let trailingWidth = showSearchAllActions ? buttonWidth : 0
+            let computedPages = PopupPageLayout.computePages(
+                actions: standardActions,
+                inlineResults: modeStore.inlineResults,
+                leadingWidth: leadingWidth,
+                trailingWidth: trailingWidth,
+                // The contextual island has its own width and does not consume main-bar slots.
+                maxBudget: maxBarBudget,
+                maxItemsPerPage: max(2, min(24, pageSize)),
+                scale: scale,
+                presenter: presenter
+            )
+            let clampedPage = max(0, min(currentPage, computedPages.count - 1))
+            let paged = clampedPage < computedPages.count ? computedPages[clampedPage] : []
+            let visibleContextual = currentPage == 0 ? contextualIsland : []
+            let trailing = computeContextualIslandTrailing()
+            let visible = trailing ? paged + visibleContextual : visibleContextual + paged
+            return PopupBarLayoutSnapshot(
+                pages: computedPages,
+                pagedStandardActions: paged,
+                visibleContextualIslandActions: visibleContextual,
+                visibleBarActions: visible,
+                contextualIslandTrailing: trailing
+            )
+        }
+    }
+
+    var pages: [[any Action]] {
+        barLayoutSnapshot.pages
     }
 
     private var totalPages: Int {
         max(1, pages.count)
     }
 
-    private var pagedStandardActions: [any Action] {
-        let p = pages
-        let clamped = max(0, min(currentPage, p.count - 1))
-        guard clamped < p.count else { return [] }
-        return p[clamped]
+    var pagedStandardActions: [any Action] {
+        barLayoutSnapshot.pagedStandardActions
     }
 
     private func stepMainBarPage(by delta: Int) {
@@ -379,15 +456,23 @@ public struct PopupView: View {
         currentPage = target
     }
 
-    /// True when the contextual island is drawn after (to the right of) the standard island.
-    private var contextualIslandTrailing: Bool {
+    private func computeContextualIslandTrailing() -> Bool {
         let position = ContextualPillPosition(rawValue: contextualPillPosition) ?? .auto
         return position.isTrailing(for: PopupBarAlignment(rawValue: popupAlignment) ?? .left)
     }
 
+    /// True when the contextual island is drawn after (to the right of) the standard island.
+    private var contextualIslandTrailing: Bool {
+        barLayoutSnapshot.contextualIslandTrailing
+    }
+
+    var visibleContextualIslandActions: [any Action] {
+        barLayoutSnapshot.visibleContextualIslandActions
+    }
+
     /// Bar actions in left-to-right order; `.action(index)` hover targets index into this list.
-    private var visibleBarActions: [any Action] {
-        contextualIslandTrailing ? pagedStandardActions + visibleContextualIslandActions : visibleContextualIslandActions + pagedStandardActions
+    var visibleBarActions: [any Action] {
+        barLayoutSnapshot.visibleBarActions
     }
 
     private var hasLeftChevron: Bool { currentPage > 0 }
