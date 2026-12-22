@@ -18,11 +18,12 @@ final class ExtensionManagerTrustTests: XCTestCase {
     }
 
     @MainActor
-    private func writePackage(packageID: String, name: String, script: String = "echo hi") throws {
+    private func writePackage(packageID: String, name: String, script: String = "echo hi", version: String? = nil) throws {
         let pkg = tempDir.appendingPathComponent("\(name).openclipext")
         try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
+        let versionField = version.map { ",\"version\":\"\($0)\"" } ?? ""
         try """
-        {"identifier":"\(packageID)","name":"\(name)","actions":[
+        {"identifier":"\(packageID)","name":"\(name)"\(versionField),"actions":[
             {"title":"Run","type":"shell","script":"main.sh"}]}
         """.write(to: pkg.appendingPathComponent("openclip.json"), atomically: true, encoding: .utf8)
         try script.write(to: pkg.appendingPathComponent("main.sh"), atomically: true, encoding: .utf8)
@@ -567,5 +568,65 @@ final class ExtensionManagerTrustTests: XCTestCase {
 
         let located = try XCTUnwrap(ExtensionManifestStore.locateManifest(for: manager.loadedActions[0], in: tempDir))
         XCTAssertEqual(located.manifestURL.deletingLastPathComponent().lastPathComponent, "a_first.openclipext")
+    }
+
+    @MainActor
+    func testUpdateManagerReportsInstalledVersionsAndRefreshesOnceAfterUpdateAll() async throws {
+        try writePackage(packageID: "com.t.one", name: "One", version: "1.0.0")
+        try writePackage(packageID: "com.t.two", name: "Two", version: "1.2.0")
+        let storeItems = [
+            ExtensionItem(
+                id: "com.t.one",
+                name: "One",
+                description: "",
+                author: "",
+                icon: "",
+                downloadCount: 0,
+                downloadURL: "https://getopenclip.app/packages/one.zip",
+                version: "2.0.0"
+            ),
+            ExtensionItem(
+                id: "com.t.two",
+                name: "Two",
+                description: "",
+                author: "",
+                icon: "",
+                downloadCount: 0,
+                downloadURL: "https://getopenclip.app/packages/two.zip",
+                version: "2.1.0"
+            )
+        ]
+        var fetchCalls = 0
+        var installedPackages: [String] = []
+        let manager = ExtensionUpdateManager(
+            settings: MemorySettingsStore(),
+            appVersionProvider: { "9.0.0" },
+            extensionsDirectory: { self.tempDir },
+            fetchPage: { page, _ in
+                fetchCalls += 1
+                guard page == 1 else { return nil }
+                return ExtensionsPageResponse(
+                    extensions: storeItems,
+                    page: 1,
+                    totalPages: 1,
+                    totalCount: storeItems.count
+                )
+            },
+            installRemote: { _, packageID in
+                installedPackages.append(packageID)
+                return []
+            }
+        )
+
+        await manager.checkForUpdates()
+        XCTAssertEqual(manager.updatablePackageIDs, ["com.t.one", "com.t.two"])
+        XCTAssertEqual(manager.updatableExtensions.map(\.installedVersion), ["1.0.0", "1.2.0"])
+        let afterInitialCheck = fetchCalls
+
+        let result = await manager.updateAll()
+        XCTAssertEqual(result.succeeded, ["com.t.one", "com.t.two"])
+        XCTAssertEqual(installedPackages, ["com.t.one", "com.t.two"])
+        // Two per-package store lookups plus one final checkForUpdates refresh — not one refresh per package.
+        XCTAssertEqual(fetchCalls - afterInitialCheck, 3)
     }
 }
