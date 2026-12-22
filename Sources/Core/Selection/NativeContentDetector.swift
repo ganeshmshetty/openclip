@@ -59,7 +59,10 @@ public enum NativeContentDetector {
 
     private static func nativeMatches(_ detector: NSDataDetector?, in text: String) -> [NSTextCheckingResult] {
         guard let detector else { return [] }
-        return detector.matches(in: text, range: boundedScanNSRange(in: text))
+        let scanRange = boundedScanNSRange(in: text)
+        let matches = detector.matches(in: text, range: scanRange)
+        guard scanRange.upperBound < text.utf16.count else { return matches }
+        return matches.filter { NSMaxRange($0.range) < scanRange.upperBound }
     }
 
     private static func boundedScanRange(in text: String) -> Range<String.Index> {
@@ -140,8 +143,10 @@ public enum NativeContentDetector {
         }
         
         // 2. Scan for localhost and raw IP endpoints via regex
+        let truncated = range.upperBound < text.utf16.count
         if let regexMatches = specialURLRegex?.matches(in: textToScan, range: range) {
             for match in regexMatches {
+                if truncated && NSMaxRange(match.range) >= range.upperBound { continue }
                 if let swiftRange = Range(match.range, in: textToScan) {
                     let matchedRaw = String(textToScan[swiftRange])
                     let cleaned = cleanURLString(matchedRaw)
@@ -212,10 +217,15 @@ public enum NativeContentDetector {
     }
 
     private static func rawPaths(in text: String) -> [String] {
-        guard text.contains("/") || text.contains("~") else { return [] }
-        return pathPattern.matches(in: text, range: boundedScanNSRange(in: text)).compactMap { match in
-            let range = match.range(at: 1).location == NSNotFound ? match.range : match.range(at: 1)
-            guard let swiftRange = Range(range, in: text) else { return nil }
+        let scanRange = boundedScanRange(in: text)
+        let prefix = text[scanRange]
+        guard prefix.contains("/") || prefix.contains("~") else { return [] }
+        let range = NSRange(scanRange, in: text)
+        let truncated = range.upperBound < text.utf16.count
+        return pathPattern.matches(in: text, range: range).compactMap { match in
+            let matchRange = match.range(at: 1).location == NSNotFound ? match.range : match.range(at: 1)
+            if truncated && NSMaxRange(matchRange) >= range.upperBound { return nil }
+            guard let swiftRange = Range(matchRange, in: text) else { return nil }
             return String(text[swiftRange])
         }
     }
