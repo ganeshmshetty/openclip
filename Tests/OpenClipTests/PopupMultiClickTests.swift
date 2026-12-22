@@ -56,4 +56,20 @@ final class PopupMultiClickTests: XCTestCase {
         XCTAssertTrue(controller.isVisible)
         XCTAssertEqual(controller.currentActionContext?.selection.text, "paragraph text")
     }
+
+    func testShowReusesPersistentHostingViewAcrossHideAndShow() {
+        let controller = PopupWindowController(settingsStore: MemorySettingsStore())
+        defer { controller.hide() }
+
+        controller.show(for: context(text: "first"), pasteAvailable: true)
+        let hosting = controller.panel?.contentView
+        XCTAssertTrue(hosting is PopupPanel.ContentView)
+
+        controller.hide()
+        XCTAssertTrue(controller.panel?.contentView === hosting, "hide must keep the persistent main-bar hosting view")
+
+        controller.show(for: context(text: "second"), pasteAvailable: true)
+        XCTAssertTrue(controller.panel?.contentView === hosting, "show must reuse the persistent main-bar hosting view")
+        XCTAssertEqual(controller.currentActionContext?.selection.text, "second")
+    }
 }

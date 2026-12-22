@@ -218,4 +218,61 @@ final class SubBarStateTests: XCTestCase {
         )
         XCTAssertTrue(subBar.isImmediateNeighbor(actionIndex: reported.last?.slotIndex ?? -1))
     }
+
+    @MainActor
+    func testSubBarControllerReusesHostingViewAndClearsGroupStateAcrossHideShow() {
+        let controller = SubBarPanelController()
+        defer { controller.hide() }
+        let firstGroup = GroupAction(
+            id: "group.first",
+            title: "First",
+            icon: .symbol("folder"),
+            chrome: ActionChrome(popupBehavior: .showSubActions)
+        )
+        let firstChild = DummySubAction(id: "group.first.one", title: "One")
+        let secondGroup = GroupAction(
+            id: "group.second",
+            title: "Second",
+            icon: .symbol("folder"),
+            chrome: ActionChrome(popupBehavior: .showSubActions)
+        )
+        let secondChild = DummySubAction(id: "group.second.one", title: "One")
+        let context = ActionContext(selection: SelectionContext(text: "hello"))
+
+        func show(_ group: GroupAction, _ child: DummySubAction) {
+            controller.show(
+                for: group,
+                parentIndex: 0,
+                subActions: [child],
+                parentButtonScreenFrame: CGRect(x: 120, y: 120, width: 39, height: 34),
+                isPinned: false,
+                effectiveTheme: "classic",
+                effectiveColorScheme: .light,
+                scale: 1,
+                context: context,
+                presenter: ActionCustomizationManager.shared,
+                onResult: { _ in },
+                onRunAI: { _ in },
+                onRunLoadingAction: { _, _ in },
+                onWillPerformAction: { _, _ in true },
+                onActionPerformed: { _ in },
+                onClickIntent: { .primary }
+            )
+        }
+
+        show(firstGroup, firstChild)
+        let hosting = controller.panel.contentView
+        XCTAssertTrue(hosting is SubBarPanel.ContentView)
+        XCTAssertEqual(controller.activeState?.groupID, firstGroup.id)
+        let firstPresentation = controller.spacePresentationID
+
+        controller.hide()
+        XCTAssertNil(controller.activeState)
+        XCTAssertTrue(controller.panel.contentView === hosting, "hide must keep the persistent sub-bar hosting view")
+
+        show(secondGroup, secondChild)
+        XCTAssertTrue(controller.panel.contentView === hosting, "show must reuse the persistent sub-bar hosting view")
+        XCTAssertEqual(controller.activeState?.groupID, secondGroup.id)
+        XCTAssertNotEqual(controller.spacePresentationID, firstPresentation)
+    }
 }
