@@ -15,6 +15,60 @@ private struct GroupScopeAction: Action {
     @MainActor func perform(_ context: ActionContext) async throws -> ActionResult { .success }
 }
 
+private final class TestCounter: @unchecked Sendable {
+    var count = 0
+}
+
+private struct CountingProviderGroup: Action, SubActionProviding {
+    let id: String
+    let title: String
+    let counter: TestCounter
+    var icon: ActionIcon { .symbol("folder") }
+    var keywords: [String] { ["providerkeyword"] }
+    var chrome: ActionChrome {
+        ActionChrome(
+            badge: .extensionPkg("providerpkg"),
+            popupBehavior: .showSubActions,
+            source: .extensionPkg(packageID: "providerpkg")
+        )
+    }
+    @MainActor func subActions(in catalog: [any Action]) -> [any Action] {
+        counter.count += 1
+        return catalog.filter { $0.id.hasPrefix(id + ".") }
+    }
+    @MainActor func isEnabled(for context: ActionContext) -> Bool { true }
+    @MainActor func perform(_ context: ActionContext) async throws -> ActionResult { .success }
+}
+
+private struct PrefixOnlyGroupAction: Action {
+    let id: String
+    let title: String
+    var icon: ActionIcon { .symbol("folder") }
+    var keywords: [String] { ["prefixkeyword"] }
+    var chrome: ActionChrome {
+        ActionChrome(
+            badge: .extensionPkg("prefixpkg"),
+            popupBehavior: .showSubActions,
+            source: .extensionPkg(packageID: "prefixpkg")
+        )
+    }
+    @MainActor func isEnabled(for context: ActionContext) -> Bool { true }
+    @MainActor func perform(_ context: ActionContext) async throws -> ActionResult { .success }
+}
+
+private struct CountingKeywordAction: Action {
+    let id: String
+    let title: String
+    let counter: TestCounter
+    var icon: ActionIcon { .symbol("star") }
+    var keywords: [String] {
+        counter.count += 1
+        return ["counted"]
+    }
+    @MainActor func isEnabled(for context: ActionContext) -> Bool { true }
+    @MainActor func perform(_ context: ActionContext) async throws -> ActionResult { .success }
+}
+
 @MainActor
 final class PopupSearchScopeTests: XCTestCase {
 
@@ -194,6 +248,70 @@ final class PopupSearchScopeTests: XCTestCase {
             onRunAI: { _ in }
         )
         XCTAssertNotNil(viewAfterUsage)
+    }
+
+    func testBuildIndexResolvesGroupKeywordsOncePerGroupForAllChildren() {
+        let providerCounter = TestCounter()
+        let providerGroup = CountingProviderGroup(id: "test.provider", title: "Provider Group", counter: providerCounter)
+        let providerChildA = GroupScopeAction(id: "test.provider.a")
+        let providerChildB = GroupScopeAction(id: "test.provider.b")
+        let prefixGroup = PrefixOnlyGroupAction(id: "test.prefix", title: "Prefix Group")
+        let prefixChild = GroupScopeAction(id: "test.prefix.child")
+
+        let index = PopupSearchView.buildIndex(
+            catalog: [providerGroup, providerChildA, providerChildB, prefixGroup, prefixChild],
+            scope: nil,
+            usageRecency: [:],
+            presenter: ActionCustomizationManager.shared,
+            aliases: [:]
+        )
+        XCTAssertEqual(providerCounter.count, 1, "A provider group must resolve its children once per buildIndex")
+
+        let byID = Dictionary(uniqueKeysWithValues: index.map { ($0.id, $0) })
+        let providerKeywords = byID["test.provider.a"]?.keywords ?? ""
+        XCTAssertTrue(providerKeywords.contains("Provider Group"))
+        XCTAssertTrue(providerKeywords.contains("providerkeyword"))
+        XCTAssertTrue(providerKeywords.contains("providerpkg"))
+        XCTAssertTrue((byID["test.provider.b"]?.keywords ?? "").hasSuffix("Provider Group providerkeyword providerpkg"))
+
+        let prefixKeywords = byID["test.prefix.child"]?.keywords ?? ""
+        XCTAssertTrue(prefixKeywords.contains("Prefix Group"))
+        XCTAssertTrue(prefixKeywords.contains("prefixkeyword"))
+        XCTAssertTrue(prefixKeywords.contains("prefixpkg"))
+        XCTAssertFalse(index.contains { $0.id == providerGroup.id || $0.id == prefixGroup.id })
+    }
+
+    func testPrewarmIndexReusesCacheAndInvalidatesOnRecencyAliasOrCatalogChange() {
+        let counter = TestCounter()
+        let action = CountingKeywordAction(id: "test.warm.a", title: "Warm Action", counter: counter)
+        let catalog: [any Action] = [action]
+
+        PopupSearchView.prewarmIndex(catalog: catalog)
+        let firstBuildReads = counter.count
+        XCTAssertGreaterThan(firstBuildReads, 0)
+
+        PopupSearchView.prewarmIndex(catalog: catalog)
+        XCTAssertEqual(counter.count, firstBuildReads, "Unchanged inputs must reuse the prewarmed index")
+
+        ActionUsageStore.shared.record(action.id)
+        PopupSearchView.prewarmIndex(catalog: catalog)
+        let recencyBuildReads = counter.count
+        XCTAssertGreaterThan(recencyBuildReads, firstBuildReads, "Recency changes must invalidate the cache")
+
+        PopupSearchView.prewarmIndex(catalog: catalog)
+        XCTAssertEqual(counter.count, recencyBuildReads)
+
+        XCTAssertEqual(ActionBindingStore.shared.setAlias("warmalias", for: action.id), .accepted)
+        PopupSearchView.prewarmIndex(catalog: catalog)
+        let aliasBuildReads = counter.count
+        XCTAssertGreaterThan(aliasBuildReads, recencyBuildReads, "Alias changes must invalidate the cache")
+
+        PopupSearchView.prewarmIndex(catalog: catalog)
+        XCTAssertEqual(counter.count, aliasBuildReads)
+
+        let other = CountingKeywordAction(id: "test.warm.b", title: "Other Action", counter: counter)
+        PopupSearchView.prewarmIndex(catalog: [action, other])
+        XCTAssertGreaterThan(counter.count, aliasBuildReads, "Catalog changes must invalidate the cache")
     }
 
 }
