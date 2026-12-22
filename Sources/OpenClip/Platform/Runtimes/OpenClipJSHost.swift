@@ -210,6 +210,7 @@ public final class OpenClipJSHost: @unchecked Sendable {
 
         let cancellationFlag = CancellationFlag()
         let fetchTasks = FetchTaskBox()
+        let runLoopWakeUpBox = RunLoopWakeUpBox()
 
         // Use the explicit type name, not `Self`: `Self.X` in a Task.detached closure trips a Swift 6 isolation checker bug.
         return try await withTaskCancellationHandler {
@@ -222,12 +223,14 @@ public final class OpenClipJSHost: @unchecked Sendable {
                     textLanguage: textLanguage,
                     session: session,
                     cancellationFlag: cancellationFlag,
-                    fetchTasks: fetchTasks
+                    fetchTasks: fetchTasks,
+                    runLoopWakeUpBox: runLoopWakeUpBox
                 )
             }.value
         } onCancel: {
             cancellationFlag.markCancelled()
             fetchTasks.cancelAll()
+            runLoopWakeUpBox.wake()
         }
     }
 
@@ -239,14 +242,16 @@ public final class OpenClipJSHost: @unchecked Sendable {
         textLanguage: String,
         session: URLSession,
         cancellationFlag: CancellationFlag,
-        fetchTasks: FetchTaskBox
+        fetchTasks: FetchTaskBox,
+        runLoopWakeUpBox: RunLoopWakeUpBox
     ) throws -> ActionResult {
         let evaluation = try evaluate(
             request,
             textLanguage: textLanguage,
             session: session,
             cancellationFlag: cancellationFlag,
-            fetchTasks: fetchTasks
+            fetchTasks: fetchTasks,
+            runLoopWakeUpBox: runLoopWakeUpBox
         )
         return makeActionResult(evaluation, request: request)
     }
@@ -256,7 +261,8 @@ public final class OpenClipJSHost: @unchecked Sendable {
         textLanguage: String,
         session: URLSession,
         cancellationFlag: CancellationFlag,
-        fetchTasks: FetchTaskBox
+        fetchTasks: FetchTaskBox,
+        runLoopWakeUpBox: RunLoopWakeUpBox
     ) throws -> EvaluationResult {
         let text = request.context.selection.text
         let matchedText = request.context.match?.matchedText ?? text
@@ -264,6 +270,8 @@ public final class OpenClipJSHost: @unchecked Sendable {
 
         let timeoutFlag = TimeoutFlag()
         let timeoutSeconds = max(0.001, request.timeout ?? 0)
+        let timeoutDeadline = request.timeout.map { _ in Date().addingTimeInterval(timeoutSeconds) }
+        runLoopWakeUpBox.set(CFRunLoopGetCurrent())
 
         guard let jsContext = JSContext() else {
             throw NSError(domain: Constants.actionErrorDomain,
@@ -282,8 +290,14 @@ public final class OpenClipJSHost: @unchecked Sendable {
                 timeoutFlag: timeoutFlag
             )
             watchdog = Task.detached {
-                try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled else { return }
                 timeoutFlag.markTimedOut()
+                runLoopWakeUpBox.wake()
             }
         } else {
             executionLimit = nil
@@ -624,7 +638,8 @@ public final class OpenClipJSHost: @unchecked Sendable {
                     fetchTasks.cancelAll()
                     throw timeoutError(timeoutSeconds)
                 }
-                CFRunLoopRunInMode(.defaultMode, 0.05, true)
+                let waitInterval = timeoutDeadline.map { min(0.5, max(0.001, $0.timeIntervalSinceNow)) } ?? 0.5
+                CFRunLoopRunInMode(.defaultMode, waitInterval, true)
             }
             if let exception = jsContext.exception {
                 return EvaluationResult(collected: collected.value, effects: effects.value, exceptionMessage: exception.toString() ?? "JavaScript exception", asyncReturnValue: nil)

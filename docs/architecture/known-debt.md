@@ -124,7 +124,14 @@ areas; stale debt notes are worse than none.
   with 0600 POSIX permissions), replacing macOS Keychain to avoid code-signing ACL prompts.
   `AIServiceManager.cloudAPIKey` is `@Published`, backed by `SecretStore` (account `aiCloudAPIKey`);
   do not convert it back to `@AppStorage`. A one-time migration reads the old `UserDefaults`
-  `"aiCloudAPIKey"` key, then deletes it.
+  `"aiCloudAPIKey"` key, then deletes it. The legacy Keychain read is guarded by a persisted
+  completion flag (`openclip.secretStore.legacyKeychainMigrated`), set only after a confirmed missing
+  item or a successful disk migration; failed reads and failed saves stay retryable. Preferences
+  secret text fields (`AIConfigureForm`, `DynamicActionConfigView`) update their drafts per
+  keystroke but debounce `SecretStore` writes and flush on submit, focus loss, and disappear;
+  programmatic `AIServiceManager.cloudAPIKey` writes stay synchronous with the failed-persistence
+  rollback guard intact, and option rows only advance their persisted baseline after readback
+  confirms the write.
 - `isAppEnabled` is consolidated onto `SettingKey.isAppEnabled`. The status bar item and the
   Preferences toggle read/write it through `DefaultSettingsStore`. It means **"Appear
   Automatically"** (its label in both places): it owns the selection monitor's passive auto-show and
@@ -216,10 +223,17 @@ areas; stale debt notes are worse than none.
   native-to-JS callbacks after initial evaluation (issue #48) reject the promise bridge via a
   per-evaluation `exceptionHandler` and surface as `.toast(.error)` without waiting for the idle
   watchdog. This does not detect detached unhandled promise rejections.
-  JS bridge lifetime is JS-thread-owned (issues #46/#47). `PolicySession` invalidates its
-  `URLSession` through `FetchTaskBox.setCloseHandler` when the run ends, instead of leaking one
-  session, delegate, and its worker threads/Mach ports per async action. No block stored on a
-  `JSValue` and no off-thread closure retains a `JSContext`/`JSValue`: `nativeFetchBlock` and
+  JS bridge lifetime is JS-thread-owned (issues #46/#47). Production fetch reuses one static
+  redirect-validating `PolicySession` built from `URLSession.shared`; a non-shared injected session
+  lazily builds its own `PolicySession` on first fetch and invalidates it through
+  `FetchTaskBox.setCloseHandler` when the run ends, so non-fetch runs allocate no session and custom
+  sessions do not leak a delegate/worker threads/Mach ports. Normal `finish()` cleanup cancels any
+  request still in flight without invalidating the shared session, and `cancelAll()` cancels them
+  on abort. Response bodies stay raw `Data` (no `Data → String → Data` round-trip), with
+  `text()` and `json()` decoding lazily. Fetch completions post to the JS `CFRunLoop` and wake it
+  immediately; the async pump sleeps in at most 0.5 s slices (shorter near the deadline) while
+  cancellation and the timeout watchdog wake that same run loop rather than polling 20 times a
+  second. No block stored on a `JSValue` and no off-thread closure retains a `JSContext`/`JSValue`: `nativeFetchBlock` and
   `fetchResponse`'s `json()` resolve the context via `JSContext.current()` (the URLSession
   completion reaches it only through `WeakJSContextBox`), in-flight resolve/reject functions live in
   a JS-thread-owned `FetchResolvers` registry the completion touches only through `WeakRef` (the
@@ -298,7 +312,9 @@ areas; stale debt notes are worse than none.
 - `InlineResultEvaluator` caches at most 200 outcomes and 1 MiB. Only Calculate survives
   `endSession`; extension caches are session-scoped because time and randomness make persistent
   determinism unsafe. `null`/invalid outcomes are cached as not-applicable and are not retried
-  automatically; an explicit activation may start one fresh bounded evaluation.
+  automatically; an explicit activation may start one fresh bounded evaluation. Selection text/markup
+  fingerprints and resolved `matchInfo` are cached per presentation on `VisibilityMemo`, and
+  `JavaScriptAction.scriptCodeHash` avoids re-hashing source on every memo lookup.
 - The shared JavaScript execution gate rejects a request when its in-flight cap is reached rather
   than queueing it; inline queue waiting therefore surfaces as a failed preview. Visible-row
   prioritisation and a bounded queue remain follow-up work.
@@ -575,6 +591,12 @@ areas; stale debt notes are worse than none.
 
 - Anthropic in-stream error events fail the request, even after text deltas. The error card or
   toast uses a localized message without the provider error body.
+- CLI process waits are event-driven (`Process.terminationHandler` with a semaphore for captured
+  commands and a checked continuation for streaming) instead of polling; cancellation and timeout
+  terminate the process group. Streaming reuses one `JSONDecoder` for Codex JSONL lines.
+  `CLIExecutableCache` keeps its login-shell PATH for five minutes and still invalidates on refresh.
+  Configured Codex/Copilot models are loaded off-main by `AIConfigureForm`'s `.task` and folded into
+  its resolved model list, keeping `defaultModels` free of synchronous config-file reads.
 - The custom loading toast spinner respects macOS Reduce Motion. Reduced motion uses a static hourglass, and the animation is discarded if the setting changes during a run.
 - Apple Intelligence is gated by one availability source. `AppleIntelligenceAvailability`
   (`Sources/OpenClip/AI/AppleIntelligenceAvailability.swift`) folds the `#available(macOS 26.0, *)`

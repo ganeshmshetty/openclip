@@ -141,6 +141,30 @@ final class RunLoopBox: @unchecked Sendable {
     init(_ runLoop: CFRunLoop) { self.runLoop = runLoop }
 }
 
+/// Lets off-thread cancellation and timeout signals wake the JS thread's run loop once captured.
+final class RunLoopWakeUpBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var box: RunLoopBox?
+
+    func set(_ runLoop: CFRunLoop) {
+        let box = RunLoopBox(runLoop)
+        lock.lock()
+        self.box = box
+        lock.unlock()
+    }
+
+    func wake() {
+        lock.lock()
+        let box = self.box
+        lock.unlock()
+        if let box {
+            CFRunLoopWakeUp(box.runLoop)
+            // WakeUp drains work but does not end CFRunLoopRunInMode; stop it to resume the host loop.
+            CFRunLoopStop(box.runLoop)
+        }
+    }
+}
+
 /// Boxes effect state so `@convention(block)` closures capture a Sendable reference (region isolation checker in `Task.detached`).
 final class CollectedBox: @unchecked Sendable {
     var value: OpenClipJSHost.Collected
@@ -270,8 +294,13 @@ final class FetchTaskBox: @unchecked Sendable {
     func finish() {
         lock.lock()
         ended = true
+        let currentTasks = tasks
+        tasks.removeAll()
         let handler = takeCloseHandlerLocked()
         lock.unlock()
+        for task in currentTasks {
+            task.cancel()
+        }
         handler?()
     }
 
