@@ -124,7 +124,12 @@ areas; stale debt notes are worse than none.
   with 0600 POSIX permissions), replacing macOS Keychain to avoid code-signing ACL prompts.
   `AIServiceManager.cloudAPIKey` is `@Published`, backed by `SecretStore` (account `aiCloudAPIKey`);
   do not convert it back to `@AppStorage`. A one-time migration reads the old `UserDefaults`
-  `"aiCloudAPIKey"` key, then deletes it.
+  `"aiCloudAPIKey"` key, then deletes it. The legacy Keychain read is guarded by a persisted
+  completion flag (`openclip.secretStore.legacyKeychainMigrated`), so absent-file loads only probe
+  `SecItemCopyMatching` once. Preferences secret text fields (`AIConfigureForm`,
+  `DynamicActionConfigView`) update their drafts per keystroke but debounce `SecretStore` writes and
+  flush on submit, focus loss, and disappear; programmatic `AIServiceManager.cloudAPIKey` writes stay
+  synchronous with the failed-persistence rollback guard intact.
 - `isAppEnabled` is consolidated onto `SettingKey.isAppEnabled`. The status bar item and the
   Preferences toggle read/write it through `DefaultSettingsStore`. It means **"Appear
   Automatically"** (its label in both places): it owns the selection monitor's passive auto-show and
