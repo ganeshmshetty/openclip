@@ -758,6 +758,15 @@ lines by height interleaved multi-column text.
   permit until the synchronous AX work returns. At saturation, new work fails fast rather
   than adding abandoned threads. OS messaging timeouts and aggregate menu-walk deadlines
   still cannot forcibly terminate a synchronous call already executing.
+- Effect-door blocking work stays off the main actor. Image-file copy decodes and encodes
+  TIFF + PNG with ImageIO in a detached task before taking the pasteboard lease (SVG/special
+  formats fall back to `NSImage`/`SDImageSVGCoder` only when ImageIO cannot decode); shortcut
+  temp-file write and cleanup run detached with cleanup on both success and failure; and the
+  launch-time stale `.ics` purge runs detached. Firefox private-window detection and
+  SmartCut/SmartPaste AX work use `BoundedAXRunner` utility workers with fail-open deadlines
+  (0.2 s / 0.15 s). SmartCut rechecks the system-wide focused element/PID and the deadline
+  before setting `AXSelectedTextRange`, and ⌘X/⌘V are posted only after the bounded probe
+  returns.
 - Subprocess pipe reads are non-blocking (hang fix). `ShellProcessRunner` previously read stdout/
   stderr with blocking `readToEnd()` tasks and a `Task.sleep` watchdog, both can be starved, so a
   child (or grandchild) holding a pipe open could wedge the cooperative pool and hang the test

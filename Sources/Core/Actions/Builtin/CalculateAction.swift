@@ -5,6 +5,9 @@
 import Foundation
 
 public struct CalculateAction: ConfigurableAction {
+    private static let allowedCharacterSet = CharacterSet(charactersIn: "0123456789.+-*/%^() ")
+    private static let decimalTokenRegex = try? NSRegularExpression(pattern: #"[0-9]+(?:[.,][0-9]+)+"#)
+
     public let id = "builtin.calculate"
     public var title: String { String(localized: "Calculate") }
     public let preferenceIconName = "equal.circle"
@@ -76,17 +79,16 @@ public struct CalculateAction: ConfigurableAction {
         s = s.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
 
-        let allowed = CharacterSet(charactersIn: "0123456789.+-*/%^() ")
-        guard s.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
+        guard s.unicodeScalars.allSatisfy({ Self.allowedCharacterSet.contains($0) }) else { return nil }
 
         return s
     }
 
     /// Resolves '.' and ',' as decimal or thousands separators per token (US and European input).
-    private func normalizeSeparators(_ text: String) -> String {
+    func normalizeSeparators(_ text: String) -> String {
         guard text.contains(",") else { return text }
 
-        guard let regex = try? NSRegularExpression(pattern: #"[0-9]+(?:[.,][0-9]+)+"#) else {
+        guard let regex = Self.decimalTokenRegex else {
             return text
         }
 
