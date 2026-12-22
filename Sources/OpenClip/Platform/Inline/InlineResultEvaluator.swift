@@ -23,7 +23,7 @@ public final class InlineResultEvaluator {
     /// output, display-only policy, source app, and locale context.
     private struct MemoKey: Hashable {
         let textHash: Int
-        let textCount: Int
+        let textUTF8Count: Int
         let markupHash: Int
         let actionID: String
         let outputKind: String
@@ -32,6 +32,14 @@ public final class InlineResultEvaluator {
         let sourceAppID: String
         let fingerprint: Int
     }
+
+    private struct SelectionFingerprint: Sendable {
+        let textHash: Int
+        let textUTF8Count: Int
+        let markupHash: Int
+    }
+
+    private static let selectionFingerprintSlot = VisibilityMemo.Slot<SelectionFingerprint>("inlineResultEvaluator.selectionFingerprint.v1")
 
     private static let maxMemoizedEntries = 200
     private static let maxCachedBytes = 1024 * 1024
@@ -108,7 +116,7 @@ public final class InlineResultEvaluator {
     private func fingerprint(for action: any Action) -> Int {
         guard let javaScriptAction = Self.javaScriptAction(from: action) else { return 0 }
         var hasher = Hasher()
-        hasher.combine(javaScriptAction.scriptCode)
+        hasher.combine(javaScriptAction.scriptCodeHash)
         for option in javaScriptAction.actionOptions {
             hasher.combine(option.identifier)
             hasher.combine(javaScriptAction.optionStore.stringValue(actionID: javaScriptAction.id, option: option))
@@ -119,20 +127,31 @@ public final class InlineResultEvaluator {
     }
 
     private func memoKey(for action: any Action, context: ActionContext) -> MemoKey {
-        let text = context.selection.text
-        var markup = Hasher()
-        markup.combine(context.selection.html)
-        markup.combine(context.selection.rtf)
+        let fingerprint: SelectionFingerprint
+        if let cached = context.visibilityMemo.cached(Self.selectionFingerprintSlot) {
+            fingerprint = cached
+        } else {
+            let text = context.selection.text
+            var markup = Hasher()
+            markup.combine(context.selection.html)
+            markup.combine(context.selection.rtf)
+            fingerprint = SelectionFingerprint(
+                textHash: text.hashValue,
+                textUTF8Count: text.utf8.count,
+                markupHash: markup.finalize()
+            )
+            context.visibilityMemo.store(fingerprint, in: Self.selectionFingerprintSlot)
+        }
         return MemoKey(
-            textHash: text.hashValue,
-            textCount: text.count,
-            markupHash: markup.finalize(),
+            textHash: fingerprint.textHash,
+            textUTF8Count: fingerprint.textUTF8Count,
+            markupHash: fingerprint.markupHash,
             actionID: action.id,
             outputKind: action.chrome.outputKind.rawValue,
             displayOnly: action.chrome.displayOnly,
             isPureBuiltin: action is CalculateAction,
             sourceAppID: context.selection.sourceApp.bundleID ?? "",
-            fingerprint: fingerprint(for: action)
+            fingerprint: self.fingerprint(for: action)
         )
     }
 
@@ -213,19 +232,21 @@ public final class InlineResultEvaluator {
                     match: context.match,
                     visibilityMemo: context.visibilityMemo
                 )
-            } else if let match = action.matchInfo(for: context) {
-                matchedContext = ActionContext(
-                    selection: context.selection,
-                    modifiers: context.modifiers,
-                    isSecondaryClick: false,
-                    match: match,
-                    visibilityMemo: context.visibilityMemo
-                )
             } else {
+                let slot = VisibilityMemo.Slot<ActionMatchInfo?>("inlineResultEvaluator.matchInfo.\(action.id)")
+                let resolvedMatch: ActionMatchInfo?
+                if let cached = context.visibilityMemo.cached(slot) {
+                    resolvedMatch = cached
+                } else {
+                    let resolved = action.matchInfo(for: context)
+                    context.visibilityMemo.store(resolved, in: slot)
+                    resolvedMatch = resolved
+                }
                 matchedContext = ActionContext(
                     selection: context.selection,
                     modifiers: context.modifiers,
                     isSecondaryClick: false,
+                    match: resolvedMatch,
                     visibilityMemo: context.visibilityMemo
                 )
             }
