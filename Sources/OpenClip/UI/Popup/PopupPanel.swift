@@ -72,8 +72,12 @@ public class PopupPanel: NSPanel {
     override public var canBecomeMain: Bool { allowsKey }
 
     /// Root view. The transparent shadow ring is excluded from hit-testing so clicks there reach the window beneath.
-    public final class ContentView: NSHostingView<PopupView> {
+    public final class ContentView: NSHostingView<AnyView> {
         private var trackingAreaRef: NSTrackingArea?
+
+        public convenience init(rootView: PopupView) {
+            self.init(rootView: AnyView(rootView))
+        }
 
         /// Hover tracking for when OpenClip is inactive (e.g. over another app's fullscreen Space): event
         /// monitors and `.onHover` do not fire there. The controller recomputes from the live pointer,
