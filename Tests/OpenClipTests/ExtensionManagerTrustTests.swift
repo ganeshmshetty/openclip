@@ -629,4 +629,42 @@ final class ExtensionManagerTrustTests: XCTestCase {
         // Two per-package store lookups plus one final checkForUpdates refresh — not one refresh per package.
         XCTAssertEqual(fetchCalls - afterInitialCheck, 3)
     }
+
+    @MainActor
+    func testUpdateManagerIgnoresVersionsFromLegacyManifestFilenames() async throws {
+        // A folder with only extension.json is not a manifest the loader recognizes; it must not
+        // hide the loaded package's version.
+        let legacyDir = tempDir.appendingPathComponent("a_legacy.openclipext")
+        try FileManager.default.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+        try """
+        {"identifier":"com.t.legacyupd","name":"Legacy","version":"9.0.0","actions":[
+            {"title":"Run","type":"shell","script":"main.sh"}]}
+        """.write(to: legacyDir.appendingPathComponent("extension.json"), atomically: true, encoding: .utf8)
+
+        try writePackage(packageID: "com.t.legacyupd", name: "z_loaded", version: "1.0.0")
+        let item = ExtensionItem(
+            id: "com.t.legacyupd",
+            name: "Legacy",
+            description: "",
+            author: "",
+            icon: "",
+            downloadCount: 0,
+            downloadURL: "https://getopenclip.app/packages/legacy.zip",
+            version: "2.0.0"
+        )
+        let manager = ExtensionUpdateManager(
+            settings: MemorySettingsStore(),
+            appVersionProvider: { "9.0.0" },
+            extensionsDirectory: { self.tempDir },
+            fetchPage: { page, _ in
+                guard page == 1 else { return nil }
+                return ExtensionsPageResponse(extensions: [item], page: 1, totalPages: 1, totalCount: 1)
+            },
+            installRemote: { _, _ in [] }
+        )
+
+        await manager.checkForUpdates()
+        XCTAssertEqual(manager.updatableExtensions.map(\.installedVersion), ["1.0.0"])
+        XCTAssertEqual(manager.updatablePackageIDs, ["com.t.legacyupd"])
+    }
 }
