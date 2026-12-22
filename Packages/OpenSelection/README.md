@@ -32,17 +32,15 @@ ZERO third-party dependencies — built entirely on Apple system frameworks (`Ap
 
 ## Installation
 
-### Swift Package Manager
+### Local package
 
-In `Package.swift`:
+OpenSelection is vendored in this repository at `Packages/OpenSelection` and linked by the app through the local package entry in `project.yml`.
 
-```swift
-dependencies: [
-    .package(url: "https://github.com/ganeshmshetty/OpenSelection.git", from: "0.1.0")
-]
+Run its tests with:
+
+```bash
+swift test --package-path Packages/OpenSelection
 ```
-
-Or in Xcode, add the package dependency pointing to the repository.
 
 ---
 
@@ -53,8 +51,8 @@ Or in Xcode, add the package dependency pointing to the repository.
 ```swift
 import OpenSelection
 
-if let text = await OpenSelection.selectedText() {
-    print("Selected text: \(text)")
+if let selection = await OpenSelection.selection() {
+    print("Selected text: \(selection.text)")
 }
 ```
 
@@ -63,16 +61,24 @@ if let text = await OpenSelection.selectedText() {
 ```swift
 import OpenSelection
 
-if let result = await OpenSelection.current() {
-    print("Text: \(result.text)")
-    if let bounds = result.bounds {
+let center = SelectionCenter()
+switch await center.capture(formats: .rich) {
+case .selected(let selection):
+    print("Text: \(selection.text)")
+    if let bounds = selection.bounds {
         print("Screen bounds: \(bounds)")
     }
-    if let html = result.html {
+    if let html = selection.rich?.html {
         print("HTML: \(html)")
     }
-    print("Strategy used: \(result.strategy)")
-    print("Source app: \(result.sourceApp?.localizedName ?? "unknown")")
+    print("Source: \(selection.source.rawValue)")
+    print("App: \(selection.app.name ?? selection.app.bundleID ?? "unknown")")
+case .empty:
+    print("No selection")
+case .blocked(let reason):
+    print("Blocked: \(reason.rawValue)")
+case .failed(let reason):
+    print("Failed: \(reason.rawValue)")
 }
 ```
 
@@ -81,55 +87,42 @@ if let result = await OpenSelection.current() {
 ```swift
 import OpenSelection
 
-var config = SelectionConfiguration.default
-config.axReadTimeout = 0.3
-config.pasteboardCopyTimeout = 0.2
+var configuration = SelectionCenter.Configuration.default
+configuration.timeout = 0.3
+configuration.maxTextLength = 1_000_000
 
-let result = await OpenSelection.retrieve(
-    configuration: config,
-    allowCopyFallback: true
-)
+let center = SelectionCenter(configuration: configuration)
+let selection = await center.current()
 ```
 
-### Pluggable Logging
+### Diagnostics
 
 ```swift
 import OpenSelection
+import OpenSelectionDiagnostics
 
-OpenSelection.logger = { message in
-    print("[CustomLog] \(message)")
-}
+let sink = OSLogSink(subsystem: "com.example.app", minimumLevel: .info)
+let center = SelectionCenter(diagnostics: sink)
 ```
+
+Hosts can implement `DiagnosticSink` to route structured events to their own logger.
 
 ### Passive Monitoring
 
-`OpenSelectionMonitor` rejects mouse gestures whose initial window moved, resized or disappeared
-before release, and cancels pending reads on a new press or application activation. Its copy
-fallback uses `AutomaticCopyCapture`: an enabled Command-C menu shortcut must be available before
-it invokes Copy. Shortcut matching ignores translated titles and selectors. The AX menu walk
-runs off the main actor with a 150 ms aggregate deadline (or the configured `axReadTimeout`, if
-shorter), per-message timeouts and at most one probe in flight. Cancellation, the frontmost PID
-and the existing overlay guard are checked before copying. Logs include only the trigger/PID,
-never selection or clipboard contents.
-
-Applications with their own gesture monitor can use the same capture seam:
+Use `SelectionCenter.events(on:)` to receive selection events from the built-in monitor:
 
 ```swift
-let coordinator = SelectionRetrievalCoordinator(copyCapture: { trigger in
-    await AutomaticCopyCapture.capture(trigger: trigger)
-})
+let center = SelectionCenter()
+for await event in center.events(on: [.drag, .multiClick, .keyboard]) {
+    if case .selected(let selection) = event.outcome {
+        print(selection.text)
+    }
+}
 ```
 
-`SelectionGestureWindow.at(_:)` accepts AppKit screen coordinates and captures a window ID/frame;
-compare its frame with `SelectionGestureWindow.currentFrame(for:)` on release. This filters
-window moves even when the focused editor still exposes an old selection. Missing initial
-window metadata leaves ordinary selection detection intact. A window moved away and back to
-exactly its original frame, or a custom control drag, is not classified by this geometry check.
+The monitor rejects gestures whose initial window moved, resized, or disappeared before release, cancels pending reads on a new press or application activation, and requires an enabled Command-C shortcut before copy fallback. It checks cancellation, the frontmost app, and overlay state before copying. Logs include only trigger and PID metadata, never selection or clipboard contents.
 
-Passive copy fails closed when the shortcut cannot be verified. This does **not** add a mandatory
-menu pre-gate to `SelectionRetrievalCoordinator`, `PasteboardCopyEngine` or `OpenSelection.current()`:
-explicit requests keep their existing behavior for copy-only apps with incomplete AX menus.
-Clients that replace the monitor's `coordinator` also take responsibility for its copy policy.
+Explicit `SelectionCenter.current()` requests keep the existing copy fallback behavior for copy-only apps with incomplete accessibility menus. Callers that supply their own capture options are responsible for their copy policy.
 
 ---
 
