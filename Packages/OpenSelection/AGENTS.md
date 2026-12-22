@@ -148,7 +148,7 @@ If an AX strategy (`.axTextControl` or `.axWebArea`) returns substantial plain t
 
 ### 7. Logging & Privacy Standards
 
-OpenSelection uses `OpenSelectionLogging` (`os.Logger(subsystem: "com.openselection", category: "retrieval")`), pluggable via `OpenSelectionLogging.logger`:
+OpenSelection emits structured, content-free diagnostic events through a per-instance `DiagnosticSink` passed to `SelectionCenter(diagnostics:)`. The `OpenSelectionDiagnostics` product provides reusable sinks (`OSLogSink`, `RingBufferSink`, and `SignpostSink`), and hosts can supply their own sink:
 
 - **NEVER log selected text, clipboard contents, or document fragments.**
 - Only log PIDs, bundle IDs, strategy names, geometry coordinates, and timeout events.
