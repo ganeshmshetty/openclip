@@ -57,9 +57,25 @@ struct ResultCardSizingMetrics: Equatable {
     let naturalContentHeight: CGFloat
 }
 
-private struct ResultCardSizingCache {
-    let input: ResultCardSizingInput
-    let metrics: ResultCardSizingMetrics
+@MainActor
+final class ResultCardSizingMemo {
+    private var cachedInput: ResultCardSizingInput?
+    private var cachedMetrics: ResultCardSizingMetrics?
+    private(set) var calculationCount = 0
+
+    func metrics(
+        for input: ResultCardSizingInput,
+        compute: (ResultCardSizingInput) -> ResultCardSizingMetrics
+    ) -> ResultCardSizingMetrics {
+        if let cachedInput, cachedInput == input, let cachedMetrics {
+            return cachedMetrics
+        }
+        let metrics = compute(input)
+        calculationCount += 1
+        cachedInput = input
+        cachedMetrics = metrics
+        return metrics
+    }
 }
 
 enum ResultCardImagePreview {
@@ -301,7 +317,7 @@ public struct ResultCardView: View {
     @State private var showsDiff = false
     /// Measured height of the rendered Markdown body; nil until the first layout pass reports it.
     @State private var renderedBodyHeight: CGFloat?
-    @State private var sizingCache: ResultCardSizingCache?
+    @State private var sizingMemo = ResultCardSizingMemo()
     /// Set once the user works the toggle, so a later payload update can't override their choice.
     @State private var didChooseDiffMode = false
     /// Makes `.began` fire once per drag.
@@ -453,16 +469,11 @@ public struct ResultCardView: View {
         .onAppear {
             if showsFollowUp { isFollowUpFocused = true } else { isCardFocused = true }
             refreshDiff()
-            updateSizingCache(for: currentSizingInput)
         }
         .onChange(of: payload) { _, _ in
             refreshDiff()
             // A new answer invalidates the previous Markdown measurement.
             renderedBodyHeight = nil
-            updateSizingCache(for: currentSizingInput)
-        }
-        .onChange(of: currentSizingInput) { _, input in
-            updateSizingCache(for: input)
         }
         .onKeyPress(.escape) {
             handleEscape()
@@ -759,23 +770,53 @@ public struct ResultCardView: View {
     }
 
     private var currentSizingMetrics: ResultCardSizingMetrics {
-        let input = currentSizingInput
-        if let cache = sizingCache, cache.input == input {
-            return cache.metrics
+        sizingMemo.metrics(for: currentSizingInput) { input in
+            Self.sizingMetrics(for: input)
         }
-        return Self.sizingMetrics(for: input)
-    }
-
-    private func updateSizingCache(for input: ResultCardSizingInput) {
-        guard sizingCache?.input != input else { return }
-        sizingCache = ResultCardSizingCache(
-            input: input,
-            metrics: Self.sizingMetrics(for: input)
-        )
     }
 
     static func sizingMetrics(for input: ResultCardSizingInput) -> ResultCardSizingMetrics {
         let scale = input.scale
+        if input.isUserSized, let maxSize = input.maxSize {
+            let effectiveFileKind: FileOutputKind? = input.fileKind.map { kind in
+                if kind == .text, input.previewFileTextFailed { return .other }
+                return kind
+            }
+            let width: CGFloat
+            if let kind = effectiveFileKind {
+                switch kind {
+                case .image, .pdf:
+                    width = maxSize.width
+                case .text:
+                    width = Self.cardWidth(
+                        naturalTextWidth: 0,
+                        showsFollowUp: input.showsFollowUp,
+                        isUserSized: true,
+                        userWidth: maxSize.width,
+                        scale: scale
+                    )
+                case .other:
+                    width = max(maxSize.width, 340 * scale)
+                }
+            } else {
+                width = Self.cardWidth(
+                    naturalTextWidth: 0,
+                    showsFollowUp: input.showsFollowUp,
+                    isUserSized: true,
+                    userWidth: maxSize.width,
+                    scale: scale
+                )
+            }
+            return ResultCardSizingMetrics(
+                width: width,
+                height: maxSize.height,
+                naturalTextWidth: 0,
+                naturalHeaderWidth: 0,
+                fileTextNaturalWidth: 0,
+                fileTextMeasuredHeight: 0,
+                naturalContentHeight: 0
+            )
+        }
         let inset = Self.horizontalTextInset * scale
         let headerTotalHeight = Self.headerTotalHeight * scale
         let baseBottomInset = Self.baseBottomInset * scale
@@ -1406,7 +1447,7 @@ public struct ResultCardView: View {
                 effectiveTheme: effectiveTheme,
                 colorScheme: colorScheme,
                 help: String(localized: "Copy the file to the clipboard and close (⌘C)"),
-                accessibilityLabel: "Copy file and close",
+                accessibilityLabel: String(localized: "Copy file and close"),
                 action: { onCopy() }
             ) { _ in
                 HStack(spacing: 4 * scale) {
@@ -1429,7 +1470,7 @@ public struct ResultCardView: View {
                 colorScheme: colorScheme,
                 tint: .accentColor,
                 help: String(localized: "Save the file to your configured save location and close (⏎)"),
-                accessibilityLabel: "Save file and close",
+                accessibilityLabel: String(localized: "Save file and close"),
                 action: { (onSave ?? onPaste)() }
             ) { _ in
                 HStack(spacing: 4 * scale) {
@@ -1465,6 +1506,18 @@ public struct ResultCardView: View {
         }
     }
 
+    enum PDFFilePreviewState {
+        case loading
+        case failed
+        case ready(PDFDocument)
+    }
+
+    static func pdfFilePreviewState(document: PDFDocument?, loadFailed: Bool) -> PDFFilePreviewState {
+        if loadFailed { return .failed }
+        guard let document else { return .loading }
+        return .ready(document)
+    }
+
     @ViewBuilder
     private func filePreviewBody(_ file: FileOutputPayload) -> some View {
         switch effectiveFileKind(file) {
@@ -1472,12 +1525,17 @@ public struct ResultCardView: View {
             imageFileBody(file)
                 .fileExportDrag(file.url)
         case .pdf:
-            if previewPDFLoadFailed {
+            switch Self.pdfFilePreviewState(document: previewPDFDocument, loadFailed: previewPDFLoadFailed) {
+            case .failed:
                 genericFileBody(file)
                     .fileExportDrag(file.url)
-            } else {
+            case .loading:
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity, maxHeight: 100 * scale)
+            case .ready(let document):
                 framedPreviewBody {
-                    PDFPreviewView(url: file.url, document: previewPDFDocument)
+                    PDFPreviewView(url: file.url, document: document)
                 } caption: {
                     // Drag-out lives on the caption: a drag on the page belongs to the preview (e.g. PDF text selection).
                     fileCaption(file)
