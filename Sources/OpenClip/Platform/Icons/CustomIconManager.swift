@@ -39,11 +39,40 @@ public final class CustomIconManager: ObservableObject, Sendable {
     public let directoryURL: URL
 
     @Published public private(set) var customIcons: [String] = []
+    private var scanGeneration = 0
 
     public init(directoryURL: URL = Constants.customIconsDirectory) {
         self.directoryURL = directoryURL
-        ensureDirectoryExists()
-        scanCustomIcons()
+        Task { [weak self] in
+            await self?.loadInitialIcons()
+        }
+    }
+
+    private func loadInitialIcons() async {
+        let generation = scanGeneration
+        let directoryURL = self.directoryURL
+        let ids = await Task.detached(priority: .utility) { () -> [String] in
+            let fm = FileManager.default
+            if !fm.fileExists(atPath: directoryURL.path) {
+                try? fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+            }
+            guard let contents = try? fm.contentsOfDirectory(
+                at: directoryURL,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            ) else { return [] }
+            let sorted = contents.filter { url in
+                let ext = "." + url.pathExtension.lowercased()
+                return Constants.imageExtensions.contains(ext)
+            }.sorted { urlA, urlB in
+                let dateA = (try? urlA.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date.distantPast
+                let dateB = (try? urlB.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date.distantPast
+                return dateA > dateB
+            }
+            return sorted.map { "\(Constants.customIconPrefix)\($0.lastPathComponent)" }
+        }.value
+        guard generation == scanGeneration else { return }
+        customIcons = ids
     }
 
     public func ensureDirectoryExists() {
@@ -54,6 +83,7 @@ public final class CustomIconManager: ObservableObject, Sendable {
 
     /// Scans the custom icons directory for image files, sorting most-recent first.
     public func scanCustomIcons() {
+        scanGeneration += 1
         ensureDirectoryExists()
 
         guard let contents = try? FileManager.default.contentsOfDirectory(

@@ -40,11 +40,11 @@ public enum StoreSort: String, CaseIterable, Identifiable, Sendable {
 
 @MainActor
 public final class ExtensionsStoreViewModel: ObservableObject {
-    @Published public var searchQuery: String = ""
-    @Published public var extensions: [ExtensionItem] = []
-    @Published public var featuredItems: [ExtensionItem] = []
-    @Published public var newItems: [ExtensionItem] = []
-    @Published public var selectedSort: StoreSort = .featured
+    @Published public var searchQuery: String = "" { didSet { invalidateDerivedCache() } }
+    @Published public var extensions: [ExtensionItem] = [] { didSet { invalidateDerivedCache() } }
+    @Published public var featuredItems: [ExtensionItem] = [] { didSet { invalidateDerivedCache() } }
+    @Published public var newItems: [ExtensionItem] = [] { didSet { invalidateDerivedCache() } }
+    @Published public var selectedSort: StoreSort = .featured { didSet { invalidateDerivedCache() } }
     @Published public var isLoading: Bool = false
     @Published public var currentPage: Int = 1
     @Published public var totalPages: Int = 1
@@ -166,43 +166,78 @@ public final class ExtensionsStoreViewModel: ObservableObject {
         return windowed + remaining.prefix(minimum - windowed.count)
     }
 
+    private struct DerivedCache {
+        var featuredSection: [ExtensionItem]?
+        var newDisplay: [ExtensionItem]?
+        var newSection: [ExtensionItem]?
+        var remainingAll: [ExtensionItem]?
+        var lastRenderedID: String?
+        var lastRenderedComputed = false
+        var displayed: [ExtensionItem]?
+        var flatDisplayed: [ExtensionItem]?
+    }
+
+    private var derived = DerivedCache()
+
+    private func invalidateDerivedCache() {
+        derived = DerivedCache()
+    }
+
     /// Curated picks for the Featured section.
     public var featuredSectionItems: [ExtensionItem] {
+        if let cached = derived.featuredSection { return cached }
+        let value: [ExtensionItem]
         if !featuredItems.isEmpty {
-            return Array(featuredItems.prefix(4))
+            value = Array(featuredItems.prefix(4))
+        } else {
+            let byID = Dictionary(extensions.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+            let curated = Self.curatedFeaturedIDs.compactMap { byID[$0.lowercased()] }
+            value = Array(curated.prefix(4))
         }
-        let byID = Dictionary(extensions.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-        let curated = Self.curatedFeaturedIDs.compactMap { byID[$0.lowercased()] }
-        return Array(curated.prefix(4))
+        derived.featuredSection = value
+        return value
     }
 
     /// Full New list (with the `minimumNewCount` floor). Never empty while the catalogue has items.
     public var newDisplayItems: [ExtensionItem] {
+        if let cached = derived.newDisplay { return cached }
         var seen = Set<String>()
         let pool = (newItems + extensions).filter { seen.insert($0.id.lowercased()).inserted }
-        return Self.newSelection(pool)
+        let value = Self.newSelection(pool)
+        derived.newDisplay = value
+        return value
     }
 
     /// Four showcase items: new releases first, then updates.
     public var newSectionItems: [ExtensionItem] {
+        if let cached = derived.newSection { return cached }
         // A featured extension may also be new; keep it here so the New list stays complete.
         var seen = Set<String>()
         let pool = (newItems + extensions).filter { seen.insert($0.id.lowercased()).inserted }
         let recent = Self.sorted(pool, by: .recentlyAdded, apiNewItems: newItems)
-        return Array(recent.prefix(4))
+        let value = Array(recent.prefix(4))
+        derived.newSection = value
+        return value
     }
 
     /// Remaining items for "All Extensions", minus those showcased above.
     public var remainingAllSectionItems: [ExtensionItem] {
+        if let cached = derived.remainingAll { return cached }
         let showcased = Set(featuredSectionItems.map { $0.id.lowercased() } + newSectionItems.map { $0.id.lowercased() })
-        return extensions.filter { !showcased.contains($0.id.lowercased()) }
+        let value = extensions.filter { !showcased.contains($0.id.lowercased()) }
+        derived.remainingAll = value
+        return value
     }
 
     /// ID of the last rendered item; triggers pagination. Falls back through empty sections.
     public var lastRenderedSectionedItemID: String? {
-        remainingAllSectionItems.last?.id
+        if derived.lastRenderedComputed { return derived.lastRenderedID }
+        let value = remainingAllSectionItems.last?.id
             ?? newSectionItems.last?.id
             ?? featuredSectionItems.last?.id
+        derived.lastRenderedID = value
+        derived.lastRenderedComputed = true
+        return value
     }
 
     /// True when the given item is the final rendered item in the sectioned storefront.
@@ -292,15 +327,25 @@ public final class ExtensionsStoreViewModel: ObservableObject {
     deinit { searchTask?.cancel() }
 
     public var displayedExtensions: [ExtensionItem] {
-        Self.sorted(extensions, by: selectedSort, apiNewItems: newItems)
+        if let cached = derived.displayed { return cached }
+        let value = Self.sorted(extensions, by: selectedSort, apiNewItems: newItems)
+        derived.displayed = value
+        return value
     }
 
     /// Rows for the flat store list. New uses the New selection to match the website; searches use only API results.
     public var flatDisplayedExtensions: [ExtensionItem] {
+        if let cached = derived.flatDisplayed { return cached }
         let ordered = displayedExtensions
-        guard selectedSort == .recentlyAdded,
-              searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return ordered }
-        return newDisplayItems
+        let value: [ExtensionItem]
+        if selectedSort == .recentlyAdded,
+           searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            value = newDisplayItems
+        } else {
+            value = ordered
+        }
+        derived.flatDisplayed = value
+        return value
     }
 
     /// Debounced, cancellable search for per-keystroke changes; called from `onChange(of: searchQuery)`.
@@ -408,9 +453,41 @@ private struct StoreSectionRow: Identifiable {
 
 public struct ExtensionStoreView: View {
     @ObservedObject var viewModel: ExtensionsStoreViewModel
+    @ObservedObject private var coordinator = ActionCoordinator.shared
+    @ObservedObject private var updateManager = ExtensionUpdateManager.shared
 
     public init(viewModel: ExtensionsStoreViewModel) {
         self.viewModel = viewModel
+    }
+
+    /// Lowercased package/action IDs and their dotted prefixes, computed once per list render.
+    private var installedPackageIDs: Set<String> {
+        var ids = Set<String>()
+        for action in coordinator.actions {
+            let actionID = action.id.lowercased()
+            ids.insert(actionID)
+            if let packageID = ActionIdentity.extensionPackageID(of: action) {
+                ids.insert(packageID.lowercased())
+            }
+            var prefix = ""
+            for component in actionID.split(separator: ".") {
+                prefix = prefix.isEmpty ? String(component) : "\(prefix).\(component)"
+                ids.insert(prefix)
+            }
+        }
+        return ids
+    }
+
+    private var updatablePackageIDs: Set<String> {
+        Set(updateManager.updatablePackageIDs.map { $0.lowercased() })
+    }
+
+    private func isInstalled(_ item: ExtensionItem, in installedIDs: Set<String>) -> Bool {
+        installedIDs.contains(item.id.lowercased())
+    }
+
+    private func hasUpdate(_ item: ExtensionItem, installedIDs: Set<String>, updatableIDs: Set<String>) -> Bool {
+        isInstalled(item, in: installedIDs) && updatableIDs.contains(item.id.lowercased())
     }
 
     private var isSearching: Bool {
@@ -534,7 +611,9 @@ public struct ExtensionStoreView: View {
     }
 
     private var sectionedAllStoreContent: some View {
-        ScrollView {
+        let installedIDs = installedPackageIDs
+        let updatableIDs = updatablePackageIDs
+        return ScrollView {
             LazyVStack(spacing: 0) {
                 storeHeroHeader
 
@@ -544,33 +623,35 @@ public struct ExtensionStoreView: View {
                         if index > 0 {
                             rowDivider
                         }
-                        storeRow(ext)
+                        storeRow(ext, installedIDs: installedIDs, updatableIDs: updatableIDs)
                     }
                 }
 
                 if !viewModel.newSectionItems.isEmpty {
                     sectionHeader(String(localized: "New"))
                     // New may repeat a Featured item; namespace row IDs so SwiftUI doesn't drop the duplicate.
-                    ForEach(viewModel.newSectionItems.map { StoreSectionRow(section: "new", item: $0) }) { row in
+                    let newItems = viewModel.newSectionItems
+                    ForEach(newItems.map { StoreSectionRow(section: "new", item: $0) }) { row in
                         let ext = row.item
-                        let index = viewModel.newSectionItems.firstIndex { $0.id == ext.id } ?? 0
+                        let index = newItems.firstIndex { $0.id == ext.id } ?? 0
                         if index > 0 {
                             rowDivider
                         }
-                        storeRow(ext)
+                        storeRow(ext, installedIDs: installedIDs, updatableIDs: updatableIDs)
                     }
                 }
 
                 if !viewModel.remainingAllSectionItems.isEmpty {
+                    let remaining = viewModel.remainingAllSectionItems
                     sectionHeader(
                         String(localized: "All Extensions"),
-                        count: viewModel.remainingAllSectionItems.count
+                        count: remaining.count
                     )
-                    ForEach(Array(viewModel.remainingAllSectionItems.enumerated()), id: \.element.id) { index, ext in
+                    ForEach(Array(remaining.enumerated()), id: \.element.id) { index, ext in
                         if index > 0 {
                             rowDivider
                         }
-                        storeRow(ext)
+                        storeRow(ext, installedIDs: installedIDs, updatableIDs: updatableIDs)
                     }
                 }
             }
@@ -586,13 +667,22 @@ public struct ExtensionStoreView: View {
             .padding(.trailing, 14)
     }
 
-    private func storeRow(_ ext: ExtensionItem) -> some View {
-        ExtensionCardView(item: ext, isFeatured: viewModel.isFeatured(ext))
-            .onAppear {
-                if viewModel.shouldTriggerSectionedPagination(for: ext.id) {
-                    Task { await viewModel.fetchNextPage() }
-                }
+    private func storeRow(
+        _ ext: ExtensionItem,
+        installedIDs: Set<String>,
+        updatableIDs: Set<String>
+    ) -> some View {
+        ExtensionCardView(
+            item: ext,
+            isFeatured: viewModel.isFeatured(ext),
+            isInstalled: isInstalled(ext, in: installedIDs),
+            hasUpdate: hasUpdate(ext, installedIDs: installedIDs, updatableIDs: updatableIDs)
+        )
+        .onAppear {
+            if viewModel.shouldTriggerSectionedPagination(for: ext.id) {
+                Task { await viewModel.fetchNextPage() }
             }
+        }
     }
 
     private var flatSectionTitle: String {
@@ -610,24 +700,32 @@ public struct ExtensionStoreView: View {
     }
 
     private var flatStoreContent: some View {
-        ScrollView {
+        let installedIDs = installedPackageIDs
+        let updatableIDs = updatablePackageIDs
+        return ScrollView {
             LazyVStack(spacing: 0) {
                 if !isSearching {
                     storeHeroHeader
                 }
 
-                sectionHeader(flatSectionTitle, count: viewModel.flatDisplayedExtensions.count)
+                let shown = viewModel.flatDisplayedExtensions
+                sectionHeader(flatSectionTitle, count: shown.count)
 
-                ForEach(Array(viewModel.flatDisplayedExtensions.enumerated()), id: \.element.id) { index, ext in
+                ForEach(Array(shown.enumerated()), id: \.element.id) { index, ext in
                     if index > 0 {
                         rowDivider
                     }
-                    ExtensionCardView(item: ext, isFeatured: viewModel.isFeatured(ext))
-                        .onAppear {
-                            if viewModel.shouldTriggerFlatPagination(for: ext.id) {
-                                Task { await viewModel.fetchNextPage() }
-                            }
+                    ExtensionCardView(
+                        item: ext,
+                        isFeatured: viewModel.isFeatured(ext),
+                        isInstalled: isInstalled(ext, in: installedIDs),
+                        hasUpdate: hasUpdate(ext, installedIDs: installedIDs, updatableIDs: updatableIDs)
+                    )
+                    .onAppear {
+                        if viewModel.shouldTriggerFlatPagination(for: ext.id) {
+                            Task { await viewModel.fetchNextPage() }
                         }
+                    }
                 }
             }
             .padding(.horizontal, 12)

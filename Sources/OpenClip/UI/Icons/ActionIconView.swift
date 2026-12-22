@@ -249,36 +249,123 @@ public struct ActionIconView: View {
                         .frame(maxWidth: 136 * scale)
                 }
             case .url(let url):
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image
-                            .resizable()
-                            .aspectRatio(contentMode: .fit)
-                            .frame(maxWidth: targetDimension * 1.15, maxHeight: targetDimension * 1.15)
-                    } else if phase.error != nil {
-                        Image(systemName: "exclamationmark.triangle")
-                            .font(.system(size: targetDimension * 0.9, weight: .regular))
-                    } else {
-                        ProgressView()
-                            .controlSize(.mini)
-                            .frame(width: targetDimension, height: targetDimension)
-                    }
-                }
-                .frame(minWidth: targetDimension, minHeight: targetDimension, alignment: .center)
+                BoundedRemoteActionIconView(url: url, targetDimension: targetDimension)
             case .local(let url):
-                if let nsImage = LocalIconCache.shared.image(for: url) {
-                    Image(nsImage: nsImage)
-                        .resizable()
-                        .renderingMode(nsImage.isTemplate ? .template : .original)
-                        .aspectRatio(contentMode: .fit)
-                        .frame(maxWidth: targetDimension * 1.18, maxHeight: targetDimension * 1.18)
-                } else {
-                    Image(systemName: "questionmark.square")
-                        .font(.system(size: targetDimension, weight: .regular))
-                }
+                AsyncLocalActionIconView(url: url, targetDimension: targetDimension)
             }
         }
         .frame(minHeight: targetDimension, alignment: .center)
+    }
+}
+
+@MainActor
+private final class BoundedRemoteActionIconCache {
+    private final class Entry {
+        let image: NSImage
+        init(_ image: NSImage) { self.image = image }
+    }
+
+    static let shared = BoundedRemoteActionIconCache()
+    private let cache = NSCache<NSString, Entry>()
+
+    private init() {
+        cache.countLimit = 64
+        cache.totalCostLimit = 16 * 1024 * 1024
+    }
+
+    func image(for url: URL) -> NSImage? {
+        cache.object(forKey: url.absoluteString as NSString)?.image
+    }
+
+    func store(_ image: NSImage, for url: URL) {
+        let cost = Int(max(1, image.size.width * image.size.height * 4))
+        cache.setObject(Entry(image), forKey: url.absoluteString as NSString, cost: cost)
+    }
+}
+
+private struct BoundedRemoteActionIconView: View {
+    let url: URL
+    let targetDimension: CGFloat
+    @State private var image: NSImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: targetDimension * 1.15, maxHeight: targetDimension * 1.15)
+            } else if failed {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.system(size: targetDimension * 0.9, weight: .regular))
+            } else {
+                ProgressView()
+                    .controlSize(.mini)
+                    .frame(width: targetDimension, height: targetDimension)
+            }
+        }
+        .task(id: url.absoluteString) {
+            image = nil
+            failed = false
+            if let cached = BoundedRemoteActionIconCache.shared.image(for: url) {
+                image = cached
+                return
+            }
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                guard !Task.isCancelled else { return }
+                if let decoded = NSImage(data: data) {
+                    BoundedRemoteActionIconCache.shared.store(decoded, for: url)
+                    image = decoded
+                    failed = false
+                } else {
+                    image = nil
+                    failed = true
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                image = nil
+                failed = true
+            }
+        }
+    }
+}
+
+private struct AsyncLocalActionIconView: View {
+    let url: URL
+    let targetDimension: CGFloat
+    @ObservedObject private var cache = LocalIconCache.shared
+    @State private var image: NSImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .renderingMode(image.isTemplate ? .template : .original)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: targetDimension * 1.18, maxHeight: targetDimension * 1.18)
+            } else {
+                Image(systemName: failed ? "questionmark.square" : "photo")
+                    .font(.system(size: targetDimension, weight: .regular))
+                    .opacity(failed ? 1 : 0.45)
+            }
+        }
+        .task(id: "\(url.path)#\(cache.generation)") {
+            image = nil
+            failed = false
+            if let loaded = await cache.imageAsync(for: url) {
+                guard !Task.isCancelled else { return }
+                image = loaded
+                failed = false
+            } else {
+                guard !Task.isCancelled else { return }
+                image = nil
+                failed = true
+            }
+        }
     }
 }
 

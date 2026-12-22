@@ -61,8 +61,9 @@ public struct ActionEditorPage: View {
     // Manifest-backed state: the target action lives in an extension manifest package.
     @State private var manifestState: LocatedManifest?
     @State private var logicEditable: Bool = false
-    // Non-builtin action with no locatable manifest (standalone script): stay read-only rather than drop edits.
+    /// Non-builtin action with no locatable manifest (standalone script): stay read-only rather than drop edits.
     @State private var manifestMissing: Bool = false
+    @State private var cachedCanProduceTextOutput: Bool?
     /// Why the last Save failed; shown inline above the buttons.
     @State private var saveErrorMessage: String?
     @State private var aliasText: String = ""
@@ -211,20 +212,30 @@ public struct ActionEditorPage: View {
     }
 
     private var canProduceTextOutput: Bool {
+        cachedCanProduceTextOutput ?? false
+    }
+
+    /// Pure/off-main output-capability calculation. Disk reads only happen when called from the
+    /// detached manifest/script loader, never from `body`.
+    nonisolated static func computeCanProduceTextOutput(
+        for action: any Action,
+        manifestState: LocatedManifest?,
+        customIsOpenURL: Bool
+    ) -> Bool {
         // Informational items never deliver, so delivery settings are inactive and hidden.
         if action.chrome.displayOnly { return false }
         // AI presets stream through the controller's AI flow, not the ordinary delivery preference.
-        if isAIPreset { return false }
+        if ActionIdentity.isAIPreset(action) { return false }
         if action.chrome.outputKind == .text || action.chrome.outputKind == .dynamic {
             return true
         }
         if action.chrome.outputKind == .none || action.chrome.outputKind == .file || action.chrome.outputKind == .color {
             return false
         }
-        if isBuiltin { return false }
+        if ActionIdentity.isBuiltin(action) { return false }
         if action.chrome.launchesAI { return true }
         if action is CustomAction {
-            return editKind != .openURL
+            return !customIsOpenURL
         }
         if let state = manifestState,
            let meta = Self.targetMetadata(for: action.id, in: state) {
@@ -311,7 +322,7 @@ public struct ActionEditorPage: View {
     }
 
     private var manifest: ExtensionMetadata? {
-        manifestState?.manifest ?? Self.locateManifest(for: action)?.manifest
+        manifestState?.manifest
     }
 
     private var manifestVersion: String? {
@@ -1000,6 +1011,9 @@ public struct ActionEditorPage: View {
                 isLoaded = true
             }
         }
+        .task(id: action.id) {
+            await loadManifestAndScriptState()
+        }
         .onDisappear {
             if isLoaded && !isDeleting {
                 autoSave()
@@ -1055,6 +1069,13 @@ public struct ActionEditorPage: View {
             autoSave()
         }
         .onChange(of: editKind) { _, _ in
+            if action is CustomAction {
+                cachedCanProduceTextOutput = Self.computeCanProduceTextOutput(
+                    for: action,
+                    manifestState: nil,
+                    customIsOpenURL: editKind == .openURL
+                )
+            }
             guard isLoaded, !isDeleting else { return }
             autoSave()
         }
@@ -1240,7 +1261,7 @@ public struct ActionEditorPage: View {
     // MARK: - Manifest lookup
 
     /// Finds the directory-backed manifest entry for the action; standalone scripts return nil (read-only).
-    static func locateManifest(for action: any Action, in directory: URL = Constants.extensionsDirectory) -> LocatedManifest? {
+    nonisolated static func locateManifest(for action: any Action, in directory: URL = Constants.extensionsDirectory) -> LocatedManifest? {
         ExtensionManifestStore.locateManifest(for: action, in: directory)
     }
 
@@ -1252,7 +1273,7 @@ public struct ActionEditorPage: View {
     }
 
     /// Resolves `ExtensionActionMetadata` for `actionID`, searching group `subActions` when needed.
-    static func targetMetadata(for actionID: String, in state: LocatedManifest) -> ExtensionActionMetadata? {
+    nonisolated static func targetMetadata(for actionID: String, in state: LocatedManifest) -> ExtensionActionMetadata? {
         guard state.manifest.actions.indices.contains(state.targetIndex) else { return nil }
         let topMeta = state.manifest.actions[state.targetIndex]
         let topID = ExtensionManager.uniformActionID(metadata: topMeta, manifest: state.manifest, index: state.targetIndex)
@@ -1277,7 +1298,7 @@ public struct ActionEditorPage: View {
         return topMeta
     }
 
-    static func scriptContent(for meta: ExtensionActionMetadata, in state: LocatedManifest) -> String? {
+    nonisolated static func scriptContent(for meta: ExtensionActionMetadata, in state: LocatedManifest) -> String? {
         if let code = meta.scriptCode, !code.isEmpty {
             return code
         }
@@ -1286,6 +1307,10 @@ public struct ActionEditorPage: View {
             return try? String(contentsOf: fileURL, encoding: .utf8)
         }
         return nil
+    }
+
+    static func canProduceTextOutput(for action: any Action, manifestState: LocatedManifest?) -> Bool {
+        computeCanProduceTextOutput(for: action, manifestState: manifestState, customIsOpenURL: false)
     }
 
     static func jsProducesText(code: String) -> Bool {
@@ -1300,7 +1325,7 @@ public struct ActionEditorPage: View {
         ScriptOutputSniffers.shellProducesText(code: code)
     }
 
-    private static func unwrapBase(_ action: any Action) -> any Action {
+    nonisolated private static func unwrapBase(_ action: any Action) -> any Action {
         var cur = action
         while true {
             if let d = cur as? DeliveryDecoratedAction { cur = d.base; continue }
@@ -1341,6 +1366,11 @@ public struct ActionEditorPage: View {
             logicEditable = true
             manifestMissing = false
             loadCustomType(from: customAction)
+            cachedCanProduceTextOutput = Self.computeCanProduceTextOutput(
+                for: action,
+                manifestState: nil,
+                customIsOpenURL: editKind == .openURL
+            )
             return
         }
 
@@ -1348,14 +1378,42 @@ public struct ActionEditorPage: View {
             manifestState = nil
             logicEditable = false
             manifestMissing = false
+            cachedCanProduceTextOutput = Self.computeCanProduceTextOutput(
+                for: action,
+                manifestState: nil,
+                customIsOpenURL: false
+            )
             aiPrompt = aiPreset?.prompt ?? ""
             aiProviderOverride = aiPreset?.provider
             aiModelOverride = aiPreset?.model
             return
         }
+        // Extension/script manifests and script files are loaded off the main actor by `.task`.
+        if manifestState == nil {
+            cachedCanProduceTextOutput = nil
+        }
+    }
 
-        manifestState = Self.locateManifest(for: action)
-        guard let state = manifestState else {
+    private func loadManifestAndScriptState() async {
+        guard !(action is CustomAction), !isBuiltin, !isAIPreset else { return }
+        let action = self.action
+        let loaded = await Task.detached(priority: .userInitiated) { () -> (LocatedManifest?, Bool) in
+            let state = Self.locateManifest(for: action)
+            let canOutput = Self.computeCanProduceTextOutput(
+                for: action,
+                manifestState: state,
+                customIsOpenURL: false
+            )
+            return (state, canOutput)
+        }.value
+        guard !Task.isCancelled else { return }
+        applyLocatedManifest(loaded.0)
+        cachedCanProduceTextOutput = loaded.1
+    }
+
+    private func applyLocatedManifest(_ state: LocatedManifest?) {
+        manifestState = state
+        guard let state else {
             // Standalone script: the JSON manifest is the only editable surface, so stay read-only.
             logicEditable = false
             manifestMissing = true

@@ -4,7 +4,12 @@
 // Reaches the NSWindow hosting a SwiftUI view, for properties SwiftUI cannot set (e.g. a hard
 // minimum size). A view can sit in more than one window, so the settings live with the view.
 import AppKit
+import ObjectiveC
 import SwiftUI
+
+private enum WindowConfiguratorState {
+    nonisolated(unsafe) static var scrollBackgroundClearedKey: UInt8 = 0
+}
 
 private final class ConfiguratorHostingView: NSView {
     var configure: ((NSWindow) -> Void)?
@@ -136,8 +141,18 @@ extension WindowConfigurator {
         return found
     }
 
+    private static var scrollBackgroundClearedKeyPointer: UnsafeRawPointer {
+        withUnsafePointer(to: &WindowConfiguratorState.scrollBackgroundClearedKey) {
+            UnsafeRawPointer($0)
+        }
+    }
+
     static func clearScrollViews(in view: NSView?, depth: Int = 0) {
         guard let view else { return }
+        let key = scrollBackgroundClearedKeyPointer
+        if depth == 0, objc_getAssociatedObject(view, key) != nil {
+            return
+        }
         if let sv = view as? NSScrollView {
             sv.drawsBackground = false
             sv.backgroundColor = .clear
@@ -152,6 +167,9 @@ extension WindowConfigurator {
         }
         for child in view.subviews {
             clearScrollViews(in: child, depth: depth + 1)
+        }
+        if depth == 0 {
+            objc_setAssociatedObject(view, key, true, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
     }
 }
