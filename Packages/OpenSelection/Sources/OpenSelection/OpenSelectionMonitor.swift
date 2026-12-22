@@ -41,6 +41,8 @@ internal final class OpenSelectionMonitor {
     let diagnostics: (any DiagnosticSink)?
     let electronEnabler: ElectronAccessibilityEnabler
     let pasteboardAccess: PasteboardAccessPolicy
+    private let pasteboardCoordinator: PasteboardCoordinator
+    private let menuProbe: CopyMenuProbe
 
     var allowsDrag: Bool
     var allowsMultiClick: Bool
@@ -246,45 +248,11 @@ internal final class OpenSelectionMonitor {
         self.resolveAsyncRule = rule
         self.onEvent = onEvent
 
+        self.pasteboardCoordinator = pasteboardCoordinator
+        self.menuProbe = menuProbe
+
         let config = configuration
-        let copyTarget = activeCopyTarget
-        self.coordinator = SelectionRetrievalCoordinator(
-            configuration: config,
-            pasteboardCoordinator: pasteboardCoordinator,
-            menuProbe: menuProbe,
-            detailedCopyCapture: { request in
-                let gateResult = request.gateResult
-                return await AutomaticCopyCapture.captureResponse(
-                    configuration: config,
-                    coordinator: pasteboardCoordinator,
-                    request: request,
-                    pasteboard: config.pasteboard,
-                    frontmostPID: { copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) },
-                    menuState: { await menuProbe.settledState(for: $0, timeout: min(0.15, config.axReadTimeout)) },
-                    overlayPresent: {
-                        if let gateResult { return gateResult.overlayPresent }
-                        return CopyTriggerGate.isForeignOverlayPresent(at: NSEvent.mouseLocation, diagnostics: diagnostics)
-                    },
-                    targetStillActive: {
-                        guard copyTarget.isCurrentlyNonActivating,
-                              let token = copyTarget.currentToken else { return true }
-                        guard let expectedPID = copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) else {
-                            return false
-                        }
-                        guard let focused = await copyTarget.focusedAppProvider() else {
-                            copyTarget.setFocusedValid(false, for: token)
-                            return false
-                        }
-                        let ok = focused.processIdentifier == expectedPID
-                        if !ok { copyTarget.setFocusedValid(false, for: token) }
-                        return ok
-                    },
-                    safetyDecision: gateResult?.safetyPrechecked == true ? .allowed : nil,
-                    diagnostics: diagnostics
-                )
-            },
-            diagnostics: diagnostics
-        )
+        self.coordinator = SelectionRetrievalCoordinator(configuration: config, diagnostics: diagnostics)
 
         self.enableAccessibility = { app in
             guard NSClassFromString("XCTestCase") == nil else { return }
@@ -328,6 +296,55 @@ internal final class OpenSelectionMonitor {
         self.isOverlayPresent = { point in
             CopyTriggerGate.isForeignOverlayPresent(at: point, diagnostics: diagnostics)
         }
+
+        self.coordinator = SelectionRetrievalCoordinator(
+            configuration: config,
+            pasteboardCoordinator: pasteboardCoordinator,
+            menuProbe: menuProbe,
+            detailedCopyCapture: { [weak self] request in
+                guard let self else { return InternalReadResponse(status: .cancelled) }
+                return await self.captureAutomaticCopy(request)
+            },
+            diagnostics: diagnostics
+        )
+    }
+
+    func captureAutomaticCopy(_ request: CopyRequest) async -> InternalReadResponse {
+        let copyTarget = activeCopyTarget
+        let config = configuration
+        return await AutomaticCopyCapture.captureResponse(
+            configuration: config,
+            coordinator: pasteboardCoordinator,
+            request: request,
+            pasteboard: config.pasteboard,
+            frontmostPID: { copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) },
+            menuState: { [menuProbe, config] pid in
+                await menuProbe.settledState(for: pid, timeout: min(0.15, config.axReadTimeout))
+            },
+            overlayPresent: { [weak self] in
+                guard let self else { return true }
+                return self.isOverlayPresent(NSEvent.mouseLocation)
+            },
+            targetStillActive: {
+                guard copyTarget.isCurrentlyNonActivating,
+                      let token = copyTarget.currentToken else { return true }
+                guard let expectedPID = copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) else {
+                    return false
+                }
+                guard let focused = await copyTarget.focusedAppProvider() else {
+                    copyTarget.setFocusedValid(false, for: token)
+                    return false
+                }
+                let ok = focused.processIdentifier == expectedPID
+                if !ok { copyTarget.setFocusedValid(false, for: token) }
+                return ok
+            },
+            safetyDecisionProvider: { [weak self] in
+                guard let self else { return .deniedByAccessPolicy }
+                return self.captureSafetyDecision()
+            },
+            diagnostics: diagnostics
+        )
     }
 
     deinit {

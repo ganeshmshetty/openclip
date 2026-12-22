@@ -424,6 +424,56 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         XCTAssertFalse(invoked, "the AX-only degradation must not post a synthetic copy")
     }
 
+    @MainActor
+    func testCopyOnlyRuleFallsBackToAXWhenDeferredGateBlocksCopy() async {
+        for capabilities: CaptureCapabilities in [[.keyboardCopy], [.menuCopy]] {
+            for status: InternalReadStatus in [.overlayActive, .pasteboardDenied, .slowPasteboard] {
+                let tracker = CopyCallTracker()
+                let coordinator = SelectionRetrievalCoordinator(
+                    inspect: { Self.textFieldTarget(selectedText: "AX text available") },
+                    copyCapture: { _ in
+                        await tracker.recordCopy()
+                        return SelectionResult(text: "copy should not run", strategy: .keyboardCopy)
+                    }
+                )
+                let response = await coordinator.retrieveResponse(
+                    for: AppIdentity(bundleIdentifier: "com.example.copyonly"),
+                    rule: AppRule(capture: CapturePolicy(allowed: capabilities, preferCopy: true)),
+                    gate: .default,
+                    cursor: .unknown,
+                    copyFallbackGate: { .blocked(status) }
+                )
+                XCTAssertEqual(response.result?.text, "AX text available", "\(capabilities) \(status)")
+                XCTAssertEqual(response.status, .selection, "\(capabilities) \(status)")
+                let invoked = await tracker.copyInvoked
+                XCTAssertFalse(invoked, "blocked deferred copy gate must not invoke copy for \(capabilities) \(status)")
+            }
+        }
+    }
+
+    @MainActor
+    func testCopyOnlyRuleFallsBackToAXWebAreaWhenDeferredGateBlocksCopy() async {
+        let tracker = CopyCallTracker()
+        let coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.webAreaTarget(selectedText: "AX web text") },
+            copyCapture: { _ in
+                await tracker.recordCopy()
+                return SelectionResult(text: "copy should not run", strategy: .menuCopy)
+            }
+        )
+        let response = await coordinator.retrieveResponse(
+            for: AppIdentity(bundleIdentifier: "com.example.copyonly"),
+            rule: AppRule(capture: CapturePolicy(allowed: [.menuCopy], preferCopy: true)),
+            gate: .lenient,
+            cursor: .unknown,
+            copyFallbackGate: { .blocked(.overlayActive) }
+        )
+        XCTAssertEqual(response.result?.text, "AX web text")
+        XCTAssertEqual(response.status, .selection)
+        let invoked = await tracker.copyInvoked
+        XCTAssertFalse(invoked)
+    }
+
     func testRetrieveDetailsIdentifiesEditableTextControl() async {
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil, role: "AXTextField") },

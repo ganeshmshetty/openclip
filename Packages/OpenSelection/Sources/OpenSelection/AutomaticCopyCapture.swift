@@ -241,6 +241,7 @@ internal enum AutomaticCopyCapture {
         overlayPresent: @escaping @MainActor () -> Bool,
         targetStillActive: (@MainActor () async -> Bool)? = nil,
         safetyDecision: PasteboardCopySafety.CaptureDecision? = nil,
+        safetyDecisionProvider: (@MainActor () -> PasteboardCopySafety.CaptureDecision)? = nil,
         diagnostics: (any DiagnosticSink)? = nil
     ) async -> InternalReadResponse {
         if Task.isCancelled { return InternalReadResponse(status: .cancelled) }
@@ -344,6 +345,7 @@ internal enum AutomaticCopyCapture {
                 !Task.isCancelled && frontmostPID() == pid && !overlayPresent()
             },
             safetyDecision: safetyDecision,
+            safetyDecisionProvider: safetyDecisionProvider,
             diagnostics: diagnostics
         )
         return await engine.captureResponse(pasteboard: pasteboard) {

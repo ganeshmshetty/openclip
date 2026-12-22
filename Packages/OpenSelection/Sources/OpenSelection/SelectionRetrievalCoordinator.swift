@@ -559,7 +559,10 @@ package struct SelectionRetrievalCoordinator: Sendable {
         var ranAXAndFoundEmpty = false
         var evaluatedCopyGate: CopyFallbackGateResult?
 
-        for (index, strategy) in strategies.enumerated() {
+        var index = 0
+        while index < strategies.count {
+            defer { index += 1 }
+            let strategy = strategies[index]
             guard !Task.isCancelled else { trace.recordReadStatus(.cancelled); return nil }
             let attemptStart = UInt32(min(UInt64(UInt32.max), trace.elapsedMicros))
             if index > 0 {
@@ -583,6 +586,10 @@ package struct SelectionRetrievalCoordinator: Sendable {
                     if let blockStatus = gateResult.blockStatus {
                         if trace.readStatus == .noSelection || trace.readStatus == .copyBlocked {
                             trace.recordReadStatus(blockStatus)
+                        }
+                        if !strategies.contains(where: { $0 == .axTextControl || $0 == .axWebArea }) {
+                            strategies.append(contentsOf: [.axTextControl, .axWebArea])
+                            trace.log(.debug, .gate, "copy fallback blocked, trying ax only", fields: ["bundleID": bundleToken])
                         }
                         continue
                     }
