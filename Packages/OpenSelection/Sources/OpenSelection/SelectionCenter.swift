@@ -426,6 +426,7 @@ public final class SelectionCenter {
     public func events(
         on gestures: Set<GestureOption> = [.drag, .multiClick, .keyboard],
         ignoreOwnProcess: Bool = true,
+        shouldMonitor: @escaping @MainActor () -> Bool = { true },
         shouldCapture: @escaping @MainActor (TargetApp) -> Bool = { _ in true },
         rule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)? = nil
     ) -> AsyncStream<SelectionEvent> {
@@ -438,6 +439,7 @@ public final class SelectionCenter {
             pasteboardAccess: pasteboardAccess,
             gestures: gestures,
             ignoreOwnProcess: ignoreOwnProcess,
+            shouldMonitor: shouldMonitor,
             shouldCapture: shouldCapture,
             rule: rule,
             diagnostics: diagnostics

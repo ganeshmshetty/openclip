@@ -53,12 +53,23 @@ internal final class OpenSelectionMonitor {
         guard NSClassFromString("XCTestCase") == nil else { return [] }
         return OpenSelectionMonitor.floatingOwnWindowFrames(in: NSApp?.windows ?? [])
     }
+    var normalOwnProcessWindowFrames: @MainActor () -> [CGRect]? = {
+        guard NSClassFromString("XCTestCase") == nil else { return nil }
+        return OpenSelectionMonitor.normalOwnWindowFrames(in: NSApp?.windows ?? [])
+    }
 
     static func floatingOwnWindowFrames(in windows: [NSWindow]) -> [CGRect] {
         windows
             .filter { $0.isVisible && $0.isOnActiveSpace && !$0.frame.isEmpty && $0.level > .normal }
             .map(\.frame)
     }
+
+    static func normalOwnWindowFrames(in windows: [NSWindow]) -> [CGRect] {
+        windows
+            .filter { $0.isVisible && $0.isOnActiveSpace && !$0.frame.isEmpty && $0.level == .normal }
+            .map(\.frame)
+    }
+    var shouldMonitor: @MainActor () -> Bool
     var shouldCapture: @MainActor (TargetApp) -> Bool
     var resolveAsyncRule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)?
     var onEvent: (@MainActor (SelectionEvent) -> Void)?
@@ -101,7 +112,7 @@ internal final class OpenSelectionMonitor {
     var mouseHoldTask: Task<Void, Never>?
     private(set) var mouseDownLocation: CGPoint?
     private var mouseDownCursor: SelectionCursor?
-    private var mouseDragSawBeam: Bool = false
+    private(set) var mouseDragSawBeam: Bool = false
     private var mouseDownWindow: SelectionGestureWindow?
     var mouseDownWasSystemChrome: Bool = false
     var triggeredByHold: Bool = false
@@ -169,10 +180,13 @@ internal final class OpenSelectionMonitor {
 
     private let activeCopyTarget = ActiveCopyTarget()
     private var mouseDownFrontmostDeferred = false
+    private var lastDragCursorSampleTime: TimeInterval?
+    var uptimeProvider: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     var holdStationaryConfirmDelayNanoseconds: UInt64 = 90_000_000
     var multiClickWindowSettleNanoseconds: UInt64 = defaultMultiClickWindowSettleNanoseconds
     var keyboardDebounceNanoseconds: UInt64 = defaultKeyboardDebounceNanoseconds
+    var dragCursorSampleInterval: TimeInterval = defaultDragCursorSampleInterval
 
     static let selectAllKeyCode: UInt16 = 0x00       // kVK_ANSI_A
     static let selectLocationKeyCode: UInt16 = 0x25  // kVK_ANSI_L
@@ -185,6 +199,7 @@ internal final class OpenSelectionMonitor {
     static let dragThresholdSquared: CGFloat = 9.0
     static let holdDragDisarmSquared: CGFloat = 25.0
     static let holdFireDriftSquared: CGFloat = 4.0
+    static let defaultDragCursorSampleInterval: TimeInterval = 0.06
     static let defaultMultiClickWindowSettleNanoseconds: UInt64 = 50_000_000
     static let defaultKeyboardDebounceNanoseconds: UInt64 = 150_000_000
 
@@ -198,6 +213,7 @@ internal final class OpenSelectionMonitor {
         gestures: Set<GestureOption> = [.drag, .multiClick, .keyboard],
         ignoreOwnProcess: Bool = true,
         ignoredWindowFrames: @escaping @MainActor () -> [CGRect] = { [] },
+        shouldMonitor: @escaping @MainActor () -> Bool = { true },
         shouldCapture: @escaping @MainActor (TargetApp) -> Bool = { _ in true },
         rule: (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)? = nil,
         diagnostics: (any DiagnosticSink)? = nil,
@@ -225,6 +241,7 @@ internal final class OpenSelectionMonitor {
         self.activeCopyTarget.focusedAppProvider = defaultFocused
         self.activeCopyTarget.frontmostAppProvider = { NSWorkspace.shared.frontmostApplication }
         self.ignoredWindowFrames = ignoredWindowFrames
+        self.shouldMonitor = shouldMonitor
         self.shouldCapture = shouldCapture
         self.resolveAsyncRule = rule
         self.onEvent = onEvent
@@ -375,6 +392,8 @@ internal final class OpenSelectionMonitor {
         mouseDownLocation = nil
         mouseDownWindow = nil
         mouseDownWasSystemChrome = false
+        mouseDownFrontmostDeferred = false
+        lastDragCursorSampleTime = nil
         if let appActivationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(appActivationObserver)
             self.appActivationObserver = nil
@@ -445,12 +464,21 @@ internal final class OpenSelectionMonitor {
         return ok
     }
 
-    private func isOwnProcessPoint(_ point: CGPoint) -> Bool {
-        guard ignoreOwnProcess else { return false }
-        if windowAtPoint(point)?.pid == ProcessInfo.processInfo.processIdentifier {
-            return true
+    private func probeOwnProcessPoint(_ point: CGPoint) -> (isOwnProcess: Bool, window: SelectionGestureWindow?) {
+        guard ignoreOwnProcess else { return (false, nil) }
+        if CocoaWindowFrameIndex(cocoaFrames: ownProcessWindowFrames()).contains(cocoaPoint: point) {
+            return (true, nil)
         }
-        return CocoaWindowFrameIndex(cocoaFrames: ownProcessWindowFrames()).contains(cocoaPoint: point)
+        if let normalFrames = normalOwnProcessWindowFrames(),
+           !CocoaWindowFrameIndex(cocoaFrames: normalFrames).contains(cocoaPoint: point) {
+            return (false, nil)
+        }
+        let window = windowAtPoint(point)
+        return (window?.pid == ProcessInfo.processInfo.processIdentifier, window)
+    }
+
+    private func isOwnProcessPoint(_ point: CGPoint) -> Bool {
+        probeOwnProcessPoint(point).isOwnProcess
     }
 
     private func isPointInIgnoredWindows(_ point: CGPoint) -> Bool {
@@ -558,25 +586,36 @@ internal final class OpenSelectionMonitor {
         mouseDownLocation = nil
         mouseDownWindow = nil
         mouseDownWasSystemChrome = false
+        mouseDownFrontmostDeferred = false
+        lastDragCursorSampleTime = nil
+
+        guard shouldMonitor() else { return }
 
         let frontmostApp = frontmostAppProvider()
         let targetApp = TargetApp(frontmostApp)
-        guard !isOwnProcessPoint(point) else { return }
         let frontmostAllowed = shouldCapture(targetApp)
             && !isBundleExcluded(targetApp.bundleID)
             && !baseRules.rule(for: targetApp).isDisabled
+        let canCheckNonActivatingOverride = hasCustomFocusedAppProvider || NSClassFromString("XCTestCase") == nil
+        if !frontmostAllowed && !canCheckNonActivatingOverride {
+            return
+        }
+
+        let ownPoint = probeOwnProcessPoint(point)
+        guard !ownPoint.isOwnProcess else { return }
+
         mouseDownFrontmostDeferred = !frontmostAllowed
         if !frontmostAllowed {
-            // Defer chrome/cursor probes until hold or mouse-up resolves whether a non-activating
-            // focused panel sits over the excluded/disabled frontmost app.
+            // Defer chrome/cursor resolution until hold or mouse-up resolves whether a
+            // non-activating focused panel sits over the excluded/disabled frontmost app.
+            // Keep a press-time window snapshot for the move/resize guard.
             mouseDownLocation = point
             mouseDownCursor = nil
             mouseDragSawBeam = false
-            mouseDownWindow = windowAtPoint(point)
+            mouseDownWindow = ownPoint.window ?? windowAtPoint(point)
             triggeredByHold = false
             mouseHoldTask?.cancel()
-            let canCheckNonActivatingOverride = hasCustomFocusedAppProvider || NSClassFromString("XCTestCase") == nil
-            if canCheckNonActivatingOverride, let holdDuration = holdDurationSeconds, holdDuration > 0 {
+            if let holdDuration = holdDurationSeconds, holdDuration > 0 {
                 scheduleMouseHoldTask(duration: holdDuration, checkDeferredSystemChrome: true)
             }
             return
@@ -592,7 +631,7 @@ internal final class OpenSelectionMonitor {
         mouseDownLocation = point
         mouseDownCursor = currentCursorProvider()
         mouseDragSawBeam = false
-        mouseDownWindow = windowAtPoint(point)
+        mouseDownWindow = ownPoint.window ?? windowAtPoint(point)
         triggeredByHold = false
         mouseHoldTask?.cancel()
 
@@ -703,22 +742,23 @@ internal final class OpenSelectionMonitor {
         }
     }
 
-    func handleMouseDragged(at point: CGPoint) {
-        guard let downPoint = mouseDownLocation, !mouseDownWasSystemChrome else { return }
-        if !mouseDownFrontmostDeferred {
-            let targetApp = TargetApp(selectionSourceApp)
-            guard shouldCapture(targetApp) else { return }
+    private func shouldSampleDragCursor() -> Bool {
+        let now = uptimeProvider()
+        if let lastTime = lastDragCursorSampleTime,
+           now - lastTime < dragCursorSampleInterval {
+            return false
         }
-        guard !isOwnProcessPoint(point) else { return }
+        lastDragCursorSampleTime = now
+        return true
+    }
+
+    func handleMouseDragged(at point: CGPoint) {
+        guard shouldMonitor() else { return }
+        guard let downPoint = mouseDownLocation, !mouseDownWasSystemChrome else { return }
 
         let dx = point.x - downPoint.x
         let dy = point.y - downPoint.y
         let distanceSquared = dx * dx + dy * dy
-
-        if !mouseDragSawBeam, mouseDownCursor != .beam, distanceSquared > Self.dragThresholdSquared,
-           currentCursorProvider() == .beam {
-            mouseDragSawBeam = true
-        }
 
         if distanceSquared > Self.holdDragDisarmSquared {
             if !triggeredByHold {
@@ -727,12 +767,28 @@ internal final class OpenSelectionMonitor {
             mouseHoldTask = nil
             triggeredByHold = false
         }
+
+        // Deferred gestures still sample the cursor so non-activating panels retain
+        // drag-time beam evidence; target capture is resolved on mouse-up or hold.
+        guard allowsDrag, !mouseDragSawBeam, mouseDownCursor != .beam,
+              distanceSquared > Self.dragThresholdSquared else { return }
+        if !mouseDownFrontmostDeferred {
+            let targetApp = TargetApp(selectionSourceApp)
+            guard shouldCapture(targetApp) else { return }
+        }
+        guard !isOwnProcessPoint(point) else { return }
+
+        if shouldSampleDragCursor(), currentCursorProvider() == .beam {
+            mouseDragSawBeam = true
+        }
     }
 
     func handleMouseCancelled() {
         mouseDownLocation = nil
         mouseDownWindow = nil
         mouseDownWasSystemChrome = false
+        mouseDownFrontmostDeferred = false
+        lastDragCursorSampleTime = nil
         cancelPendingSelection()
     }
 
@@ -753,6 +809,7 @@ internal final class OpenSelectionMonitor {
         mouseDownLocation = nil
         let frontmostDeferred = mouseDownFrontmostDeferred
         mouseDownFrontmostDeferred = false
+        lastDragCursorSampleTime = nil
 
         guard !wasHold else { return }
 
@@ -762,21 +819,14 @@ internal final class OpenSelectionMonitor {
         debounceTask?.cancel()
         debounceTask = nil
 
+        guard shouldMonitor() else { return }
+
         guard !wasSystemChrome else {
             invalidateDeliveredSelection(anchor: cursor, app: TargetApp(app))
             return
         }
-        guard !isOwnProcessPoint(cursor) else { return }
 
         let targetApp = TargetApp(app)
-        let frontmostAllowed = shouldCapture(targetApp)
-            && !isBundleExcluded(app.bundleIdentifier)
-            && !baseRules.rule(for: targetApp).isDisabled
-        let canCheckNonActivatingOverride = hasCustomFocusedAppProvider || NSClassFromString("XCTestCase") == nil
-        if !frontmostAllowed && !canCheckNonActivatingOverride {
-            return
-        }
-
         let isDrag = downPoint.map { point in
             let dx = cursor.x - point.x
             let dy = cursor.y - point.y
@@ -786,11 +836,21 @@ internal final class OpenSelectionMonitor {
         let isEnabledDrag = isDrag && allowsDrag
         let isEnabledMultiClick = clickCount >= 2 && allowsMultiClick
         guard isEnabledDrag || isEnabledMultiClick else {
-            if !isDrag && clickCount < 2 {
+            if !isDrag && clickCount < 2, mayHaveSelection, !isOwnProcessPoint(cursor) {
                 invalidateDeliveredSelection(anchor: cursor, app: targetApp)
             }
             return
         }
+
+        let frontmostAllowed = shouldCapture(targetApp)
+            && !isBundleExcluded(app.bundleIdentifier)
+            && !baseRules.rule(for: targetApp).isDisabled
+        let canCheckNonActivatingOverride = hasCustomFocusedAppProvider || NSClassFromString("XCTestCase") == nil
+        if !frontmostAllowed && !canCheckNonActivatingOverride {
+            return
+        }
+
+        guard !isOwnProcessPoint(cursor) else { return }
 
         let baseRule = baseRules.rule(for: targetApp)
 
@@ -963,7 +1023,7 @@ internal final class OpenSelectionMonitor {
     }
 
     func handleSelectionTrigger(isSelectAll: Bool) {
-        guard allowsKeyboard else { return }
+        guard allowsKeyboard, shouldMonitor() else { return }
         selectionSourceApp = frontmostAppProvider()
         debounceTask?.cancel()
         debounceTask = nil
