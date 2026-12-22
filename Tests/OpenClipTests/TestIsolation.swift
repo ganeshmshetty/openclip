@@ -9,6 +9,7 @@ import OpenSelection
 enum TestIsolation {
     static func reset() {
         AppActivationPolicy.resetForTesting()
+        DefaultSettingsStore.shared.invalidateCache()
         ActionRegistry.shared.reset()
         ActionCustomizationManager.shared.reset()
         ActionBindingStore.shared.reset()

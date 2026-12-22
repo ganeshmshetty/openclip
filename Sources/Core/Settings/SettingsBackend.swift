@@ -21,7 +21,7 @@ public protocol SettingsBackend: AnyObject, Sendable {
 
 /// The default backend: an app-wide `UserDefaults` domain (production uses `.standard`).
 public final class UserDefaultsBackend: SettingsBackend, @unchecked Sendable {
-    private let userDefaults: UserDefaults
+    let userDefaults: UserDefaults
 
     public init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults

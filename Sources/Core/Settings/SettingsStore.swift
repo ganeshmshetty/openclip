@@ -19,43 +19,111 @@ public protocol SettingsStore: AnyObject, Sendable {
 }
 
 public final class DefaultSettingsStore: SettingsStore, @unchecked Sendable {
+    private enum CachedNil: Sendable {
+        case sentinel
+    }
+    private static let cachedNil = CachedNil.sentinel
+
     public static let shared = DefaultSettingsStore(backend: UserDefaultsBackend())
     private let backend: SettingsBackend
     // PassthroughSubject is not thread-safe, so sends are serialized under a recursive `lock`
     // (subscribers may call `set` during dispatch). The backend is thread-safe and stays unlocked.
     private let lock = NSRecursiveLock()
     private let subject = PassthroughSubject<String, Never>()
+    private var valueCache: [String: Any] = [:]
+    private var cachedMetadata: [String: SettingMetadata]?
+    private let jsonDecoder = JSONDecoder()
+    private let jsonEncoder = JSONEncoder()
+    private var writeDepth = 0
+    private var defaultsObserver: NSObjectProtocol?
 
     public init(backend: SettingsBackend) {
         self.backend = backend
+        if let backend = backend as? UserDefaultsBackend {
+            defaultsObserver = NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification,
+                object: backend.userDefaults,
+                queue: nil
+            ) { [weak self] _ in
+                self?.invalidateAfterExternalDefaultsChange()
+            }
+        }
     }
 
     public convenience init(userDefaults: UserDefaults = .standard) {
         self.init(backend: UserDefaultsBackend(userDefaults: userDefaults))
     }
 
+    deinit {
+        if let defaultsObserver {
+            NotificationCenter.default.removeObserver(defaultsObserver)
+        }
+    }
+
     public func get<T>(_ key: SettingKey<T>) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if let cached = valueCache[key.name] {
+            if cached is CachedNil {
+                return key.defaultValue
+            }
+            if T.self == Data?.self, let data = cached as? Data, let typed = data as? T {
+                return typed
+            }
+            if let value = cached as? T {
+                return value
+            }
+            return key.defaultValue
+        }
+
         // Conditional casts with defaultValue fallback: stored prefs may be corrupt; never crash.
+        let value: T
         if T.self == Set<String>.self {
             let array = backend.stringArray(forKey: key.name) ?? []
-            return (Set(array) as? T) ?? key.defaultValue
+            value = (Set(array) as? T) ?? key.defaultValue
+            valueCache[key.name] = value
+        } else if T.self == Data?.self {
+            if let data = backend.data(forKey: key.name), let typed = data as? T {
+                value = typed
+                valueCache[key.name] = data
+            } else {
+                value = key.defaultValue
+                valueCache[key.name] = Self.cachedNil
+            }
+        } else {
+            value = (backend.object(forKey: key.name) as? T) ?? key.defaultValue
+            valueCache[key.name] = value
         }
-        if T.self == Data?.self {
-            return (backend.data(forKey: key.name) as? T) ?? key.defaultValue
-        }
-        return (backend.object(forKey: key.name) as? T) ?? key.defaultValue
+        return value
     }
 
     public func set<T>(_ key: SettingKey<T>, value: T) {
         lock.lock()
         defer { lock.unlock() }
-        if let setVal = value as? Set<String> {
-            backend.set(Array(setVal), forKey: key.name)
+        writeDepth += 1
+        defer { writeDepth -= 1 }
+
+        if T.self == Data?.self {
+            if let data = value as? Data {
+                backend.set(data, forKey: key.name)
+                valueCache[key.name] = data
+            } else {
+                backend.set(nil, forKey: key.name)
+                valueCache[key.name] = Self.cachedNil
+            }
         } else {
-            backend.set(value, forKey: key.name)
+            if let setVal = value as? Set<String> {
+                backend.set(Array(setVal), forKey: key.name)
+            } else {
+                backend.set(value, forKey: key.name)
+            }
+            valueCache[key.name] = value
         }
+
         var metadata = loadMetadataLocked()
         metadata[key.name] = SettingMetadata(version: key.schemaVersion, lastModified: Date())
+        cachedMetadata = metadata
         saveMetadataLocked(metadata)
         subject.send(key.name)
     }
@@ -75,17 +143,49 @@ public final class DefaultSettingsStore: SettingsStore, @unchecked Sendable {
     public func setRawObject(_ value: Any?, forKey name: String) {
         lock.lock()
         defer { lock.unlock() }
+        writeDepth += 1
+        defer { writeDepth -= 1 }
         backend.set(value, forKey: name)
+        valueCache.removeValue(forKey: name)
+        if name == SettingMetadata.storageKey {
+            cachedMetadata = nil
+        }
+    }
+
+    public func invalidateCache() {
+        lock.lock()
+        defer { lock.unlock() }
+        valueCache.removeAll(keepingCapacity: true)
+        cachedMetadata = nil
+    }
+
+    private func invalidateAfterExternalDefaultsChange() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard writeDepth == 0 else { return }
+        valueCache.removeAll(keepingCapacity: true)
+        cachedMetadata = nil
     }
 
     private func loadMetadataLocked() -> [String: SettingMetadata] {
-        guard let data = backend.data(forKey: SettingMetadata.storageKey) else { return [:] }
-        return (try? JSONDecoder().decode([String: SettingMetadata].self, from: data)) ?? [:]
+        if let cachedMetadata {
+            return cachedMetadata
+        }
+        let metadata: [String: SettingMetadata]
+        if let data = backend.data(forKey: SettingMetadata.storageKey),
+           let decoded = try? jsonDecoder.decode([String: SettingMetadata].self, from: data) {
+            metadata = decoded
+        } else {
+            metadata = [:]
+        }
+        cachedMetadata = metadata
+        return metadata
     }
 
     private func saveMetadataLocked(_ metadata: [String: SettingMetadata]) {
-        guard let data = try? JSONEncoder().encode(metadata) else { return }
+        guard let data = try? jsonEncoder.encode(metadata) else { return }
         backend.set(data, forKey: SettingMetadata.storageKey)
+        cachedMetadata = metadata
     }
 
     public func publisher<T>(for key: SettingKey<T>) -> AnyPublisher<T, Never> {

@@ -35,6 +35,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ActionUsageStore.shared.flush()
         doubleTapMonitor?.stop()
         selectionMonitor?.stop()
         captureTextController?.cancel()
