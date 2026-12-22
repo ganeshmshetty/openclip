@@ -16,8 +16,9 @@ areas; stale debt notes are worse than none.
   uses modification-date snapshots, so a writer paused longer than the quiet interval can appear
   complete, and edits preserving paths and modification dates remain indistinguishable.
 - Permission polling is reference-counted across view-scoped monitors (`startMonitoring`/`stopMonitoring`),
-  and request-initiated polling is bounded by a deadline that stops early when the requested permission
-  is granted or no view monitor remains active. Event-driven selection listeners are unchanged.
+  and request-initiated polling ends when its permission is granted or its bounded deadline expires.
+  The shared poller stops only when neither active views nor pending requests need it.
+  Event-driven selection listeners are unchanged.
   Removing idle extension scans does not guarantee that app-wide CPU usage always displays exactly zero.
 
 ## Extension automatic updates
