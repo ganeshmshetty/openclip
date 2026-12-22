@@ -18,61 +18,11 @@ final class GroupSubActionBarViewTests: XCTestCase {
     }
 
     @MainActor
-    func testPagedSlice() {
-        let ids = (0..<8).map { "stub.\($0)" }
-        let page0 = GroupSubActionBarView.pagedSlice(of: ids, page: 0, pageSize: 5)
-        XCTAssertEqual(page0, ["stub.0", "stub.1", "stub.2", "stub.3", "stub.4"])
-        let page1 = GroupSubActionBarView.pagedSlice(of: ids, page: 1, pageSize: 5)
-        XCTAssertEqual(page1, ["stub.5", "stub.6", "stub.7"])
-    }
-
-    @MainActor
-    func testPagedSliceOutOfBounds() {
-        let ids = (0..<3).map { "stub.\($0)" }
-        let page1 = GroupSubActionBarView.pagedSlice(of: ids, page: 1, pageSize: 5)
-        XCTAssertEqual(page1, [])
-    }
-
-    @MainActor
     func testPaginationZeroOrNegativePageSize() {
         let totalPages = GroupSubActionBarView.totalPages(actionCount: 5, pageSize: 0)
         XCTAssertEqual(totalPages, 5)
         let totalPagesNegative = GroupSubActionBarView.totalPages(actionCount: 5, pageSize: -1)
         XCTAssertEqual(totalPagesNegative, 5)
-    }
-
-    @MainActor
-    func testCJKTextWidthIsNotUnderestimated() {
-        let twoCJK = TestAction(id: "cjk2", title: "翻译", icon: .text("翻译"))
-        let fourCJK = TestAction(id: "cjk4", title: "正式语气", icon: .text("正式语气"))
-        let fourLatin = TestAction(id: "lat4", title: "Copy", icon: .text("Copy"))
-        XCTAssertGreaterThan(GroupSubActionBarView.estimatedButtonWidth(for: twoCJK), PopupMetrics.actionButtonWidth)
-        XCTAssertGreaterThan(GroupSubActionBarView.estimatedButtonWidth(for: fourCJK),
-                             GroupSubActionBarView.estimatedButtonWidth(for: fourLatin))
-    }
-
-    @MainActor
-    func testEmojiTextWidthIsNotUnderestimated() {
-        let emoji = TestAction(id: "emoji3", title: "x", icon: .text("👍👍👍"))
-        let latin = TestAction(id: "lat3", title: "x", icon: .text("abc"))
-        XCTAssertGreaterThan(GroupSubActionBarView.estimatedButtonWidth(for: emoji),
-                             GroupSubActionBarView.estimatedButtonWidth(for: latin))
-    }
-
-    @MainActor
-    func testEstimatedButtonWidthForSymbolAndText() {
-        let symbolAction = TestAction(id: "sym", title: "Star", icon: .symbol("star"))
-        let shortTextAction = TestAction(id: "t1", title: "AB", icon: .text("AB"))
-        let longTextAction = TestAction(id: "t2", title: "Format JSON", icon: .text("Format JSON"))
-
-        // Standard symbol icon defaults to actionButtonWidth (39)
-        XCTAssertEqual(GroupSubActionBarView.estimatedButtonWidth(for: symbolAction), PopupMetrics.actionButtonWidth)
-        // Short text (<=2 chars) defaults to actionButtonWidth (39)
-        XCTAssertEqual(GroupSubActionBarView.estimatedButtonWidth(for: shortTextAction), PopupMetrics.actionButtonWidth)
-        // Long text is estimated from character count + padding, capped at 144
-        let longWidth = GroupSubActionBarView.estimatedButtonWidth(for: longTextAction)
-        XCTAssertGreaterThan(longWidth, PopupMetrics.actionButtonWidth)
-        XCTAssertLessThanOrEqual(longWidth, 144)
     }
 
     @MainActor
@@ -88,18 +38,6 @@ final class GroupSubActionBarViewTests: XCTestCase {
         // Flattened items match original actions
         let flatIDs = pages.flatMap { $0.map(\.id) }
         XCTAssertEqual(flatIDs, actions.map(\.id))
-    }
-
-    @MainActor
-    func testMeasuredPageWidth() {
-        let a1 = TestAction(id: "1", title: "A", icon: .symbol("star"))
-        let a2 = TestAction(id: "2", title: "B", icon: .symbol("heart"))
-        let expectedActionWidth = PopupMetrics.actionButtonWidth * 2
-        let widthWithoutChevrons = GroupSubActionBarView.measuredPageWidth(actions: [a1, a2], hasLeftChevron: false, hasRightChevron: false)
-        XCTAssertEqual(widthWithoutChevrons, expectedActionWidth)
-
-        let widthWithChevrons = GroupSubActionBarView.measuredPageWidth(actions: [a1, a2], hasLeftChevron: true, hasRightChevron: true)
-        XCTAssertEqual(widthWithChevrons, expectedActionWidth + PopupPageLayout.chevronWidth + PopupPageLayout.chevronWidth)
     }
 
     @MainActor

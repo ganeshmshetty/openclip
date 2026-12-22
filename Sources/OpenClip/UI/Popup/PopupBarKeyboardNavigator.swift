@@ -384,23 +384,6 @@ public struct PopupKeyboardNavigationState: Equatable, Sendable {
         return true
     }
 
-    /// Syncs main-bar page/target when a visible layout changes without stealing focus.
-    public mutating func resyncMainBar(in layout: PopupBarNavigationLayout, currentPage: Int) {
-        guard isActive else { return }
-        guard !layout.isEmpty else {
-            self = PopupKeyboardNavigationState()
-            return
-        }
-        if !layout.inCompletionMode,
-           let actionID = focusedMainActionID,
-           let matchedIndex = layout.slots.firstIndex(where: { $0.actionID == actionID }) {
-            applyMainIndex(matchedIndex, in: layout, currentPage: currentPage)
-        } else {
-            let clamped = max(0, min(mainBarLinearIndex, layout.itemCount - 1))
-            applyMainIndex(clamped, in: layout, currentPage: currentPage)
-        }
-    }
-
     private mutating func applyMainIndex(_ index: Int, in layout: PopupBarNavigationLayout, currentPage: Int) {
         mainBarLinearIndex = index
         let resolved = layout.resolvedTarget(at: index, currentPage: currentPage)

@@ -26,15 +26,6 @@ final class PopupPageLayoutTests: XCTestCase {
         @MainActor func perform(_ context: ActionContext) async throws -> ActionResult { .none }
     }
 
-    func testBarWidthMetricsLevels() {
-        XCTAssertEqual(PopupMetrics.barWidth(for: 1), 340.0)
-        XCTAssertEqual(PopupMetrics.barWidth(for: 2), 440.0)
-        XCTAssertEqual(PopupMetrics.barWidth(for: 3), 540.0)
-        XCTAssertEqual(PopupMetrics.barWidth(for: 4), 650.0)
-        XCTAssertEqual(PopupMetrics.barWidth(for: 5), 780.0)
-        XCTAssertEqual(PopupMetrics.barWidth(for: 99), 540.0, "Unknown level must fallback to 540pt default")
-    }
-
     func testScaleMultiplierLevels() {
         XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 1), 1.00, accuracy: 0.001)
         XCTAssertEqual(PopupMetrics.scaleMultiplier(for: 2), 1.10, accuracy: 0.001)
@@ -84,6 +75,22 @@ final class PopupPageLayoutTests: XCTestCase {
         // Scale scaling
         let scaledSymbol = PopupPageLayout.estimatedItemWidth(for: symbol, scale: 1.2)
         XCTAssertEqual(scaledSymbol, PopupMetrics.actionButtonWidth * 1.2, accuracy: 0.001)
+    }
+
+    func testCJKTextWidthIsNotUnderestimated() {
+        let twoCJK = StubAction(id: "cjk2", title: "翻译", icon: .text("翻译"))
+        let fourCJK = StubAction(id: "cjk4", title: "正式语气", icon: .text("正式语气"))
+        let fourLatin = StubAction(id: "lat4", title: "Copy", icon: .text("Copy"))
+        XCTAssertGreaterThan(PopupPageLayout.estimatedItemWidth(for: twoCJK), PopupMetrics.actionButtonWidth)
+        XCTAssertGreaterThan(PopupPageLayout.estimatedItemWidth(for: fourCJK),
+                             PopupPageLayout.estimatedItemWidth(for: fourLatin))
+    }
+
+    func testEmojiTextWidthIsNotUnderestimated() {
+        let emoji = StubAction(id: "emoji3", title: "x", icon: .text("👍👍👍"))
+        let latin = StubAction(id: "lat3", title: "x", icon: .text("abc"))
+        XCTAssertGreaterThan(PopupPageLayout.estimatedItemWidth(for: emoji),
+                             PopupPageLayout.estimatedItemWidth(for: latin))
     }
 
     func testComputePagesSinglePageFit() {

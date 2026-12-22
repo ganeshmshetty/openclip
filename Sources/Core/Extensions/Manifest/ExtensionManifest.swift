@@ -726,5 +726,3 @@ public struct ExtensionMetadata: Sendable, Codable, Equatable {
         case display = "display"
     }
 }
-
-public typealias ExtensionManifest = ExtensionMetadata

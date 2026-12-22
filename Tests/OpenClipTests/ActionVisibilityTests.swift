@@ -47,7 +47,7 @@ final class ActionVisibilityTests: XCTestCase {
         XCTAssertTrue(result.enabled)
     }
 
-    // MARK: - requiresSelection
+    // MARK: - Input requirement
 
     func testEmptySelectionDisabledByDefault() {
         let context = ActionContext(selectedText: "   ")
@@ -56,7 +56,7 @@ final class ActionVisibilityTests: XCTestCase {
     }
 
     func testRequiresSelectionFalseAllowsEmptyText() {
-        let requirements = ActionRequirements(requiresSelection: false)
+        let requirements = ActionRequirements(input: .optional)
         let context = ActionContext(selectedText: "")
         let result = ActionVisibility.isEnabled(requirements: requirements, legacyRegex: nil, context: context)
         XCTAssertTrue(result.enabled)
@@ -65,7 +65,7 @@ final class ActionVisibilityTests: XCTestCase {
     func testDecodedRequirementsWithoutSelectionKeyDefaultToTrue() throws {
         let json = #"{"apps": ["com.test.app"]}"#.data(using: .utf8)!
         let requirements = try JSONDecoder().decode(ActionRequirements.self, from: json)
-        XCTAssertTrue(requirements.requiresSelection)
+        XCTAssertEqual(requirements.input, .text)
 
         let context = ActionContext(selectedText: "   ")
         let result = ActionVisibility.isEnabled(requirements: requirements, legacyRegex: nil, context: context)
@@ -75,7 +75,7 @@ final class ActionVisibilityTests: XCTestCase {
     func testDecodedRequirementsExplicitFalseAllowsEmptySelection() throws {
         let json = #"{"requires-selection": false}"#.data(using: .utf8)!
         let requirements = try JSONDecoder().decode(ActionRequirements.self, from: json)
-        XCTAssertFalse(requirements.requiresSelection)
+        XCTAssertEqual(requirements.input, .optional)
 
         let context = ActionContext(selectedText: "")
         let result = ActionVisibility.isEnabled(requirements: requirements, legacyRegex: nil, context: context)
@@ -85,23 +85,23 @@ final class ActionVisibilityTests: XCTestCase {
     func testRequiresSelectionTreatsOCRAsNonblankInputAndKeepsSourceAppGates() {
         let ocrContext = ActionContext(selectedText: "recognized text", bundleID: "com.test.app", source: .ocr)
         let inputRequired = ActionVisibility.isEnabled(
-            requirements: ActionRequirements(regex: "^recognized", apps: ["com.test.app"], requiresSelection: true),
+            requirements: ActionRequirements(regex: "^recognized", apps: ["com.test.app"], input: .text),
             legacyRegex: nil,
             context: ocrContext
         )
         let wrongSourceApp = ActionVisibility.isEnabled(
-            requirements: ActionRequirements(apps: ["com.other.app"], requiresSelection: true),
+            requirements: ActionRequirements(apps: ["com.other.app"], input: .text),
             legacyRegex: nil,
             context: ocrContext
         )
         let whitespaceOCR = ActionContext(selectedText: " \n ", source: .ocr)
         let emptyInputRequired = ActionVisibility.isEnabled(
-            requirements: ActionRequirements(requiresSelection: true),
+            requirements: ActionRequirements(input: .text),
             legacyRegex: nil,
             context: whitespaceOCR
         )
         let emptyInputAllowed = ActionVisibility.isEnabled(
-            requirements: ActionRequirements(requiresSelection: false),
+            requirements: ActionRequirements(input: .optional),
             legacyRegex: nil,
             context: whitespaceOCR
         )

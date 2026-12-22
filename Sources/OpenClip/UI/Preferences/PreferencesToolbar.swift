@@ -195,15 +195,6 @@ public final class PreferencesToolbarController: NSObject, NSToolbarDelegate, NS
             .store(in: &cancellables)
     }
 
-    public func makeToolbar() -> NSToolbar {
-        let toolbar = NSToolbar(identifier: "OpenClipPreferencesToolbar")
-        toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
-        toolbar.allowsUserCustomization = false
-        toolbar.showsBaselineSeparator = false
-        return toolbar
-    }
-
     // MARK: - Item contents per page
 
     private func sync(page: SettingsPage) {

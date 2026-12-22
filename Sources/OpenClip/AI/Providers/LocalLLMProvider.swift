@@ -318,6 +318,3 @@ public final class LocalLLMProvider: AIProvider {
         return URL(string: "\(root)/api/tags")
     }
 }
-
-/// Backwards-compatibility typealias so any external reference to OllamaProvider continues to compile.
-public typealias OllamaProvider = LocalLLMProvider

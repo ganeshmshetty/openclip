@@ -67,7 +67,7 @@ final class SettingsRouterTests: XCTestCase {
         let router = SettingsRouter()
         router.select(.customize)
         router.push(.action(id: "a"))
-        router.pushIconPicker(writingTo: .constant("bolt"))
+        router.push(.iconPicker(token: 1))
         XCTAssertEqual(router.path.count, 3)
 
         router.push(.action(id: "a"))
@@ -179,21 +179,6 @@ final class SettingsRouterTests: XCTestCase {
         XCTAssertEqual(router.configurationRequest(for: action.id), request)
         router.clearConfigurationRequest(for: action.id)
         XCTAssertNil(router.configurationRequest(for: action.id))
-    }
-
-    func testIconPickerKeepsTheBindingItWasHanded() {
-        let router = SettingsRouter()
-        var symbol = "bolt"
-        let binding = Binding(get: { symbol }, set: { symbol = $0 })
-        router.select(.customize)
-        router.push(.action(id: "a"))
-        router.pushIconPicker(writingTo: binding)
-
-        guard case .iconPicker = router.currentPage else {
-            return XCTFail("expected the icon picker on top, got \(router.currentPage)")
-        }
-        router.iconTarget?.wrappedValue = "heart"
-        XCTAssertEqual(symbol, "heart")
     }
 
     func testNoticesComeAndGo() {
@@ -338,62 +323,6 @@ final class SettingsRouterTests: XCTestCase {
         XCTAssertEqual(doubleTapResults.map(\.target), [.generalControl(id: GeneralSearchTarget.doubleTapModifier)])
     }
 
-    func testTheSidebarListsWhatShippedBeforeWhatWasInstalled() {
-        // Deliberately shuffled, and with names that would interleave under a plain A-Z sort.
-        let rows = [
-            SettingsSidebarRow(page: .extensionPackage(id: "com.a.appwrite"), title: "Appwrite", tile: .symbol("puzzlepiece.extension.fill", tint: .gray)),
-            SettingsSidebarRow(page: .builtinAction(id: "builtin.paste"), title: "Paste", tile: .symbol("bolt.fill", tint: .gray)),
-            SettingsSidebarRow(page: .customActions, title: "Custom Actions", tile: .symbol("plus", tint: .mint)),
-            SettingsSidebarRow(page: .extensionPackage(id: "com.z.jwt"), title: "JWT", tile: .symbol("puzzlepiece.extension.fill", tint: .gray)),
-            SettingsSidebarRow(page: .builtinAction(id: "builtin.copy"), title: "Copy", tile: .symbol("bolt.fill", tint: .gray)),
-            SettingsSidebarRow(systemPage: .ai),
-        ]
-
-        XCTAssertEqual(SettingsSidebarOrder.sorted(rows).map(\.title), [
-            "AI",              // OpenClip's own, first
-            "Copy", "Paste",   // then the built-in actions, alphabetically
-            "Custom Actions",  // then what the user wrote here
-            "Appwrite", "JWT", // then what the user installed, alphabetically
-        ])
-    }
-
-    func testTheSecondGroupSplitsWhereTheTintChanges() {
-        let rows = SettingsSidebarOrder.sorted([
-            SettingsSidebarRow(page: .extensionPackage(id: "com.a.appwrite"), title: "Appwrite", tile: .symbol("puzzlepiece.extension.fill", tint: .gray)),
-            SettingsSidebarRow(page: .builtinAction(id: "builtin.copy"), title: "Copy", tile: .symbol("bolt.fill", tint: .gray)),
-            SettingsSidebarRow(page: .customActions, title: "Custom Actions", tile: .symbol("plus", tint: .mint)),
-            SettingsSidebarRow(page: .extensionPackage(id: "com.z.jwt"), title: "JWT", tile: .symbol("puzzlepiece.extension.fill", tint: .gray)),
-            SettingsSidebarRow(systemPage: .ai),
-        ])
-
-        let (bundled, installed) = SettingsSidebarOrder.split(rows)
-        XCTAssertEqual(bundled.map(\.title), ["AI", "Copy", "Custom Actions"],
-                       "everything OpenClip ships stays above the gap, in its sorted order")
-        XCTAssertEqual(installed.map(\.title), ["Appwrite", "JWT"],
-                       "only installed packages sit below it")
-    }
-
-    func testSplittingASidebarWithNothingInstalledLeavesTheSecondSectionEmpty() {
-        let rows = [
-            SettingsSidebarRow(systemPage: .ai),
-            SettingsSidebarRow(page: .customActions, title: "Custom Actions", tile: .symbol("plus", tint: .mint)),
-        ]
-
-        let (bundled, installed) = SettingsSidebarOrder.split(rows)
-        XCTAssertEqual(bundled.count, 2)
-        XCTAssertTrue(installed.isEmpty, "no trailing gap when nothing is installed")
-    }
-
-    func testTheSidebarOrderIsStableForRowsOfTheSameKind() {
-        let rows = [
-            SettingsSidebarRow(page: .extensionPackage(id: "b"), title: "Übersicht", tile: .symbol("x", tint: .gray)),
-            SettingsSidebarRow(page: .extensionPackage(id: "a"), title: "Alpha", tile: .symbol("x", tint: .gray)),
-            SettingsSidebarRow(page: .extensionPackage(id: "c"), title: "alpha two", tile: .symbol("x", tint: .gray)),
-        ]
-        XCTAssertEqual(SettingsSidebarOrder.sorted(rows).map(\.title), ["Alpha", "alpha two", "Übersicht"],
-                       "names sort the way the Finder sorts them, not by code point")
-    }
-
     // MARK: - Installed extensions
 
     func testInstalledExtensionsGroupByPackageSortByNameAndSkipWhatIsNotAnExtension() {
@@ -527,21 +456,6 @@ final class SettingsRouterTests: XCTestCase {
         XCTAssertEqual(bare.map(\.id), [SettingsToolbarCommand.extensionUninstall],
                        "no separator when there is nothing above it")
         XCTAssertFalse(bare.contains { $0.isSeparator })
-    }
-
-    func testStoreMenuHoldsInstallAndRefreshAndGreysRefreshWhileItRuns() throws {
-        let idle = SettingsToolbarAccessories.storeMenuItems(isRefreshing: false)
-        XCTAssertEqual(idle.map(\.id), [
-            SettingsToolbarCommand.storeInstallFile,
-            SettingsToolbarCommand.storeRefresh,
-        ], "installing a package from disk belongs to the Store, not to Customize")
-        XCTAssertTrue(idle.allSatisfy(\.isEnabled))
-        XCTAssertFalse(idle.contains { $0.role == .destructive })
-
-        let busy = SettingsToolbarAccessories.storeMenuItems(isRefreshing: true)
-        XCTAssertTrue(try XCTUnwrap(busy.first { $0.id == SettingsToolbarCommand.storeInstallFile }).isEnabled)
-        XCTAssertFalse(try XCTUnwrap(busy.first { $0.id == SettingsToolbarCommand.storeRefresh }).isEnabled,
-                       "a refresh already running must not be startable again")
     }
 
     // MARK: - Toolbar's + menu

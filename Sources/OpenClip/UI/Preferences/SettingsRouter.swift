@@ -223,7 +223,6 @@ public final class SettingsRouter: ObservableObject {
 
     /// Held here, not in the page: a `Binding` is not `Hashable`, and the edited page stays mounted under the chooser.
     public private(set) var iconTarget: Binding<String>?
-    private var iconPickerToken = 0
 
     /// Configuration requests from outside the window (e.g. missing required options), read by the action's page.
     private var configurationRequests: [String: ConfigurationRequest] = [:]
@@ -277,11 +276,6 @@ public final class SettingsRouter: ObservableObject {
         show(path: Array(path.dropLast()))
     }
 
-    /// Returns to the sidebar page at the bottom of the path.
-    public func popToRoot() {
-        show(path: [sidebarPage])
-    }
-
     /// Shows `newPath` and records it. Nothing happens when it is the current path already.
     public func show(path newPath: [SettingsPage], animated: Bool = true) {
         guard !newPath.isEmpty, newPath != path else { return }
@@ -316,15 +310,6 @@ public final class SettingsRouter: ObservableObject {
         withAnimation(Self.transition) {
             path = history[historyIndex]
         }
-    }
-
-    // MARK: - Icon chooser
-
-    /// Drills into the icon chooser, which writes its pick to `binding`.
-    public func pushIconPicker(writingTo binding: Binding<String>) {
-        iconPickerToken += 1
-        iconTarget = binding
-        push(.iconPicker(token: iconPickerToken))
     }
 
     // MARK: - Configuration requests

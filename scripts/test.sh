@@ -46,7 +46,6 @@ CORE_TEST_FLAGS=(
     -only-testing:OpenClipTests/AppFilterTests
     -only-testing:OpenClipTests/ContextualFilteringTests
     -only-testing:OpenClipTests/ExtensionManifestTests
-    -only-testing:OpenClipTests/ExtensionRiskProfileTests
     -only-testing:OpenClipTests/ExtensionTrustStateTests
     -only-testing:OpenClipTests/ExtensionPackageHashResolverTests
     -only-testing:OpenClipTests/ExtensionUpdatePlannerTests

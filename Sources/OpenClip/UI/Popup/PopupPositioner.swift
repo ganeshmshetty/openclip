@@ -86,13 +86,6 @@ public struct PopupPositioner: Sendable {
         }
     }
 
-    /// Horizontal origin centering a popup on the release X. Used for initial placement and for re-centering on resize,
-    /// so a width change never drifts the bar off the cursor.
-    public static func centeredX(releaseX: CGFloat, width: CGFloat, screenBounds: CGRect) -> CGFloat {
-        alignedX(releaseX: releaseX, width: width, screenBounds: screenBounds, alignment: .center)
-    }
-
-
     /// Horizontal midX for a search palette: aligns with the button center, capped so its right edge stays
     /// within `barMaxX`, and clamped to the screen.
     public static func searchPaletteMidX(
