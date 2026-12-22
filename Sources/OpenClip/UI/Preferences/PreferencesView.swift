@@ -225,11 +225,6 @@ public struct PreferencesView: View {
                   let action = ActionCoordinator.shared.actions.first(where: { $0.id == request.actionID }) else { return }
             router.openConfiguration(for: action, request: request)
         }
-        .onReceive(NotificationCenter.default.publisher(for: .openClipSelectPreferencesTab)) { notification in
-            if let tab = notification.object as? PreferenceTab {
-                router.select(tab.page)
-            }
-        }
     }
 
     // MARK: - Toolbar Sync

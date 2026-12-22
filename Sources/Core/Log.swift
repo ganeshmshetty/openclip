@@ -158,17 +158,6 @@ public enum Log: Sendable {
         sinks.removeAll()
     }
 
-    public static func removeSink(_ sink: any LogSink) {
-        lock.lock()
-        defer { lock.unlock() }
-        sinks.removeAll { existing in
-            if let a = existing as? AnyObject, let b = sink as? AnyObject {
-                return a === b
-            }
-            return false
-        }
-    }
-
     public static func currentSinks() -> [any LogSink] {
         lock.lock()
         defer { lock.unlock() }

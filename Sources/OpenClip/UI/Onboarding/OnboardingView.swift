@@ -294,23 +294,6 @@ public struct OnboardingView: View {
         .ignoresSafeArea(.container, edges: isMinimizedDone ? .top : [])
     }
 
-    private func actionPill(icon: String, label: LocalizedStringKey) -> some View {
-        HStack(spacing: 3.5) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundColor(.secondary)
-            Text(label)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundColor(.primary)
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4.5)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(0.04))
-        )
-    }
-
     // MARK: - Screen 2: Permission & Privacy
 
     private var permissionStep: some View {

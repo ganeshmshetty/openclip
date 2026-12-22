@@ -34,15 +34,4 @@ public struct ActiveSubGroupState: Equatable, Sendable {
         self.isPinned = isPinned
         self.parentButtonFrame = parentButtonFrame
     }
-
-    /// Returns a copy with `isPinned` set to `true`.
-    public func pinned() -> ActiveSubGroupState {
-        ActiveSubGroupState(
-            groupID: groupID,
-            parentIndex: parentIndex,
-            subActionIDs: subActionIDs,
-            isPinned: true,
-            parentButtonFrame: parentButtonFrame
-        )
-    }
 }

@@ -159,7 +159,7 @@ public final class PermissionManager: ObservableObject {
         }
     }
 
-    /// Prompts TCC to evaluate the running binary. TCC entries are reset only by `resetTCCAndRelaunch`.
+    /// Prompts TCC to evaluate the running binary.
     public func requestAccessibilityPermission() {
         monitorForPermissionRequest(.accessibility, timeout: requestTimeout)
         promptAndOpenAccessibilitySettings()
@@ -169,32 +169,6 @@ public final class PermissionManager: ObservableObject {
         accessibilityPrompt()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
             openSettingsURL(url)
-        }
-    }
-
-    /// Reset TCC permission database entry for OpenClip if macOS TCC is caching a stale signature.
-    public func resetTCCAndRelaunch() {
-        // Async: never `waitUntilExit` on the main actor. The app relaunches regardless.
-        Task {
-            do {
-                _ = try await ShellProcessRunner.run(ShellProcessRunner.Invocation(
-                    executableURL: URL(fileURLWithPath: "/usr/bin/tccutil"),
-                    arguments: ["reset", "Accessibility", Bundle.main.bundleIdentifier ?? "com.openclip.OpenClip"],
-                    environment: [:]
-                ))
-            } catch {
-                Log.permissions.error("Failed to run tccutil reset for Accessibility permission: \(error.localizedDescription)")
-            }
-            relaunchApp()
-        }
-    }
-
-    /// Relaunch the app so macOS TCC registers the new permission for the running process.
-    public func relaunchApp() {
-        let url = Bundle.main.bundleURL
-        let config = NSWorkspace.OpenConfiguration()
-        NSWorkspace.shared.openApplication(at: url, configuration: config) { _, _ in
-            DispatchQueue.main.async { NSApp.terminate(nil) }
         }
     }
 

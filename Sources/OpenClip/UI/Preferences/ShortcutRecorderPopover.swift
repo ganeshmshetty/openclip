@@ -115,8 +115,6 @@ public struct Shortcut: View {
     }
 }
 
-public typealias ShortcutRecorderButton = Shortcut
-
 // MARK: - Shortcut Button Style
 
 private struct ShortcutButtonStyle: ButtonStyle {

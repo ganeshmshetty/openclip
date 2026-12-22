@@ -81,15 +81,6 @@ public struct GroupSubActionBarView: View {
 
     // MARK: - Width-Budgeted Pagination helpers
 
-    public static func estimatedButtonWidth(
-        for action: any Action,
-        inlineResult: InlineResultValue? = nil,
-        scale: CGFloat = 1.0,
-        presenter: any ActionPresenting = ActionCustomizationManager.shared
-    ) -> CGFloat {
-        PopupPageLayout.estimatedItemWidth(for: action, inlineResult: inlineResult, scale: scale, presenter: presenter)
-    }
-
     public static func computePages(
         actions: [any Action],
         inlineResults: [String: InlineResultValue] = [:],
@@ -100,27 +91,8 @@ public struct GroupSubActionBarView: View {
         PopupPageLayout.computePages(actions: actions, inlineResults: inlineResults, leadingWidth: 0, trailingWidth: 0, maxBudget: maxBudget, scale: scale, presenter: presenter)
     }
 
-    public static func measuredPageWidth(
-        actions: [any Action],
-        inlineResults: [String: InlineResultValue] = [:],
-        hasLeftChevron: Bool,
-        hasRightChevron: Bool,
-        scale: CGFloat = 1.0,
-        presenter: any ActionPresenting = ActionCustomizationManager.shared
-    ) -> CGFloat {
-        PopupPageLayout.measuredBarWidth(actions: actions, inlineResults: inlineResults, hasLeftChevron: hasLeftChevron, hasRightChevron: hasRightChevron, leadingWidth: 0, trailingWidth: 0, scale: scale, presenter: presenter)
-    }
-
     public static func totalPages(actionCount: Int, pageSize: Int) -> Int {
         max(1, Int(ceil(Double(actionCount) / Double(max(1, pageSize)))))
-    }
-
-    public static func pagedSlice(of ids: [String], page: Int, pageSize: Int) -> [String] {
-        let ps = max(1, pageSize)
-        let start = page * ps
-        let end = min(start + ps, ids.count)
-        guard start < ids.count else { return [] }
-        return Array(ids[start..<end])
     }
 
     public static func resolvePages(

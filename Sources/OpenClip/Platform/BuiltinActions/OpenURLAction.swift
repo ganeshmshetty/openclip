@@ -43,10 +43,6 @@ public struct OpenURLAction: ConfigurableAction {
         ))
     }
     
-    public func extractURL(from text: String) -> URL? {
-        Self.extractFirstURL(from: text)
-    }
-
     public static func extractFirstURL(from text: String) -> URL? {
         NativeContentDetector.urls(in: text).first
     }

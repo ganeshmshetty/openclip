@@ -726,12 +726,6 @@ public class PopupWindowController {
         openedDirectlyInSearch = (initialMode == .search)
     }
 
-    /// Hotkey-driven toggle: dismisses the popup if already visible.
-    public func toggleMode() {
-        guard panel?.isVisible == true else { return }
-        hide()
-    }
-
     /// Records the selection's source app (preferring `currentContext.sourceApp` so non-activating
     /// panels aren't masked by the regular app behind them), falling back to `frontmostApplication`.
     private func captureFrontmostAppIfNeeded() {

@@ -1,44 +1,13 @@
-// DynamicActionConfigView.swift
+// DynamicOptionRowView.swift
 // OpenClip
 //
 // Dynamically constructs configuration form rows for extension options, reading and writing
-// values through the injected option store (KeychainActionOptionStore since Phase 7 — secrets
-// route to Keychain, non-secrets to SettingsStore). Rows for required-but-unset options are
-// highlighted with a red border + "Required" caption (surfaced via `missingOptionIDs`).
-// Formatted with macOS Inset Grouped horizontal alignment (label on left, control on right).
+// values through the injected option store (secrets route to SecretStore, non-secrets to
+// SettingsStore). Rows for required-but-unset options are highlighted with a red border +
+// "Required" caption (surfaced via `missingOptionIDs`). Formatted with macOS Inset Grouped
+// horizontal alignment (label on left, control on right).
 import SwiftUI
 import Core
-
-@MainActor
-public struct DynamicActionConfigView: View {
-    let actionID: String
-    let options: [ExtensionOption]
-    let optionStore: any ActionOptionReading & ActionOptionWriting
-    var missingOptionIDs: Set<String> = []
-
-    public init(
-        actionID: String,
-        options: [ExtensionOption],
-        optionStore: any ActionOptionReading & ActionOptionWriting = SecretActionOptionStore(),
-        missingOptionIDs: Set<String> = []
-    ) {
-        self.actionID = actionID
-        self.options = options
-        self.optionStore = optionStore
-        self.missingOptionIDs = missingOptionIDs
-    }
-
-    public var body: some View {
-        ForEach(options, id: \.id) { option in
-            DynamicOptionRowView(
-                actionID: actionID,
-                option: option,
-                optionStore: optionStore,
-                missingOptionIDs: missingOptionIDs
-            )
-        }
-    }
-}
 
 @MainActor
 struct DynamicOptionRowView: View {

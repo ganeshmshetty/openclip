@@ -30,16 +30,6 @@ struct OpenAIChatRequest: Encodable, Sendable {
     }
 }
 
-struct OpenAIChatResponse: Decodable, Sendable {
-    struct Choice: Decodable, Sendable {
-        struct Message: Decodable, Sendable {
-            let content: String?
-        }
-        let message: Message?
-    }
-    let choices: [Choice]?
-}
-
 struct AnthropicMessagesRequest: Encodable, Sendable {
     struct Message: Encodable, Sendable {
         let role: String
@@ -67,14 +57,6 @@ struct AnthropicMessagesRequest: Encodable, Sendable {
         case messages
         case stream
     }
-}
-
-struct AnthropicMessagesResponse: Decodable, Sendable {
-    struct ContentBlock: Decodable, Sendable {
-        let type: String?
-        let text: String?
-    }
-    let content: [ContentBlock]?
 }
 
 struct GeminiChatRequest: Encodable, Sendable {

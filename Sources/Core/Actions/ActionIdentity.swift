@@ -25,11 +25,6 @@ public enum ActionIdentity {
         return nil
     }
 
-    /// The set of unique installed extension package IDs present in an action list.
-    public static func installedPackageIDs(in actions: [any Action]) -> Set<String> {
-        Set(actions.compactMap { extensionPackageID(of: $0) })
-    }
-
     /// True for AI-preset actions (`.ai` source), grouped under AI Tools by default.
     public static func isAIPreset(_ action: any Action) -> Bool {
         if case .ai = action.chrome.source { return true }

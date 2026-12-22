@@ -71,42 +71,6 @@ struct SettingsSidebarRow: Identifiable {
     }
 }
 
-/// Order of the second group: shipped items first, then installed; alphabetical within a rank.
-enum SettingsSidebarOrder {
-    /// Lower sorts first: AI, built-in actions, custom actions, then installed extensions.
-    static func rank(of page: SettingsPage) -> Int {
-        switch page {
-        case .ai: return 0
-        case .builtinAction: return 1
-        case .customActions: return 2
-        case .extensionPackage: return 3
-        default: return 4
-        }
-    }
-
-    /// Installed packages sit after a gap, separate from the shipped block.
-    static func isInstalledExtension(_ page: SettingsPage) -> Bool {
-        if case .extensionPackage = page { return true }
-        return false
-    }
-
-    /// The second group cut in two at that line, each half still in `sorted` order.
-    static func split(
-        _ rows: [SettingsSidebarRow]
-    ) -> (bundled: [SettingsSidebarRow], installed: [SettingsSidebarRow]) {
-        (rows.filter { !isInstalledExtension($0.page) }, rows.filter { isInstalledExtension($0.page) })
-    }
-
-    static func sorted(_ rows: [SettingsSidebarRow]) -> [SettingsSidebarRow] {
-        rows.sorted { left, right in
-            let leftRank = rank(of: left.page)
-            let rightRank = rank(of: right.page)
-            if leftRank != rightRank { return leftRank < rightRank }
-            return left.title.localizedStandardCompare(right.title) == .orderedAscending
-        }
-    }
-}
-
 enum SettingsSidebarFilter {
     static func filter(_ rows: [SettingsSidebarRow], query: String) -> [SettingsSidebarRow] {
         guard !SettingsSidebarRow.words(in: query).isEmpty else { return rows }

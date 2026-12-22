@@ -148,16 +148,4 @@ public enum PopupMetrics {
     public static func maxBarWidth(for screenWidth: CGFloat) -> CGFloat {
         screenWidth * maxScreenFraction
     }
-
-    /// Maps the 1...5 bar width level to a baseline width budget (pt at 1.0 scale); 3 is the default.
-    public static func barWidth(for level: Int) -> CGFloat {
-        switch level {
-        case 1: return 340.0
-        case 2: return 440.0
-        case 3: return 540.0
-        case 4: return 650.0
-        case 5: return 780.0
-        default: return 540.0
-        }
-    }
 }

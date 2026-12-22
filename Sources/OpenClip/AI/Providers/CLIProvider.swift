@@ -265,18 +265,6 @@ public final class CLIProvider: AIProvider {
         return models
     }
 
-    nonisolated public static func detectionStatus(for preset: CLIPreset, customCommand: String = "") -> (isFound: Bool, details: String) {
-        let status = readinessBlocking(for: preset, customCommand: customCommand, customAuthCommand: "")
-        switch status.state {
-        case .ready:
-            return (true, status.version.map { "Ready (\($0))" } ?? "Ready")
-        case .signInNeeded, .notInstalled:
-            return (false, status.hint.isEmpty ? status.title : status.hint)
-        case .unspecified:
-            return (false, "")
-        }
-    }
-
     // MARK: - Invocation Building
 
     struct ProcessInvocation: Sendable {

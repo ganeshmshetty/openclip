@@ -509,16 +509,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
     }
 
-    /// Install-only parameter extraction for the store deep-link tests; new code uses `OpenClipDeepLink`.
-    public nonisolated static func parseDeepLinkURL(_ url: URL) -> [String: String]? {
-        guard case .install(let id, let name, let downloadURL) = OpenClipDeepLink.parse(url) else {
-            return nil
-        }
-        var dict: [String: String] = ["id": id, "url": downloadURL.absoluteString]
-        if let name { dict["name"] = name }
-        return dict
-    }
-
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
             if LocalExtensionInstaller.isExtensionPackageURL(url) {
