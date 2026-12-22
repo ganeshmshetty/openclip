@@ -56,45 +56,6 @@ struct WindowConfigurator: NSViewRepresentable {
 }
 
 extension View {
-    func minimumWindowContentSize(width: CGFloat, height: CGFloat) -> some View {
-        background(
-            WindowConfigurator { window in
-                let content = NSSize(width: width, height: height)
-                // Re-asserted on every update: SwiftUI rewrites these on layout changes, not always both.
-                window.contentMinSize = content
-                window.minSize = window.frameRect(
-                    forContentRect: NSRect(origin: .zero, size: content)
-                ).size
-                // AppKit does not resize a window already below the new floor; grow it now.
-                let frame = window.frame
-                if frame.width < window.minSize.width || frame.height < window.minSize.height {
-                    window.setContentSize(
-                        NSSize(
-                            width: max(window.contentLayoutRect.width, width),
-                            height: max(window.contentLayoutRect.height, height)
-                        )
-                    )
-                }
-            }
-        )
-    }
-}
-
-extension View {
-    /// Set on both window and split items, re-set on each update: macOS overrides per column and SwiftUI rewrites item styles.
-    func hidesTitlebarSeparator() -> some View {
-        background(
-            WindowConfigurator { window in
-                window.titlebarSeparatorStyle = .none
-                for controller in WindowConfigurator.splitViewControllers(in: window) {
-                    for item in controller.splitViewItems where item.titlebarSeparatorStyle != .none {
-                        item.titlebarSeparatorStyle = .none
-                    }
-                }
-            }
-        )
-    }
-
     /// Clears opaque backgrounds on scroll views so the behind-window liquid glass blurs through.
     func transparentScrollBackground() -> some View {
         background(
@@ -106,41 +67,6 @@ extension View {
 }
 
 extension WindowConfigurator {
-    /// Split view controllers in `window`, including delegate-linked ones (SwiftUI `NavigationSplitView`).
-    static func splitViewControllers(in window: NSWindow) -> [NSSplitViewController] {
-        var found = splitViewControllers(in: window.contentViewController)
-        if let contentView = window.contentView {
-            found.append(contentsOf: splitViewControllers(in: contentView))
-        }
-        var seen = Set<ObjectIdentifier>()
-        return found.filter { seen.insert(ObjectIdentifier($0)).inserted }
-    }
-
-    /// Split view controllers under `root`, at any depth.
-    static func splitViewControllers(in root: NSViewController?) -> [NSSplitViewController] {
-        guard let root else { return [] }
-        var found: [NSSplitViewController] = []
-        if let controller = root as? NSSplitViewController {
-            found.append(controller)
-        }
-        for child in root.children {
-            found.append(contentsOf: splitViewControllers(in: child))
-        }
-        return found
-    }
-
-    static func splitViewControllers(in view: NSView?) -> [NSSplitViewController] {
-        guard let view else { return [] }
-        var found: [NSSplitViewController] = []
-        if let splitView = view as? NSSplitView, let controller = splitView.delegate as? NSSplitViewController {
-            found.append(controller)
-        }
-        for child in view.subviews {
-            found.append(contentsOf: splitViewControllers(in: child))
-        }
-        return found
-    }
-
     private static var scrollBackgroundClearedKeyPointer: UnsafeRawPointer {
         withUnsafePointer(to: &WindowConfiguratorState.scrollBackgroundClearedKey) {
             UnsafeRawPointer($0)

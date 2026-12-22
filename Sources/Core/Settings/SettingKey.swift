@@ -17,14 +17,10 @@ public struct SettingKey<Value: Sendable>: Sendable {
     }
 }
 
-/// Per-action option namespace: `defaultsKey` and `keychainAccount` yield the same string; secrets never touch UserDefaults.
+/// Per-action option namespace: `defaultsKey` yields the account/key string; secrets never touch UserDefaults.
 public enum ActionOptionKey {
     public static func defaultsKey(actionID: String, optionID: String) -> String {
         "action.\(actionID).option.\(optionID)"
-    }
-
-    public static func keychainAccount(actionID: String, optionID: String) -> String {
-        defaultsKey(actionID: actionID, optionID: optionID)
     }
 }
 

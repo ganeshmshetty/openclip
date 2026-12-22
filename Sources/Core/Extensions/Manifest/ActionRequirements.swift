@@ -35,10 +35,6 @@ public struct ActionRequirements: Codable, Sendable, Equatable {
         return input == .liveSelection || input == .editableSelection
     }
 
-    /// Compatibility view for source callers. New manifests should use `input`.
-    @available(*, deprecated, message: "Use input instead")
-    public var requiresSelection: Bool { input != .optional }
-
     public enum AppsMode: String, Codable, Sendable {
         case allow
         case deny
@@ -50,7 +46,6 @@ public struct ActionRequirements: Codable, Sendable, Equatable {
         apps: [String]? = nil,
         appsMode: AppsMode = .allow,
         input: ActionInputRequirement? = nil,
-        requiresSelection: Bool? = nil,
         requiresPasteTarget: Bool = false,
         requiredOptions: [String]? = nil,
         content: [ContentType]? = nil,
@@ -60,7 +55,7 @@ public struct ActionRequirements: Codable, Sendable, Equatable {
         self.regexNegated = regexNegated
         self.apps = apps
         self.appsMode = appsMode
-        self.input = input ?? (requiresSelection == false ? .optional : .text)
+        self.input = input ?? .text
         self.requiresPasteTarget = requiresPasteTarget
         self.requiredOptions = requiredOptions
         self.content = content

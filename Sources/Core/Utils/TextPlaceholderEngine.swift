@@ -4,17 +4,10 @@
 // Replaces template placeholders such as {text}, {query}, {matched}, {capture1}/{1}…{captureN}/{N},
 // and {bundleID} in URL strings and snippets with percent-encoded text values.
 //
-// The context-aware overload reads the match the popup threaded into ActionContext; the bare
-// overload is kept (deprecated) for legacy callers and behaves as matched = text, no captures.
+// The context-aware overload reads the match the popup threaded into ActionContext.
 import Foundation
 
 public struct TextPlaceholderEngine {
-    /// Substitutes only `{text}`/`{query}`; prefer the context-aware overload.
-    @available(*, deprecated, renamed: "replacePlaceholders(in:context:urlEncode:)")
-    public static func replacePlaceholders(in template: String, with text: String, urlEncode: Bool = true) -> String {
-        replace(in: template, text: text, matched: text, captures: [], bundleID: nil, urlEncode: urlEncode)
-    }
-
     /// Context-aware overload supporting:
     /// - `{text}`, `{query}` — the full selection text
     /// - `{html}` — the selection HTML (if captured)

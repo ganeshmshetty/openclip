@@ -46,6 +46,3 @@ public struct SecretActionOptionStore: ActionOptionReading, ActionOptionWriting,
         }
     }
 }
-
-/// Backwards compatibility alias
-public typealias KeychainActionOptionStore = SecretActionOptionStore

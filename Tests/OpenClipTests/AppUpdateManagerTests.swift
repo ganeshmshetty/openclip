@@ -211,7 +211,6 @@ final class AppUpdateManagerTests: XCTestCase {
         XCTAssertFalse(manager.updatesEnabled)
         manager.automaticallyDownloadsUpdates = true
         manager.checkForUpdates()
-        manager.installUpdateNow()
         XCTAssertFalse(manager.canPresentUpdate)
         XCTAssertFalse(manager.canCheckForUpdates)
     }

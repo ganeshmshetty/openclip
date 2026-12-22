@@ -50,18 +50,6 @@ public final class QuickLookPresenter: NSObject, QLPreviewPanelDataSource, QLPre
     }
 
     @MainActor
-    public func previewText(_ text: String, title: String? = nil) {
-        let safeTitle = (title ?? "Result").replacingOccurrences(of: "/", with: "-")
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeTitle).txt")
-        do {
-            try text.write(to: tempURL, atomically: true, encoding: .utf8)
-            show(url: tempURL)
-        } catch {
-            Log.resultHandler.error("Failed to write Quick Look temporary text file: \(error.localizedDescription)")
-        }
-    }
-
-    @MainActor
     public func close() {
         if let panel = QLPreviewPanel.shared(), panel.isVisible {
             panel.orderOut(nil)

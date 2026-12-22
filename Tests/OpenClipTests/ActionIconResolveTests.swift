@@ -165,13 +165,6 @@ final class IconifyFetchPolicyTests: XCTestCase {
         XCTAssertNil(IconifyFetchPolicy.svgURL(for: "mdi:"))
     }
 
-    func testMulticolorSetsAreFilteredButMonochromeSetsAreKept() {
-        XCTAssertTrue(IconifyFetchPolicy.isMulticolor(iconId: "selfhst:chatgpt"))
-        XCTAssertTrue(IconifyFetchPolicy.isMulticolor(iconId: "logos:claude"))
-        XCTAssertFalse(IconifyFetchPolicy.isMulticolor(iconId: "mdi:boat"))
-        XCTAssertFalse(IconifyFetchPolicy.isMulticolor(iconId: "devicon-plain:claude"))
-        XCTAssertFalse(IconifyFetchPolicy.isMulticolor(iconId: "selfhst"))
-    }
 }
 
 final class IconifyPaletteCatalogTests: XCTestCase {

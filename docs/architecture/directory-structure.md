@@ -60,7 +60,6 @@ Sources/
 │   ├── Extensions/
 │   │   ├── ActionFactory.swift               # Action factory protocol
 │   │   ├── ExtensionManager.swift            # Extension loader; reports changes via onRegister/onUnregister callbacks
-│   │   ├── ExtensionPackageInfo.swift        # Metadata for installed extension packages
 │   │   ├── ExtensionStoreCache.swift         # In-memory store cache
 │   │   ├── ExtensionUpdateBatchResult.swift  # Batch update result summary
 │   │   ├── ExtensionUpdatePlanner.swift      # Extension update plan evaluator
@@ -78,7 +77,6 @@ Sources/
 │   │   └── Trust/                            # Extension trust & consent gate
 │   │       ├── ContentFingerprint.swift      # Package SHA-256 fingerprinting
 │   │       ├── ExtensionPackageHashResolver.swift # Recursive package hashing
-│   │       ├── ExtensionRiskProfile.swift    # Extension risk assessment
 │   │       ├── ExtensionTrustGate.swift      # Trust state decision engine
 │   │       ├── ExtensionTrustState.swift     # Trust lifecycle states (seen/trusted/revoked)
 │   │       └── SemanticVersion.swift         # Semantic version parser & comparator
@@ -219,7 +217,6 @@ Sources/
         │   ├── PopupPageSwipeRecognizer.swift # Trackpad/Magic Mouse horizontal paging gesture state machine (pure)
         │   ├── PopupPanel.swift              # NSPanel subclass (scoped allowsKey + bottom-edge pin on content-driven resize)
         │   ├── PopupPositioner.swift         # Frame math & screen clamping (pure static, no singletons)
-        │   ├── PopupPreview.swift            # Static popup bar preview (fixed canonical actions; Preferences Customize tab)
         │   ├── PopupSearchView.swift         # Action-search palette: field + ranked results as one surface with the bar
         │   ├── PaletteAIPrompt.swift         # Palette AI rows: "Ask AI" / "Save as AI tool", the ⏎/⇧⏎ hint, instruction + tool-title rules
         │   ├── PopupThemeModel.swift         # Theme resolution: category (classic/glass) + shared appearance → tokens/colorScheme
@@ -249,7 +246,7 @@ Sources/
             ├── AppRulesTab.swift             # Application rules page
             ├── CustomActionsPage.swift       # The user's custom actions: list, switches, add
             ├── CustomizePage.swift           # Customize page: popup bar order + custom groups (outline + plain rows)
-            ├── DynamicActionConfigView.swift # Dynamic extension options configuration view
+            ├── DynamicOptionRowView.swift    # Dynamic extension option row
             ├── ExtensionCardView.swift       # Store list row for a single extension listing
             ├── ExtensionInstallPanel.swift   # Shared "Install File…" NSOpenPanel presenter
             ├── ExtensionPackagePage.swift    # One installed extension's page (toggle, actions, update, remove)
@@ -269,6 +266,5 @@ Sources/
             ├── SettingsRouter.swift          # SettingsPage enum + SettingsRouter (path, history, notices)
             ├── SettingsRowLabel.swift        # Shared settings row shapes
             ├── SettingsToolbarAccessories.swift # Trailing toolbar switch + ellipsis menu models and per-page items
-            ├── SettingsSidebar.swift         # Sidebar: search field, two row groups, icon tiles
-            └── ShortcutsPage.swift           # Every action's switch, alias and hotkey in one table, grouped by source
+            └── SettingsSidebar.swift         # Sidebar: search field, two row groups, icon tiles
 ```

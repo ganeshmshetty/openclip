@@ -209,11 +209,6 @@ public enum TextDiff {
         return tokens
     }
 
-    private static func isWord(_ token: String) -> Bool {
-        guard let first = token.first else { return false }
-        return first.isLetter || first.isNumber
-    }
-
     private static func isWhitespaceToken(_ token: String) -> Bool {
         guard let first = token.first else { return false }
         return first.isWhitespace || first.isNewline

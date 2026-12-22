@@ -84,11 +84,6 @@ final class ExtensionManagerTrustTests: XCTestCase {
         XCTAssertFalse(manager.loadedActions[0] is GatedExtensionAction)
         XCTAssertEqual(store.get(.extensionTrust)["com.t.tf"], "trusted")
         XCTAssertEqual(store.get(.extensionTrustHashes)["com.t.tf"]?.count, 64)
-
-        await manager.disablePackage(packageID: "com.t.tf", in: tempDir)
-        let revoked = try XCTUnwrap(manager.loadedActions.first as? GatedExtensionAction)
-        XCTAssertEqual(revoked.reason, .revoked)
-        XCTAssertEqual(store.get(.extensionTrust)["com.t.tf"], "revoked")
     }
 
     @MainActor
@@ -256,7 +251,8 @@ final class ExtensionManagerTrustTests: XCTestCase {
         XCTAssertFalse(manager.loadedActions[0] is GatedExtensionAction)
 
         // Revoked + edit → stays revoked: a config-sheet save must not re-enable the package.
-        await manager.disablePackage(packageID: "com.t.edit", in: tempDir)
+        store.set(.extensionTrust, value: ["com.t.edit": "revoked"])
+        await manager.loadExtensions(from: tempDir)
         try writePackage(packageID: "com.t.edit", name: "Edit", script: "echo edited-again")
         await manager.retrustAfterAuthorizedEdit(packageID: "com.t.edit", in: tempDir)
         XCTAssertEqual(store.get(.extensionTrust)["com.t.edit"], "revoked")
@@ -359,7 +355,8 @@ final class ExtensionManagerTrustTests: XCTestCase {
         }
 
         // Revoked package stays revoked across installs and updates (including decoy installs).
-        await manager.disablePackage(packageID: "com.t.upd", in: installDir)
+        store.set(.extensionTrust, value: ["com.t.upd": "revoked"])
+        await manager.loadExtensions(from: installDir)
         let v2Compatible = sourceDir.appendingPathComponent("v2_ok/Upd.openclipext")
         try FileManager.default.createDirectory(at: v2Compatible, withIntermediateDirectories: true)
         try """

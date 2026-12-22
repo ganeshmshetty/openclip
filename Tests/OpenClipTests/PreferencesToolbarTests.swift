@@ -32,6 +32,16 @@ final class PreferencesToolbarTests: XCTestCase {
         return reference.fittingSize
     }
 
+    /// Builds the toolbar the controller configures, as the settings window would.
+    private func makeToolbar(for controller: PreferencesToolbarController) -> NSToolbar {
+        let toolbar = NSToolbar(identifier: "OpenClipPreferencesToolbar")
+        toolbar.delegate = controller
+        toolbar.displayMode = .iconOnly
+        toolbar.allowsUserCustomization = false
+        toolbar.showsBaselineSeparator = false
+        return toolbar
+    }
+
     @discardableResult
     private func makeWindow(
         model: PreferencesToolbarModel = PreferencesToolbarModel()
@@ -44,7 +54,7 @@ final class PreferencesToolbarTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
-        window.toolbar = controller.makeToolbar()
+        window.toolbar = makeToolbar(for: controller)
         controller.window = window
         return (controller, window, model)
     }
@@ -111,7 +121,7 @@ final class PreferencesToolbarTests: XCTestCase {
     func testTheSortMenuItemsPreferVisibleImages() throws {
         let controller = PreferencesToolbarController(model: PreferencesToolbarModel(), router: SettingsRouter())
         self.controller = controller
-        let toolbar = controller.makeToolbar()
+        let toolbar = makeToolbar(for: controller)
         let sortItem = try XCTUnwrap(
             controller.toolbar(
                 toolbar,

@@ -124,22 +124,6 @@ struct SettingsInlineError: View {
     }
 }
 
-/// The small uppercase caption that titles a card, matching a grouped `Form`'s section header.
-struct SettingsCardTitle: View {
-    let title: LocalizedStringKey
-
-    init(_ title: LocalizedStringKey) {
-        self.title = title
-    }
-
-    var body: some View {
-        Text(title)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.leading, 4)
-    }
-}
-
 /// A list row that drills into another page; the whole row is the hit target.
 struct SettingsDisclosureRow<Content: View>: View {
     let action: () -> Void
