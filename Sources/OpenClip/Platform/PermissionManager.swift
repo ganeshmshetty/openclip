@@ -10,6 +10,11 @@ import OpenSelection
 /// Polls `AXIsProcessTrusted` with an async loop on the main actor rather than a Timer.
 @MainActor
 public final class PermissionManager: ObservableObject {
+    public enum PermissionKind: Sendable {
+        case accessibility
+        case screenRecording
+    }
+
     public static let shared = PermissionManager()
 
     @Published public private(set) var isAccessibilityGranted: Bool = false
@@ -20,44 +25,94 @@ public final class PermissionManager: ObservableObject {
     /// for AX-exposed selections, so this is surfaced as a recoverable setup issue, not a blocker.
     @Published public private(set) var isPasteboardAccessDenied: Bool = false
 
-    private var pollingTask: Task<Void, Never>?
+    internal private(set) var activeMonitorCount = 0
+    internal private(set) var pollingTask: Task<Void, Never>?
+    private var requestDeadlines: [PermissionKind: Date] = [:]
 
-    private init() {
-        self.isAccessibilityGranted = Self.queryAX()
-        self.isScreenRecordingGranted = Self.queryScreenRecording()
-        self.isPasteboardAccessDenied = Self.queryPasteboardAccessDenied()
+    internal var accessibilityProbe: @MainActor () -> Bool
+    internal var screenRecordingProbe: @MainActor () -> Bool
+    internal var pasteboardDeniedProbe: @MainActor () -> Bool
+    internal var accessibilityPrompt: @MainActor () -> Void
+    internal var screenRecordingRequest: @MainActor () async -> Void
+    internal var openSettingsURL: @MainActor (URL) -> Void
+    internal var pollIntervalNanoseconds: UInt64
+    internal var requestTimeout: TimeInterval
+
+    init(
+        accessibilityProbe: @escaping @MainActor () -> Bool = { PermissionManager.queryAX() },
+        screenRecordingProbe: @escaping @MainActor () -> Bool = { PermissionManager.queryScreenRecording() },
+        pasteboardDeniedProbe: @escaping @MainActor () -> Bool = { PermissionManager.queryPasteboardAccessDenied() },
+        pollIntervalNanoseconds: UInt64 = 500_000_000,
+        requestTimeout: TimeInterval = 120,
+        accessibilityPrompt: @escaping @MainActor () -> Void = {
+            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+        },
+        screenRecordingRequest: @escaping @MainActor () async -> Void = {
+            await PermissionManager.resetScreenRecordingEntry()
+            _ = CGRequestScreenCaptureAccess()
+        },
+        openSettingsURL: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
+    ) {
+        self.accessibilityProbe = accessibilityProbe
+        self.screenRecordingProbe = screenRecordingProbe
+        self.pasteboardDeniedProbe = pasteboardDeniedProbe
+        self.accessibilityPrompt = accessibilityPrompt
+        self.screenRecordingRequest = screenRecordingRequest
+        self.openSettingsURL = openSettingsURL
+        self.pollIntervalNanoseconds = pollIntervalNanoseconds
+        self.requestTimeout = requestTimeout
+        self.isAccessibilityGranted = accessibilityProbe()
+        self.isScreenRecordingGranted = screenRecordingProbe()
+        self.isPasteboardAccessDenied = pasteboardDeniedProbe()
     }
 
     // MARK: - Public API
 
     public func startMonitoring() {
-        guard pollingTask == nil else { return }
-        pollingTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                self?.checkStatus()
-                try? await Task.sleep(nanoseconds: 500_000_000) // 0.5 s
-            }
-        }
+        activeMonitorCount += 1
+        ensurePollingTask()
     }
 
     public func stopMonitoring() {
-        pollingTask?.cancel()
-        pollingTask = nil
+        if activeMonitorCount > 0 {
+            activeMonitorCount -= 1
+        }
+        reconcilePolling()
+    }
+
+    /// Polls for a bounded request window even when no view-scoped monitor is active.
+    func monitorForPermissionRequest(_ kind: PermissionKind, timeout: TimeInterval = 120) {
+        guard timeout > 0 else {
+            reconcilePolling()
+            return
+        }
+        let deadline = Date().addingTimeInterval(timeout)
+        if let existing = requestDeadlines[kind], existing > deadline {
+            // Keep the later deadline already in flight.
+        } else {
+            requestDeadlines[kind] = deadline
+        }
+        reconcilePolling()
     }
 
     public func checkStatus() {
-        let current = Self.queryAX()
+        let current = accessibilityProbe()
         if isAccessibilityGranted != current {
             isAccessibilityGranted = current
             NotificationCenter.default.post(name: .openClipAccessibilityChanged, object: current)
         }
-        let screenRecording = Self.queryScreenRecording()
+        let screenRecording = screenRecordingProbe()
         if isScreenRecordingGranted != screenRecording {
             isScreenRecordingGranted = screenRecording
         }
-        let pasteboardDenied = Self.queryPasteboardAccessDenied()
+        let pasteboardDenied = pasteboardDeniedProbe()
         if isPasteboardAccessDenied != pasteboardDenied {
             isPasteboardAccessDenied = pasteboardDenied
+        }
+        pruneSatisfiedOrExpiredRequests()
+        if activeMonitorCount == 0 && requestDeadlines.isEmpty {
+            stopPollingTask()
         }
     }
 
@@ -66,14 +121,14 @@ public final class PermissionManager: ObservableObject {
     /// A rebuilt or updated copy with a new signature leaves a stale TCC entry that macOS lists as
     /// off or hides entirely, so an ungranted request clears that entry first and re-registers.
     public func requestScreenRecordingPermission() {
-        startMonitoring()
-        Task { @MainActor in
-            if !Self.queryScreenRecording() {
-                await Self.resetScreenRecordingEntry()
-                _ = CGRequestScreenCaptureAccess()
+        monitorForPermissionRequest(.screenRecording, timeout: requestTimeout)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if !self.screenRecordingProbe() {
+                await self.screenRecordingRequest()
             }
             if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
-                NSWorkspace.shared.open(url)
+                self.openSettingsURL(url)
             }
         }
     }
@@ -104,15 +159,14 @@ public final class PermissionManager: ObservableObject {
 
     /// Prompts TCC to evaluate the running binary. TCC entries are reset only by `resetTCCAndRelaunch`.
     public func requestAccessibilityPermission() {
-        startMonitoring()
+        monitorForPermissionRequest(.accessibility, timeout: requestTimeout)
         promptAndOpenAccessibilitySettings()
     }
 
     private func promptAndOpenAccessibilitySettings() {
-        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-        _ = AXIsProcessTrustedWithOptions(options)
+        accessibilityPrompt()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
+            openSettingsURL(url)
         }
     }
 
@@ -142,6 +196,64 @@ public final class PermissionManager: ObservableObject {
         }
     }
 
+    // MARK: - Polling
+
+    private func ensurePollingTask() {
+        guard pollingTask == nil else { return }
+        pollingTask = Task { @MainActor [weak self] in
+            await self?.pollLoop()
+        }
+    }
+
+    private func stopPollingTask() {
+        pollingTask?.cancel()
+        pollingTask = nil
+    }
+
+    private func reconcilePolling() {
+        pruneSatisfiedOrExpiredRequests()
+        if activeMonitorCount > 0 || !requestDeadlines.isEmpty {
+            ensurePollingTask()
+        } else {
+            stopPollingTask()
+        }
+    }
+
+    private func pollLoop() async {
+        defer {
+            if !Task.isCancelled {
+                pollingTask = nil
+            }
+        }
+        while !Task.isCancelled {
+            checkStatus()
+            pruneSatisfiedOrExpiredRequests()
+            guard activeMonitorCount > 0 || !requestDeadlines.isEmpty else {
+                return
+            }
+            do {
+                try await Task.sleep(nanoseconds: pollIntervalNanoseconds)
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func pruneSatisfiedOrExpiredRequests(now: Date = Date()) {
+        requestDeadlines = requestDeadlines.filter { kind, deadline in
+            !isGranted(kind) && deadline > now
+        }
+    }
+
+    private func isGranted(_ kind: PermissionKind) -> Bool {
+        switch kind {
+        case .accessibility:
+            return isAccessibilityGranted
+        case .screenRecording:
+            return isScreenRecordingGranted
+        }
+    }
+
     // MARK: - Internal
 
     /// Direct TCC query — bypasses any in-process caching.
@@ -157,3 +269,5 @@ public final class PermissionManager: ObservableObject {
         Permissions.current.pasteboard == .denied
     }
 }
+
+typealias PermissionKind = PermissionManager.PermissionKind

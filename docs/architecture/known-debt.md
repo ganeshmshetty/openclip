@@ -15,8 +15,10 @@ areas; stale debt notes are worse than none.
   retrying forever. Stream startup failure is logged; there is no polling fallback. Settling still
   uses modification-date snapshots, so a writer paused longer than the quiet interval can appear
   complete, and edits preserving paths and modification dates remain indistinguishable.
-- Permission-screen polling and event-driven selection listeners are unchanged. Removing idle
-  extension scans does not guarantee that app-wide CPU usage always displays exactly zero.
+- Permission polling is reference-counted across view-scoped monitors (`startMonitoring`/`stopMonitoring`),
+  and request-initiated polling is bounded by a deadline that stops early when the requested permission
+  is granted or no view monitor remains active. Event-driven selection listeners are unchanged.
+  Removing idle extension scans does not guarantee that app-wide CPU usage always displays exactly zero.
 
 ## Extension automatic updates
 
@@ -628,7 +630,7 @@ hover tooltips avoid the toast. Dismissal and new sessions clear it.
 Copy uses the shared clipboard coordinator and rechecks cancellation/session validity after
 acquiring its lease, so superseded recognition does not overwrite the clipboard. Screen Recording access is
 requested by the system on
-first capture. Errors are mapped by cause: a declined permission points to System Settings, while an
+first capture with bounded permission polling rather than an indefinite monitor. Errors are mapped by cause: a declined permission points to System Settings, while an
 unreadable selection and a Vision failure get their own messages. A hotkey
 pressed in a paused or excluded app shows a "Paused" toast instead of doing nothing. Selection monitoring
 is suppressed and pending OCR is cancelled through the capture request token, so stale OCR results
