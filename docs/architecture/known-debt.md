@@ -441,6 +441,14 @@ areas; stale debt notes are worse than none.
   window so they are not clipped. The container excludes the ring from
   view hit-testing; true cross-application click-through for interactive toast rings still
   requires window-level mouse-event routing (returning nil from hit-testing alone is insufficient).
+- Result-card fitting runs on entry into content mode and on settled updates (`!isStreaming`).
+  A streaming card locks its dimensions on entry (`resultCardSize`/`isSurfaceUserSized`), so
+  steady-state streaming chunks in existing content mode update text in place without calling
+  `fitPanelToContent()`. Each fit increments `resultCardLayoutGeneration`; the synchronous fit and
+  its main-queue and 0.05 s safety-net retries bail out unless that generation still matches and
+  the popup is still in content mode, and only settled retries call `focusResultCard()`.
+  Completion (settled `showResultCard`) refits and restores focus. Generated `<title>` extraction
+  stops after the first non-empty title per stream (both live chunks and settled fallback).
 - Search and result-card footers share separate theme-aware buttons.
   `PopupFooterButtonChrome` uses a native `.glassEffect` capsule for the glass theme on
   macOS 26+, with a material/tint fallback; secondary actions are neutral and the primary action
