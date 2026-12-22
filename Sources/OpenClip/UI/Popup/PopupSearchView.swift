@@ -200,6 +200,7 @@ public struct PopupSearchView: View {
 
     private struct PrewarmedIndexCache {
         let catalogIDs: [String]
+        let catalogFingerprint: [String]
         let usageRecency: [String: Int]
         let aliases: [String: String]
         let displayTitles: [String]
@@ -212,15 +213,23 @@ public struct PopupSearchView: View {
         catalog.map { $0.displayTitle(using: presenter) }
     }
 
+    /// `Action` has no Equatable requirement, so reflect stored properties to catch same-ID edits
+    /// to content such as a custom action's snippet, URL, or script.
+    private static func catalogFingerprint(for catalog: [any Action]) -> [String] {
+        catalog.map { String(reflecting: $0) }
+    }
+
     @discardableResult
     public static func prewarmIndex(catalog: [any Action]) -> [ActionSearchIndex] {
         let recency = ActionUsageStore.shared.recency
         let aliases = ActionBindingStore.shared.aliases
         let catalogIDs = catalog.map(\.id)
+        let fingerprint = catalogFingerprint(for: catalog)
         let presenter = ActionCustomizationManager.shared
         var currentTitles: [String]?
         if let cached = prewarmedIndexCache,
            cached.catalogIDs == catalogIDs,
+           cached.catalogFingerprint == fingerprint,
            cached.usageRecency == recency,
            cached.aliases == aliases {
             let titles = displayTitles(for: catalog, presenter: presenter)
@@ -239,6 +248,7 @@ public struct PopupSearchView: View {
         let titles = currentTitles ?? displayTitles(for: catalog, presenter: presenter)
         prewarmedIndexCache = PrewarmedIndexCache(
             catalogIDs: catalogIDs,
+            catalogFingerprint: fingerprint,
             usageRecency: recency,
             aliases: aliases,
             displayTitles: titles,
@@ -290,13 +300,14 @@ public struct PopupSearchView: View {
         self.onRunLoadingAction = onRunLoadingAction
         self.onClickIntent = onClickIntent
         _activeSelectionContext = State(initialValue: context.selection)
-        // Index once at entry; reuse a prewarmed index when the catalog, recency, aliases and display titles still match.
+        // Index once at entry; reuse a prewarmed index when the catalog content, recency, aliases and display titles still match.
         let initialIndex: [ActionSearchIndex]
         let aliases = ActionBindingStore.shared.aliases
         let catalogIDs = catalog.map(\.id)
         if scope == nil,
            let prewarmed = Self.prewarmedIndexCache,
            prewarmed.catalogIDs == catalogIDs,
+           prewarmed.catalogFingerprint == Self.catalogFingerprint(for: catalog),
            prewarmed.usageRecency == usageRecency,
            prewarmed.aliases == aliases,
            prewarmed.displayTitles == Self.displayTitles(for: catalog, presenter: presenter) {
@@ -1153,8 +1164,7 @@ public struct PopupSearchView: View {
             }
     }
 
-    /// Resolves each container group once and fans its searchable terms out to its children, replacing
-    /// the previous per-action scan of every group and its sub-action resolution.
+    /// Resolves each container group once and fans its searchable terms out to its children.
     private static func groupKeywordsByChildID(
         in catalog: [any Action],
         candidates: [any Action]
