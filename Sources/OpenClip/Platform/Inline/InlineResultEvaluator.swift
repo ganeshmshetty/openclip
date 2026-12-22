@@ -286,7 +286,7 @@ public final class InlineResultEvaluator {
     public func prewarm(actions: [any Action], context: ActionContext) {
         for action in actions where action.chrome.isInlineResult {
             let key = memoKey(for: action, context: context)
-            if let cached = cachedOutcome(for: key) {
+            if cachedOutcome(for: key) != nil {
                 storePrewarmed(actionID: action.id, key: key)
                 continue
             }
@@ -301,6 +301,11 @@ public final class InlineResultEvaluator {
             prewarmedTasks[action.id]?.task.cancel()
             let task = Task { @MainActor [weak self] () -> Outcome? in
                 guard let self else { return nil }
+                defer {
+                    if self.prewarmedTasks[action.id]?.key == key {
+                        self.prewarmedTasks.removeValue(forKey: action.id)
+                    }
+                }
                 let outcome = await self.evaluateOutcome(action: action, context: context, timeout: PopupMetrics.inlineEvaluationTimeout)
                 guard !Task.isCancelled else { return nil }
                 guard let outcome else { return nil }
@@ -312,23 +317,70 @@ public final class InlineResultEvaluator {
         }
     }
 
-    /// Awaits pending prewarm evaluation tasks up to the anticipation budget.
+    private final class OneShotContinuation: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Never>?
+        private var resumed = false
+
+        func store(_ continuation: CheckedContinuation<Void, Never>) {
+            lock.lock()
+            if resumed {
+                lock.unlock()
+                continuation.resume()
+                return
+            }
+            self.continuation = continuation
+            lock.unlock()
+        }
+
+        func resume() {
+            lock.lock()
+            guard !resumed else {
+                lock.unlock()
+                return
+            }
+            resumed = true
+            let cont = continuation
+            continuation = nil
+            lock.unlock()
+            cont?.resume()
+        }
+    }
+
+    /// Awaits pending prewarm evaluation tasks up to the anticipation budget without cancelling
+    /// in-flight prewarms when the budget expires.
     public func awaitPrewarmed(timeout: TimeInterval = 0.025) async {
         let activeTasks = prewarmedTasks.values.map(\.task)
-        guard !activeTasks.isEmpty else { return }
-        await withTaskGroup(of: Void.self) { group in
-            for task in activeTasks {
-                group.addTask {
-                    _ = await task.value
-                }
-            }
-            group.addTask {
-                let nanos = UInt64(max(0.001, timeout) * 1_000_000_000)
-                try? await Task.sleep(nanoseconds: nanos)
-            }
-            _ = await group.next()
-            group.cancelAll()
+        guard !activeTasks.isEmpty, !Task.isCancelled else { return }
+
+        let gate = OneShotContinuation()
+        let nanos = UInt64(max(0.001, timeout) * 1_000_000_000)
+
+        let timerTask = Task {
+            try? await Task.sleep(nanoseconds: nanos)
+            gate.resume()
         }
+        let waiterTask = Task {
+            for task in activeTasks {
+                guard !Task.isCancelled else { return }
+                _ = await task.value
+            }
+            guard !Task.isCancelled else { return }
+            timerTask.cancel()
+            gate.resume()
+        }
+
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                gate.store(continuation)
+            }
+        } onCancel: {
+            timerTask.cancel()
+            waiterTask.cancel()
+            gate.resume()
+        }
+        timerTask.cancel()
+        waiterTask.cancel()
     }
 
     /// Returns a ready value for this exact selection/action identity. Not-applicable is nil.
@@ -401,10 +453,10 @@ public final class InlineResultEvaluator {
             return
         }
 
+        let prewarmed = prewarmedTasks[action.id].flatMap { $0.key == key ? $0.task : nil }
         let task = Task { @MainActor [weak self] () -> Outcome? in
             guard let self else { return nil }
             guard !Task.isCancelled else { return nil }
-            let prewarmed = self.prewarmedTasks[action.id].flatMap { $0.key == key ? $0.task : nil }
             let outcome: Outcome?
             if let prewarmed {
                 outcome = await prewarmed.value
