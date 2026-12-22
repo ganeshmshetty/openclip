@@ -109,23 +109,20 @@ final class SystemRegionSelector {
         }
     }
 
-    /// `CGImageSourceCreateImageAtIndex` may decode lazily from the file. Copy the pixels into an
-    /// owned bitmap so the temp file can be removed as soon as the selection returns.
+    /// Eagerly decodes the PNG into an owned `CGImage` so the temp file can be removed as soon as
+    /// the selection returns, without a second full-size RGBA bitmap redraw.
     nonisolated static func loadImage(_ url: URL) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        guard let context = CGContext(
-            data: nil,
-            width: image.width,
-            height: image.height,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        context.interpolationQuality = .none
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        return context.makeImage()
+        guard let data = try? Data(contentsOf: url),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(
+                  source,
+                  0,
+                  [
+                      kCGImageSourceShouldCache: true,
+                      kCGImageSourceShouldCacheImmediately: true,
+                  ] as CFDictionary
+              ) else { return nil }
+        return image
     }
 }
 
