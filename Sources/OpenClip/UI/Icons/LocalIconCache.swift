@@ -37,6 +37,21 @@ final class LocalIconCache {
         return image
     }
 
+    func imageAsync(for url: URL) async -> NSImage? {
+        let key = url.path as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached.image
+        }
+        let box = await Task.detached(priority: .userInitiated) { () -> IconImageBox? in
+            guard let image = NSImage(contentsOf: url) else { return nil }
+            image.isTemplate = url.pathExtension.lowercased() == "svg"
+            return IconImageBox(image: image)
+        }.value
+        guard let image = box?.image else { return nil }
+        cache.setObject(Entry(image), forKey: key)
+        return image
+    }
+
     func invalidate(for url: URL) {
         cache.removeObject(forKey: url.path as NSString)
     }

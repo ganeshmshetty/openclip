@@ -42,6 +42,39 @@ public enum PreferenceTab: String, CaseIterable, Hashable, Sendable {
 }
 
 @MainActor
+private final class PreferencesSearchIndex {
+    private var cachedEntries: [PreferencesSearchEntry]?
+    private var cancellables = Set<AnyCancellable>()
+
+    init() {
+        let publishers = [
+            ActionCoordinator.shared.objectWillChange,
+            ActionCustomizationManager.shared.objectWillChange,
+            AIServiceManager.shared.objectWillChange,
+            ActionBindingStore.shared.objectWillChange
+        ]
+        for publisher in publishers {
+            publisher
+                .sink { [weak self] _ in
+                    MainActor.assumeIsolated { self?.invalidate() }
+                }
+                .store(in: &cancellables)
+        }
+    }
+
+    func invalidate() {
+        cachedEntries = nil
+    }
+
+    func entries(_ build: () -> [PreferencesSearchEntry]) -> [PreferencesSearchEntry] {
+        if let cachedEntries { return cachedEntries }
+        let built = build()
+        cachedEntries = built
+        return built
+    }
+}
+
+@MainActor
 public struct PreferencesView: View {
     private static let customizeListMaxWidth: CGFloat = SettingsLayout.contentMaxWidth
 
@@ -56,6 +89,7 @@ public struct PreferencesView: View {
     @State private var isSearchExpanded = false
     @FocusState private var isSearchFocused: Bool
     @StateObject private var storeViewModel = ExtensionsStoreViewModel()
+    @State private var searchIndex = PreferencesSearchIndex()
     @ObservedObject private var coordinator = ActionCoordinator.shared
     @ObservedObject private var customizationManager = ActionCustomizationManager.shared
     @ObservedObject private var aiManager = AIServiceManager.shared
@@ -103,7 +137,9 @@ public struct PreferencesView: View {
             }
             syncToolbar()
             Task {
-                await storeViewModel.loadAll(limit: Constants.storeFullCatalogLimit)
+                if initialPage == .store && storeViewModel.extensions.isEmpty {
+                    await storeViewModel.loadAll(limit: Constants.storeFullCatalogLimit)
+                }
                 await ExtensionUpdateManager.shared.checkForUpdates()
             }
         }
@@ -387,6 +423,12 @@ public struct PreferencesView: View {
     }
 
     private var preferencesSearchEntries: [PreferencesSearchEntry] {
+        searchIndex.entries {
+            buildPreferencesSearchEntries()
+        }
+    }
+
+    private func buildPreferencesSearchEntries() -> [PreferencesSearchEntry] {
         var entries = SettingsPage.systemPages.map { page in
             PreferencesSearchEntry.page(
                 id: "page:\(page.id)",
