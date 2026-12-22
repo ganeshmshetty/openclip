@@ -1642,6 +1642,66 @@ final class OpenClipJSHostTests: XCTestCase {
         await MainActor.run { TextSpellCheckerRegistry.checker = nil }
     }
 
+    func testLazyPasteboardReadsReturnEmptyAfterClipboardChanges() {
+        let board = NSPasteboard(name: NSPasteboard.Name("OpenClipPasteboardParse-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        board.setString("safe text", forType: .string)
+        let content = OpenClipJSHost.PasteboardContent.read(from: board)
+
+        board.clearContents()
+        let concealedType = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+        board.declareTypes([.string, concealedType], owner: nil)
+        board.setString("password", forType: .string)
+        board.setData(Data(), forType: concealedType)
+
+        XCTAssertEqual(content.text, "")
+        XCTAssertEqual(content.html, "")
+        XCTAssertEqual(content.rtf, "")
+    }
+
+    func testTextLanguageIsAvailableInsideRequiredModule() async throws {
+        await MainActor.run {
+            TextSpellCheckerRegistry.checker = StubTextSpellChecker(
+                languages: ["sv"],
+                reports: [
+                    SpellLanguageAssessment(language: "sv", checked: true, misspelled: false, completions: [], guesses: [])
+                ]
+            )
+        }
+        let package = try makeModulePackage([
+            "language.js": "module.exports = function() { return openclip.textLanguage; };"
+        ])
+        let result = try await host.run(makeModuleRequest(
+            script: "module.exports = require('./language');",
+            package: package
+        ))
+        guard case .text(let text) = result else {
+            return XCTFail("Expected .text, got \(result)")
+        }
+        XCTAssertEqual(text, "sv")
+        await MainActor.run { TextSpellCheckerRegistry.checker = nil }
+    }
+
+    func testModuleWithoutTextLanguageSkipsDetection() async throws {
+        let checker = CountingLanguageSpellChecker()
+        await MainActor.run { TextSpellCheckerRegistry.checker = checker }
+        let package = try makeModulePackage([
+            "helper.js": "module.exports = function() { return 'ok'; };"
+        ])
+        let result = try await host.run(makeModuleRequest(
+            script: "module.exports = function() { return require('./helper')(); };",
+            package: package
+        ))
+        guard case .text(let text) = result else {
+            return XCTFail("Expected .text, got \(result)")
+        }
+        XCTAssertEqual(text, "ok")
+        let calls = await MainActor.run { checker.totalCalls }
+        XCTAssertEqual(calls, 0)
+        await MainActor.run { TextSpellCheckerRegistry.checker = nil }
+    }
+
     func testPasteboardRepresentationsAreLoadedLazilyOnlyWhenRead() async throws {
         let textCalls = LockedCounter()
         let htmlCalls = LockedCounter()
