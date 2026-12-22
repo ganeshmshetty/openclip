@@ -945,9 +945,87 @@ final class OpenSelectionMonitorTests: XCTestCase {
         deferredMonitor.currentCursorProvider = { deferredCursorReads += 1; return .arrow }
 
         deferredMonitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
-        deferredMonitor.handleMouseDragged(at: CGPoint(x: 160, y: 100))
         XCTAssertEqual(deferredCursorReads, 0)
-        XCTAssertEqual(deferredWindowReads, 0)
+        XCTAssertEqual(deferredWindowReads, 1, "Deferred mouse-down must snapshot the window once")
+
+        deferredMonitor.handleMouseDragged(at: CGPoint(x: 160, y: 100))
+        XCTAssertEqual(deferredCursorReads, 1, "Deferred drags must sample for the beam cue on the first post-threshold tick")
+        XCTAssertEqual(deferredWindowReads, 1, "Deferred drags must not probe windows again")
+    }
+
+    func testDeferredNonActivatingDragPreservesBeamCopyFallback() async {
+        let disabledApp = StubRunningApp(bundleID: "com.example.disabled", pid: 49533)
+        let floatingPanel = StubRunningApp(bundleID: "com.example.floating", pid: 70452, policy: .accessory)
+        let monitor = makeMonitor(
+            ignoreOwnProcess: true,
+            shouldCapture: { $0.bundleID != "com.example.disabled" }
+        )
+        monitor.frontmostAppProvider = { disabledApp }
+        monitor.focusedAppProvider = { floatingPanel }
+        monitor.isSystemChrome = { _ in false }
+        monitor.normalOwnProcessWindowFrames = { [] }
+        monitor.windowAtPoint = { _ in nil }
+        monitor.isOverlayPresent = { _ in false }
+        monitor.captureSafetyDecision = { .allowed }
+        monitor.canSnapshotPasteboard = { true }
+
+        final class CursorState: @unchecked Sendable {
+            var cursor: SelectionCursor = .arrow
+        }
+        let cursorState = CursorState()
+        monitor.currentCursorProvider = { cursorState.cursor }
+        monitor.coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.textTarget(role: "AXGroup", selectedText: "") },
+            copyCapture: { _ in
+                CapturedSelection(text: "copied from panel", strategy: .keyboardCopy)
+            }
+        )
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        cursorState.cursor = .beam
+        monitor.handleMouseDragged(at: CGPoint(x: 160, y: 100))
+        cursorState.cursor = .arrow
+        monitor.handleMouseUp(app: disabledApp, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.app.bundleID, "com.example.floating")
+        if case .selected(let selection) = received?.outcome {
+            XCTAssertEqual(selection.text, "copied from panel")
+        } else {
+            XCTFail("Expected beam copy fallback over disabled frontmost app, got \(String(describing: received?.outcome))")
+        }
+    }
+
+    func testDeferredNonActivatingGestureRejectsWindowMove() async {
+        let disabledApp = StubRunningApp(bundleID: "com.example.disabled", pid: 49533)
+        let floatingPanel = StubRunningApp(bundleID: "com.example.floating", pid: 70452, policy: .accessory)
+        let frame = CGRect(x: 100, y: 100, width: 500, height: 400)
+        let monitor = makeMonitor(
+            ignoreOwnProcess: true,
+            shouldCapture: { $0.bundleID != "com.example.disabled" }
+        )
+        monitor.frontmostAppProvider = { disabledApp }
+        monitor.focusedAppProvider = { floatingPanel }
+        monitor.isSystemChrome = { _ in false }
+        monitor.normalOwnProcessWindowFrames = { [] }
+        monitor.windowAtPoint = { _ in SelectionGestureWindow(id: 123, frame: frame) }
+        monitor.windowFrame = { _ in frame.offsetBy(dx: 60, dy: 0) }
+        monitor.coordinator = SelectionRetrievalCoordinator(inspect: {
+            XCTFail("Moving panel gestures must be rejected before retrieval")
+            return Self.textTarget(selectedText: "old selection")
+        }, copyCapture: { _ in
+            XCTFail("Moving panel gestures must never attempt Copy")
+            return nil
+        })
+
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: disabledApp, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertNil(monitor.debounceTask)
     }
 
     func testPlainSingleClickMouseUpSkipsOwnProcessAndCaptureProbesWhenNoSelection() {

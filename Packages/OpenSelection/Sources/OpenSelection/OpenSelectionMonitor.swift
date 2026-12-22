@@ -606,12 +606,13 @@ internal final class OpenSelectionMonitor {
 
         mouseDownFrontmostDeferred = !frontmostAllowed
         if !frontmostAllowed {
-            // Defer chrome/cursor/window probes until hold or mouse-up resolves whether a
+            // Defer chrome/cursor resolution until hold or mouse-up resolves whether a
             // non-activating focused panel sits over the excluded/disabled frontmost app.
+            // Keep a press-time window snapshot for the move/resize guard.
             mouseDownLocation = point
             mouseDownCursor = nil
             mouseDragSawBeam = false
-            mouseDownWindow = ownPoint.window
+            mouseDownWindow = ownPoint.window ?? windowAtPoint(point)
             triggeredByHold = false
             mouseHoldTask?.cancel()
             if let holdDuration = holdDurationSeconds, holdDuration > 0 {
@@ -767,14 +768,15 @@ internal final class OpenSelectionMonitor {
             triggeredByHold = false
         }
 
-        // Skip cursor and window probes when frontmost is deferred (excluded/disabled app);
-        // non-activating panels sample cursor on mouse-up after AX focus resolves.
-        guard !mouseDownFrontmostDeferred else { return }
+        // Deferred gestures still sample the cursor so non-activating panels retain
+        // drag-time beam evidence; target capture is resolved on mouse-up or hold.
         guard allowsDrag, !mouseDragSawBeam, mouseDownCursor != .beam,
               distanceSquared > Self.dragThresholdSquared else { return }
-
-        let targetApp = TargetApp(selectionSourceApp)
-        guard shouldCapture(targetApp), !isOwnProcessPoint(point) else { return }
+        if !mouseDownFrontmostDeferred {
+            let targetApp = TargetApp(selectionSourceApp)
+            guard shouldCapture(targetApp) else { return }
+        }
+        guard !isOwnProcessPoint(point) else { return }
 
         if shouldSampleDragCursor(), currentCursorProvider() == .beam {
             mouseDragSawBeam = true
