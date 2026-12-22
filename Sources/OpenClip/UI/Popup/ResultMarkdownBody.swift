@@ -13,7 +13,7 @@ struct ResultMarkdownBody: View {
 
     var body: some View {
         Markdown(text)
-            .markdownTheme(Self.cardTheme())
+            .markdownTheme(Self.cardTheme)
             .markdownImageProvider(NoRemoteImageProvider())
             .markdownInlineImageProvider(NoRemoteInlineImageProvider())
             .markdownTextStyle {
@@ -33,8 +33,7 @@ struct ResultMarkdownBody: View {
         }
     }
 
-    private static func cardTheme() -> Theme {
-        Theme.basic
+    private static let cardTheme: Theme = Theme.basic
         .heading1 { configuration in
             configuration.label
                 .markdownMargin(top: .em(0.8), bottom: .em(0.5))
@@ -83,5 +82,4 @@ struct ResultMarkdownBody: View {
                     FontSize(.em(0.9))
                 }
         }
-    }
 }
