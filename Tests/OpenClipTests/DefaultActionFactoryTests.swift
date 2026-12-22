@@ -666,6 +666,34 @@ final class DefaultActionFactoryTests: XCTestCase {
         XCTAssertEqual(script, "echo hi")
     }
 
+    func testFactoryReadsScriptFileOnceForJSAndAppleScript() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let recorder = ScriptReadRecorder()
+        let factory = DefaultActionFactory(scriptFileReader: { url in
+            recorder.record(url)
+            return "return \"hello\""
+        })
+
+        let jsURL = directory.appendingPathComponent("test.js")
+        try "placeholder".write(to: jsURL, atomically: true, encoding: .utf8)
+        let jsMeta = ExtensionActionMetadata(title: "JS Action", icon: "symbol:code", script: "test.js", url: nil, regex: nil)
+        let jsManifest = ExtensionMetadata(identifier: "com.test.js", name: "JS Test", actions: [jsMeta])
+        let jsAction = await factory.createAction(metadata: jsMeta, manifest: jsManifest, directoryURL: directory, index: 0)
+        XCTAssertTrue(jsAction is JavaScriptAction)
+        XCTAssertEqual(recorder.count(for: jsURL), 1)
+
+        let appleURL = directory.appendingPathComponent("test.applescript")
+        try "placeholder".write(to: appleURL, atomically: true, encoding: .utf8)
+        let appleMeta = ExtensionActionMetadata(title: "AppleScript Action", icon: "symbol:applescript", script: "test.applescript", url: nil, regex: nil)
+        let appleManifest = ExtensionMetadata(identifier: "com.test.applescript", name: "AppleScript Test", actions: [appleMeta])
+        let appleAction = await factory.createAction(metadata: appleMeta, manifest: appleManifest, directoryURL: directory, index: 0)
+        XCTAssertTrue(appleAction is AppleScriptAction)
+        XCTAssertEqual(recorder.count(for: appleURL), 1)
+    }
+
     func testFactoryBlocksUnsafeSecondaryOpenURLSchemes() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -689,5 +717,22 @@ final class DefaultActionFactoryTests: XCTestCase {
         guard case .success? = action.delivery?.secondary else {
             return XCTFail("Expected blocked secondary openURL to fall back to .success")
         }
+    }
+}
+
+private final class ScriptReadRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: [URL: Int] = [:]
+
+    func record(_ url: URL) {
+        lock.lock()
+        defer { lock.unlock() }
+        counts[url, default: 0] += 1
+    }
+
+    func count(for url: URL) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return counts[url, default: 0]
     }
 }

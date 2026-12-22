@@ -5,21 +5,54 @@
 import Foundation
 
 public enum ScriptOutputSniffers {
+    private static let jsArrowExpressionRegex = try! NSRegularExpression(
+        pattern: #"(?:(?:var|let|const)\s+)?(?:action|main)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[a-zA-Z0-9_]+)\s*=>\s*([^{\s\n;][^;\n]*)"#
+    )
+    private static let jsNonTextArrowResultRegex = try! NSRegularExpression(
+        pattern: #"=>\s*(?:undefined|null|true|false)\b"#
+    )
+    private static let jsEntryHeaderRegex = try! NSRegularExpression(
+        pattern: #"(?:(?:async\s+)?function\s+(?:action|main)\s*\([^)]*\)|(?:(?:var|let|const)\s+)?(?:action|main)\s*=\s*(?:async\s*)?(?:function\s*\([^)]*\)|\([^)]*\)\s*=>|[a-zA-Z0-9_]+\s*=>))\s*\{"#
+    )
+    private static let jsReturnTextRegex = try! NSRegularExpression(
+        pattern: #"return\s+(?!(?:true|false|undefined|null)\b)[^;}\s]"#
+    )
+    private static let appleScriptExplicitReturnRegex = try! NSRegularExpression(
+        pattern: #"return\s+(?!\s*["']["']|missing value\b)\S+"#
+    )
+    private static let shellGUIRunnerRegex = try! NSRegularExpression(
+        pattern: #"(?:swift\s+|main\.swift|largetype)"#
+    )
+    private static let stdoutProducerRegexes: [NSRegularExpression] = [
+        #"echo\s"#,
+        #"printf\s"#,
+        #"cat\s"#,
+        #"cat$"#,
+        #"\|\s*implode"#,
+        #"type:\"copy\""#
+    ].map { try! NSRegularExpression(pattern: $0) }
+
+    private static func firstMatchRange(of regex: NSRegularExpression, in text: String) -> Range<String.Index>? {
+        let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, range: fullRange) else { return nil }
+        return Range(match.range, in: text)
+    }
+
+    private static func containsMatch(_ regex: NSRegularExpression, in text: String) -> Bool {
+        let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.firstMatch(in: text, range: fullRange) != nil
+    }
+
     public static func jsProducesText(code: String) -> Bool {
         // 1. Arrow function with expression body.
-        let arrowExprPattern = #"(?:(?:var|let|const)\s+)?(?:action|main)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[a-zA-Z0-9_]+)\s*=>\s*([^{\s\n;][^;\n]*)"#
-        if let match = code.range(of: arrowExprPattern, options: .regularExpression) {
+        if let match = firstMatchRange(of: jsArrowExpressionRegex, in: code) {
             let matchedStr = String(code[match])
             // Non-text literals (void/undefined/null/boolean) are not text.
-            if matchedStr.range(of: #"=>\s*(?:undefined|null|true|false)\b"#, options: .regularExpression) == nil {
-                return true
-            }
-            return false
+            return !containsMatch(jsNonTextArrowResultRegex, in: matchedStr)
         }
 
         // 2. Action/main entry function with block body.
-        let entryHeaderPattern = #"(?:(?:async\s+)?function\s+(?:action|main)\s*\([^)]*\)|(?:(?:var|let|const)\s+)?(?:action|main)\s*=\s*(?:async\s*)?(?:function\s*\([^)]*\)|\([^)]*\)\s*=>|[a-zA-Z0-9_]+\s*=>))\s*\{"#
-        if let match = code.range(of: entryHeaderPattern, options: .regularExpression) {
+        if let match = firstMatchRange(of: jsEntryHeaderRegex, in: code) {
             let openBraceIndex = code.index(before: match.upperBound)
             if let body = extractBracedBlock(from: code, openBrace: openBraceIndex) {
                 return bodyHasReturnText(body)
@@ -31,7 +64,7 @@ public enum ScriptOutputSniffers {
     }
 
     private static func bodyHasReturnText(_ body: String) -> Bool {
-        body.range(of: #"return\s+(?!(?:true|false|undefined|null)\b)[^;}\s]"#, options: .regularExpression) != nil
+        containsMatch(jsReturnTextRegex, in: body)
     }
 
     private static func extractBracedBlock(from text: String, openBrace: String.Index) -> String? {
@@ -147,7 +180,7 @@ public enum ScriptOutputSniffers {
         if trimmed.isEmpty { return false }
 
         // Explicit non-empty return counts regardless of side-effects.
-        let hasExplicitReturn = trimmed.range(of: #"return\s+(?!\s*["']["']|missing value\b)\S+"#, options: .regularExpression) != nil
+        let hasExplicitReturn = containsMatch(appleScriptExplicitReturnRegex, in: trimmed)
         if hasExplicitReturn {
             return true
         }
@@ -186,7 +219,7 @@ public enum ScriptOutputSniffers {
         }
 
         // GUI runners (swift, largetype) print nothing to stdout.
-        if let guiRange = trimmed.range(of: #"(?:swift\s+|main\.swift|largetype)"#, options: .regularExpression) {
+        if let guiRange = firstMatchRange(of: shellGUIRunnerRegex, in: trimmed) {
             let after = String(trimmed[guiRange.upperBound...])
             if !hasStdoutProducer(after) && !hasStdoutProducer(trimmed) {
                 return false
@@ -214,16 +247,6 @@ public enum ScriptOutputSniffers {
     }
 
     private static func hasStdoutProducer(_ text: String) -> Bool {
-        let patterns = [
-            #"echo\s"#,
-            #"printf\s"#,
-            #"cat\s"#,
-            #"cat$"#,
-            #"\|\s*implode"#,
-            #"type:\"copy\""#
-        ]
-        return patterns.contains { pattern in
-            text.range(of: pattern, options: .regularExpression) != nil
-        }
+        stdoutProducerRegexes.contains { containsMatch($0, in: text) }
     }
 }

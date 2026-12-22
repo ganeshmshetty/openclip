@@ -33,7 +33,18 @@ public final class HotkeyManager {
         await SelectionCenter.focusedApplication()
     }
     private var cancellables = Set<AnyCancellable>()
-    private var registeredHotkeyIDs: Set<String> = []
+    internal private(set) var enabledHotkeyIDs: Set<String> = []
+    internal private(set) var registeredHandlerIDs: Set<String> = []
+    private var lastBindableHotkeyIDs: Set<String>?
+    internal var enableActionHotkey: @MainActor (KeyboardShortcuts.Name) -> Void = {
+        KeyboardShortcuts.enable($0)
+    }
+    internal var disableActionHotkey: @MainActor (KeyboardShortcuts.Name) -> Void = {
+        KeyboardShortcuts.disable($0)
+    }
+    internal var installActionHotkeyHandler: @MainActor (KeyboardShortcuts.Name, @escaping () -> Void) -> Void = {
+        KeyboardShortcuts.onKeyUp(for: $0, action: $1)
+    }
     internal var pasteboardAccessProvider: @MainActor () -> PasteboardAccess = { Permissions.current.pasteboard }
     /// Clipboard used by the hotkey fast path. Production uses the general pasteboard; tests inject
     /// a unique named board so they never read or overwrite the user's real clipboard.
@@ -120,7 +131,6 @@ public final class HotkeyManager {
                 self?.registerActionHotkeys(actions)
             }
             .store(in: &cancellables)
-        registerActionHotkeys(ActionCoordinator.shared.actions)
     }
 
     func enableCaptureCancellation() { KeyboardShortcuts.enable(.cancelCaptureText) }
@@ -310,16 +320,27 @@ public final class HotkeyManager {
         return pasteboard.string(forType: .string)
     }
 
-    private func registerActionHotkeys(_ actions: [any Action]) {
-        let bindableIDs = Set(actions.filter { ActionIdentity.isBindable($0) }.map { $0.id })
-        for actionID in registeredHotkeyIDs.subtracting(bindableIDs) {
-            KeyboardShortcuts.disable(.actionHotkey(actionID))
+    func registerActionHotkeys(_ actions: [any Action]) {
+        let bindableActions = actions.filter { ActionIdentity.isBindable($0) }
+        let bindableIDs = Set(bindableActions.map { $0.id })
+        guard bindableIDs != lastBindableHotkeyIDs else { return }
+        lastBindableHotkeyIDs = bindableIDs
+
+        let removedIDs = enabledHotkeyIDs.subtracting(bindableIDs)
+        for actionID in removedIDs {
+            disableActionHotkey(.actionHotkey(actionID))
         }
-        for action in actions where ActionIdentity.isBindable(action) {
+        enabledHotkeyIDs.subtract(removedIDs)
+
+        for actionID in bindableIDs.subtracting(enabledHotkeyIDs) {
+            enableActionHotkey(.actionHotkey(actionID))
+            enabledHotkeyIDs.insert(actionID)
+        }
+
+        for action in bindableActions {
             let actionID = action.id
-            KeyboardShortcuts.enable(.actionHotkey(actionID))
-            guard registeredHotkeyIDs.insert(actionID).inserted else { continue }
-            KeyboardShortcuts.onKeyUp(for: .actionHotkey(actionID)) { [weak self] in
+            guard registeredHandlerIDs.insert(actionID).inserted else { continue }
+            installActionHotkeyHandler(.actionHotkey(actionID)) { [weak self] in
                 Task { @MainActor in
                     self?.handleActionHotkey(actionID)
                 }
