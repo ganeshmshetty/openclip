@@ -103,8 +103,8 @@ public enum ExtensionPackageHashResolver {
     }
 
     /// Frames and streams one file component as [path length][path][data length][data], with lengths
-    /// 8-byte big-endian. Returns false when the file cannot be opened or read, matching the skip
-    /// behavior of the previous whole-file `Data(contentsOf:)` implementation.
+    /// 8-byte big-endian. Returns false when the file cannot be opened or read completely; the
+    /// caller skips the component.
     private static func appendFileComponent(
         to hasher: inout SHA256,
         relativePath: String,
@@ -119,17 +119,19 @@ public enum ExtensionPackageHashResolver {
         } catch {
             return false
         }
+        var updatedHasher = hasher
         let pathData = Data(normalizedRelativePath(relativePath).utf8)
-        appendLength(UInt64(pathData.count), to: &hasher)
-        hasher.update(data: pathData)
-        appendLength(fileSize, to: &hasher)
+        appendLength(UInt64(pathData.count), to: &updatedHasher)
+        updatedHasher.update(data: pathData)
+        appendLength(fileSize, to: &updatedHasher)
         do {
             while let chunk = try handle.read(upToCount: chunkSize), !chunk.isEmpty {
-                hasher.update(data: chunk)
+                updatedHasher.update(data: chunk)
             }
         } catch {
             return false
         }
+        hasher = updatedHasher
         return true
     }
 

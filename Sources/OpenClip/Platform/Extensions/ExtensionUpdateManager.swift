@@ -111,13 +111,17 @@ public final class ExtensionUpdateManager: ObservableObject {
         for item in items {
             let name = item.lastPathComponent
             guard !name.hasPrefix("."), name != "__MACOSX" else { continue }
-            let manifestURL = ExtensionManifestStore.manifestFileURL(in: item) ?? {
+            let recognizedManifestURL = ExtensionManifestStore.manifestFileURL(in: item)
+            let manifestURL = recognizedManifestURL ?? {
                 let legacy = item.appendingPathComponent("extension.json")
                 return fm.fileExists(atPath: legacy.path) ? legacy : nil
             }()
             if let manifestURL, let manifest = ExtensionManifestStore.readManifest(at: manifestURL) {
                 candidateIDs.insert(manifest.identifier)
-                if seenManifestIDs.insert(manifest.identifier).inserted, let version = manifest.version {
+                // Only the manifest names the loader recognizes define the installed package version.
+                if manifestURL == recognizedManifestURL,
+                   seenManifestIDs.insert(manifest.identifier).inserted,
+                   let version = manifest.version {
                     installedVersions[manifest.identifier] = version
                 }
             } else {
