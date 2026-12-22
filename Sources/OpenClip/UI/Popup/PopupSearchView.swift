@@ -97,7 +97,14 @@ public struct PopupSearchView: View {
     private var windowScale: CGFloat { PopupMetrics.paletteWindowScale(for: scale) }
     private var textScale: CGFloat { PopupMetrics.paletteTextScale(for: scale) }
 
+    private static var usesFixedPaletteWidth: Bool {
+        PopupMetrics.searchPaletteMinWidth >= PopupMetrics.searchPanelContentWidth
+    }
+
     private var cardWidth: CGFloat {
+        if Self.usesFixedPaletteWidth {
+            return PopupMetrics.searchPanelContentWidth * windowScale
+        }
         let needed = max(PopupMetrics.searchPanelContentWidth * windowScale, naturalRowWidth)
         return Self.bounded(needed, min: PopupMetrics.searchPaletteMinWidth * windowScale, max: PopupMetrics.searchPanelContentWidth * windowScale)
     }
@@ -183,21 +190,71 @@ public struct PopupSearchView: View {
         return widest + 1
     }
 
+    private static func measuredRowWidth(for results: [ActionSearchIndex], scale: CGFloat) -> CGFloat {
+        usesFixedPaletteWidth ? 0 : naturalRowWidth(for: results, scale: scale)
+    }
+
     private static func bounded(_ value: CGFloat, min minimum: CGFloat, max maximum: CGFloat) -> CGFloat {
         min(max(value, minimum), max(maximum, minimum))
     }
 
-    private static var prewarmedIndexCache: (catalogIDs: [String], usageRecency: [String: Int], index: [ActionSearchIndex])?
+    private struct PrewarmedIndexCache {
+        let catalogIDs: [String]
+        let catalogFingerprint: [String]
+        let usageRecency: [String: Int]
+        let aliases: [String: String]
+        let displayTitles: [String]
+        let index: [ActionSearchIndex]
+    }
 
-    public static func prewarmIndex(catalog: [any Action]) {
+    private static var prewarmedIndexCache: PrewarmedIndexCache?
+
+    private static func displayTitles(for catalog: [any Action], presenter: any ActionPresenting) -> [String] {
+        catalog.map { $0.displayTitle(using: presenter) }
+    }
+
+    /// `Action` has no Equatable requirement, so reflect stored properties to catch same-ID edits
+    /// to content such as a custom action's snippet, URL, or script.
+    private static func catalogFingerprint(for catalog: [any Action]) -> [String] {
+        catalog.map { String(reflecting: $0) }
+    }
+
+    @discardableResult
+    public static func prewarmIndex(catalog: [any Action]) -> [ActionSearchIndex] {
         let recency = ActionUsageStore.shared.recency
+        let aliases = ActionBindingStore.shared.aliases
+        let catalogIDs = catalog.map(\.id)
+        let fingerprint = catalogFingerprint(for: catalog)
+        let presenter = ActionCustomizationManager.shared
+        var currentTitles: [String]?
+        if let cached = prewarmedIndexCache,
+           cached.catalogIDs == catalogIDs,
+           cached.catalogFingerprint == fingerprint,
+           cached.usageRecency == recency,
+           cached.aliases == aliases {
+            let titles = displayTitles(for: catalog, presenter: presenter)
+            if cached.displayTitles == titles {
+                return cached.index
+            }
+            currentTitles = titles
+        }
         let index = buildIndex(
             catalog: catalog,
             scope: nil,
             usageRecency: recency,
-            presenter: ActionCustomizationManager.shared
+            presenter: presenter,
+            aliases: aliases
         )
-        prewarmedIndexCache = (catalog.map(\.id), recency, index)
+        let titles = currentTitles ?? displayTitles(for: catalog, presenter: presenter)
+        prewarmedIndexCache = PrewarmedIndexCache(
+            catalogIDs: catalogIDs,
+            catalogFingerprint: fingerprint,
+            usageRecency: recency,
+            aliases: aliases,
+            displayTitles: titles,
+            index: index
+        )
+        return index
     }
 
     public init(
@@ -243,19 +300,30 @@ public struct PopupSearchView: View {
         self.onRunLoadingAction = onRunLoadingAction
         self.onClickIntent = onClickIntent
         _activeSelectionContext = State(initialValue: context.selection)
-        // Index once at entry; reuse a prewarmed index when the catalog and recency still match.
+        // Index once at entry; reuse a prewarmed index when the catalog content, recency, aliases and display titles still match.
         let initialIndex: [ActionSearchIndex]
+        let aliases = ActionBindingStore.shared.aliases
+        let catalogIDs = catalog.map(\.id)
         if scope == nil,
            let prewarmed = Self.prewarmedIndexCache,
-           prewarmed.catalogIDs == catalog.map(\.id),
-           prewarmed.usageRecency == usageRecency {
+           prewarmed.catalogIDs == catalogIDs,
+           prewarmed.catalogFingerprint == Self.catalogFingerprint(for: catalog),
+           prewarmed.usageRecency == usageRecency,
+           prewarmed.aliases == aliases,
+           prewarmed.displayTitles == Self.displayTitles(for: catalog, presenter: presenter) {
             initialIndex = prewarmed.index
         } else {
-            initialIndex = Self.buildIndex(catalog: catalog, scope: scope, usageRecency: usageRecency, presenter: presenter)
+            initialIndex = Self.buildIndex(
+                catalog: catalog,
+                scope: scope,
+                usageRecency: usageRecency,
+                presenter: presenter,
+                aliases: aliases
+            )
         }
         _searchIndex = State(initialValue: initialIndex)
         _results = State(initialValue: initialIndex)
-        _naturalRowWidth = State(initialValue: Self.naturalRowWidth(for: initialIndex, scale: scale))
+        _naturalRowWidth = State(initialValue: Self.measuredRowWidth(for: initialIndex, scale: scale))
         let initialBoundary = scope == nil && Self.contextualBoundary(
             in: initialIndex,
             enabled: DefaultSettingsStore.shared.get(.contextualActionsEnabled),
@@ -336,7 +404,7 @@ public struct PopupSearchView: View {
         }
         .onChange(of: query) { _, newValue in
             results = ActionSearch.search(newValue, in: searchIndex)
-            naturalRowWidth = Self.naturalRowWidth(for: results, scale: scale)
+            naturalRowWidth = Self.measuredRowWidth(for: results, scale: scale)
             selectedIndex = 0
         }
         .onChange(of: scope?.parent.id) { _, _ in
@@ -346,11 +414,13 @@ public struct PopupSearchView: View {
             isFocused = true
             isCommandPressed = NSEvent.modifierFlags.contains(.command)
             localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
-                isCommandPressed = event.modifierFlags.contains(.command)
+                let pressed = event.modifierFlags.contains(.command)
+                if isCommandPressed != pressed { isCommandPressed = pressed }
                 return event
             }
             globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { event in
-                isCommandPressed = event.modifierFlags.contains(.command)
+                let pressed = event.modifierFlags.contains(.command)
+                if isCommandPressed != pressed { isCommandPressed = pressed }
             }
         }
         .onDisappear {
@@ -1075,17 +1145,18 @@ public struct PopupSearchView: View {
     ) -> [ActionSearchIndex] {
         let candidates = scope?.children ?? catalog
         // Unscoped palettes list leaf actions only: group rows would perform `.none`. Their children are indexed
-        // directly, with the group name folded into their keywords (see `searchKeywords`).
+        // directly, with the group name folded into their keywords.
         let containerIDs = scope == nil
             ? Set(catalog.filter { $0.chrome.popupBehavior == .showSubActions }.map(\.id))
             : []
+        let groupKeywordsByChildID = groupKeywordsByChildID(in: catalog, candidates: candidates)
         return candidates
             .filter { !containerIDs.contains($0.id) }
             .map { action in
                 ActionSearchIndex(
                     id: action.id,
                     title: action.displayTitle(using: presenter),
-                    keywords: Self.searchKeywords(for: action, in: catalog),
+                    keywords: Self.searchKeywords(for: action, groupKeywords: groupKeywordsByChildID[action.id] ?? []),
                     action: action,
                     usageRecency: usageRecency[action.id] ?? 0,
                     alias: aliases[action.id] ?? ""
@@ -1093,16 +1164,47 @@ public struct PopupSearchView: View {
             }
     }
 
+    /// Resolves each container group once and fans its searchable terms out to its children.
+    private static func groupKeywordsByChildID(
+        in catalog: [any Action],
+        candidates: [any Action]
+    ) -> [String: [String]] {
+        var keywordsByChildID: [String: [String]] = [:]
+        for group in catalog where group.chrome.popupBehavior == .showSubActions {
+            var groupParts = [group.title]
+            groupParts.append(contentsOf: group.keywords)
+            groupParts.append(contentsOf: ActionSearchKeywords.keywords(for: group.id, actionTitle: group.title))
+            if case .extensionPkg(let packageName) = group.chrome.badge {
+                groupParts.append(packageName)
+            }
+
+            if let provider = group as? any SubActionProviding {
+                var seenChildren: Set<String> = []
+                for child in provider.subActions(in: catalog)
+                where child.id != group.id && seenChildren.insert(child.id).inserted {
+                    keywordsByChildID[child.id, default: []].append(contentsOf: groupParts)
+                }
+            } else {
+                let prefix = group.id + "."
+                for candidate in candidates
+                where candidate.id != group.id && candidate.id.hasPrefix(prefix) {
+                    keywordsByChildID[candidate.id, default: []].append(contentsOf: groupParts)
+                }
+            }
+        }
+        return keywordsByChildID
+    }
+
     /// Defensive guard for scope changes while `.search` stays mounted; normally the view is recreated per entry.
     private func rebuildSearchIndex() {
         let index = Self.buildIndex(catalog: catalog, scope: scope, usageRecency: usageRecency, presenter: presenter)
         searchIndex = index
         results = ActionSearch.search(query, in: index)
-        naturalRowWidth = Self.naturalRowWidth(for: results, scale: scale)
+        naturalRowWidth = Self.measuredRowWidth(for: results, scale: scale)
         selectedIndex = 0
     }
 
-    private static func searchKeywords(for action: any Action, in catalog: [any Action]) -> String {
+    private static func searchKeywords(for action: any Action, groupKeywords: [String]) -> String {
         var parts = [action.title]
         if let packageID = ActionIdentity.extensionPackageID(of: action) {
             parts.append(packageID)
@@ -1113,23 +1215,7 @@ public struct PopupSearchView: View {
         parts.append(contentsOf: action.keywords)
         // Multi-lingual search synonyms dictionary (EN, ZH-Hans, ZH-Hant, FR, JA)
         parts.append(contentsOf: ActionSearchKeywords.keywords(for: action.id, actionTitle: action.title))
-        // Fold a group row's title, package and keywords into its children, since group rows are filtered out.
-        for group in catalog where group.chrome.popupBehavior == .showSubActions {
-            guard group.id != action.id else { continue }
-            let isMember: Bool
-            if let provider = group as? any SubActionProviding {
-                isMember = provider.subActions(in: catalog).contains { $0.id == action.id }
-            } else {
-                isMember = action.id.hasPrefix(group.id + ".")
-            }
-            guard isMember else { continue }
-            parts.append(group.title)
-            parts.append(contentsOf: group.keywords)
-            parts.append(contentsOf: ActionSearchKeywords.keywords(for: group.id, actionTitle: group.title))
-            if case .extensionPkg(let packageName) = group.chrome.badge {
-                parts.append(packageName)
-            }
-        }
+        parts.append(contentsOf: groupKeywords)
         return parts.joined(separator: " ")
     }
 
