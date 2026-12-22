@@ -3,6 +3,27 @@ import OpenSelection
 @testable import Core
 @testable import OpenClip
 
+private final class SmartEditFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var state: Bool
+
+    init(_ initial: Bool) {
+        state = initial
+    }
+
+    func set(_ value: Bool) {
+        lock.lock()
+        state = value
+        lock.unlock()
+    }
+
+    var value: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return state
+    }
+}
+
 private final class SmartEditEventLog: @unchecked Sendable {
     private let lock = NSLock()
     private var events: [String] = []
@@ -440,12 +461,22 @@ final class ActionResultHandlerTests: XCTestCase {
             pasteboardRestoreDelay: 0.01, appActivator: { _ in }, targetActiveChecker: { _ in true },
             frontmostPID: { 99999 }
         )
+        handler.smartAXTimeout = 1.0
         handler.smartEditProbe = SmartEditAXProbe(
             readPasteState: { _, _ in nil },
-            widenSelectionForCut: { _, _ in
+            readCutPlan: { pid, deadline in
                 log.append("probe-start")
                 Thread.sleep(forTimeInterval: 0.02)
                 log.append("probe-end")
+                return SmartCutAXPlan(
+                    targetPID: pid,
+                    element: AXUIElementCreateSystemWide(),
+                    targetRange: NSRange(location: 0, length: 1),
+                    deadline: deadline
+                )
+            },
+            applyCutPlan: { _ in
+                log.append("apply-cut")
                 return true
             }
         )
@@ -454,7 +485,7 @@ final class ActionResultHandlerTests: XCTestCase {
         try await handler.handle(.cut("word"), in: nil, targetApp: SourceApp())
 
         XCTAssertEqual(poster.keys, [Constants.deleteVirtualKey])
-        XCTAssertEqual(log.values, ["probe-start", "probe-end", "post-delete"])
+        XCTAssertEqual(log.values, ["probe-start", "probe-end", "apply-cut", "post-delete"])
     }
 
     func testSmartCutFailsOpenOnAXTimeoutAndStillPostsDelete() async throws {
@@ -468,11 +499,16 @@ final class ActionResultHandlerTests: XCTestCase {
             frontmostPID: { 99999 }
         )
         handler.smartAXTimeout = 0.03
+        let applied = SmartEditFlag(false)
         handler.smartEditProbe = SmartEditAXProbe(
             readPasteState: { _, _ in nil },
-            widenSelectionForCut: { _, _ in
+            readCutPlan: { _, _ in
                 Thread.sleep(forTimeInterval: 0.2)
                 probeFinished.fulfill()
+                return nil
+            },
+            applyCutPlan: { _ in
+                applied.set(true)
                 return true
             }
         )
@@ -484,6 +520,7 @@ final class ActionResultHandlerTests: XCTestCase {
         XCTAssertEqual(poster.keys, [Constants.deleteVirtualKey])
         XCTAssertLessThan(elapsed, 0.12, "a stalled AX probe must fail open quickly")
         await fulfillment(of: [probeFinished], timeout: 1.0)
+        XCTAssertFalse(applied.value, "an expired probe must never reach selection mutation")
     }
 
     func testSmartPasteWaitsForAXProbeBeforePostingPaste() async throws {
@@ -501,6 +538,7 @@ final class ActionResultHandlerTests: XCTestCase {
             pasteboardRestoreDelay: 0.01, appActivator: { _ in }, targetActiveChecker: { _ in true },
             frontmostPID: { 99999 }
         )
+        handler.smartAXTimeout = 1.0
         handler.smartEditProbe = SmartEditAXProbe(
             readPasteState: { _, _ in
                 log.append("probe-start")
@@ -508,7 +546,8 @@ final class ActionResultHandlerTests: XCTestCase {
                 log.append("probe-end")
                 return SmartPasteAXSnapshot(value: "one two", selection: NSRange(location: 2, length: 0))
             },
-            widenSelectionForCut: { _, _ in false }
+            readCutPlan: { _, _ in nil },
+            applyCutPlan: { _ in false }
         )
         poster.onPost = { log.append("post-paste") }
 
@@ -540,7 +579,8 @@ final class ActionResultHandlerTests: XCTestCase {
                 probeFinished.fulfill()
                 return SmartPasteAXSnapshot(value: "one two", selection: NSRange(location: 2, length: 0))
             },
-            widenSelectionForCut: { _, _ in false }
+            readCutPlan: { _, _ in nil },
+            applyCutPlan: { _ in false }
         )
 
         let started = Date()
@@ -550,6 +590,69 @@ final class ActionResultHandlerTests: XCTestCase {
         XCTAssertEqual(poster.keys, [KeyboardEventPoster.pasteVirtualKey])
         XCTAssertLessThan(elapsed, 0.12, "a stalled AX probe must fail open quickly")
         await fulfillment(of: [probeFinished], timeout: 1.0)
+    }
+
+    func testSmartCutAbortsWhenTargetChangesDuringAXProbe() async throws {
+        let board = NSPasteboard(name: .init("OpenClipCutTargetChange-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("Original", forType: .string)
+        let poster = RecordingPoster()
+        let active = SmartEditFlag(true)
+        let handler = DefaultActionResultHandler(
+            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
+            pasteboardRestoreDelay: 0.01, appActivator: { _ in },
+            targetActiveChecker: { _ in active.value }, frontmostPID: { 99999 }
+        )
+        handler.smartAXTimeout = 1.0
+        handler.smartEditProbe = SmartEditAXProbe(
+            readPasteState: { _, _ in nil },
+            readCutPlan: { _, _ in
+                Thread.sleep(forTimeInterval: 0.02)
+                active.set(false)
+                return nil
+            },
+            applyCutPlan: { _ in false }
+        )
+
+        do {
+            try await handler.handle(.cut("word"), in: nil, targetApp: SourceApp())
+            XCTFail("Cut must abort if the target loses focus during the AX probe")
+        } catch {}
+        XCTAssertTrue(poster.keys.isEmpty)
+        XCTAssertEqual(board.string(forType: .string), "Original")
+    }
+
+    func testSmartPasteAbortsWhenTargetChangesDuringAXProbe() async throws {
+        let board = NSPasteboard(name: .init("OpenClipPasteTargetChange-\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let smartType = NSPasteboard.PasteboardType(SmartCopyPaste.pasteboardTypeName)
+        board.declareTypes([.string, smartType], owner: nil)
+        board.setString("Word", forType: .string)
+        board.setData(Data(), forType: smartType)
+        let poster = RecordingPoster()
+        let active = SmartEditFlag(true)
+        let handler = DefaultActionResultHandler(
+            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
+            pasteboardRestoreDelay: 0.01, appActivator: { _ in },
+            targetActiveChecker: { _ in active.value }, frontmostPID: { 99999 }
+        )
+        handler.smartAXTimeout = 1.0
+        handler.smartEditProbe = SmartEditAXProbe(
+            readPasteState: { _, _ in
+                Thread.sleep(forTimeInterval: 0.02)
+                active.set(false)
+                return SmartPasteAXSnapshot(value: "one two", selection: NSRange(location: 2, length: 0))
+            },
+            readCutPlan: { _, _ in nil },
+            applyCutPlan: { _ in false }
+        )
+
+        do {
+            try await handler.handle(.simulatePaste, in: nil, targetApp: SourceApp())
+            XCTFail("Paste must abort if the target loses focus during the AX probe")
+        } catch {}
+        XCTAssertTrue(poster.keys.isEmpty)
+        XCTAssertEqual(board.string(forType: .string), "Word")
     }
 
     func testCutDoesNothingWhenTargetCannotBeActivated() async throws {
