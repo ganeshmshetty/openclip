@@ -24,6 +24,7 @@ internal struct PasteboardCopyEngine {
     private let authorizationFailure: (@MainActor @Sendable () -> InternalReadStatus?)?
     private let pasteboardAccess: PasteboardAccessPolicy
     private let safetyPolicy: SafetyPolicy?
+    private let safetyDecision: PasteboardCopySafety.CaptureDecision?
     private let diagnostics: (any DiagnosticSink)?
 
     init(
@@ -35,6 +36,7 @@ internal struct PasteboardCopyEngine {
         },
         pasteboardAccess: PasteboardAccessPolicy = PasteboardAccessPolicy(),
         safetyPolicy: SafetyPolicy? = nil,
+        safetyDecision: PasteboardCopySafety.CaptureDecision? = nil,
         diagnostics: (any DiagnosticSink)? = nil
     ) {
         self.configuration = configuration
@@ -43,6 +45,7 @@ internal struct PasteboardCopyEngine {
         self.isCopyAuthorized = isCopyAuthorized
         self.pasteboardAccess = pasteboardAccess
         self.safetyPolicy = safetyPolicy
+        self.safetyDecision = safetyDecision
         self.diagnostics = diagnostics
     }
 
@@ -94,12 +97,18 @@ internal struct PasteboardCopyEngine {
             return InternalReadResponse(status: authorizationFailure?() ?? .overlayActive)
         }
 
-        let effectiveSafety = safetyPolicy ?? (priority == .userAction ? .explicit : .automatic)
-        switch PasteboardCopySafety.evaluateCaptureSafety(
-            mode: effectiveSafety,
-            access: pasteboardAccess,
-            pasteboard: board
-        ) {
+        let decision: PasteboardCopySafety.CaptureDecision
+        if let safetyDecision {
+            decision = safetyDecision
+        } else {
+            let effectiveSafety = safetyPolicy ?? (priority == .userAction ? .explicit : .automatic)
+            decision = PasteboardCopySafety.evaluateCaptureSafety(
+                mode: effectiveSafety,
+                access: pasteboardAccess,
+                pasteboard: board
+            )
+        }
+        switch decision {
         case .allowed:
             break
         case .deniedByAccessPolicy:

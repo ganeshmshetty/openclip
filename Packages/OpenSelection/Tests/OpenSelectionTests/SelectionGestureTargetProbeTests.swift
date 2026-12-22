@@ -1,7 +1,68 @@
+import ApplicationServices
 import XCTest
 @testable import OpenSelection
 
 final class SelectionGestureTargetProbeTests: XCTestCase {
+    private struct PathResult {
+        let isChrome: Bool
+        let attributes: [String]
+
+        var subroleQueries: Int {
+            attributes.filter { $0 == kAXSubroleAttribute }.count
+        }
+    }
+
+    private func walk(
+        roles: [String],
+        subroles: [String?] = []
+    ) -> PathResult {
+        var attributes: [String] = []
+        let isChrome = SelectionGestureTargetProbe.walkWindowChrome(
+            from: 0,
+            deadline: ContinuousClock.now.advanced(by: .seconds(5)),
+            attribute: { name, index in
+                attributes.append(name)
+                if name == kAXRoleAttribute {
+                    return roles.indices.contains(index) ? roles[index] : nil
+                }
+                if name == kAXSubroleAttribute,
+                   subroles.indices.contains(index),
+                   let subrole = subroles[index] {
+                    return subrole
+                }
+                return nil
+            },
+            parent: { index in
+                index + 1 < roles.count ? index + 1 : nil
+            }
+        )
+        return PathResult(isChrome: isChrome, attributes: attributes)
+    }
+
+    func testTerminalRolesShortCircuitBeforeReadingSubrole() {
+        let nonChromeRoles = ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXWebArea", "AXWindow"]
+        let chromeRoles = ["AXToolbar", "AXTitleBar"]
+        for role in nonChromeRoles + chromeRoles {
+            let result = walk(roles: [role])
+            XCTAssertEqual(result.isChrome, chromeRoles.contains(role), role)
+            XCTAssertEqual(result.subroleQueries, 0, "\(role) must not read \(kAXSubroleAttribute)")
+            XCTAssertFalse(result.attributes.contains(kAXSubroleAttribute))
+        }
+    }
+
+    func testTerminalRoleStopsAncestorWalkWithoutSubroleRead() {
+        let result = walk(roles: ["AXGroup", "AXTextArea"])
+        XCTAssertFalse(result.isChrome)
+        XCTAssertEqual(result.subroleQueries, 1, "Only the non-terminal AXGroup may read subrole")
+    }
+
+    func testNonTerminalRoleDetectsTitleBarSubrole() {
+        let result = walk(roles: ["AXGroup"], subroles: ["AXTitleBar"])
+        XCTAssertTrue(result.isChrome)
+        XCTAssertEqual(result.subroleQueries, 1)
+        XCTAssertTrue(result.attributes.contains(kAXSubroleAttribute))
+    }
+
     func testRolePathClassification() {
         XCTAssertFalse(SelectionGestureTargetProbe.isWindowChrome(ancestorRoles: ["AXTextField", "AXToolbar", "AXWindow"]))
         XCTAssertFalse(SelectionGestureTargetProbe.isWindowChrome(ancestorRoles: ["AXStaticText", "AXWebArea", "AXWindow"]))
