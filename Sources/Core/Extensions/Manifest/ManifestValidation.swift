@@ -141,7 +141,7 @@ public struct ManifestCapabilityGate: Sendable {
 public struct ManifestValidator: Sendable {
     public static let shared = ManifestValidator()
 
-    /// The manifest schema/api version this host supports (see `docs/developer-guide/AGENTS.md`).
+    /// The manifest schema/api version this host supports (see `Extensions/AGENTS.md`).
     public let schemaVersion: String
     public let capabilityGate: ManifestCapabilityGate
 

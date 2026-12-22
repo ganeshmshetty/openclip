@@ -272,7 +272,7 @@ if [ "$NO_INSTALL" = false ]; then
   built_sig=$(codesign -dvvv "$BUILT_APP" 2>&1 || true)
   installed_sig=$(codesign -dvvv "$TARGET_APP" 2>&1 || true)
   if [[ $built_sig == *Signature=adhoc* ]] && [ -d "$TARGET_APP" ] && [[ $installed_sig != *Signature=adhoc* ]]; then
-    status_line '!' "$C_WARN" 'Ad-hoc build replacing a signed Dev app: macOS will ask for permissions again (see docs/developer-guide/signing-and-notarization.md)'
+    status_line '!' "$C_WARN" 'Ad-hoc build replacing a signed Dev app: macOS will ask for permissions again (see docs/release/signing.md)'
   fi
   # An ad-hoc grant is pinned to the build's cdhash, and re-enabling an existing Accessibility row keeps the old
   # hash, so a changed ad-hoc build stays untrusted. Drop the row so this build registers a fresh one.

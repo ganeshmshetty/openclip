@@ -37,7 +37,7 @@ public enum ModuleResolutionError: Error, Equatable, Sendable {
             if Self.nodeBuiltins.contains(name) {
                 return "Node builtin \"\(name)\" is not available to OpenClip extensions; it cannot run in the sandboxed runtime"
             }
-            return "Bare specifier \"\(name)\" is not supported; bundle npm libraries with esbuild (see docs/developer-guide/extensions-modules.md)"
+            return "Bare specifier \"\(name)\" is not supported; bundle npm libraries with esbuild"
         case .notFound(let specifier, let tried):
             let candidates = tried.isEmpty ? "" : " (tried: \(tried.joined(separator: ", ")))"
             return "Cannot find module \"\(specifier)\"\(candidates)"

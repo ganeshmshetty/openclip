@@ -71,7 +71,7 @@ reported to their maintainers, though a private heads-up here is appreciated.
   finished bundle — every nested binary included — and fails the build if the
   hardened runtime is missing or the signed entitlements differ from the
   checked-in file. See
-  [docs/developer-guide/signing-and-notarization.md](docs/developer-guide/signing-and-notarization.md).
+  [docs/release/signing.md](docs/release/signing.md).
 - **Developer ID signing and notarization.** Releases are signed with a
   Developer ID Application certificate and a secure timestamp, then submitted to
   Apple's notary service and stapled, so the app and the disk image both carry
