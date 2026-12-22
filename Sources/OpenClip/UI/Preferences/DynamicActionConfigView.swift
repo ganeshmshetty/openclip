@@ -105,8 +105,7 @@ struct DynamicOptionRowView: View {
         pendingWriteTask?.cancel()
         pendingWriteTask = nil
         guard storedValue != persistedValue else { return }
-        persistedValue = storedValue
-        optionStore.setStringValue(storedValue, actionID: actionID, option: option)
+        persist(storedValue)
     }
 
     private func writeImmediately(_ newValue: String) {
@@ -114,8 +113,19 @@ struct DynamicOptionRowView: View {
         pendingWriteTask = nil
         storedValue = newValue
         guard newValue != persistedValue else { return }
-        persistedValue = newValue
-        optionStore.setStringValue(newValue, actionID: actionID, option: option)
+        persist(newValue)
+    }
+
+    private func persist(_ value: String) {
+        optionStore.setStringValue(value, actionID: actionID, option: option)
+        let readback = optionStore.stringValue(actionID: actionID, option: option)
+        if Self.writeSucceeded(value: value, readback: readback, defaultValue: option.defaultValue) {
+            persistedValue = value
+        }
+    }
+
+    nonisolated static func writeSucceeded(value: String, readback: String, defaultValue: String?) -> Bool {
+        readback == value || (value.isEmpty && readback == (defaultValue ?? ""))
     }
 
     var body: some View {
