@@ -30,31 +30,51 @@ public struct AppRules: Sendable {
         if pattern == "*" { return true }
         if pattern == bundleID { return true }
         if pattern.hasSuffix(".*") {
-            let prefix = String(pattern.dropLast(2))
-            return bundleID == prefix || bundleID.hasPrefix(prefix + ".")
+            let prefix = pattern.dropLast(2)
+            let dotPrefix = pattern.dropLast(1)
+            return bundleID == prefix || bundleID.hasPrefix(dotPrefix)
         }
         if pattern.hasSuffix("*") {
-            let prefix = String(pattern.dropLast(1))
-            return bundleID.hasPrefix(prefix)
+            return bundleID.hasPrefix(pattern.dropLast(1))
         }
         return false
     }
 
     /// `process:`/`path:` patterns match case-insensitively; a lone `*` also matches apps without a bundle ID.
     public static func matches(pattern: String, app: TargetApp) -> Bool {
-        func scoped(_ prefix: String) -> String? {
-            pattern.hasPrefix(prefix) ? String(pattern.dropFirst(prefix.count)).lowercased() : nil
+        if pattern.hasPrefix(AppCatalog.processNamePrefix) {
+            guard let target = app.processName else { return false }
+            return matches(
+                caseInsensitivePattern: pattern.dropFirst(AppCatalog.processNamePrefix.count),
+                value: target[...]
+            )
         }
-        if let name = scoped(AppCatalog.processNamePrefix), let target = app.processName?.lowercased() {
-            return matches(pattern: name, bundleID: target)
-        }
-        if let path = scoped(AppCatalog.executablePathPrefix), let target = app.executablePath?.lowercased() {
-            return matches(pattern: path, bundleID: target)
+        if pattern.hasPrefix(AppCatalog.executablePathPrefix) {
+            guard let target = app.executablePath else { return false }
+            return matches(
+                caseInsensitivePattern: pattern.dropFirst(AppCatalog.executablePathPrefix.count),
+                value: target[...]
+            )
         }
         if let bundleID = app.bundleID, !bundleID.isEmpty {
             return matches(pattern: pattern, bundleID: bundleID)
         }
         return pattern == "*"
+    }
+
+    private static func matches(caseInsensitivePattern pattern: Substring, value: Substring) -> Bool {
+        if pattern == "*" { return true }
+        if pattern.caseInsensitiveCompare(value) == .orderedSame { return true }
+        if pattern.hasSuffix(".*") {
+            let prefix = pattern.dropLast(2)
+            let dotPrefix = pattern.dropLast(1)
+            if value.caseInsensitiveCompare(prefix) == .orderedSame { return true }
+            return value.range(of: dotPrefix, options: [.anchored, .caseInsensitive]) != nil
+        }
+        if pattern.hasSuffix("*") {
+            return value.range(of: pattern.dropLast(1), options: [.anchored, .caseInsensitive]) != nil
+        }
+        return false
     }
 
     /// Layer host-app or user overrides on top of built-in profiles.
@@ -74,6 +94,40 @@ public struct AppRules: Sendable {
 package enum AppCatalog: Sendable {
     package static let processNamePrefix = "process:"
     package static let executablePathPrefix = "path:"
+
+    private struct PatternIndex: Sendable {
+        let exactBundleIDs: Set<String>
+        let wildcardPatterns: [String]
+
+        init(_ patterns: [String]) {
+            var exact = Set<String>()
+            var wildcard: [String] = []
+            for pattern in patterns {
+                if pattern.hasSuffix("*")
+                    || pattern.hasPrefix(AppCatalog.processNamePrefix)
+                    || pattern.hasPrefix(AppCatalog.executablePathPrefix) {
+                    wildcard.append(pattern)
+                } else {
+                    exact.insert(pattern)
+                }
+            }
+            self.exactBundleIDs = exact
+            self.wildcardPatterns = wildcard
+        }
+
+        func matches(_ app: TargetApp) -> Bool {
+            if let bundleID = app.bundleID, exactBundleIDs.contains(bundleID) {
+                return true
+            }
+            return wildcardPatterns.contains { AppRules.matches(pattern: $0, app: app) }
+        }
+
+        func matches(bundleID: String?) -> Bool {
+            guard let bundleID, !bundleID.isEmpty else { return false }
+            if exactBundleIDs.contains(bundleID) { return true }
+            return wildcardPatterns.contains { AppRules.matches(pattern: $0, bundleID: bundleID) }
+        }
+    }
 
     package static func matchesAny(_ patterns: [String], bundleID: String) -> Bool {
         patterns.contains { AppRules.matches(pattern: $0, bundleID: bundleID) }
@@ -397,9 +451,16 @@ package enum AppCatalog: Sendable {
         "net.java.openjdk.cmd"
     ]
 
+    private static let disabledAppsIndex = PatternIndex(disabledApps)
+    private static let menuCopyAppsIndex = PatternIndex(menuCopyApps)
+    private static let keyboardCopyAppsIndex = PatternIndex(keyboardCopyApps)
+    private static let browserPatternsIndex = PatternIndex(browserPatterns)
+    private static let microsoftOfficeGroupIndex = PatternIndex(microsoftOfficeGroup)
+    private static let nativeAppsIndex = PatternIndex(nativeApps)
+
     package static func isBrowser(bundleID: String?) -> Bool {
         guard let bundleID, !bundleID.isEmpty else { return false }
-        return matchesAny(browserPatterns, bundleID: bundleID)
+        return browserPatternsIndex.matches(bundleID: bundleID)
     }
 
     package static func allowsPaste(for app: TargetApp) -> Bool? {
@@ -442,26 +503,26 @@ package enum AppCatalog: Sendable {
     }
 
     package static func builtInRule(for app: TargetApp) -> AppRule {
-        if matchesAny(disabledApps, app: app) {
+        if disabledAppsIndex.matches(app) {
             return AppRule(isDisabled: true)
         }
 
         let capture: CapturePolicy
 
-        if matchesAny(menuCopyApps, app: app) {
+        if menuCopyAppsIndex.matches(app) {
             capture = CapturePolicy(allowed: [.menuCopy], preferCopy: true)
-        } else if matchesAny(keyboardCopyApps, app: app) {
+        } else if keyboardCopyAppsIndex.matches(app) {
             if isMultiProcess(app.bundleID) {
                 // Electron/Chromium apps expose selections via AX once accessibility is active.
                 capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
             } else {
                 capture = CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)
             }
-        } else if matchesAny(browserPatterns, app: app) {
+        } else if browserPatternsIndex.matches(app) {
             capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
-        } else if matchesAny(microsoftOfficeGroup, app: app) {
+        } else if microsoftOfficeGroupIndex.matches(app) {
             capture = CapturePolicy(allowed: [.script, .accessibility, .keyboardCopy], preferCopy: false)
-        } else if matchesAny(nativeApps, app: app) {
+        } else if nativeAppsIndex.matches(app) {
             if app.bundleID == "com.apple.Preview"
                 || app.bundleID == "com.apple.mail"
                 || isRichDocumentApp(app.bundleID) {
