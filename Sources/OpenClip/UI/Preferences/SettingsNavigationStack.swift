@@ -18,7 +18,6 @@ struct SettingsNavigationStack<Content: View>: View {
                 let isTop = index == path.count - 1
                 content(page)
                     .scrollContentBackground(.hidden)
-                    .transparentScrollBackground()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .offset(x: isTop ? 0 : -40)
                     .opacity(isTop ? 1 : 0)

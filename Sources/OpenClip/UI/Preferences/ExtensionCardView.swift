@@ -8,31 +8,20 @@ import Core
 struct ExtensionCardView: View {
     let item: ExtensionItem
     let isFeaturedExplicit: Bool?
+    let isInstalled: Bool
+    let hasUpdate: Bool
 
-    init(item: ExtensionItem, isFeatured: Bool? = nil) {
+    init(item: ExtensionItem, isFeatured: Bool? = nil, isInstalled: Bool = false, hasUpdate: Bool = false) {
         self.item = item
         self.isFeaturedExplicit = isFeatured
+        self.isInstalled = isInstalled
+        self.hasUpdate = hasUpdate
     }
 
-    @ObservedObject private var coordinator = ActionCoordinator.shared
-    @ObservedObject private var updateManager = ExtensionUpdateManager.shared
     @State private var isInstalling = false
     @State private var isUninstalling = false
     @State private var isUpdating = false
     @State private var installError: String? = nil
-
-    private var matchingInstalledAction: (any Action)? {
-        // Action ids are "<identifier>.action.<n>"; require the "." so shorter ids can't match.
-        coordinator.actions.first { action in
-            let actID = action.id.lowercased()
-            let itemID = item.id.lowercased()
-            return actID == itemID || actID.hasPrefix(itemID + ".")
-        }
-    }
-
-    private var isInstalled: Bool {
-        matchingInstalledAction != nil
-    }
 
     /// SF Symbol name when the icon is one (bare or `symbol:`-prefixed); nil for file or remote references.
     private var bareSymbolName: String? {
@@ -155,14 +144,14 @@ struct ExtensionCardView: View {
             Spacer(minLength: 12)
 
             HStack(spacing: 8) {
-                if isInstalled, updateManager.updatablePackageIDs.contains(item.id) {
+                if hasUpdate {
                     if #available(macOS 26.0, *) {
                         Button(action: {
                             isUpdating = true
                             installError = nil
                             Task {
                                 do {
-                                    try await updateManager.update(packageID: item.id)
+                                    try await ExtensionUpdateManager.shared.update(packageID: item.id)
                                 } catch {
                                     installError = error.localizedDescription
                                 }
@@ -187,7 +176,7 @@ struct ExtensionCardView: View {
                             installError = nil
                             Task {
                                 do {
-                                    try await updateManager.update(packageID: item.id)
+                                    try await ExtensionUpdateManager.shared.update(packageID: item.id)
                                 } catch {
                                     installError = error.localizedDescription
                                 }
@@ -239,7 +228,7 @@ struct ExtensionCardView: View {
             do {
                 ExtensionManager.shared.prepareInstall(source: "store", packageID: item.id)
                 _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(url, extensionID: item.id)
-                await updateManager.checkForUpdates()
+                await ExtensionUpdateManager.shared.checkForUpdates()
             } catch {
                 installError = error.localizedDescription
             }
@@ -255,7 +244,6 @@ struct ExtensionCardView: View {
     }
 
     private func performUninstall() {
-        guard let action = matchingInstalledAction else { return }
         withAnimation(.easeInOut(duration: 0.2)) {
             isUninstalling = true
         }
@@ -263,10 +251,10 @@ struct ExtensionCardView: View {
         Task {
             let startTime = Date()
             do {
-                try await ExtensionManager.shared.uninstallExtension(actionID: action.id)
+                try await ExtensionManager.shared.uninstallExtension(actionID: item.id)
             } catch {
                 installError = error.localizedDescription
-                Log.extensions.error("Failed to uninstall extension '\(action.id, privacy: .public)': \(error.localizedDescription)")
+                Log.extensions.error("Failed to uninstall extension '\(self.item.id, privacy: .public)': \(error.localizedDescription)")
             }
             let elapsed = Date().timeIntervalSince(startTime)
             if elapsed < 0.3 {

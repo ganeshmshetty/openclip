@@ -106,6 +106,24 @@ public final class UnifiedIconProvider: ObservableObject, Sendable {
         Array(sfSymbols.prefix(160))
     }
 
+    private var cachedSFSymbolQuery: String?
+    private var cachedSFSymbolResults: [IconEntry] = []
+
+    /// Cached SF Symbol filtering so picker body renders do not rescan the full symbol list.
+    public func sfSymbols(matching query: String) -> [IconEntry] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if cachedSFSymbolQuery == q { return cachedSFSymbolResults }
+        let results: [IconEntry]
+        if q.isEmpty {
+            results = defaultIcons
+        } else {
+            results = Array(sfSymbols.lazy.filter { $0.id.contains(q) }.prefix(160))
+        }
+        cachedSFSymbolQuery = q
+        cachedSFSymbolResults = results
+        return results
+    }
+
     /// Queries the Iconify search API off the main actor and returns flat "prefix:name" entries.
     /// `nonisolated` keeps network I/O and JSON parsing off the main actor; the caller merges results via `MainActor.run`.
     private nonisolated static func fetchIconifySearchResults(query: String) async -> [IconEntry] {

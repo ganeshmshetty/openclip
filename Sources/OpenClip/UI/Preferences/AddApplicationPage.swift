@@ -8,24 +8,82 @@ import AppKit
 import Core
 
 @MainActor
+private final class ApplicationIconCache {
+    private var icons: [String: NSImage] = [:]
+    private var missing = Set<String>()
+
+    func icon(for bundleIdentifier: String) -> NSImage? {
+        if let icon = icons[bundleIdentifier] { return icon }
+        if missing.contains(bundleIdentifier) { return nil }
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
+            missing.insert(bundleIdentifier)
+            return nil
+        }
+        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        icons[bundleIdentifier] = icon
+        return icon
+    }
+}
+
+@MainActor
+struct PrecomputedAppRulePresentation {
+    let identifier: String
+    let appName: String?
+    let displayName: String
+    let isDisabled: Bool
+    let appURL: URL?
+    let icon: NSImage?
+
+    init(rule: UserAppRule) {
+        let identifier = rule.bundleIdentifiers.first ?? String(localized: "Unknown App")
+        self.identifier = identifier
+        var displayName = identifier
+        for prefix in [DefaultAppRules.processNamePrefix, DefaultAppRules.executablePathPrefix] where identifier.hasPrefix(prefix) {
+            let rest = String(identifier.dropFirst(prefix.count))
+            let name = URL(fileURLWithPath: rest).lastPathComponent
+            displayName = name.isEmpty ? rest : name
+            break
+        }
+        self.displayName = displayName
+        let scoped = identifier.hasPrefix(DefaultAppRules.processNamePrefix)
+            || identifier.hasPrefix(DefaultAppRules.executablePathPrefix)
+        if scoped || identifier.contains("*") {
+            isDisabled = rule.disabled == true
+        } else {
+            isDisabled = RuleEngine.shared.resolvePolicies(for: identifier).disabled
+        }
+        let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)
+        self.appURL = appURL
+        self.icon = appURL.map { NSWorkspace.shared.icon(forFile: $0.path) }
+        if let appURL, let bundle = Bundle(url: appURL) {
+            appName = (bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
+                ?? (bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
+        } else {
+            appName = nil
+        }
+    }
+}
+
+@MainActor
 public struct AddApplicationPage: View {
     @ObservedObject private var router = SettingsRouter.shared
 
     @State private var selectedTab = 0
     @State private var searchText = ""
     @State private var customBundleID = ""
+    @State private var allApps: [InstalledAppInfo] = []
+    @State private var filteredApps: [InstalledAppInfo] = []
+    @State private var iconCache = ApplicationIconCache()
 
     @StateObject private var scanner = InstalledAppsScanner()
 
     public init() {}
 
-    private var allApps: [InstalledAppInfo] {
+    private func rebuildAllApps() {
         var map = [String: InstalledAppInfo]()
-
         for app in scanner.installedApps {
             map[app.bundleIdentifier] = app
         }
-
         for app in NSWorkspace.shared.runningApplications {
             guard app.activationPolicy == .regular,
                   let identifier = TargetApp(app).ruleIdentifier,
@@ -38,13 +96,19 @@ public struct AddApplicationPage: View {
                 path: app.bundleURL?.path ?? app.executableURL?.path ?? ""
             )
         }
-
-        return Array(map.values).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        allApps = Array(map.values).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        rebuildFilteredApps()
     }
 
-    private var filteredApps: [InstalledAppInfo] {
-        if searchText.isEmpty { return allApps }
-        return allApps.filter { $0.name.localizedCaseInsensitiveContains(searchText) || $0.bundleIdentifier.localizedCaseInsensitiveContains(searchText) }
+    private func rebuildFilteredApps() {
+        if searchText.isEmpty {
+            filteredApps = allApps
+        } else {
+            filteredApps = allApps.filter {
+                $0.name.localizedCaseInsensitiveContains(searchText)
+                    || $0.bundleIdentifier.localizedCaseInsensitiveContains(searchText)
+            }
+        }
     }
 
     private func add(_ identifier: String) {
@@ -69,6 +133,12 @@ public struct AddApplicationPage: View {
             } else {
                 applicationList
             }
+        }
+        .onChange(of: searchText) { _, _ in
+            rebuildFilteredApps()
+        }
+        .onChange(of: scanner.installedApps) { _, _ in
+            rebuildAllApps()
         }
     }
 
@@ -129,12 +199,13 @@ public struct AddApplicationPage: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List(filteredApps) { app in
+                        let icon = iconCache.icon(for: app.bundleIdentifier)
                         Button {
                             add(app.bundleIdentifier)
                         } label: {
                             HStack(spacing: 10) {
-                                if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: app.bundleIdentifier) {
-                                    Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                                if let icon {
+                                    Image(nsImage: icon)
                                         .resizable()
                                         .frame(width: 26, height: 26)
                                 } else if !app.path.isEmpty {
@@ -173,6 +244,7 @@ public struct AddApplicationPage: View {
                 if scanner.installedApps.isEmpty {
                     _ = await scanner.scanInstalledApps()
                 }
+                rebuildAllApps()
             }
 
             Divider()
