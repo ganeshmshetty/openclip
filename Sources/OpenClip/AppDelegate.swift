@@ -114,7 +114,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
         // Presentation gate only: Appear Automatically is checked on the passive path, not here, so the hold
         // gesture and ⌥⌘C still summon the popup. Pause is rechecked here since the hold sleeps can outlast it.
-        macMonitor.onSelection = { [weak self] context, canPaste in
+        macMonitor.onSelectionWithPrewarm = { [weak self] context, canPaste, prewarm in
             let isPaused = DefaultSettingsStore.shared.get(.pauseUntilTimestamp) > Date().timeIntervalSince1970
             if isPaused || self?.popupController == nil {
                 Log.selection.debug("[Trace#\(context.traceID ?? 0, privacy: .public)] popup delivery blocked paused=\(isPaused, privacy: .public) controllerAvailable=\(self?.popupController != nil, privacy: .public)")
@@ -122,7 +122,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             if !isPaused {
                 // A real selection means the user has seen (or no longer needs) the nudge.
                 self?.coachMarkController?.dismiss()
-                self?.popupController?.show(for: context, pasteAvailable: canPaste)
+                self?.popupController?.show(for: context, pasteAvailable: canPaste, prewarm: prewarm)
             }
         }
         let captureController = CaptureTextController(popupController: controller)

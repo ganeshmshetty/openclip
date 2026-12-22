@@ -166,6 +166,8 @@ public class PopupWindowController {
 
     /// The resolved active actions for the current session, used for sub-action resolution.
     private var currentActions: [any Action]? = nil
+    /// Search catalog computed/reused once per presentation, shared by the bar and palette.
+    private var currentSearchCatalog: [any Action]? = nil
 
     /// Last on-screen popup frame (screen coords), kept after hide() so toasts stay where the popup was.
     var lastPopupFrame: NSRect?
@@ -296,10 +298,14 @@ public class PopupWindowController {
     }
 
     public func show(for context: SelectionContext, pasteAvailable: Bool? = nil, initialMode: PopupMode = .actions) {
-        show(for: context, pasteAvailable: pasteAvailable, preservingSessionID: nil, streamingTask: nil, initialMode: initialMode)
+        show(for: context, pasteAvailable: pasteAvailable, preservingSessionID: nil, streamingTask: nil, initialMode: initialMode, prewarm: nil)
     }
 
-    func show(for context: SelectionContext, pasteAvailable: Bool?, preservingSessionID: UUID?, streamingTask: Task<Void, Never>?, initialMode: PopupMode = .actions) {
+    func show(for context: SelectionContext, pasteAvailable: Bool?, initialMode: PopupMode = .actions, prewarm: PopupPrewarmHandoff?) {
+        show(for: context, pasteAvailable: pasteAvailable, preservingSessionID: nil, streamingTask: nil, initialMode: initialMode, prewarm: prewarm)
+    }
+
+    func show(for context: SelectionContext, pasteAvailable: Bool?, preservingSessionID: UUID?, streamingTask: Task<Void, Never>?, initialMode: PopupMode = .actions, prewarm: PopupPrewarmHandoff? = nil) {
         ActionSound.prepareIfEnabled()
         presentationAttemptID = UUID()
         didAttemptSpaceRecovery = false
@@ -338,8 +344,16 @@ public class PopupWindowController {
         // Capture the source app once per session. Skip when OpenClip itself is frontmost: storing ourselves loses the real source app.
         captureFrontmostAppIfNeeded()
 
-        let actionContext = ActionContext(selection: selectionContext, modifiers: [])
+        let matchingPrewarm = prewarm.flatMap { $0.matches(selectionContext) ? $0 : nil }
+        let actionContext = ActionContext(
+            selection: selectionContext,
+            modifiers: [],
+            visibilityMemo: matchingPrewarm?.visibilityMemo
+        )
+        let searchCatalog = matchingPrewarm?.searchCatalog
+            ?? ActionCoordinator.shared.searchCatalog(for: actionContext)
         currentActionContext = actionContext
+        currentSearchCatalog = searchCatalog
         lastCapabilities = actionContext.capabilities
         lastCapabilitiesSession = attemptID
         if selectionContext.isEditable == nil {
@@ -402,9 +416,8 @@ public class PopupWindowController {
         modeStore.pageStepRequest = nil
         modeStore.completionToggleRequest = nil
         resetPaginationGesture()
-        let catalog = ActionCoordinator.shared.searchCatalog(for: actionContext)
         var combinedActions = activeActions
-        for item in catalog where !combinedActions.contains(where: { $0.id == item.id }) {
+        for item in searchCatalog where !combinedActions.contains(where: { $0.id == item.id }) {
             combinedActions.append(item)
         }
         let inlineActions = combinedActions.filter { $0.chrome.isInlineResult }
@@ -427,6 +440,7 @@ public class PopupWindowController {
             actions: activeActions,
             allActions: activeActions,
             context: actionContext,
+            searchCatalog: searchCatalog,
             screenWidth: screenBounds.width,
             initialAICardAboveBar: cardAbove,
             modeStore: modeStore,
@@ -821,9 +835,10 @@ public class PopupWindowController {
     /// Opens the palette scoped to a bar row's sub-actions, resolved here via `SubActionProviding` so the view never touches the catalog.
     private func enterScopedSearch(for action: any Action, buttonLocalFrame: CGRect? = nil) {
         guard let actionContext = currentActionContext else { return }
+        let catalog = currentSearchCatalog ?? ActionCoordinator.shared.searchCatalog(for: actionContext)
         let children = SubActionResolver().subActions(
             of: action,
-            in: ActionCoordinator.shared.searchCatalog(for: actionContext)
+            in: catalog
         )
         enterSearch(with: SearchScope(parent: action, children: children), buttonLocalFrame: buttonLocalFrame)
     }
@@ -1295,6 +1310,7 @@ public class PopupWindowController {
         subBarController.hide()
         tooltipController.hide()
         currentActions = nil
+        currentSearchCatalog = nil
         modeStore.resultCard = nil
         modeStore.resultCardSize = nil
         modeStore.isSurfaceUserSized = false

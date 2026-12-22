@@ -16,6 +16,7 @@ public struct PopupView: View {
     public let actions: [any Action]
     public let allActions: [any Action]
     public let context: ActionContext
+    private let precomputedSearchCatalog: [any Action]?
     public let onResult: @MainActor (ActionResult) -> Void
     public let onContentSizeChange: (@MainActor (CGSize) -> Void)?
     /// active=true while AI runs or shows a result; cardAboveBar=true when the card renders above the bar.
@@ -149,6 +150,7 @@ public struct PopupView: View {
         actions: [any Action],
         allActions: [any Action]? = nil,
         context: ActionContext,
+        searchCatalog: [any Action]? = nil,
         screenWidth: CGFloat = NSScreen.main?.visibleFrame.width ?? 1440.0,
         initialAICardAboveBar: Bool = false,
         hoverState: PopupHoverState = .shared,
@@ -205,6 +207,7 @@ public struct PopupView: View {
         self.actions = actions
         self.allActions = allActions ?? actions
         self.context = context
+        self.precomputedSearchCatalog = searchCatalog
         self.onResult = onResult
         self.onContentSizeChange = onContentSizeChange
         self.onAIStateChange = onAIStateChange
@@ -253,9 +256,10 @@ public struct PopupView: View {
 
     @MainActor
     private static func resolveCompletions(actions: [any Action], context: ActionContext) -> [String] {
-        guard let provider = actions.first(where: { $0 is any WordCompletionProviding }) as? any WordCompletionProviding,
-              provider.isEnabled(for: context) else { return [] }
-        return provider.fetchCompletions(for: context.selection.text.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard let provider = actions.first(where: { $0 is any WordCompletionProviding }) as? any WordCompletionProviding else {
+            return []
+        }
+        return provider.resolvedCompletions(for: context)
     }
 
     private var hasCompletions: Bool {
@@ -637,7 +641,7 @@ public struct PopupView: View {
     }
 
     private var searchCatalog: [any Action] {
-        ActionCoordinator.shared.searchCatalog(for: context)
+        precomputedSearchCatalog ?? ActionCoordinator.shared.searchCatalog(for: context)
     }
 
     // MARK: - AI Helpers

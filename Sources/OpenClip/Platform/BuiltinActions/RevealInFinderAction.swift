@@ -13,16 +13,36 @@ public struct RevealInFinderAction: ConfigurableAction {
     public var title: String { String(localized: "Reveal in Finder") }
     public let icon = ActionIcon.symbol("folder")
     
-    public init() {}
+    private static let pathMemo = VisibilityMemo.Slot<String?>("builtin.reveal_in_finder.path")
+
+    private let fileExists: @Sendable (String) -> Bool
+    private let reveal: @MainActor (String) -> Void
+
+    public init() {
+        self.fileExists = { FileManager.default.fileExists(atPath: $0) }
+        #if canImport(AppKit)
+        self.reveal = { NSWorkspace.shared.selectFile($0, inFileViewerRootedAtPath: "") }
+        #else
+        self.reveal = { _ in }
+        #endif
+    }
+
+    init(
+        fileExists: @escaping @Sendable (String) -> Bool,
+        reveal: @escaping @MainActor (String) -> Void = { _ in }
+    ) {
+        self.fileExists = fileExists
+        self.reveal = reveal
+    }
     
     @MainActor
     public func isEnabled(for context: ActionContext) -> Bool {
-        return resolvePath(from: context.selection.text, detected: context.selection.detectedContent(for: [.path]).pathCandidates) != nil
+        resolvedPath(for: context) != nil
     }
     
     @MainActor
     public func perform(_ context: ActionContext) async throws -> ActionResult {
-        guard let path = resolvePath(from: context.selection.text, detected: context.selection.detectedContent(for: [.path]).pathCandidates) else {
+        guard let path = resolvedPath(for: context) else {
             return .failure(NSError(
                 domain: Constants.actionErrorDomain,
                 code: Constants.actionErrorCode,
@@ -31,7 +51,7 @@ public struct RevealInFinderAction: ConfigurableAction {
         }
         
         #if canImport(AppKit)
-        NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "")
+        reveal(path)
         return .success
         #else
         return .failure(NSError(domain: Constants.actionErrorDomain, code: Constants.actionErrorCode, userInfo: nil))
@@ -42,12 +62,25 @@ public struct RevealInFinderAction: ConfigurableAction {
         resolvePath(from: text, detected: NativeContentDetector.detect(text, type: .path).pathCandidates)
     }
 
+    @MainActor
+    private func resolvedPath(for context: ActionContext) -> String? {
+        if let cached = context.visibilityMemo.cached(Self.pathMemo) {
+            return cached
+        }
+        let resolved = resolvePath(
+            from: context.selection.text,
+            detected: context.selection.detectedContent(for: [.path]).pathCandidates
+        )
+        context.visibilityMemo.store(resolved, in: Self.pathMemo)
+        return resolved
+    }
+
     private func resolvePath(from text: String, detected: [String]) -> String? {
         // Preserve direct selections containing unquoted spaces and literal punctuation.
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let direct = (raw as NSString).expandingTildeInPath
-        if direct.hasPrefix("/"), FileManager.default.fileExists(atPath: direct) { return direct }
-        if let path = NativeContentDetector.normalizedPath(raw), FileManager.default.fileExists(atPath: path) {
+        if direct.hasPrefix("/"), fileExists(direct) { return direct }
+        if let path = NativeContentDetector.normalizedPath(raw), fileExists(path) {
             return path
         }
         return firstExistingPath(detected)
@@ -55,6 +88,6 @@ public struct RevealInFinderAction: ConfigurableAction {
 
     private func firstExistingPath(_ paths: [String]) -> String? {
         // Filesystem probes remain bounded and outside the pure detection layer.
-        paths.prefix(5).first { FileManager.default.fileExists(atPath: $0) }
+        paths.prefix(5).first { fileExists($0) }
     }
 }

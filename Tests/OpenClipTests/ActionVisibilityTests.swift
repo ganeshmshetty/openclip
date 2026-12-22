@@ -235,6 +235,16 @@ final class ActionVisibilityTests: XCTestCase {
         XCTAssertTrue(result.enabled)
     }
 
+    func testCheapGatesShortCircuitBeforeRegexTrimAndCompilation() {
+        let appGate = ActionRequirements(regex: "(", apps: ["com.other.app"], appsMode: .allow)
+        let wrongApp = ActionContext(selectedText: "  hello \n", bundleID: "com.test.app")
+        XCTAssertFalse(ActionVisibility.isEnabled(requirements: appGate, legacyRegex: nil, context: wrongApp).enabled)
+
+        let contentGate = ActionRequirements(regex: "(", content: [.url])
+        let plainText = ActionContext(selectedText: "  hello \n", bundleID: "com.test.app")
+        XCTAssertFalse(ActionVisibility.isEnabled(requirements: contentGate, legacyRegex: nil, context: plainText).enabled)
+    }
+
     // MARK: - ActionMatchInfo
 
     func testNoRegexBuildsMatchInfoEqualToText() {

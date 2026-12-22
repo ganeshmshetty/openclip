@@ -43,6 +43,8 @@ public struct DefineAction: ConfigurableAction {
         ]
     }
 
+    private static let lookupMemo = VisibilityMemo.Slot<String?>("builtin.define.lookup")
+
     private let lookup: @Sendable (String) -> String?
     private let settingsStore: any SettingsStore
 
@@ -99,8 +101,15 @@ public struct DefineAction: ConfigurableAction {
         // Dictionary-app and popover modes need no in-process definition, so skip the DCSCopyTextDefinition probe.
         if display != .card { return true }
 
-        guard let definition = lookup(text), !definition.isEmpty else { return false }
+        guard let definition = definition(for: text, context: context), !definition.isEmpty else { return false }
         return true
+    }
+
+    private func definition(for text: String, context: ActionContext) -> String? {
+        if let cached = context.visibilityMemo.cached(Self.lookupMemo) { return cached }
+        let value = lookup(text)
+        context.visibilityMemo.store(value, in: Self.lookupMemo)
+        return value
     }
 
     private func isSingleLinguisticWord(_ text: String) -> Bool {
@@ -148,7 +157,7 @@ public struct DefineAction: ConfigurableAction {
         case .popover:
             return .showDefinition(text)
         case .card:
-            guard let definition = lookup(text), !definition.isEmpty else { return .none }
+            guard let definition = definition(for: text, context: context), !definition.isEmpty else { return .none }
             return .text(DefinitionFormatter.format(definition))
         }
     }

@@ -52,4 +52,53 @@ final class CompletionActionTests: XCTestCase {
         XCTAssertFalse(completions.isEmpty, "fetchCompletions should return completion candidates for 'comple'")
         XCTAssertTrue(completions.contains(where: { $0.lowercased().hasPrefix("comple") }), "Completions should contain words starting with 'comple'")
     }
+
+    @MainActor
+    func testAssessmentsRunOnceAcrossIsEnabledAndCompletionRetrieval() async throws {
+        @MainActor
+        final class CountingSpellChecker: TextSpellChecking {
+            var calls = 0
+            let reports: [SpellLanguageAssessment]
+
+            init(reports: [SpellLanguageAssessment]) {
+                self.reports = reports
+            }
+
+            func preferredLanguages() -> [String] { ["en"] }
+
+            func assessments(for text: String) -> [SpellLanguageAssessment] {
+                calls += 1
+                return reports
+            }
+        }
+
+        let checker = CountingSpellChecker(reports: [
+            SpellLanguageAssessment(
+                language: "en",
+                checked: true,
+                misspelled: true,
+                completions: ["hejda"],
+                guesses: []
+            )
+        ])
+        let store = MemorySettingsStore()
+        store.set(.completionOnlyMisspelled, value: true)
+        let action = CompletionAction(settingsStore: store, spellChecker: checker)
+        let context = ActionContext(
+            selection: SelectionContext(
+                text: "hej",
+                sourceApp: TargetApp(bundleID: "com.test.app", name: "TestApp")
+            ),
+            modifiers: []
+        )
+
+        XCTAssertTrue(action.isEnabled(for: context))
+        XCTAssertEqual(action.resolvedCompletions(for: context), ["hejda"])
+        let result = try await action.perform(context)
+        guard case .paste(let word) = result else {
+            return XCTFail("Expected paste result, got \(result)")
+        }
+        XCTAssertEqual(word, "hejda")
+        XCTAssertEqual(checker.calls, 1)
+    }
 }
