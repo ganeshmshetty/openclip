@@ -44,7 +44,7 @@ public final class RotatingFileLogSink: LogSink, @unchecked Sendable {
         self.maxFileSize = maxFileSize
         self.maxBackups = maxBackups
 
-        queue.sync {
+        queue.async {
             self.prepareLogFile()
         }
     }
