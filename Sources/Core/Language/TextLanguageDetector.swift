@@ -31,6 +31,14 @@ public struct SpellLanguageAssessment: Sendable, Equatable {
 public protocol TextSpellChecking: AnyObject, Sendable {
     @MainActor func preferredLanguages() -> [String]
     @MainActor func assessments(for text: String) -> [SpellLanguageAssessment]
+    /// Spell-check only, without materializing completions or guesses.
+    @MainActor func firstCorrectlySpelledLanguage(for text: String) -> String?
+}
+
+public extension TextSpellChecking {
+    @MainActor func firstCorrectlySpelledLanguage(for text: String) -> String? {
+        assessments(for: text).first { $0.checked && !$0.misspelled }?.language
+    }
 }
 
 @MainActor
@@ -71,17 +79,52 @@ public enum TextLanguageDetector {
     /// A word that is misspelled in every preferred language stays nil: a guess is not a detection.
     @MainActor
     public static func textLanguageCode(for text: String) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.contains(where: { $0.isLetter }) else { return nil }
-        let sample = sample(trimmed)
+        guard let sample = boundedSample(text) else { return nil }
         let checker = TextSpellCheckerRegistry.checker
         if prefersSpellCheck(for: sample) {
-            return languageOfCorrectSpelling(checker?.assessments(for: sample) ?? [])
+            return checker?.firstCorrectlySpelledLanguage(for: sample)
         }
         if let recognized = dominantLanguageCode(for: sample, hints: checker?.preferredLanguages() ?? []) {
             return recognized
         }
-        return languageOfCorrectSpelling(checker?.assessments(for: sample) ?? [])
+        return checker?.firstCorrectlySpelledLanguage(for: sample)
+    }
+
+    /// Async entry point that runs NLLanguageRecognizer off the main actor.
+    public static func detectLanguageCode(for text: String) async -> String? {
+        guard let sample = boundedSample(text) else { return nil }
+        if prefersSpellCheck(for: sample) {
+            return await MainActor.run {
+                TextSpellCheckerRegistry.checker?.firstCorrectlySpelledLanguage(for: sample)
+            }
+        }
+        let hints = await MainActor.run {
+            TextSpellCheckerRegistry.checker?.preferredLanguages() ?? []
+        }
+        let recognized = await Task.detached(priority: .userInitiated) {
+            dominantLanguageCode(for: sample, hints: hints)
+        }.value
+        if let recognized { return recognized }
+        return await MainActor.run {
+            TextSpellCheckerRegistry.checker?.firstCorrectlySpelledLanguage(for: sample)
+        }
+    }
+
+    /// Samples at most `recognitionSampleLength` characters after leading whitespace, avoiding
+    /// whole-string trimming/scans on multi-megabyte selections.
+    static func boundedSample(_ text: String) -> String? {
+        var start = text.startIndex
+        while start < text.endIndex, text[start].isWhitespace {
+            start = text.index(after: start)
+        }
+        guard start < text.endIndex else { return nil }
+        let end = text.index(start, offsetBy: recognitionSampleLength, limitedBy: text.endIndex) ?? text.endIndex
+        var slice = text[start..<end]
+        while let last = slice.last, last.isWhitespace {
+            slice = slice.dropLast()
+        }
+        guard slice.contains(where: { $0.isLetter }) else { return nil }
+        return String(slice)
     }
 
     /// Sets `OPENCLIP_TEXT_LANGUAGE` when detection succeeds and removes it otherwise,
@@ -99,12 +142,6 @@ public enum TextLanguageDetector {
         let tokens = text.split(whereSeparator: \.isWhitespace)
         if tokens.count >= longFormWordCount { return false }
         return letterCount(in: text, limit: longFormLetterCount) < longFormLetterCount
-    }
-
-    private static func languageOfCorrectSpelling(_ assessments: [SpellLanguageAssessment]) -> String? {
-        let code = assessments.first { $0.checked && !$0.misspelled }?.language
-        guard let code, !code.isEmpty else { return nil }
-        return code
     }
 
     private static func suggestionSources(for word: String, assessments: [SpellLanguageAssessment]) -> [SpellLanguageAssessment] {

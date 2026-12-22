@@ -1618,6 +1618,71 @@ final class OpenClipJSHostTests: XCTestCase {
         await MainActor.run { TextSpellCheckerRegistry.checker = nil }
     }
 
+    func testTextLanguageDetectionIsDeferredAndCachedPerSelection() async throws {
+        let checker = CountingLanguageSpellChecker()
+        await MainActor.run { TextSpellCheckerRegistry.checker = checker }
+        let context = makeContext(selectedText: "hej")
+
+        _ = try await host.run(makeRequest(script: "function action(){ return openclip.input.text; }", context: context))
+        let afterDeferred = await MainActor.run { checker.totalCalls }
+        XCTAssertEqual(afterDeferred, 0, "Scripts that don't read textLanguage must not run detection")
+
+        let languageScript = "function action(){ return openclip.textLanguage; }"
+        let first = try await host.run(makeRequest(script: languageScript, context: context))
+        guard case .text(let firstCode) = first else { return XCTFail("Expected text") }
+        XCTAssertEqual(firstCode, "sv")
+        let afterFirst = await MainActor.run { checker.totalCalls }
+        XCTAssertGreaterThan(afterFirst, 0)
+
+        let second = try await host.run(makeRequest(script: languageScript, context: context))
+        guard case .text(let secondCode) = second else { return XCTFail("Expected text") }
+        XCTAssertEqual(secondCode, "sv")
+        let afterSecond = await MainActor.run { checker.totalCalls }
+        XCTAssertEqual(afterSecond, afterFirst, "Repeated runs for the same selection should reuse cached detection")
+        await MainActor.run { TextSpellCheckerRegistry.checker = nil }
+    }
+
+    func testPasteboardRepresentationsAreLoadedLazilyOnlyWhenRead() async throws {
+        let textCalls = LockedCounter()
+        let htmlCalls = LockedCounter()
+        let rtfCalls = LockedCounter()
+        let pb = OpenClipJSHost.PasteboardContent(
+            textProvider: { textCalls.increment(); return "Plain" },
+            htmlProvider: { htmlCalls.increment(); return "<b>Rich</b>" },
+            rtfProvider: { rtfCalls.increment(); return "{\\rtf1 Rich}" },
+            hasContent: true,
+            hasHtml: true,
+            hasRtf: true,
+            types: ["public.utf8-plain-text", "public.html", "public.rtf"]
+        )
+
+        _ = try await host.run(makeRequest(
+            script: "function action(){ return openclip.pasteboard.hasHtml + '|' + openclip.pasteboard.hasRtf; }",
+            pasteboardContent: pb
+        ))
+        XCTAssertEqual(textCalls.value, 0)
+        XCTAssertEqual(htmlCalls.value, 0)
+        XCTAssertEqual(rtfCalls.value, 0)
+
+        let htmlResult = try await host.run(makeRequest(
+            script: "function action(){ return openclip.pasteboard.html + '|' + openclip.pasteboard.html; }",
+            pasteboardContent: pb
+        ))
+        guard case .text(let htmlText) = htmlResult else { return XCTFail("Expected text") }
+        XCTAssertEqual(htmlText, "<b>Rich</b>|<b>Rich</b>")
+        XCTAssertEqual(textCalls.value, 0)
+        XCTAssertEqual(htmlCalls.value, 1)
+        XCTAssertEqual(rtfCalls.value, 0)
+
+        _ = try await host.run(makeRequest(
+            script: "function action(){ return openclip.pasteboard.text + '|' + openclip.pasteboard.rtf; }",
+            pasteboardContent: pb
+        ))
+        XCTAssertEqual(textCalls.value, 1)
+        XCTAssertEqual(htmlCalls.value, 1)
+        XCTAssertEqual(rtfCalls.value, 1)
+    }
+
     // MARK: - openclip.pasteboard API Tests
 
     func testPasteboardReadPlainText() async throws {
@@ -1875,6 +1940,7 @@ final class OpenClipJSHostTests: XCTestCase {
         XCTAssertEqual(addresses.count, native.addresses.count)
         let first = try XCTUnwrap(dates.first)
         XCTAssertNotNil(ISO8601DateFormatter().date(from: try XCTUnwrap(first["date"] as? String)))
+        XCTAssertEqual(first["date"] as? String, native.dates.first?.date.ISO8601Format())
         XCTAssertEqual(first["text"] as? String, native.dates.first?.text)
         XCTAssertEqual(addresses.first?["components"] as? [String: String], native.addresses.first?.components)
     }
