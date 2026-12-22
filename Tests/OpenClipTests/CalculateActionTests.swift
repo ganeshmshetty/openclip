@@ -141,6 +141,15 @@ final class CalculateActionTests: XCTestCase {
         }
     }
 
+    func testNormalizeSeparatorsHandlesUSAndEuropeanForms() {
+        let action = CalculateAction()
+        XCTAssertEqual(action.normalizeSeparators("1,000 + 2,5"), "1000 + 2.5")
+        XCTAssertEqual(action.normalizeSeparators("1.250,50 + 50"), "1250.50 + 50")
+        XCTAssertEqual(action.normalizeSeparators("12,5 + 3,5"), "12.5 + 3.5")
+        XCTAssertEqual(action.normalizeSeparators("2.5 + 3.25"), "2.5 + 3.25")
+        XCTAssertEqual(action.normalizeSeparators("1,2,3"), "123")
+    }
+
     // MARK: - MathEvaluator (deterministic parser, replaces crash-prone NSExpression)
 
     func testMathEvaluatorBasicArithmetic() {

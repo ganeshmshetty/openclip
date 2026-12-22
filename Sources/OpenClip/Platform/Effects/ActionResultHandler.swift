@@ -5,6 +5,8 @@
 // opening, key event simulations, and user notifications (via UNUserNotificationCenter).
 import Foundation
 import AppKit
+import ImageIO
+import UniformTypeIdentifiers
 @preconcurrency import UserNotifications
 import CoreServices
 import Core
@@ -42,6 +44,50 @@ extension ActionResultHandler {
     public func handleWithoutDismissal(_ result: ActionResult, in view: NSView?, targetApp: NSRunningApplication?) async {
         await handleWithoutDismissal(result, in: view)
     }
+}
+
+struct CopyImageEncoding: Sendable {
+    let tiff: Data?
+    let png: Data?
+}
+
+private enum CopyImageEncodingResult: Sendable {
+    case encoded(CopyImageEncoding)
+    case fallback(Data)
+    case none
+}
+
+struct SmartPasteAXSnapshot: Sendable {
+    let value: String
+    let selection: NSRange
+}
+
+struct SmartCutAXPlan: @unchecked Sendable {
+    let targetPID: pid_t
+    let element: AXUIElement
+    let targetRange: NSRange
+    let deadline: ContinuousClock.Instant
+}
+
+struct SmartEditAXProbe: Sendable {
+    let readPasteState: @Sendable (_ pid: pid_t, _ deadline: ContinuousClock.Instant) -> SmartPasteAXSnapshot?
+    let readCutPlan: @Sendable (_ pid: pid_t, _ deadline: ContinuousClock.Instant) -> SmartCutAXPlan?
+    let applyCutPlan: @Sendable (_ plan: SmartCutAXPlan) -> Bool
+
+    static let live = SmartEditAXProbe(
+        readPasteState: { pid, deadline in
+            guard let state = DefaultActionResultHandler.focusedTextState(for: pid, deadline: deadline) else {
+                return nil
+            }
+            return SmartPasteAXSnapshot(value: state.value, selection: state.selection)
+        },
+        readCutPlan: { pid, deadline in
+            DefaultActionResultHandler.smartCutWidenPlan(targetPID: pid, deadline: deadline)
+        },
+        applyCutPlan: { plan in
+            DefaultActionResultHandler.applySmartCutWidenPlan(plan)
+        }
+    )
 }
 
 @MainActor
@@ -190,6 +236,8 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     private let frontmostPID: @MainActor () -> pid_t?
     private let copyOverlayPresent: @MainActor () -> Bool
     private let replaceExecutor: ReplaceExecutor?
+    var smartAXTimeout: TimeInterval = 0.15
+    var smartEditProbe = SmartEditAXProbe.live
 
     public init(settingsStore: SettingsStore = DefaultSettingsStore.shared,
                 selectionCenter: SelectionCenter? = nil,
@@ -365,8 +413,32 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                         )
                     }
                 }
+                if let targetApp {
+                    let targetPID = targetApp.processIdentifier
+                    let readPlan = smartEditProbe.readCutPlan
+                    let timeout = smartAXTimeout
+                    let plan: SmartCutAXPlan? = await Self.smartAXRunner.run(
+                        timeout: timeout,
+                        fallback: nil,
+                        work: { deadline in readPlan(targetPID, deadline) }
+                    )
+                    try Task.checkCancellation()
+                    if let plan {
+                        let applyPlan = smartEditProbe.applyCutPlan
+                        _ = await Self.applySmartCutPlan(plan, using: applyPlan)
+                    }
+                }
+                try Task.checkCancellation()
+                if let targetApp {
+                    guard await targetActiveChecker(targetApp), !Task.isCancelled else {
+                        throw NSError(
+                            domain: Constants.actionErrorDomain,
+                            code: Constants.actionErrorCode,
+                            userInfo: [NSLocalizedDescriptionKey: "Target application unavailable for cut."]
+                        )
+                    }
+                }
                 writeSmartClipboard(text, marker: true)
-                if targetApp != nil { Self.widenFocusedSelectionForSmartCut() }
                 postKey(keyCode: Constants.deleteVirtualKey, flags: [])
             }
 
@@ -425,27 +497,32 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                               code: Constants.actionErrorCode,
                               userInfo: [NSLocalizedDescriptionKey: "File does not exist: \(url.lastPathComponent)"])
             }
-            let imageData: Data? = if FileOutputPayload(url: url).isImage {
-                try? await Task.detached { try Data(contentsOf: url) }.value
-            } else {
-                nil
+            var imageEncoding: CopyImageEncoding?
+            if FileOutputPayload(url: url).isImage {
+                let encodingResult = await Task.detached(priority: .userInitiated) { () -> CopyImageEncodingResult in
+                    guard let data = try? Data(contentsOf: url), !data.isEmpty else { return .none }
+                    if let encoded = DefaultActionResultHandler.encodeRasterImageForCopy(data) {
+                        return .encoded(encoded)
+                    }
+                    return .fallback(data)
+                }.value
+                switch encodingResult {
+                case .encoded(let encoded):
+                    imageEncoding = encoded
+                case .fallback(let data):
+                    imageEncoding = Self.encodeFallbackImageForCopy(data)
+                case .none:
+                    imageEncoding = nil
+                }
             }
             try await selectionCenter.withPasteboard { pasteboard in
                 pasteboard.clearContents()
                 var objects: [NSPasteboardWriting] = [url as NSURL]
-                if let data = imageData, !data.isEmpty {
-                    let image = NSImage(data: data) ?? SDImageSVGCoder.shared.decodedImage(with: data, options: nil)
-                    if let image, image.isValid, image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil {
-                        let item = NSPasteboardItem()
-                        if let tiff = image.tiffRepresentation {
-                            item.setData(tiff, forType: .tiff)
-                            if let rep = NSBitmapImageRep(data: tiff),
-                               let pngData = rep.representation(using: .png, properties: [:]) {
-                                item.setData(pngData, forType: .png)
-                            }
-                        }
-                        objects.append(item)
-                    }
+                if let encoding = imageEncoding, encoding.tiff != nil || encoding.png != nil {
+                    let item = NSPasteboardItem()
+                    if let tiff = encoding.tiff { item.setData(tiff, forType: .tiff) }
+                    if let png = encoding.png { item.setData(png, forType: .png) }
+                    objects.append(item)
                 }
                 pasteboard.writeObjects(objects)
             }
@@ -473,7 +550,18 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                 try await activateTarget(targetApp)
                 // HTML inputs ignore the smart-paste marker, so pad a smart-cut word with spaces ourselves,
                 // then put the original word (and marker) back.
-                let padding = targetApp != nil ? smartPastePadding() : nil
+                let padding: (padded: String, original: String)?
+                if let targetApp {
+                    padding = await smartPastePadding(targetPID: targetApp.processIdentifier)
+                } else {
+                    padding = nil
+                }
+                try Task.checkCancellation()
+                if let targetApp {
+                    guard await targetActiveChecker(targetApp), !Task.isCancelled else {
+                        throw OpenSelectionError.targetUnavailable
+                    }
+                }
                 if let padding { writeSmartClipboard(padding.padded, marker: false) }
                 postKey(keyCode: KeyboardEventPoster.pasteVirtualKey, flags: .maskCommand)
                 let deliveryWindow = Task { try? await Task.sleep(nanoseconds: UInt64(self.pasteboardRestoreDelay * 1_000_000_000)) }
@@ -536,12 +624,16 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     }
 
     /// Removes `.ics` files left by a session that quit before the deferred cleanup ran.
-    public static func purgeStaleCalendarTempFiles() {
+    public nonisolated static func purgeStaleCalendarTempFiles(olderThan cutoff: Date? = nil) {
         let tempDir = FileManager.default.temporaryDirectory
         guard let items = try? FileManager.default.contentsOfDirectory(
-            at: tempDir, includingPropertiesForKeys: [.isRegularFileKey]
+            at: tempDir, includingPropertiesForKeys: [.isRegularFileKey, .creationDateKey]
         ) else { return }
         for item in items where isCleanableTemporaryICSFile(item) {
+            if let cutoff {
+                guard let createdAt = (try? item.resourceValues(forKeys: [.creationDateKey]))?.creationDate,
+                      createdAt < cutoff else { continue }
+            }
             do {
                 try FileManager.default.removeItem(at: item)
                 Log.resultHandler.info("Purged stale temporary calendar event file \(item.lastPathComponent, privacy: .public)")
@@ -551,7 +643,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         }
     }
 
-    private static func isCleanableTemporaryICSFile(_ url: URL) -> Bool {
+    private nonisolated static func isCleanableTemporaryICSFile(_ url: URL) -> Bool {
         guard url.isFileURL,
               url.pathExtension.lowercased() == "ics",
               url.lastPathComponent.hasPrefix(Constants.icsFilenamePrefix),
@@ -560,12 +652,12 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         return true
     }
 
-    private static func isRegularFile(_ url: URL) -> Bool {
+    private nonisolated static func isRegularFile(_ url: URL) -> Bool {
         var isDir: ObjCBool = false
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && !isDir.boolValue
     }
 
-    private static func isInTemporaryDirectory(_ url: URL) -> Bool {
+    private nonisolated static func isInTemporaryDirectory(_ url: URL) -> Bool {
         let tempPath = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
         let filePath = url.resolvingSymlinksInPath().path
         return filePath == tempPath || filePath.hasPrefix(tempPath + "/")
@@ -699,6 +791,11 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         attributes: .concurrent
     )
     private static let menuCopyGate = MenuCopyWorkerGate()
+    private nonisolated static let smartAXRunner = BoundedAXRunner(
+        label: "com.openclip.ax-smart-edit",
+        qos: .utility,
+        maxConcurrent: 1
+    )
 
     private static func runBoundedMenuAX<T: Sendable>(
         timeout: TimeInterval,
@@ -866,47 +963,106 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         postKey(keyCode: keyCode, flags: flags)
     }
 
-    /// Best effort: widen the focused text selection to include the adjacent space a native ⌘X
-    /// would delete. Leaves the selection alone if AX can't read or set it.
     /// Focused text element with its value and selected range, or nil if AX can't read them.
-    private static func focusedTextState() -> (element: AXUIElement, value: String, selection: NSRange)? {
-        guard AXIsProcessTrusted() else { return nil }
+    fileprivate nonisolated static func focusedTextState(
+        for targetPID: pid_t,
+        deadline: ContinuousClock.Instant
+    ) -> (element: AXUIElement, value: String, selection: NSRange)? {
+        guard targetPID > 0, AXIsProcessTrusted(), ContinuousClock.now < deadline else { return nil }
         let system = AXUIElementCreateSystemWide()
         var focusedRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
               let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else { return nil }
         let focused = focusedRef as! AXUIElement
-        var valueRef: CFTypeRef?
-        var rangeRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(focused, kAXValueAttribute as CFString, &valueRef) == .success,
-              let value = valueRef as? String,
-              AXUIElementCopyAttributeValue(focused, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
-              let rangeRef, CFGetTypeID(rangeRef) == AXValueGetTypeID() else { return nil }
+        var focusedPID: pid_t = 0
+        guard AXUIElementGetPid(focused, &focusedPID) == .success, focusedPID == targetPID,
+              ContinuousClock.now < deadline,
+              let value = BoundedAXRunner.attribute(kAXValueAttribute, of: focused, deadline: deadline) as? String,
+              let rangeRef = BoundedAXRunner.attribute(kAXSelectedTextRangeAttribute, of: focused, deadline: deadline),
+              CFGetTypeID(rangeRef) == AXValueGetTypeID() else { return nil }
         var cfRange = CFRange()
-        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &cfRange) else { return nil }
+        guard AXValueGetValue(rangeRef as! AXValue, .cfRange, &cfRange),
+              ContinuousClock.now < deadline else { return nil }
         return (focused, value, NSRange(location: cfRange.location, length: cfRange.length))
     }
 
-    /// Best effort: widen the focused selection to include the adjacent space a smart cut removes
-    /// (NSTextView style). Leaves the selection alone if AX can't read or set it.
-    private static func widenFocusedSelectionForSmartCut() {
-        guard let state = focusedTextState(),
+    /// Read-only plan for widening the focused selection to include the adjacent space a smart cut
+    /// removes (NSTextView style). Mutation runs later, sequentially, after this bounded probe returns.
+    fileprivate nonisolated static func smartCutWidenPlan(
+        targetPID: pid_t,
+        deadline: ContinuousClock.Instant
+    ) -> SmartCutAXPlan? {
+        guard ContinuousClock.now < deadline,
+              let state = focusedTextState(for: targetPID, deadline: deadline),
               let target = SmartCopyPaste.smartDeleteRange(in: state.value, selection: state.selection),
-              target != state.selection else { return }
-        var newRange = CFRange(location: target.location, length: target.length)
-        guard let axRange = AXValueCreate(.cfRange, &newRange) else { return }
-        _ = AXUIElementSetAttributeValue(state.element, kAXSelectedTextRangeAttribute as CFString, axRange)
+              target != state.selection,
+              ContinuousClock.now < deadline else { return nil }
+        return SmartCutAXPlan(
+            targetPID: targetPID,
+            element: state.element,
+            targetRange: target,
+            deadline: deadline
+        )
+    }
+
+    /// Applies a previously prepared smart-cut selection change off-main and awaited to completion,
+    /// so no abandoned worker can mutate the selection after Delete is posted.
+    fileprivate nonisolated static func applySmartCutWidenPlan(_ plan: SmartCutAXPlan) -> Bool {
+        guard ContinuousClock.now < plan.deadline else { return false }
+        let system = AXUIElementCreateSystemWide()
+        var focusedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+              let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID(),
+              CFEqual(focusedRef, plan.element),
+              ContinuousClock.now < plan.deadline else { return false }
+        let currentFocused = focusedRef as! AXUIElement
+        var currentPID: pid_t = 0
+        guard AXUIElementGetPid(currentFocused, &currentPID) == .success,
+              currentPID == plan.targetPID,
+              ContinuousClock.now < plan.deadline,
+              BoundedAXRunner.applyTimeout(to: plan.element, deadline: plan.deadline) else { return false }
+
+        var newRange = CFRange(location: plan.targetRange.location, length: plan.targetRange.length)
+        guard let axRange = AXValueCreate(.cfRange, &newRange),
+              ContinuousClock.now < plan.deadline else { return false }
+        return AXUIElementSetAttributeValue(plan.element, kAXSelectedTextRangeAttribute as CFString, axRange) == .success
+    }
+
+    private nonisolated static let smartCutApplyQueue = DispatchQueue(
+        label: "com.openclip.ax-smart-cut-apply",
+        qos: .utility
+    )
+
+    private nonisolated static func applySmartCutPlan(
+        _ plan: SmartCutAXPlan,
+        using apply: @escaping @Sendable (SmartCutAXPlan) -> Bool
+    ) async -> Bool {
+        await withCheckedContinuation { continuation in
+            smartCutApplyQueue.async {
+                continuation.resume(returning: apply(plan))
+            }
+        }
     }
 
     /// For a clipboard written by smart cut/copy (plain text + smart-paste marker), the padded text
     /// to paste at the focused caret, or nil when no padding is needed or AX can't tell.
-    private func smartPastePadding() -> (padded: String, original: String)? {
+    private func smartPastePadding(targetPID: pid_t) async -> (padded: String, original: String)? {
         let smartType = NSPasteboard.PasteboardType(SmartCopyPaste.pasteboardTypeName)
         guard let types = pasteboard.types, types.contains(smartType),
-              let text = pasteboard.string(forType: .string),
-              let state = Self.focusedTextState(),
-              let padded = SmartCopyPaste.smartInsertText(text, into: state.value, selection: state.selection),
-              padded != text else { return nil }
+              let text = pasteboard.string(forType: .string) else { return nil }
+        let readState = smartEditProbe.readPasteState
+        let timeout = smartAXTimeout
+        let padded: String? = await Self.smartAXRunner.run(
+            timeout: timeout,
+            fallback: nil,
+            work: { deadline -> String? in
+                guard let state = readState(targetPID, deadline),
+                      let padded = SmartCopyPaste.smartInsertText(text, into: state.value, selection: state.selection),
+                      padded != text else { return nil }
+                return padded
+            }
+        )
+        guard let padded else { return nil }
         return (padded, text)
     }
 
@@ -922,6 +1078,43 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         keyboardPoster.postKey(keyCode: keyCode, flags: flags)
     }
 
+    nonisolated static func encodeRasterImageForCopy(_ data: Data) -> CopyImageEncoding? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
+        let maxDimension = max(width, height)
+        guard maxDimension > 0 else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxDimension,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              let tiff = encodeCGImage(image, as: .tiff),
+              let png = encodeCGImage(image, as: .png) else { return nil }
+        return CopyImageEncoding(tiff: tiff, png: png)
+    }
+
+    private nonisolated static func encodeCGImage(_ image: CGImage, as type: UTType) -> Data? {
+        guard let output = CFDataCreateMutable(nil, 0),
+              let destination = CGImageDestinationCreateWithData(output, type.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return output as Data
+    }
+
+    private static func encodeFallbackImageForCopy(_ data: Data) -> CopyImageEncoding? {
+        let image = NSImage(data: data) ?? SDImageSVGCoder.shared.decodedImage(with: data, options: nil)
+        guard let image, image.isValid, image.cgImage(forProposedRect: nil, context: nil, hints: nil) != nil,
+              let tiff = image.tiffRepresentation else { return nil }
+        let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        return CopyImageEncoding(tiff: tiff, png: png)
+    }
+
     /// Runs via `ShellProcessRunner` (watchdog, throw on non-zero exit). Input goes through a temp file.
     private func runShortcut(name: String, input: String?) async throws {
         let binary = URL(fileURLWithPath: Constants.shortcutsBinaryPath)
@@ -933,20 +1126,37 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         var arguments = ["run", name]
         var tempURL: URL?
         if let input, !input.isEmpty {
-            tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("openclip-shortcut-input-\(UUID().uuidString).txt")
-            try input.write(to: tempURL!, atomically: true, encoding: .utf8)
-            arguments += ["-i", tempURL!.path]
-        }
-        defer {
-            if let tempURL { try? FileManager.default.removeItem(at: tempURL) }
+            let url = try await Task.detached(priority: .userInitiated) { () throws -> URL in
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("openclip-shortcut-input-\(UUID().uuidString).txt")
+                try input.write(to: url, atomically: true, encoding: .utf8)
+                return url
+            }.value
+            tempURL = url
+            arguments += ["-i", url.path]
         }
 
-        _ = try await ShellProcessRunner.run(ShellProcessRunner.Invocation(
-            executableURL: binary,
-            arguments: arguments,
-            environment: ProcessInfo.processInfo.environment
-        ))
+        do {
+            _ = try await ShellProcessRunner.run(ShellProcessRunner.Invocation(
+                executableURL: binary,
+                arguments: arguments,
+                environment: ProcessInfo.processInfo.environment
+            ))
+        } catch {
+            if let tempURL {
+                await Self.removeTemporaryShortcutInput(tempURL)
+            }
+            throw error
+        }
+        if let tempURL {
+            await Self.removeTemporaryShortcutInput(tempURL)
+        }
+    }
+
+    private nonisolated static func removeTemporaryShortcutInput(_ url: URL) async {
+        await Task.detached(priority: .userInitiated) {
+            try? FileManager.default.removeItem(at: url)
+        }.value
     }
 
     /// QWERTY ANSI virtual key codes; other layouts may remap letters, digits and punctuation.

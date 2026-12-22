@@ -3,7 +3,10 @@
 
 import XCTest
 import AppKit
+import Darwin
+import ImageIO
 import PDFKit
+import UniformTypeIdentifiers
 @testable import Core
 @testable import OpenClip
 
@@ -456,6 +459,90 @@ final class FileOutputTests: XCTestCase {
         let pasteboardTIFF = isolatedPasteboard.data(forType: .tiff)
         XCTAssertNotNil(pasteboardPNG, "Pasteboard should have PNG data for image file copy")
         XCTAssertNotNil(pasteboardTIFF, "Pasteboard should have TIFF data for image file copy")
+    }
+
+    func testRasterImageCopyEncodingProducesValidTIFFAndPNGOffMain() async throws {
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 16,
+            pixelsHigh: 16,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let sourcePNG = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+
+        let encoded = await Task.detached {
+            () -> (offMain: Bool, encoding: CopyImageEncoding?) in
+            let encoding = DefaultActionResultHandler.encodeRasterImageForCopy(sourcePNG)
+            return (pthread_main_np() == 0, encoding)
+        }.value
+
+        XCTAssertTrue(encoded.offMain, "raster decoding and encoding must run off the main actor")
+        let encoding = try XCTUnwrap(encoded.encoding)
+        let tiff = try XCTUnwrap(encoding.tiff)
+        let png = try XCTUnwrap(encoding.png)
+        XCTAssertNotNil(try Self.decodeImage(tiff, expectedType: .tiff))
+        XCTAssertNotNil(try Self.decodeImage(png, expectedType: .png))
+    }
+
+    func testRasterImageCopyEncodingAppliesSourceOrientation() throws {
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 4,
+            pixelsHigh: 2,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        let sourceImage = try XCTUnwrap(rep.cgImage)
+        let output = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(
+            output, UTType.jpeg.identifier as CFString, 1, nil
+        ))
+        CGImageDestinationAddImage(
+            destination,
+            sourceImage,
+            [kCGImagePropertyOrientation: 6] as CFDictionary
+        )
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+
+        let encoding = try XCTUnwrap(DefaultActionResultHandler.encodeRasterImageForCopy(output as Data))
+        let tiffImage = try XCTUnwrap(try Self.decodeImage(try XCTUnwrap(encoding.tiff), expectedType: .tiff))
+        let pngImage = try XCTUnwrap(try Self.decodeImage(try XCTUnwrap(encoding.png), expectedType: .png))
+        XCTAssertEqual(tiffImage.width, 2)
+        XCTAssertEqual(tiffImage.height, 4)
+        XCTAssertEqual(pngImage.width, 2)
+        XCTAssertEqual(pngImage.height, 4)
+    }
+
+    private static func decodeImage(_ data: Data, expectedType: UTType) throws -> CGImage? {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+        XCTAssertEqual(CGImageSourceGetType(source) as String?, expectedType.identifier)
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
+    @MainActor
+    func testActionResultHandlerCopySVGFileUsesFallbackAndWritesImageData() async throws {
+        let isolatedPasteboard = NSPasteboard(name: NSPasteboard.Name("OpenClipTest-SVGImage-\(UUID().uuidString)"))
+        defer { isolatedPasteboard.releaseGlobally() }
+        let handler = DefaultActionResultHandler(settingsStore: isolatedSettings, pasteboard: isolatedPasteboard)
+        let testFile = tempDir.appendingPathComponent("image_copy_test.svg")
+        let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="red"/></svg>"#
+        try Data(svg.utf8).write(to: testFile)
+
+        try await handler.handle(ActionResult.copyFile(testFile), in: nil)
+
+        XCTAssertNotNil(isolatedPasteboard.data(forType: .tiff), "SVG fallback should write TIFF image data")
+        XCTAssertNotNil(isolatedPasteboard.data(forType: .png), "SVG fallback should write PNG image data")
     }
 
     func testResultCardImageCardSizeAspectRatios() {

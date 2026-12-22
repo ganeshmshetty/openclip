@@ -234,6 +234,28 @@ final class CalendarActionTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: keep.path), "unrelated .ics must be preserved by the launch purge")
     }
 
+    func testPurgeStaleCalendarTempFilesRespectsLaunchCutoff() throws {
+        let older = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(Constants.icsFilenamePrefix)\(UUID().uuidString).ics")
+        let newer = FileManager.default.temporaryDirectory
+            .appendingPathComponent("\(Constants.icsFilenamePrefix)\(UUID().uuidString).ics")
+        try Data("BEGIN:VCALENDAR".utf8).write(to: older)
+        try Data("BEGIN:VCALENDAR".utf8).write(to: newer)
+        defer {
+            try? FileManager.default.removeItem(at: older)
+            try? FileManager.default.removeItem(at: newer)
+        }
+        let oldDate = Date().addingTimeInterval(-60)
+        let newDate = Date().addingTimeInterval(-10)
+        try FileManager.default.setAttributes([.creationDate: oldDate], ofItemAtPath: older.path)
+        try FileManager.default.setAttributes([.creationDate: newDate], ofItemAtPath: newer.path)
+
+        DefaultActionResultHandler.purgeStaleCalendarTempFiles(olderThan: Date().addingTimeInterval(-30))
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: older.path), "pre-launch temp event should be purged")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: newer.path), "current-session temp event must survive the launch purge")
+    }
+
     func testHandlerDoesNotDeleteDirectoryMatchingICSPattern() async throws {
         let dirURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(Constants.icsFilenamePrefix)\(UUID().uuidString).ics", isDirectory: true)
