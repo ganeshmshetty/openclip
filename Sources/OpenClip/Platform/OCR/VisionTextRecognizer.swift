@@ -19,6 +19,7 @@ final class VisionTextRecognizer: @unchecked Sendable {
     private var warmUpRunning = false
     private var warmUpTask: Task<Void, Never>?
     private var warmUpToken: UUID?
+    private var activeRecognitions = 0
 
     private let warmUpImage: CGImage?
     private let recognizeImage: @Sendable (CGImage) async throws -> String
@@ -43,9 +44,13 @@ final class VisionTextRecognizer: @unchecked Sendable {
         lock.withLock { warmUpTask != nil }
     }
 
+    var isRecognizing: Bool {
+        lock.withLock { activeRecognitions > 0 }
+    }
+
     func warmUpIfStale() {
         lock.withLock {
-            guard !warmUpRunning else { return }
+            guard !warmUpRunning, activeRecognitions == 0 else { return }
             if let lastWarmUp, Date().timeIntervalSince(lastWarmUp) < Self.warmUpMaxAge {
                 return
             }
@@ -95,7 +100,9 @@ final class VisionTextRecognizer: @unchecked Sendable {
     }
 
     func recognize(_ image: CGImage) async throws -> String {
+        lock.withLock { activeRecognitions += 1 }
         cancelWarmUp()
+        defer { lock.withLock { activeRecognitions -= 1 } }
         let text = try await performRecognize(image)
         lock.withLock { lastWarmUp = Date() }
         return text
