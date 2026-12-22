@@ -52,4 +52,44 @@ final class PopupPrewarmHandoffTests: XCTestCase {
         XCTAssertNotNil(changedBundleMemo)
         XCTAssertFalse(changedBundleMemo === memo)
     }
+
+    func testPopupRunActionPreservesVisibilityMemoInPerformContext() async {
+        final class State: @unchecked Sendable {
+            var memo: VisibilityMemo?
+            var performed = false
+        }
+        struct MemoRecordingAction: Action {
+            let id = "testmemorecordingaction"
+            let title = "Memo Recorder"
+            let icon = ActionIcon.symbol("record.circle")
+            var chrome: ActionChrome { ActionChrome(isInlineResult: false) }
+            let state: State
+
+            @MainActor func isEnabled(for context: ActionContext) -> Bool { true }
+
+            @MainActor func perform(_ context: ActionContext) async throws -> ActionResult {
+                state.memo = context.visibilityMemo
+                state.performed = true
+                return .success
+            }
+        }
+
+        let state = State()
+        let memo = VisibilityMemo()
+        let controller = PopupWindowController(settingsStore: MemorySettingsStore())
+        defer { controller.hide() }
+        let context = ActionContext(
+            selection: selection(text: "alpha"),
+            modifiers: [],
+            visibilityMemo: memo
+        )
+
+        controller.runAction(MemoRecordingAction(state: state), with: context, isSecondaryClick: false)
+        for _ in 0..<100 where !state.performed {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+
+        XCTAssertTrue(state.performed)
+        XCTAssertTrue(state.memo === memo)
+    }
 }

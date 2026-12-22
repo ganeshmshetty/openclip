@@ -270,7 +270,7 @@ public class PopupWindowController {
             self.currentContext = updated
             self.lastCapabilities = updated.targetCapabilities()
             if let existing = self.currentActionContext {
-                self.currentActionContext = ActionContext(
+                let updatedContext = ActionContext(
                     selection: updated,
                     modifiers: existing.modifiers,
                     isSecondaryClick: existing.isSecondaryClick,
@@ -278,6 +278,8 @@ public class PopupWindowController {
                     pasteTargetAvailable: existing.pasteTargetAvailable,
                     visibilityMemo: existing.visibilityMemo
                 )
+                self.currentActionContext = updatedContext
+                self.currentSearchCatalog = ActionCoordinator.shared.searchCatalog(for: updatedContext)
             }
         }
     }
@@ -3199,7 +3201,8 @@ public class PopupWindowController {
             selection: context.selection,
             modifiers: context.modifiers,
             isSecondaryClick: isSecondaryClick,
-            match: match
+            match: match,
+            visibilityMemo: context.visibilityMemo
         )
         Task { @MainActor in
             do {
@@ -3250,7 +3253,8 @@ public class PopupWindowController {
             selection: context.selection,
             modifiers: context.modifiers,
             isSecondaryClick: isSecondaryClick,
-            match: match
+            match: match,
+            visibilityMemo: context.visibilityMemo
         )
         // Capture before the early hide so the spinner attaches to where the popup actually was.
         let anchorFrame = panel?.frame ?? lastPopupFrame

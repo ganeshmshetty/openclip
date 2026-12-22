@@ -323,6 +323,16 @@ areas; stale debt notes are worse than none.
   promotes matching suggested actions when the feature is on. There is no section split or
   cross-section reorder.
 
+- Popup presentation cache lifetime: `MacSelectionMonitor` prewarms one `VisibilityMemo` (including
+  typed intermediate values for Define, Reveal in Finder, Completion, and extension visibility
+  results) and one `searchCatalog`, then passes them through `PopupPrewarmHandoff` to
+  `PopupWindowController.show`. The handoff is reused only when selection text, source bundle ID,
+  and effective `pasteTargetAvailable` match; otherwise `show` creates a fresh memo and resolves the
+  catalog once. The catalog is refreshed when the async editability probe updates the action
+  context, cleared by `hide()`, and `PopupView` performs with the same shared memo so built-in
+  lookups/stat/assessment caches survive from visibility checks through execution. Inline-result
+  prewarm values stay in `InlineResultEvaluator`'s separate session-scoped cache.
+
 - Classic popup shadows use a separate padded rendering buffer. `PopupCardChromeModifier`
   rasterizes only the solid rounded surface and its contact/ambient shadows, with
   `popupShadowInset` inside the buffer. The buttons and other live content remain outside that
