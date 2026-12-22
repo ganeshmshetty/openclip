@@ -17,39 +17,99 @@ final class VisionTextRecognizer: @unchecked Sendable {
     private let lock = NSLock()
     private var lastWarmUp: Date?
     private var warmUpRunning = false
+    private var warmUpTask: Task<Void, Never>?
+    private var warmUpToken: UUID?
+
+    private let warmUpImage: CGImage?
+    private let recognizeImage: @Sendable (CGImage) async throws -> String
+
+    init(
+        warmUpImage: CGImage? = nil,
+        recognize: (@Sendable (CGImage) async throws -> String)? = nil
+    ) {
+        self.warmUpImage = warmUpImage ?? Self.warmUpImage
+        self.recognizeImage = recognize ?? { try await Self.performVisionRecognize($0) }
+    }
+
+    var lastWarmUpDate: Date? {
+        lock.withLock { lastWarmUp }
+    }
+
+    var isWarmUpRunning: Bool {
+        lock.withLock { warmUpRunning }
+    }
+
+    var hasActiveWarmUp: Bool {
+        lock.withLock { warmUpTask != nil }
+    }
 
     func warmUpIfStale() {
-        let shouldWarm = lock.withLock {
-            guard !warmUpRunning else { return false }
+        lock.withLock {
+            guard !warmUpRunning else { return }
             if let lastWarmUp, Date().timeIntervalSince(lastWarmUp) < Self.warmUpMaxAge {
-                return false
+                return
             }
+            guard let image = warmUpImage else { return }
             warmUpRunning = true
-            return true
-        }
-        guard shouldWarm else { return }
-        guard let image = Self.warmUpImage else {
-            lock.withLock { warmUpRunning = false }
-            return
-        }
-
-        Task.detached(priority: .utility) { [self] in
-            let started = Date()
-            let succeeded = (try? await Self.recognize(image)) != nil
-            let milliseconds = Int(Date().timeIntervalSince(started) * 1000)
-            Log.selection.info("Capture Text: Vision warm-up finished in \(milliseconds, privacy: .public)ms succeeded=\(succeeded, privacy: .public)")
-            finishWarmUp(succeeded: succeeded)
+            let token = UUID()
+            warmUpToken = token
+            warmUpTask = Task.detached(priority: .utility) { [self] in
+                let started = Date()
+                let succeeded: Bool
+                if Task.isCancelled {
+                    succeeded = false
+                } else {
+                    do {
+                        _ = try await performRecognize(image)
+                        succeeded = !Task.isCancelled
+                    } catch {
+                        succeeded = false
+                    }
+                }
+                let milliseconds = Int(Date().timeIntervalSince(started) * 1000)
+                Log.selection.info("Capture Text: Vision warm-up finished in \(milliseconds, privacy: .public)ms succeeded=\(succeeded, privacy: .public)")
+                finishWarmUp(succeeded: succeeded, token: token)
+            }
         }
     }
 
-    private func finishWarmUp(succeeded: Bool) {
+    func cancelWarmUp() {
+        let task: Task<Void, Never>? = lock.withLock {
+            let task = warmUpTask
+            warmUpTask = nil
+            warmUpToken = nil
+            warmUpRunning = false
+            return task
+        }
+        task?.cancel()
+    }
+
+    private func finishWarmUp(succeeded: Bool, token: UUID) {
         lock.withLock {
+            guard warmUpToken == token else { return }
             if succeeded { lastWarmUp = Date() }
             warmUpRunning = false
+            warmUpTask = nil
+            warmUpToken = nil
         }
+    }
+
+    func recognize(_ image: CGImage) async throws -> String {
+        cancelWarmUp()
+        let text = try await performRecognize(image)
+        lock.withLock { lastWarmUp = Date() }
+        return text
     }
 
     static func recognize(_ image: CGImage) async throws -> String {
+        try await shared.recognize(image)
+    }
+
+    func performRecognize(_ image: CGImage) async throws -> String {
+        try await recognizeImage(image)
+    }
+
+    private static func performVisionRecognize(_ image: CGImage) async throws -> String {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true

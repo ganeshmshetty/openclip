@@ -620,9 +620,9 @@ The menu bar and the dedicated ⌥⌘O shortcut start Apple's interactive region
 (`/usr/sbin/screencapture -i`) and run Vision OCR locally on the resulting image. The system tool
 owns the crosshair, the non-activating selection surface, the mouse grab, multi-display geometry,
 and full-screen Spaces; OpenClip never activates, so the source window keeps focus and Safari
-AutoPiP and full-screen Spaces are unaffected. The decoded pixels are copied into an owned bitmap
-before the temp file is deleted, so Vision always has pixel data even when `CGImageSource` would
-otherwise decode lazily from the file. On macOS 27.2 a 600×300 pt selection produced a 1202×602 px
+AutoPiP and full-screen Spaces are unaffected. The PNG is eagerly decoded into an owned `CGImage`
+before the temp file is deleted, so Vision always has pixel data without a second full-size RGBA
+bitmap redraw. On macOS 27.2 a 600×300 pt selection produced a 1202×602 px
 image, so the system path keeps the display's native scale. Captured text opens the ordinary action
 bar beside the pointer's position when the selection finished, using the standard popup gap and
 `SelectionSource.ocr`. Interactive mode does not report the selected rectangle on this OS, so
@@ -672,7 +672,8 @@ well.
 Vision recognition is the only slow stage and is prewarmed. `VisionTextRecognizer` runs a real
 recognition on a small rendered text image at launch and when a capture starts. The first accurate
 Vision request after macOS evicts its text model can take tens of seconds, while warm requests take
-about 100 ms; a blank warm-up image does not load the text model. The recognition time is logged on
+about 100 ms; a blank warm-up image does not load the text model. Real recognition cancels any
+in-flight warm-up and refreshes the warm-up timestamp. The recognition time is logged on
 the `selection` channel. The system selection process adds its own startup cost before the
 crosshair appears; there is no supported way to prewarm `/usr/sbin/screencapture`.
 
