@@ -330,15 +330,22 @@ package struct CapturedSelection: Sendable, Equatable {
         var output = String()
         output.reserveCapacity(html.utf8.count)
         var pendingSpace = false
+        var preDepth = 0
+        var rowHasCell = false
         var i = 0
 
         func appendScalar(_ scalar: Unicode.Scalar) {
+            if preDepth > 0 {
+                pendingSpace = false
+                output.unicodeScalars.append(scalar)
+                return
+            }
             if isHTMLSpace(scalar) {
                 pendingSpace = true
                 return
             }
             if pendingSpace {
-                if let last = output.unicodeScalars.last, last != "\n", last != " " {
+                if let last = output.unicodeScalars.last, last != "\n", last != " ", last != "\t" {
                     output.unicodeScalars.append(" ")
                 }
                 pendingSpace = false
@@ -350,6 +357,12 @@ package struct CapturedSelection: Sendable, Equatable {
             pendingSpace = false
             guard !output.isEmpty, output.unicodeScalars.last != "\n" else { return }
             output.append("\n")
+        }
+
+        func appendCellSeparator() {
+            pendingSpace = false
+            guard !output.isEmpty, output.unicodeScalars.last != "\n" else { return }
+            output.append("\t")
         }
 
         while i < scalars.count {
@@ -399,22 +412,44 @@ package struct CapturedSelection: Sendable, Equatable {
                         pendingSpace = false
                         output.append("\n")
                     }
+                } else if tag == "pre" {
+                    if isClosing {
+                        if preDepth > 0 { preDepth -= 1 }
+                        appendBlockBoundary()
+                    } else {
+                        appendBlockBoundary()
+                        preDepth += 1
+                    }
+                } else if tag == "td" || tag == "th" {
+                    if !isClosing {
+                        if rowHasCell {
+                            appendCellSeparator()
+                        } else {
+                            rowHasCell = true
+                        }
+                    }
                 } else if htmlBlockTags.contains(tag) {
+                    if tag == "table" || tag == "tr" {
+                        rowHasCell = false
+                    }
                     appendBlockBoundary()
                 }
                 i = j + 1
             } else if scalar == "&" {
                 var j = i + 1
-                let limit = min(scalars.count, i + 16)
+                let limit = min(scalars.count, i + 64)
                 while j < limit, scalars[j] != ";", scalars[j] != "&", scalars[j] != "<", !isHTMLSpace(scalars[j]) {
                     j += 1
                 }
-                if j < scalars.count, scalars[j] == ";" {
-                    let entity = lowercaseASCII(scalars[(i + 1)..<j])
+                if j < scalars.count, scalars[j] == ";", j > i + 1 {
+                    let entity = scalarString(scalars[(i + 1)..<j])
                     if let decoded = decodeHTMLEntity(entity) {
                         for decodedScalar in decoded.unicodeScalars { appendScalar(decodedScalar) }
                         i = j + 1
                         continue
+                    }
+                    if isHTMLEntityCandidate(entity) {
+                        return nil
                     }
                 }
                 appendScalar(scalar)
@@ -433,17 +468,37 @@ package struct CapturedSelection: Sendable, Equatable {
         let bytes = [UInt8](data)
         var output: [UInt8] = []
         output.reserveCapacity(bytes.count / 2)
+        var codepage = 1252
+        var fallbackCounts: [Int] = []
+        var fallbackCount = 1
+        var pendingHighSurrogate: UInt16?
         var i = 0
+
+        func appendScalar(_ scalar: Unicode.Scalar) {
+            output.append(contentsOf: String(scalar).utf8)
+        }
+
         while i < bytes.count {
             let byte = bytes[i]
+            if byte == 0x0A || byte == 0x0D {
+                i += 1
+                continue
+            }
+            if pendingHighSurrogate != nil {
+                guard byte == 0x5C, i + 1 < bytes.count, bytes[i + 1] == 0x75 else { return nil }
+            }
             switch byte {
             case 0x7B:
                 if let end = rtfSkippableGroupEnd(bytes, at: i) {
                     i = end
                 } else {
+                    fallbackCounts.append(fallbackCount)
                     i += 1
                 }
             case 0x7D:
+                if let previous = fallbackCounts.popLast() {
+                    fallbackCount = previous
+                }
                 i += 1
             case 0x5C:
                 guard i + 1 < bytes.count else {
@@ -461,7 +516,10 @@ package struct CapturedSelection: Sendable, Equatable {
                         i += 2
                         continue
                     }
-                    appendRTFByte((high << 4) | low, to: &output)
+                    guard let scalar = rtfScalar(for: (high << 4) | low, codepage: codepage) else {
+                        return nil
+                    }
+                    appendScalar(scalar)
                     i += 4
                 } else if isASCIIAlpha(next) {
                     var j = i + 1
@@ -481,16 +539,37 @@ package struct CapturedSelection: Sendable, Equatable {
                     switch word {
                     case "par", "line":
                         output.append(0x0A)
-                    case "u":
-                        if let parameter {
-                            let codeUnit = parameter < 0 ? parameter + 65536 : parameter
-                            if let scalar = UnicodeScalar(UInt32(codeUnit)) {
-                                output.append(contentsOf: String(scalar).utf8)
-                            }
-                            if j < bytes.count, bytes[j] == 0x3F { j += 1 }
-                        }
                     case "tab":
                         output.append(0x09)
+                    case "uc":
+                        fallbackCount = max(0, parameter ?? 1)
+                    case "ansicpg":
+                        guard let parameter, rtfEncoding(for: parameter) != nil else { return nil }
+                        codepage = parameter
+                    case "u":
+                        if let parameter {
+                            guard parameter >= -32768, parameter <= 65535 else { return nil }
+                            let codeUnit = parameter < 0 ? parameter + 65536 : parameter
+                            guard codeUnit >= 0, codeUnit <= 65535 else { return nil }
+                            let unit = UInt16(codeUnit)
+                            j = skipRTFFallbackCharacters(bytes, from: j, count: fallbackCount)
+                            if let high = pendingHighSurrogate {
+                                guard unit >= 0xDC00, unit <= 0xDFFF else { return nil }
+                                let scalarValue = 0x10000
+                                    + ((UInt32(high) - 0xD800) << 10)
+                                    + (UInt32(unit) - 0xDC00)
+                                guard let scalar = UnicodeScalar(scalarValue) else { return nil }
+                                appendScalar(scalar)
+                                pendingHighSurrogate = nil
+                            } else if unit >= 0xD800, unit <= 0xDBFF {
+                                pendingHighSurrogate = unit
+                            } else if unit >= 0xDC00, unit <= 0xDFFF {
+                                return nil
+                            } else {
+                                guard let scalar = UnicodeScalar(UInt32(unit)) else { return nil }
+                                appendScalar(scalar)
+                            }
+                        }
                     default:
                         break
                     }
@@ -499,7 +578,7 @@ package struct CapturedSelection: Sendable, Equatable {
                     switch next {
                     case 0x7E:
                         if let scalar = UnicodeScalar(0x00A0) {
-                            output.append(contentsOf: String(scalar).utf8)
+                            appendScalar(scalar)
                         }
                     case 0x5F:
                         output.append(0x2D)
@@ -508,13 +587,13 @@ package struct CapturedSelection: Sendable, Equatable {
                     }
                     i += 2
                 }
-            case 0x0A, 0x0D:
-                i += 1
             default:
-                output.append(byte)
+                guard let scalar = rtfScalar(for: byte, codepage: codepage) else { return nil }
+                appendScalar(scalar)
                 i += 1
             }
         }
+        guard pendingHighSurrogate == nil else { return nil }
         let extracted = String(decoding: output, as: UTF8.self)
             .trimmingCharacters(in: TextSanitizer.invisibleCharacterSet)
         return extracted.isEmpty ? nil : extracted
@@ -552,6 +631,12 @@ package struct CapturedSelection: Sendable, Equatable {
         for scalar in scalars {
             view.append(lowercaseASCII(scalar))
         }
+        return String(view)
+    }
+
+    private static func scalarString(_ scalars: ArraySlice<Unicode.Scalar>) -> String {
+        var view = String.UnicodeScalarView()
+        view.append(contentsOf: scalars)
         return String(view)
     }
 
@@ -608,52 +693,87 @@ package struct CapturedSelection: Sendable, Equatable {
         return scalars.count
     }
 
+    private static let htmlNamedEntities: [String: String] = [
+        "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'",
+        "nbsp": "\u{00A0}", "iexcl": "\u{00A1}", "cent": "\u{00A2}", "pound": "\u{00A3}",
+        "curren": "\u{00A4}", "yen": "\u{00A5}", "brvbar": "\u{00A6}", "sect": "\u{00A7}",
+        "uml": "\u{00A8}", "copy": "\u{00A9}", "ordf": "\u{00AA}", "laquo": "\u{00AB}",
+        "not": "\u{00AC}", "shy": "\u{00AD}", "reg": "\u{00AE}", "macr": "\u{00AF}",
+        "deg": "\u{00B0}", "plusmn": "\u{00B1}", "sup2": "\u{00B2}", "sup3": "\u{00B3}",
+        "acute": "\u{00B4}", "micro": "\u{00B5}", "para": "\u{00B6}", "middot": "\u{00B7}",
+        "cedil": "\u{00B8}", "sup1": "\u{00B9}", "ordm": "\u{00BA}", "raquo": "\u{00BB}",
+        "frac14": "\u{00BC}", "frac12": "\u{00BD}", "frac34": "\u{00BE}", "iquest": "\u{00BF}",
+        "Agrave": "\u{00C0}", "Aacute": "\u{00C1}", "Acirc": "\u{00C2}", "Atilde": "\u{00C3}",
+        "Auml": "\u{00C4}", "Aring": "\u{00C5}", "AElig": "\u{00C6}", "Ccedil": "\u{00C7}",
+        "Egrave": "\u{00C8}", "Eacute": "\u{00C9}", "Ecirc": "\u{00CA}", "Euml": "\u{00CB}",
+        "Igrave": "\u{00CC}", "Iacute": "\u{00CD}", "Icirc": "\u{00CE}", "Iuml": "\u{00CF}",
+        "ETH": "\u{00D0}", "Ntilde": "\u{00D1}", "Ograve": "\u{00D2}", "Oacute": "\u{00D3}",
+        "Ocirc": "\u{00D4}", "Otilde": "\u{00D5}", "Ouml": "\u{00D6}", "times": "\u{00D7}",
+        "Oslash": "\u{00D8}", "Ugrave": "\u{00D9}", "Uacute": "\u{00DA}", "Ucirc": "\u{00DB}",
+        "Uuml": "\u{00DC}", "Yacute": "\u{00DD}", "THORN": "\u{00DE}", "szlig": "\u{00DF}",
+        "agrave": "\u{00E0}", "aacute": "\u{00E1}", "acirc": "\u{00E2}", "atilde": "\u{00E3}",
+        "auml": "\u{00E4}", "aring": "\u{00E5}", "aelig": "\u{00E6}", "ccedil": "\u{00E7}",
+        "egrave": "\u{00E8}", "eacute": "\u{00E9}", "ecirc": "\u{00EA}", "euml": "\u{00EB}",
+        "igrave": "\u{00EC}", "iacute": "\u{00ED}", "icirc": "\u{00EE}", "iuml": "\u{00EF}",
+        "eth": "\u{00F0}", "ntilde": "\u{00F1}", "ograve": "\u{00F2}", "oacute": "\u{00F3}",
+        "ocirc": "\u{00F4}", "otilde": "\u{00F5}", "ouml": "\u{00F6}", "divide": "\u{00F7}",
+        "oslash": "\u{00F8}", "ugrave": "\u{00F9}", "uacute": "\u{00FA}", "ucirc": "\u{00FB}",
+        "uuml": "\u{00FC}", "yacute": "\u{00FD}", "thorn": "\u{00FE}", "yuml": "\u{00FF}",
+        "OElig": "\u{0152}", "oelig": "\u{0153}", "Scaron": "\u{0160}", "scaron": "\u{0161}",
+        "Yuml": "\u{0178}", "fnof": "\u{0192}", "circ": "\u{02C6}", "tilde": "\u{02DC}",
+        "Zcaron": "\u{017D}", "zcaron": "\u{017E}",
+        "ensp": "\u{2002}", "emsp": "\u{2003}", "thinsp": "\u{2009}", "zwnj": "\u{200C}",
+        "zwj": "\u{200D}", "lrm": "\u{200E}", "rlm": "\u{200F}",
+        "ndash": "\u{2013}", "mdash": "\u{2014}", "lsquo": "\u{2018}", "rsquo": "\u{2019}",
+        "sbquo": "\u{201A}", "ldquo": "\u{201C}", "rdquo": "\u{201D}", "bdquo": "\u{201E}",
+        "dagger": "\u{2020}", "Dagger": "\u{2021}", "bull": "\u{2022}", "hellip": "\u{2026}",
+        "permil": "\u{2030}", "lsaquo": "\u{2039}", "rsaquo": "\u{203A}", "euro": "\u{20AC}",
+        "trade": "\u{2122}",
+        "larr": "\u{2190}", "uarr": "\u{2191}", "rarr": "\u{2192}", "darr": "\u{2193}",
+        "harr": "\u{2194}", "minus": "\u{2212}", "lowast": "\u{2217}", "radic": "\u{221A}",
+        "infin": "\u{221E}", "ne": "\u{2260}", "le": "\u{2264}", "ge": "\u{2265}",
+        "sdot": "\u{22C5}", "part": "\u{2202}", "nabla": "\u{2207}", "isin": "\u{2208}",
+        "notin": "\u{2209}", "ni": "\u{220B}", "prod": "\u{220F}", "sum": "\u{2211}",
+        "spades": "\u{2660}", "clubs": "\u{2663}", "hearts": "\u{2665}", "diams": "\u{2666}",
+        "AMP": "&", "LT": "<", "GT": ">", "QUOT": "\"", "COPY": "\u{00A9}",
+        "REG": "\u{00AE}", "TRADE": "\u{2122}"
+    ]
+
     private static func decodeHTMLEntity(_ entity: String) -> String? {
         if entity.hasPrefix("#") {
             let payload = entity.dropFirst()
             let value: UInt32?
             if payload.hasPrefix("x") || payload.hasPrefix("X") {
-                value = UInt32(payload.dropFirst(), radix: 16)
+                let digits = payload.dropFirst()
+                guard !digits.isEmpty, digits.allSatisfy(isASCIIHexDigitCharacter) else { return nil }
+                value = UInt32(digits, radix: 16)
             } else {
+                guard !payload.isEmpty, payload.allSatisfy(isASCIIDigitCharacter) else { return nil }
                 value = UInt32(payload, radix: 10)
             }
             guard let value, let scalar = UnicodeScalar(value) else { return nil }
             return String(scalar)
         }
-        switch entity {
-        case "amp": return "&"
-        case "lt": return "<"
-        case "gt": return ">"
-        case "quot": return "\""
-        case "apos": return "'"
-        case "nbsp": return "\u{00A0}"
-        case "ndash": return "\u{2013}"
-        case "mdash": return "\u{2014}"
-        case "hellip": return "\u{2026}"
-        case "copy": return "\u{00A9}"
-        case "reg": return "\u{00AE}"
-        case "trade": return "\u{2122}"
-        case "lsquo": return "\u{2018}"
-        case "rsquo": return "\u{2019}"
-        case "ldquo": return "\u{201C}"
-        case "rdquo": return "\u{201D}"
-        case "bull": return "\u{2022}"
-        case "middot": return "\u{00B7}"
-        case "laquo": return "\u{00AB}"
-        case "raquo": return "\u{00BB}"
-        case "times": return "\u{00D7}"
-        case "divide": return "\u{00F7}"
-        case "deg": return "\u{00B0}"
-        case "plusmn": return "\u{00B1}"
-        case "euro": return "\u{20AC}"
-        case "pound": return "\u{00A3}"
-        case "yen": return "\u{00A5}"
-        case "cent": return "\u{00A2}"
-        case "sect": return "\u{00A7}"
-        case "para": return "\u{00B6}"
-        case "micro": return "\u{00B5}"
-        default: return nil
-        }
+        return htmlNamedEntities[entity]
+    }
+
+    private static func isHTMLEntityCandidate(_ entity: String) -> Bool {
+        guard let first = entity.unicodeScalars.first else { return false }
+        if first == "#" { return true }
+        return entity.unicodeScalars.allSatisfy(isASCIIAlphanumeric)
+    }
+
+    private static func isASCIIDigitCharacter(_ character: Character) -> Bool {
+        guard character.unicodeScalars.count == 1,
+              let scalar = character.unicodeScalars.first else { return false }
+        return scalar.value >= 0x30 && scalar.value <= 0x39
+    }
+
+    private static func isASCIIHexDigitCharacter(_ character: Character) -> Bool {
+        guard character.unicodeScalars.count == 1,
+              let scalar = character.unicodeScalars.first,
+              scalar.value <= 0x7F else { return false }
+        return hexNibble(UInt8(scalar.value)) != nil
     }
 
     private static func rtfSkippableGroupEnd(_ bytes: [UInt8], at start: Int) -> Int? {
@@ -697,39 +817,69 @@ package struct CapturedSelection: Sendable, Equatable {
         return bytes.count
     }
 
-    private static func appendRTFByte(_ byte: UInt8, to output: inout [UInt8]) {
-        let scalar: UnicodeScalar
-        switch byte {
-        case 0x80: scalar = "\u{20AC}"
-        case 0x82: scalar = "\u{201A}"
-        case 0x83: scalar = "\u{0192}"
-        case 0x84: scalar = "\u{201E}"
-        case 0x85: scalar = "\u{2026}"
-        case 0x86: scalar = "\u{2020}"
-        case 0x87: scalar = "\u{2021}"
-        case 0x88: scalar = "\u{02C6}"
-        case 0x89: scalar = "\u{2030}"
-        case 0x8A: scalar = "\u{0160}"
-        case 0x8B: scalar = "\u{2039}"
-        case 0x8C: scalar = "\u{0152}"
-        case 0x8E: scalar = "\u{017D}"
-        case 0x91: scalar = "\u{2018}"
-        case 0x92: scalar = "\u{2019}"
-        case 0x93: scalar = "\u{201C}"
-        case 0x94: scalar = "\u{201D}"
-        case 0x95: scalar = "\u{2022}"
-        case 0x96: scalar = "\u{2013}"
-        case 0x97: scalar = "\u{2014}"
-        case 0x98: scalar = "\u{02DC}"
-        case 0x99: scalar = "\u{2122}"
-        case 0x9A: scalar = "\u{0161}"
-        case 0x9B: scalar = "\u{203A}"
-        case 0x9C: scalar = "\u{0153}"
-        case 0x9E: scalar = "\u{017E}"
-        case 0x9F: scalar = "\u{0178}"
-        default: scalar = UnicodeScalar(UInt32(byte)) ?? "\u{FFFD}"
+    private static func rtfEncoding(for codepage: Int) -> String.Encoding? {
+        switch codepage {
+        case 1250: return .windowsCP1250
+        case 1251: return .windowsCP1251
+        case 1252: return .windowsCP1252
+        case 1253: return .windowsCP1253
+        case 1254: return .windowsCP1254
+        default: return nil
         }
-        output.append(contentsOf: String(scalar).utf8)
+    }
+
+    private static func rtfScalar(for byte: UInt8, codepage: Int) -> Unicode.Scalar? {
+        guard let encoding = rtfEncoding(for: codepage) else { return nil }
+        if let decoded = String(bytes: [byte], encoding: encoding),
+           decoded.unicodeScalars.count == 1,
+           let scalar = decoded.unicodeScalars.first {
+            return scalar
+        }
+        return UnicodeScalar(UInt32(byte))
+    }
+
+    private static func skipRTFFallbackCharacters(_ bytes: [UInt8], from start: Int, count: Int) -> Int {
+        var j = start
+        var remaining = max(0, count)
+        while remaining > 0, j < bytes.count {
+            let byte = bytes[j]
+            if byte == 0x0A || byte == 0x0D {
+                j += 1
+                continue
+            }
+            if byte == 0x7B || byte == 0x7D {
+                break
+            }
+            if byte == 0x5C {
+                guard j + 1 < bytes.count else {
+                    j += 1
+                    break
+                }
+                let next = bytes[j + 1]
+                if next == 0x27 {
+                    if j + 3 < bytes.count,
+                       hexNibble(bytes[j + 2]) != nil,
+                       hexNibble(bytes[j + 3]) != nil {
+                        j += 4
+                    } else {
+                        j = min(j + 2, bytes.count)
+                    }
+                } else if isASCIIAlpha(next) {
+                    var k = j + 1
+                    while k < bytes.count, isASCIIAlpha(bytes[k]) { k += 1 }
+                    if k < bytes.count, bytes[k] == 0x2D { k += 1 }
+                    while k < bytes.count, isASCIIDigit(bytes[k]) { k += 1 }
+                    if k < bytes.count, bytes[k] == 0x20 { k += 1 }
+                    j = k
+                } else {
+                    j += 2
+                }
+            } else {
+                j += 1
+            }
+            remaining -= 1
+        }
+        return j
     }
 }
 
