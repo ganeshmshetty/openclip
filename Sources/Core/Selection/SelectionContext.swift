@@ -90,10 +90,11 @@ public struct SelectionContext: Sendable {
     public func withRichContent(html: String?, rtf: String?, flavors: [PasteboardFlavor]) -> SelectionContext {
         SelectionContext(text: text, sourceApp: sourceApp, cursorPosition: cursorPosition,
                          mouseDownLocation: mouseDownLocation, selectionBounds: selectionBounds,
-                         timestamp: timestamp, appPolicy: appPolicy, html: html ?? self.html,
-                         rtf: rtf ?? self.rtf, flavors: flavors.isEmpty ? self.flavors : flavors,
-                         selectionGeneration: selectionGeneration, source: source, isEditable: isEditable,
-                         usedKeyboardCopy: usedKeyboardCopy,
+                         timestamp: timestamp, appPolicy: appPolicy, isClipboardFallback: isClipboardFallback,
+                         html: html ?? self.html, rtf: rtf ?? self.rtf,
+                         flavors: flavors.isEmpty ? self.flavors : flavors,
+                         contentDetection: contentDetection, selectionGeneration: selectionGeneration,
+                         source: source, isEditable: isEditable, usedKeyboardCopy: usedKeyboardCopy,
                          pasteTargetAvailable: pasteTargetAvailable, traceID: traceID)
     }
 
