@@ -597,13 +597,15 @@ final class ExtensionManagerTrustTests: XCTestCase {
             )
         ]
         var fetchCalls = 0
+        var fetchLimits: [Int] = []
         var installedPackages: [String] = []
         let manager = ExtensionUpdateManager(
             settings: MemorySettingsStore(),
             appVersionProvider: { "9.0.0" },
             extensionsDirectory: { self.tempDir },
-            fetchPage: { page, _ in
+            fetchPage: { page, limit in
                 fetchCalls += 1
+                fetchLimits.append(limit)
                 guard page == 1 else { return nil }
                 return ExtensionsPageResponse(
                     extensions: storeItems,
@@ -628,6 +630,7 @@ final class ExtensionManagerTrustTests: XCTestCase {
         XCTAssertEqual(installedPackages, ["com.t.one", "com.t.two"])
         // Two per-package store lookups plus one final checkForUpdates refresh — not one refresh per package.
         XCTAssertEqual(fetchCalls - afterInitialCheck, 3)
+        XCTAssertEqual(fetchLimits, Array(repeating: Constants.storeFullCatalogLimit, count: fetchCalls))
     }
 
     @MainActor
