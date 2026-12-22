@@ -649,6 +649,43 @@ final class ExtensionsStoreViewTests: XCTestCase {
         XCTAssertEqual(Set(selected.map(\.id)).count, selected.count)
     }
 
+    @MainActor
+    func testDerivedStoreListsStayStableAndUpdateWhenInputsChange() {
+        let viewModel = ExtensionsStoreViewModel(api: RecordingStoreAPI())
+        let featured = ExtensionItem(id: "com.openclip.quick-translate", name: "Quick Translate",
+                                     description: "", author: "openclip", icon: "", downloadCount: 20, downloadURL: "")
+        let fresh = ExtensionItem(id: "com.openclip.fresh", name: "Fresh",
+                                  description: "", author: "openclip", icon: "", downloadCount: 3, downloadURL: "", version: "1.0.0")
+        let other = ExtensionItem(id: "com.openclip.other", name: "Other",
+                                  description: "", author: "openclip", icon: "", downloadCount: 1, downloadURL: "")
+        viewModel.extensions = [featured, fresh, other]
+        viewModel.newItems = [fresh]
+
+        let firstFeatured = viewModel.featuredSectionItems
+        let firstNewDisplay = viewModel.newDisplayItems
+        let firstNewSection = viewModel.newSectionItems
+        let firstRemaining = viewModel.remainingAllSectionItems
+        let firstLastID = viewModel.lastRenderedSectionedItemID
+
+        XCTAssertEqual(viewModel.featuredSectionItems.map(\.id), firstFeatured.map(\.id))
+        XCTAssertEqual(viewModel.newDisplayItems.map(\.id), firstNewDisplay.map(\.id))
+        XCTAssertEqual(viewModel.newSectionItems.map(\.id), firstNewSection.map(\.id))
+        XCTAssertEqual(viewModel.remainingAllSectionItems.map(\.id), firstRemaining.map(\.id))
+        XCTAssertEqual(viewModel.lastRenderedSectionedItemID, firstLastID)
+        XCTAssertEqual(viewModel.featuredSectionItems.map(\.id), ["com.openclip.quick-translate"])
+        XCTAssertEqual(viewModel.newSectionItems.first?.id, "com.openclip.fresh")
+        XCTAssertEqual(viewModel.lastRenderedSectionedItemID, viewModel.remainingAllSectionItems.last?.id
+            ?? viewModel.newSectionItems.last?.id
+            ?? viewModel.featuredSectionItems.last?.id)
+
+        viewModel.newItems = []
+        viewModel.featuredItems = [other, featured]
+        viewModel.extensions = [other]
+        XCTAssertEqual(viewModel.featuredSectionItems.map(\.id), ["com.openclip.other", "com.openclip.quick-translate"])
+        XCTAssertTrue(viewModel.newDisplayItems.map(\.id).contains("com.openclip.other"))
+        XCTAssertTrue(viewModel.newSectionItems.map(\.id).contains("com.openclip.other"))
+    }
+
     // MARK: - Helpers
 
     @MainActor

@@ -553,8 +553,7 @@ struct ActionsOutlineView: NSViewRepresentable {
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
 
         context.coordinator.outlineView = outlineView
-        _ = context.coordinator.rebuildTree()
-        outlineView.reloadData()
+        context.coordinator.syncWithParent()
 
         scrollView.documentView = outlineView
         return scrollView
@@ -572,7 +571,10 @@ struct ActionsOutlineView: NSViewRepresentable {
 final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     var parent: ActionsOutlineView {
         didSet {
-            setupSubscriptions()
+            if oldValue.coordinator !== parent.coordinator
+                || oldValue.customizationManager !== parent.customizationManager {
+                setupSubscriptions()
+            }
         }
     }
     weak var outlineView: ActionsOutlineTableView?
@@ -582,6 +584,16 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
     private var expandedNodeIDs: Set<String> = []
     private var isSyncingSelection = false
     private var cancellables = Set<AnyCancellable>()
+    private var needsTreeRebuild = true
+    private var lastInputSnapshot: InputSnapshot?
+    internal private(set) var subscriptionSetupCount = 0
+    internal private(set) var treeRebuildCount = 0
+
+    private struct InputSnapshot: Equatable {
+        let searchQuery: String
+        let disabledActionIDs: Set<String>
+        let disabledPackages: Set<String>
+    }
 
     init(_ parent: ActionsOutlineView) {
         self.parent = parent
@@ -590,53 +602,61 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
     }
 
     private func setupSubscriptions() {
+        subscriptionSetupCount += 1
         cancellables.removeAll()
+        needsTreeRebuild = true
 
         parent.customizationManager.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.syncWithParent()
+                self?.treeInputsChanged()
             }
             .store(in: &cancellables)
 
         parent.coordinator.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.syncWithParent()
+                self?.treeInputsChanged()
             }
             .store(in: &cancellables)
 
         CustomIconManager.shared.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.syncWithParent()
+                self?.treeInputsChanged()
             }
             .store(in: &cancellables)
 
         ActionBindingStore.shared.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.syncWithParent()
+                self?.treeInputsChanged()
             }
             .store(in: &cancellables)
 
         AIServiceManager.shared.objectWillChange
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.syncWithParent()
+                self?.treeInputsChanged()
             }
             .store(in: &cancellables)
 
         NotificationCenter.default.publisher(for: .openClipExtensionsDidChange)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.syncWithParent()
+                self?.treeInputsChanged()
             }
             .store(in: &cancellables)
     }
 
+    private func treeInputsChanged() {
+        needsTreeRebuild = true
+        syncWithParent()
+    }
+
     @discardableResult
     func rebuildTree() -> Bool {
+        treeRebuildCount += 1
         let actions = parent.coordinator.actions
         let groupDefs = parent.coordinator.actionGroupDefs
         let standaloneAIIDs = parent.coordinator.standaloneAIActionIDs
@@ -834,18 +854,30 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
 
     func syncWithParent() {
         guard let outlineView else { return }
-        let changed = rebuildTree()
-        if changed {
-            outlineView.reloadData()
+        let snapshot = InputSnapshot(
+            searchQuery: parent.searchQuery,
+            disabledActionIDs: parent.disabledActionIDs,
+            disabledPackages: parent.disabledPackages
+        )
+        if snapshot != lastInputSnapshot {
+            lastInputSnapshot = snapshot
+            needsTreeRebuild = true
+        }
+        if needsTreeRebuild {
+            needsTreeRebuild = false
+            let changed = rebuildTree()
+            if changed {
+                outlineView.reloadData()
 
-            // Restore expansion state, or expand all groups when filtering
-            if !parent.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                for node in rootNodes where node.isGroup {
-                    outlineView.expandItem(node)
-                }
-            } else {
-                for node in rootNodes where expandedNodeIDs.contains(node.id) {
-                    outlineView.expandItem(node)
+                // Restore expansion state, or expand all groups when filtering
+                if !parent.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    for node in rootNodes where node.isGroup {
+                        outlineView.expandItem(node)
+                    }
+                } else {
+                    for node in rootNodes where expandedNodeIDs.contains(node.id) {
+                        outlineView.expandItem(node)
+                    }
                 }
             }
         }

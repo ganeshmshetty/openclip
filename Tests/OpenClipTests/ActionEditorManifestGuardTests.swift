@@ -90,6 +90,38 @@ final class ActionEditorManifestGuardTests: XCTestCase {
         XCTAssertTrue(ActionEditorPage.isLogicEditable(manifestIdentifier: "\(Constants.customIdentifierPrefix)my-custom-action"))
     }
 
+    func testOutputCapabilityComputedFromManifestScript() throws {
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let packageDir = tempDir.appendingPathComponent("ScriptExtension.openclipext")
+        try FileManager.default.createDirectory(at: packageDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let metadata = ExtensionActionMetadata(
+            id: "run",
+            title: "Run",
+            script: "main.sh",
+            type: "shell",
+            output: .text
+        )
+        let manifest = ExtensionMetadata(identifier: "com.example.script", name: "Script", actions: [metadata])
+        let manifestURL = packageDir.appendingPathComponent(Constants.manifestFileName)
+        try "echo hello".write(to: packageDir.appendingPathComponent("main.sh"), atomically: true, encoding: .utf8)
+        let state = LocatedManifest(manifestURL: manifestURL, manifest: manifest, targetIndex: 0)
+
+        XCTAssertNotNil(ActionEditorPage.targetMetadata(for: "com.example.script.action.0", in: state))
+        XCTAssertEqual(ActionEditorPage.scriptContent(for: metadata, in: state), "echo hello")
+        XCTAssertTrue(ActionEditorPage.computeCanProduceTextOutput(
+            for: CustomAction(id: "test", title: "Test", iconName: "star", type: .shellScript(script: "echo hi", replaceSelection: true)),
+            manifestState: nil,
+            customIsOpenURL: false
+        ))
+        XCTAssertFalse(ActionEditorPage.computeCanProduceTextOutput(
+            for: CustomAction(id: "test", title: "Test", iconName: "star", type: .openURL(urlTemplate: "https://example.com")),
+            manifestState: nil,
+            customIsOpenURL: true
+        ))
+    }
+
     func testManifestRebuildPreservesPackageAndActionDisplayDefaults() {
         let actionMeta = ExtensionActionMetadata(
             id: "act1",

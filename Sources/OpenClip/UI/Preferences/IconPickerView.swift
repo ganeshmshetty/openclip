@@ -112,11 +112,7 @@ public struct IconPickerView: View {
             }
             .padding(.vertical, 8)
         } else {
-            let sfResults: [IconEntry] = {
-                let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if q.isEmpty { return provider.defaultIcons }
-                return provider.sfSymbols.filter { $0.id.contains(q) }.prefix(160).map { $0 }
-            }()
+            let sfResults = provider.sfSymbols(matching: searchText)
 
             VStack(alignment: .leading, spacing: 6) {
                 NativeSearchField(
@@ -501,11 +497,38 @@ actor IconifySVGLoader {
         case giveUp
     }
 
+    private static let imageCacheLimit = 256
+    private static let failureCacheLimit = 128
+
     private var images: [String: IconImageBox] = [:]
+    private var imageOrder: [String] = []
     private var failures: [String: Date] = [:]
+    private var failureOrder: [String] = []
     private var inFlight: [String: Task<IconImageBox?, Never>] = [:]
     private var activeRequests = 0
     private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    private func storeImage(_ box: IconImageBox, for iconId: String) {
+        if images[iconId] == nil {
+            imageOrder.append(iconId)
+        }
+        images[iconId] = box
+        while imageOrder.count > Self.imageCacheLimit {
+            let oldest = imageOrder.removeFirst()
+            images.removeValue(forKey: oldest)
+        }
+    }
+
+    private func storeFailure(for iconId: String) {
+        if failures[iconId] == nil {
+            failureOrder.append(iconId)
+        }
+        failures[iconId] = Date()
+        while failureOrder.count > Self.failureCacheLimit {
+            let oldest = failureOrder.removeFirst()
+            failures.removeValue(forKey: oldest)
+        }
+    }
 
     func image(for iconId: String) async -> IconImageBox? {
         if let cached = images[iconId] { return cached }
@@ -522,10 +545,11 @@ actor IconifySVGLoader {
         let result = await task.value
         inFlight[iconId] = nil
         if let result {
-            images[iconId] = result
-            failures[iconId] = nil
+            storeImage(result, for: iconId)
+            failures.removeValue(forKey: iconId)
+            failureOrder.removeAll { $0 == iconId }
         } else {
-            failures[iconId] = Date()
+            storeFailure(for: iconId)
         }
         return result
     }

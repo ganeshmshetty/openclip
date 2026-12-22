@@ -251,6 +251,47 @@ final class ActionGroupIntegrationTests: XCTestCase {
         XCTAssertEqual(presentation.icon, .symbol("sparkles"))
     }
 
+    func testOutlineCoordinatorReusesSubscriptionsAndSkipsUnchangedRebuilds() {
+        let customization = ActionCustomizationManager(settingsStore: settingsStore)
+        let parent = ActionsOutlineView(
+            coordinator: coordinator,
+            customizationManager: customization
+        )
+        let outline = ActionsOutlineTableView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("ActionColumn"))
+        outline.addTableColumn(column)
+        outline.outlineTableColumn = column
+        let outlineCoordinator = ActionsOutlineCoordinator(parent)
+        outlineCoordinator.outlineView = outline
+        outline.dataSource = outlineCoordinator
+        outline.delegate = outlineCoordinator
+
+        outlineCoordinator.syncWithParent()
+        let subscriptionSetups = outlineCoordinator.subscriptionSetupCount
+        let rebuilds = outlineCoordinator.treeRebuildCount
+        XCTAssertEqual(subscriptionSetups, 1)
+
+        outlineCoordinator.parent = parent
+        outlineCoordinator.syncWithParent()
+        outlineCoordinator.parent = parent
+        outlineCoordinator.syncWithParent()
+        XCTAssertEqual(outlineCoordinator.subscriptionSetupCount, subscriptionSetups)
+        XCTAssertEqual(outlineCoordinator.treeRebuildCount, rebuilds)
+
+        var filteredParent = parent
+        filteredParent.searchQuery = "action"
+        outlineCoordinator.parent = filteredParent
+        outlineCoordinator.syncWithParent()
+        XCTAssertEqual(outlineCoordinator.subscriptionSetupCount, subscriptionSetups)
+        XCTAssertEqual(outlineCoordinator.treeRebuildCount, rebuilds + 1)
+
+        let otherCustomization = ActionCustomizationManager(settingsStore: settingsStore)
+        var otherParent = filteredParent
+        otherParent.customizationManager = otherCustomization
+        outlineCoordinator.parent = otherParent
+        XCTAssertEqual(outlineCoordinator.subscriptionSetupCount, subscriptionSetups + 1)
+    }
+
     /// Verifies that the outline renders cells for each supported row hierarchy.
     func testOutlineViewFrames() {
         let outlineView = ActionsOutlineTableView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))

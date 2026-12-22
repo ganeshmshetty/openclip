@@ -272,28 +272,18 @@ private struct AppRuleRowView: View {
     let rule: UserAppRule
     let onUpdate: (UserAppRule) -> Void
     let onDelete: () -> Void
+    private let presentation: PrecomputedAppRulePresentation
 
-    private var identifier: String {
-        rule.bundleIdentifiers.first ?? String(localized: "Unknown App")
+    init(rule: UserAppRule, onUpdate: @escaping (UserAppRule) -> Void, onDelete: @escaping () -> Void) {
+        self.rule = rule
+        self.onUpdate = onUpdate
+        self.onDelete = onDelete
+        self.presentation = PrecomputedAppRulePresentation(rule: rule)
     }
 
-    private var displayName: String {
-        for prefix in [DefaultAppRules.processNamePrefix, DefaultAppRules.executablePathPrefix] where identifier.hasPrefix(prefix) {
-            let rest = String(identifier.dropFirst(prefix.count))
-            let name = URL(fileURLWithPath: rest).lastPathComponent
-            return name.isEmpty ? rest : name
-        }
-        return identifier
-    }
+    private var identifier: String { presentation.identifier }
 
-    /// The default catalog can disable an app without a user rule. The switch must show the
-    /// effective policy, or a default-blocked app looks enabled while it is not.
-    private var isDisabled: Bool {
-        let scoped = identifier.hasPrefix(DefaultAppRules.processNamePrefix)
-            || identifier.hasPrefix(DefaultAppRules.executablePathPrefix)
-        guard !scoped, !identifier.contains("*") else { return rule.disabled == true }
-        return RuleEngine.shared.resolvePolicies(for: identifier).disabled
-    }
+    private var isDisabled: Bool { presentation.isDisabled }
 
     private var isHotkeyOnly: Bool {
         rule.hotkeyOnly == true
@@ -306,8 +296,8 @@ private struct AppRuleRowView: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             // App Icon
-            if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+            if let icon = presentation.icon {
+                Image(nsImage: icon)
                     .resizable()
                     .frame(width: 28, height: 28)
                     .opacity(isDisabled ? 0.5 : 1.0)
@@ -320,16 +310,14 @@ private struct AppRuleRowView: View {
 
             // App Title & Identifier
             VStack(alignment: .leading, spacing: 2) {
-                if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier),
-                   let bundle = Bundle(url: appURL),
-                   let appName = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String ?? bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String {
+                if let appName = presentation.appName {
                     Text(appName)
                         .foregroundStyle(isDisabled ? .secondary : .primary)
                     Text(identifier)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text(displayName)
+                    Text(presentation.displayName)
                         .foregroundStyle(isDisabled ? .secondary : .primary)
                 }
             }
