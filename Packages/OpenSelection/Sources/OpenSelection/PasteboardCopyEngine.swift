@@ -24,6 +24,8 @@ internal struct PasteboardCopyEngine {
     private let authorizationFailure: (@MainActor @Sendable () -> InternalReadStatus?)?
     private let pasteboardAccess: PasteboardAccessPolicy
     private let safetyPolicy: SafetyPolicy?
+    private let safetyDecision: PasteboardCopySafety.CaptureDecision?
+    private let safetyDecisionProvider: (@MainActor () -> PasteboardCopySafety.CaptureDecision)?
     private let diagnostics: (any DiagnosticSink)?
 
     init(
@@ -35,6 +37,8 @@ internal struct PasteboardCopyEngine {
         },
         pasteboardAccess: PasteboardAccessPolicy = PasteboardAccessPolicy(),
         safetyPolicy: SafetyPolicy? = nil,
+        safetyDecision: PasteboardCopySafety.CaptureDecision? = nil,
+        safetyDecisionProvider: (@MainActor () -> PasteboardCopySafety.CaptureDecision)? = nil,
         diagnostics: (any DiagnosticSink)? = nil
     ) {
         self.configuration = configuration
@@ -43,6 +47,8 @@ internal struct PasteboardCopyEngine {
         self.isCopyAuthorized = isCopyAuthorized
         self.pasteboardAccess = pasteboardAccess
         self.safetyPolicy = safetyPolicy
+        self.safetyDecision = safetyDecision
+        self.safetyDecisionProvider = safetyDecisionProvider
         self.diagnostics = diagnostics
     }
 
@@ -94,12 +100,8 @@ internal struct PasteboardCopyEngine {
             return InternalReadResponse(status: authorizationFailure?() ?? .overlayActive)
         }
 
-        let effectiveSafety = safetyPolicy ?? (priority == .userAction ? .explicit : .automatic)
-        switch PasteboardCopySafety.evaluateCaptureSafety(
-            mode: effectiveSafety,
-            access: pasteboardAccess,
-            pasteboard: board
-        ) {
+        let decision = evaluateSafetyDecision(priority: priority, board: board)
+        switch decision {
         case .allowed:
             break
         case .deniedByAccessPolicy:
@@ -250,6 +252,28 @@ internal struct PasteboardCopyEngine {
         }
 
         return InternalReadResponse(result: result, status: .selection)
+    }
+
+    private func evaluateSafetyDecision(
+        priority: PasteboardPriority,
+        board: NSPasteboard
+    ) -> PasteboardCopySafety.CaptureDecision {
+        if let safetyDecisionProvider {
+            return safetyDecisionProvider()
+        }
+        let effectiveSafety = safetyPolicy ?? (priority == .userAction ? .explicit : .automatic)
+        let live = PasteboardCopySafety.evaluateCaptureSafety(
+            mode: effectiveSafety,
+            access: pasteboardAccess,
+            pasteboard: board
+        )
+        guard let safetyDecision else { return live }
+        switch safetyDecision {
+        case .deniedByAccessPolicy, .blockedBySlowTypes:
+            return live.allowsCapture ? safetyDecision : live
+        case .allowed, .allowedWithSlowTypes:
+            return live
+        }
     }
 
     static func shouldRestoreAfterUserCopy(changeCount: Int, postCopyCount: Int?) -> Bool {

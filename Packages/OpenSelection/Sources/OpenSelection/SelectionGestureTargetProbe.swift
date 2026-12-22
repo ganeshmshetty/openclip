@@ -57,22 +57,41 @@ internal struct SelectionGestureTargetProbe: Sendable {
         guard let hit = AXDeadlineRunner.elementAt(point: point, deadline: deadline) else { return false }
         var hitPID: pid_t = 0
         guard AXUIElementGetPid(hit, &hitPID) == .success, hitPID == pid else { return false }
-
-        var roles: [String] = []
-        var subroles: [String?] = []
-        var current: AXUIElement? = hit
-        while let element = current, roles.count < 8, ContinuousClock.now < deadline {
-            guard let role = AXDeadlineRunner.attribute(kAXRoleAttribute, of: element, deadline: deadline) as? String else {
-                return false
+        return walkWindowChrome(
+            from: hit,
+            deadline: deadline,
+            attribute: { name, element in
+                AXDeadlineRunner.attribute(name, of: element, deadline: deadline)
+            },
+            parent: { element in
+                AXDeadlineRunner.elementAttribute(kAXParentAttribute, of: element, deadline: deadline)
             }
-            roles.append(role)
-            subroles.append(AXDeadlineRunner.attribute(kAXSubroleAttribute, of: element, deadline: deadline) as? String)
-            if ["AXTextField", "AXTextArea", "AXSearchField", "AXComboBox"].contains(role) { return false }
-            if role == "AXWebArea" { return false }
-            if role == "AXToolbar" || role == "AXTitleBar" || subroles.last == "AXTitleBar" { return true }
-            if role == "AXWindow" { return false }
-            current = AXDeadlineRunner.elementAttribute(kAXParentAttribute, of: element, deadline: deadline)
+        )
+    }
+
+    static func walkWindowChrome<Element>(
+        from start: Element,
+        deadline: ContinuousClock.Instant,
+        attribute: (String, Element) -> Any?,
+        parent: (Element) -> Element?
+    ) -> Bool {
+        var current: Element? = start
+        var depth = 0
+        while let element = current, depth < 8, ContinuousClock.now < deadline {
+            depth += 1
+            guard let role = attribute(kAXRoleAttribute, element) as? String else { return false }
+            switch role {
+            case "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXWebArea", "AXWindow":
+                return false
+            case "AXToolbar", "AXTitleBar":
+                return true
+            default:
+                if (attribute(kAXSubroleAttribute, element) as? String) == "AXTitleBar" {
+                    return true
+                }
+            }
+            current = parent(element)
         }
-        return isWindowChrome(ancestorRoles: roles, subroles: subroles)
+        return false
     }
 }

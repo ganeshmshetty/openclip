@@ -41,6 +41,8 @@ internal final class OpenSelectionMonitor {
     let diagnostics: (any DiagnosticSink)?
     let electronEnabler: ElectronAccessibilityEnabler
     let pasteboardAccess: PasteboardAccessPolicy
+    private let pasteboardCoordinator: PasteboardCoordinator
+    private let menuProbe: CopyMenuProbe
 
     var allowsDrag: Bool
     var allowsMultiClick: Bool
@@ -246,40 +248,11 @@ internal final class OpenSelectionMonitor {
         self.resolveAsyncRule = rule
         self.onEvent = onEvent
 
+        self.pasteboardCoordinator = pasteboardCoordinator
+        self.menuProbe = menuProbe
+
         let config = configuration
-        let copyTarget = activeCopyTarget
-        self.coordinator = SelectionRetrievalCoordinator(
-            configuration: config,
-            pasteboardCoordinator: pasteboardCoordinator,
-            menuProbe: menuProbe,
-            detailedCopyCapture: { request in
-                await AutomaticCopyCapture.captureResponse(
-                    configuration: config,
-                    coordinator: pasteboardCoordinator,
-                    request: request,
-                    pasteboard: config.pasteboard,
-                    frontmostPID: { copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) },
-                    menuState: { await menuProbe.settledState(for: $0, timeout: min(0.15, config.axReadTimeout)) },
-                    overlayPresent: { CopyTriggerGate.isForeignOverlayPresent(at: NSEvent.mouseLocation, diagnostics: diagnostics) },
-                    targetStillActive: {
-                        guard copyTarget.isCurrentlyNonActivating,
-                              let token = copyTarget.currentToken else { return true }
-                        guard let expectedPID = copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) else {
-                            return false
-                        }
-                        guard let focused = await copyTarget.focusedAppProvider() else {
-                            copyTarget.setFocusedValid(false, for: token)
-                            return false
-                        }
-                        let ok = focused.processIdentifier == expectedPID
-                        if !ok { copyTarget.setFocusedValid(false, for: token) }
-                        return ok
-                    },
-                    diagnostics: diagnostics
-                )
-            },
-            diagnostics: diagnostics
-        )
+        self.coordinator = SelectionRetrievalCoordinator(configuration: config, diagnostics: diagnostics)
 
         self.enableAccessibility = { app in
             guard NSClassFromString("XCTestCase") == nil else { return }
@@ -318,12 +291,60 @@ internal final class OpenSelectionMonitor {
             )
         }
         self.captureSafetyDecision = safetyCheck
-        self.canSnapshotPasteboard = {
-            safetyCheck().allowsCapture
-        }
+        // captureSafetyDecision already validates snapshot safety; this seam allows tests to override it.
+        self.canSnapshotPasteboard = { true }
         self.isOverlayPresent = { point in
             CopyTriggerGate.isForeignOverlayPresent(at: point, diagnostics: diagnostics)
         }
+
+        self.coordinator = SelectionRetrievalCoordinator(
+            configuration: config,
+            pasteboardCoordinator: pasteboardCoordinator,
+            menuProbe: menuProbe,
+            detailedCopyCapture: { [weak self] request in
+                guard let self else { return InternalReadResponse(status: .cancelled) }
+                return await self.captureAutomaticCopy(request)
+            },
+            diagnostics: diagnostics
+        )
+    }
+
+    func captureAutomaticCopy(_ request: CopyRequest) async -> InternalReadResponse {
+        let copyTarget = activeCopyTarget
+        let config = configuration
+        return await AutomaticCopyCapture.captureResponse(
+            configuration: config,
+            coordinator: pasteboardCoordinator,
+            request: request,
+            pasteboard: config.pasteboard,
+            frontmostPID: { copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) },
+            menuState: { [menuProbe, config] pid in
+                await menuProbe.settledState(for: pid, timeout: min(0.15, config.axReadTimeout))
+            },
+            overlayPresent: { [weak self] in
+                guard let self else { return true }
+                return self.isOverlayPresent(NSEvent.mouseLocation)
+            },
+            targetStillActive: {
+                guard copyTarget.isCurrentlyNonActivating,
+                      let token = copyTarget.currentToken else { return true }
+                guard let expectedPID = copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) else {
+                    return false
+                }
+                guard let focused = await copyTarget.focusedAppProvider() else {
+                    copyTarget.setFocusedValid(false, for: token)
+                    return false
+                }
+                let ok = focused.processIdentifier == expectedPID
+                if !ok { copyTarget.setFocusedValid(false, for: token) }
+                return ok
+            },
+            safetyDecisionProvider: { [weak self] in
+                guard let self else { return .deniedByAccessPolicy }
+                return self.captureSafetyDecision()
+            },
+            diagnostics: diagnostics
+        )
     }
 
     deinit {
@@ -421,6 +442,29 @@ internal final class OpenSelectionMonitor {
     private func isBundleExcluded(_ bundleID: String?) -> Bool {
         guard let bundleID else { return false }
         return configuration.excludedBundleIDs.contains(bundleID)
+    }
+
+    private func evaluateCopyFallbackGate(at point: CGPoint) -> CopyFallbackGateResult {
+        guard !isOverlayPresent(point) else {
+            return .blocked(.overlayActive, overlayPresent: true)
+        }
+        let safety = captureSafetyDecision()
+        switch safety {
+        case .deniedByAccessPolicy:
+            return .blocked(.pasteboardDenied)
+        case .blockedBySlowTypes:
+            return .blocked(.slowPasteboard)
+        case .allowed, .allowedWithSlowTypes:
+            guard canSnapshotPasteboard() else { return .blocked(.copyBlocked) }
+            return .allowed
+        }
+    }
+
+    private func makeCopyFallbackGate(at point: CGPoint) -> CopyFallbackGate {
+        { [weak self] in
+            guard let self else { return .blocked(.cancelled) }
+            return self.evaluateCopyFallbackGate(at: point)
+        }
     }
 
     private func resolveActiveApp(fallback: NSRunningApplication?) async -> (app: NSRunningApplication, verifiedFocused: Bool)? {
@@ -959,15 +1003,12 @@ internal final class OpenSelectionMonitor {
             let isCopyOnly = rule.capture.preferCopy && !rule.capture.allowed.contains(.accessibility)
             let isBrowser = AppCatalog.isBrowser(bundleID: activeApp.bundleIdentifier)
             let copyFallbackAllowed = !rule.capture.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
-            let overlayPresent = self.isOverlayPresent(cursor)
-            let copyFallbackEligible = copyFallbackAllowed
-                && !overlayPresent
-                && (hasTextCue || isCopyOnly || isBrowser)
-            let copySafety = copyFallbackEligible ? self.captureSafetyDecision() : nil
-            let copyAllowedBySafety = (copySafety?.allowsCapture ?? false) && self.canSnapshotPasteboard()
-            let copyFallback: CopyFallbackMode = (copyFallbackEligible && copyAllowedBySafety)
-                ? .automatic
-                : .disabled
+            let copyGestureEligible = hasTextCue || isCopyOnly || isBrowser
+            let copyFallbackEligible = copyFallbackAllowed && copyGestureEligible
+            let copyFallback: CopyFallbackMode = copyFallbackEligible ? .automatic : .disabled
+            let copyFallbackGate: CopyFallbackGate? = copyFallbackEligible
+                ? self.makeCopyFallbackGate(at: cursor)
+                : nil
 
             let options = InternalReadOptions(
                 trigger: clickCount >= 2 ? .doubleClick : .dragEnd,
@@ -981,6 +1022,7 @@ internal final class OpenSelectionMonitor {
                 gate: rule.gate,
                 cursor: retrievalCursor,
                 options: options,
+                copyFallbackGate: copyFallbackGate,
                 diagnostics: self.diagnostics
             )
             if Task.isCancelled || self.pressGeneration != generation {
@@ -999,12 +1041,7 @@ internal final class OpenSelectionMonitor {
                 return
             }
 
-            let adjusted = Self.preservingCopyBlockReason(
-                response,
-                overlayPresent: copyFallbackAllowed && overlayPresent,
-                copySafety: copySafety
-            )
-            _ = self.deliverResponse(adjusted, app: activeTargetApp, gesture: gesture, anchor: cursor)
+            _ = self.deliverResponse(response, app: activeTargetApp, gesture: gesture, anchor: cursor)
         }
     }
 
@@ -1078,13 +1115,10 @@ internal final class OpenSelectionMonitor {
             }
 
             let copyFallbackAllowed = !rule.capture.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
-            let overlayPresent = self.isOverlayPresent(mousePoint)
-            let copyFallbackEligible = copyFallbackAllowed && !overlayPresent
-            let copySafety = copyFallbackEligible ? self.captureSafetyDecision() : nil
-            let copyAllowedBySafety = (copySafety?.allowsCapture ?? false) && self.canSnapshotPasteboard()
-            let copyFallback: CopyFallbackMode = (copyFallbackEligible && copyAllowedBySafety)
-                ? .automatic
-                : .disabled
+            let copyFallback: CopyFallbackMode = copyFallbackAllowed ? .automatic : .disabled
+            let copyFallbackGate: CopyFallbackGate? = copyFallbackAllowed
+                ? self.makeCopyFallbackGate(at: mousePoint)
+                : nil
 
             let cursorClass = self.currentCursorProvider()
             let options = InternalReadOptions(
@@ -1099,6 +1133,7 @@ internal final class OpenSelectionMonitor {
                 gate: rule.gate,
                 cursor: cursorClass,
                 options: options,
+                copyFallbackGate: copyFallbackGate,
                 diagnostics: self.diagnostics
             )
             if Task.isCancelled || self.pressGeneration != generation {
@@ -1115,12 +1150,7 @@ internal final class OpenSelectionMonitor {
                 isSelectAll: isSelectAll,
                 mouseLocation: self.currentMouseLocation()
             )
-            let adjusted = Self.preservingCopyBlockReason(
-                response,
-                overlayPresent: copyFallbackAllowed && overlayPresent,
-                copySafety: copySafety
-            )
-            _ = self.deliverResponse(adjusted, app: targetApp, gesture: gesture, anchor: anchor)
+            _ = self.deliverResponse(response, app: targetApp, gesture: gesture, anchor: anchor)
         }
     }
 

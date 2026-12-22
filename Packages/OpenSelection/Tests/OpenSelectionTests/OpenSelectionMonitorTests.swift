@@ -506,6 +506,419 @@ final class OpenSelectionMonitorTests: XCTestCase {
         )
     }
 
+    private func axFirstRule() -> AppRule {
+        AppRule(
+            capture: CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false),
+            gate: .lenient
+        )
+    }
+
+    func testAXFirstSuccessSkipsOverlayAndPasteboardSafetyProbes() async {
+        var overlayCalls = 0
+        var safetyCalls = 0
+        var snapshotCalls = 0
+        let monitor = makeMonitor(rule: { _, _ in self.axFirstRule() })
+        monitor.frontmostAppProvider = { .current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.currentCursorProvider = { .beam }
+        monitor.isOverlayPresent = { _ in overlayCalls += 1; return false }
+        monitor.captureSafetyDecision = { safetyCalls += 1; return .allowed }
+        monitor.canSnapshotPasteboard = { snapshotCalls += 1; return true }
+        monitor.coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.textTarget(selectedText: "AX success") },
+            copyCapture: { _ in
+                XCTFail("AX success must not attempt copy fallback")
+                return nil
+            }
+        )
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        if case .selected(let selection) = received?.outcome {
+            XCTAssertEqual(selection.text, "AX success")
+        } else {
+            XCTFail("Expected AX selection, got \(String(describing: received?.outcome))")
+        }
+        XCTAssertEqual(overlayCalls, 0)
+        XCTAssertEqual(safetyCalls, 0)
+        XCTAssertEqual(snapshotCalls, 0)
+    }
+
+    func testKeyboardAXFirstSuccessSkipsOverlayAndPasteboardSafetyProbes() async {
+        var overlayCalls = 0
+        var safetyCalls = 0
+        var snapshotCalls = 0
+        let monitor = makeMonitor(rule: { _, _ in self.axFirstRule() })
+        monitor.keyboardDebounceNanoseconds = 1_000_000
+        monitor.frontmostAppProvider = { .current }
+        monitor.isOverlayPresent = { _ in overlayCalls += 1; return false }
+        monitor.captureSafetyDecision = { safetyCalls += 1; return .allowed }
+        monitor.canSnapshotPasteboard = { snapshotCalls += 1; return true }
+        monitor.coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.textTarget(selectedText: "AX keyboard success") },
+            copyCapture: { _ in
+                XCTFail("AX success must not attempt copy fallback")
+                return nil
+            }
+        )
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+        monitor.handleKeyDown(keyCode: 0x00, flags: [.command])
+        await monitor.debounceTask?.value
+
+        if case .selected(let selection) = received?.outcome {
+            XCTAssertEqual(selection.text, "AX keyboard success")
+        } else {
+            XCTFail("Expected AX keyboard selection, got \(String(describing: received?.outcome))")
+        }
+        XCTAssertEqual(overlayCalls, 0)
+        XCTAssertEqual(safetyCalls, 0)
+        XCTAssertEqual(snapshotCalls, 0)
+    }
+
+    func testDeferredCopyGatePreservesOverlayBlockReason() async {
+        var overlayCalls = 0
+        var safetyCalls = 0
+        var snapshotCalls = 0
+        let monitor = makeMonitor(rule: { _, _ in self.axFirstRule() })
+        monitor.frontmostAppProvider = { .current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.currentCursorProvider = { .beam }
+        monitor.isOverlayPresent = { _ in overlayCalls += 1; return true }
+        monitor.captureSafetyDecision = { safetyCalls += 1; return .allowed }
+        monitor.canSnapshotPasteboard = { snapshotCalls += 1; return true }
+        monitor.coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.textTarget(role: "AXGroup", selectedText: "") },
+            copyCapture: { _ in
+                XCTFail("Overlay must suppress copy fallback")
+                return nil
+            }
+        )
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.outcome, .blocked(.overlayActive))
+        XCTAssertEqual(overlayCalls, 1)
+        XCTAssertEqual(safetyCalls, 0)
+        XCTAssertEqual(snapshotCalls, 0)
+    }
+
+    func testDeferredCopyGatePreservesPasteboardBlockReasons() async {
+        let cases: [(PasteboardCopySafety.CaptureDecision, BlockReason)] = [
+            (.deniedByAccessPolicy, .pasteboardDenied),
+            (.blockedBySlowTypes([.pdf]), .slowPasteboard)
+        ]
+        for (decision, expected) in cases {
+            var overlayCalls = 0
+            var safetyCalls = 0
+            var snapshotCalls = 0
+            let monitor = makeMonitor(rule: { _, _ in self.axFirstRule() })
+            monitor.frontmostAppProvider = { .current }
+            monitor.isSystemChrome = { _ in false }
+            monitor.currentCursorProvider = { .beam }
+            monitor.isOverlayPresent = { _ in overlayCalls += 1; return false }
+            monitor.captureSafetyDecision = { safetyCalls += 1; return decision }
+            monitor.canSnapshotPasteboard = { snapshotCalls += 1; return true }
+            monitor.coordinator = SelectionRetrievalCoordinator(
+                inspect: { Self.textTarget(role: "AXGroup", selectedText: "") },
+                copyCapture: { _ in
+                    XCTFail("Blocked pasteboard gate must suppress copy fallback")
+                    return nil
+                }
+            )
+
+            var received: SelectionEvent?
+            monitor.onEvent = { received = $0 }
+            monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+            monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+            await monitor.debounceTask?.value
+
+            XCTAssertEqual(received?.outcome, .blocked(expected))
+            XCTAssertEqual(overlayCalls, 1)
+            XCTAssertEqual(safetyCalls, 1)
+            XCTAssertEqual(snapshotCalls, 0)
+        }
+    }
+
+    func testCopyFallbackGateChecksOverlaySafetyAndSnapshotOncePerGateEvaluation() async {
+        var overlayCalls = 0
+        var safetyCalls = 0
+        let monitor = makeMonitor(rule: { _, _ in self.axFirstRule() })
+        monitor.frontmostAppProvider = { .current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.currentCursorProvider = { .beam }
+        monitor.isOverlayPresent = { _ in overlayCalls += 1; return false }
+        monitor.captureSafetyDecision = { safetyCalls += 1; return .allowed }
+        monitor.coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.textTarget(role: "AXGroup", selectedText: "") },
+            copyCapture: { _ in CapturedSelection(text: "copied fallback", strategy: .keyboardCopy) }
+        )
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        if case .selected(let selection) = received?.outcome {
+            XCTAssertEqual(selection.text, "copied fallback")
+        } else {
+            XCTFail("Expected copy fallback selection, got \(String(describing: received?.outcome))")
+        }
+        XCTAssertEqual(overlayCalls, 1)
+        XCTAssertEqual(safetyCalls, 1, "the deferred gate must evaluate its probes once")
+    }
+
+    func testOverlayBlockedCopyFirstRuleStillFallsBackToAXRead() async {
+        var overlayCalls = 0
+        let monitor = makeMonitor(rule: { _, _ in
+            AppRule(
+                capture: CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: true),
+                gate: .lenient
+            )
+        })
+        monitor.frontmostAppProvider = { .current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.currentCursorProvider = { .beam }
+        monitor.isOverlayPresent = { _ in overlayCalls += 1; return true }
+        monitor.captureSafetyDecision = { .allowed }
+        monitor.coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.textTarget(selectedText: "AX fallback text") },
+            copyCapture: { _ in
+                XCTFail("Overlay must suppress copy fallback")
+                return nil
+            }
+        )
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        if case .selected(let selection) = received?.outcome {
+            XCTAssertEqual(selection.text, "AX fallback text")
+        } else {
+            XCTFail("Expected AX fallback selection, got \(String(describing: received?.outcome))")
+        }
+        XCTAssertEqual(overlayCalls, 1)
+    }
+
+    func testCopyOnlyRuleWithOverlayOrSafetyBlockedStillReturnsAXText() async {
+        let cases: [(Bool, PasteboardCopySafety.CaptureDecision)] = [
+            (true, .allowed),
+            (false, .deniedByAccessPolicy),
+            (false, .blockedBySlowTypes([.pdf]))
+        ]
+        for (overlayPresent, decision) in cases {
+            let monitor = makeMonitor(rule: { _, _ in
+                AppRule(
+                    capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true),
+                    gate: .lenient
+                )
+            })
+            monitor.frontmostAppProvider = { .current }
+            monitor.isSystemChrome = { _ in false }
+            monitor.currentCursorProvider = { .beam }
+            monitor.isOverlayPresent = { _ in overlayPresent }
+            monitor.captureSafetyDecision = { decision }
+            monitor.coordinator = SelectionRetrievalCoordinator(
+                inspect: { Self.textTarget(selectedText: "AX copy-only text") },
+                copyCapture: { _ in
+                    XCTFail("Blocked copy gate must suppress copy fallback")
+                    return nil
+                }
+            )
+
+            var received: SelectionEvent?
+            monitor.onEvent = { received = $0 }
+            monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+            monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+            await monitor.debounceTask?.value
+
+            if case .selected(let selection) = received?.outcome {
+                XCTAssertEqual(selection.text, "AX copy-only text")
+            } else {
+                XCTFail("Expected AX fallback for copy-only rule, got \(String(describing: received?.outcome))")
+            }
+        }
+    }
+
+    func testCanSnapshotPasteboardSeamStillBlocksCopyFallback() async {
+        var snapshotCalls = 0
+        let monitor = makeMonitor(rule: { _, _ in self.axFirstRule() })
+        monitor.frontmostAppProvider = { .current }
+        monitor.isSystemChrome = { _ in false }
+        monitor.currentCursorProvider = { .beam }
+        monitor.isOverlayPresent = { _ in false }
+        monitor.captureSafetyDecision = { .allowed }
+        monitor.canSnapshotPasteboard = { snapshotCalls += 1; return false }
+        monitor.coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.textTarget(role: "AXGroup", selectedText: "") },
+            copyCapture: { _ in
+                XCTFail("Snapshot gate must suppress copy fallback")
+                return nil
+            }
+        )
+
+        var received: SelectionEvent?
+        monitor.onEvent = { received = $0 }
+        monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await monitor.debounceTask?.value
+
+        XCTAssertEqual(received?.outcome, .blocked(.copyBlocked))
+        XCTAssertEqual(snapshotCalls, 1)
+    }
+
+    func testCaptureAutomaticCopyRechecksOverlayLiveDuringMenuWait() async {
+        let board = NSPasteboard(name: NSPasteboard.Name("com.openselection.tests.monitor-overlay.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("Original", forType: .string)
+        let initialChangeCount = board.changeCount
+        let entered = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        let probe = CopyMenuProbe(discover: { _, _, _ in
+            entered.signal()
+            _ = proceed.wait(timeout: .now() + 2)
+            return .found(AXUIElementCreateApplication(42), isEnabled: true)
+        })
+        let monitor = OpenSelectionMonitor(
+            configuration: InternalConfiguration(pasteboard: board),
+            pasteboardCoordinator: PasteboardCoordinator(),
+            menuProbe: probe,
+            gestures: [.drag]
+        )
+        monitor.frontmostAppProvider = { StubRunningApp(bundleID: "com.example.editor", pid: 42) }
+        final class Flag: @unchecked Sendable {
+            var value = false
+        }
+        let overlay = Flag()
+        monitor.isOverlayPresent = { _ in overlay.value }
+        DispatchQueue.global().async {
+            entered.wait()
+            Task { @MainActor in
+                overlay.value = true
+                proceed.signal()
+            }
+        }
+        var triggered = false
+        let request = CopyRequest(
+            trigger: { triggered = true },
+            evidence: CopyEvidence(.test, .weak)
+        )
+        let response = await monitor.captureAutomaticCopy(request)
+        XCTAssertEqual(response.status, .overlayActive)
+        XCTAssertFalse(triggered)
+        XCTAssertEqual(board.changeCount, initialChangeCount)
+        XCTAssertEqual(board.string(forType: .string), "Original")
+    }
+
+    func testCaptureAutomaticCopyRechecksSafetyLiveBeforeSnapshot() async {
+        let cases: [(PasteboardCopySafety.CaptureDecision, InternalReadStatus)] = [
+            (.deniedByAccessPolicy, .pasteboardDenied),
+            (.blockedBySlowTypes([.pdf]), .slowPasteboard)
+        ]
+        for (blockedDecision, expectedStatus) in cases {
+            let board = NSPasteboard(name: NSPasteboard.Name("com.openselection.tests.monitor-safety.\(UUID().uuidString)"))
+            defer { board.releaseGlobally() }
+            board.setString("Original", forType: .string)
+            let initialChangeCount = board.changeCount
+            let entered = DispatchSemaphore(value: 0)
+            let proceed = DispatchSemaphore(value: 0)
+            let probe = CopyMenuProbe(discover: { _, _, _ in
+                entered.signal()
+                _ = proceed.wait(timeout: .now() + 2)
+                return .found(AXUIElementCreateApplication(42), isEnabled: true)
+            })
+            let pbCoordinator = PasteboardCoordinator()
+            let monitor = OpenSelectionMonitor(
+                configuration: InternalConfiguration(pasteboard: board),
+                pasteboardCoordinator: pbCoordinator,
+                menuProbe: probe,
+                gestures: [.drag]
+            )
+            monitor.frontmostAppProvider = { StubRunningApp(bundleID: "com.example.editor", pid: 42) }
+            monitor.isOverlayPresent = { _ in false }
+            final class SafetyBox: @unchecked Sendable {
+                var decision: PasteboardCopySafety.CaptureDecision = .allowed
+            }
+            let safety = SafetyBox()
+            monitor.captureSafetyDecision = { safety.decision }
+            DispatchQueue.global().async {
+                entered.wait()
+                Task { @MainActor in
+                    safety.decision = blockedDecision
+                    proceed.signal()
+                }
+            }
+            var triggered = false
+            let request = CopyRequest(
+                trigger: { triggered = true },
+                evidence: CopyEvidence(.test, .weak)
+            )
+            let response = await monitor.captureAutomaticCopy(request)
+            XCTAssertEqual(response.status, expectedStatus)
+            XCTAssertFalse(triggered)
+            XCTAssertEqual(pbCoordinator.snapshotCaptureCount, 0)
+            XCTAssertEqual(board.changeCount, initialChangeCount)
+            XCTAssertEqual(board.string(forType: .string), "Original")
+        }
+    }
+
+    func testNoCopyPolicyAndIneligibleGestureSkipCopyGateProbes() async {
+        var noCopyProbes = 0
+        let noCopyMonitor = makeMonitor(rule: { _, _ in
+            AppRule(capture: CapturePolicy(allowed: [.accessibility], preferCopy: false), gate: .lenient)
+        })
+        noCopyMonitor.frontmostAppProvider = { .current }
+        noCopyMonitor.isSystemChrome = { _ in false }
+        noCopyMonitor.currentCursorProvider = { .beam }
+        noCopyMonitor.isOverlayPresent = { _ in noCopyProbes += 1; return false }
+        noCopyMonitor.captureSafetyDecision = { noCopyProbes += 1; return .allowed }
+        noCopyMonitor.canSnapshotPasteboard = { noCopyProbes += 1; return true }
+        noCopyMonitor.coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.textTarget(role: "AXGroup", selectedText: "") },
+            copyCapture: { _ in
+                XCTFail("Rule without copy capability must not attempt copy")
+                return nil
+            }
+        )
+        noCopyMonitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        noCopyMonitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await noCopyMonitor.debounceTask?.value
+        XCTAssertEqual(noCopyProbes, 0)
+
+        var arrowProbes = 0
+        let arrowMonitor = makeMonitor(rule: { _, _ in self.axFirstRule() })
+        arrowMonitor.frontmostAppProvider = { .current }
+        arrowMonitor.isSystemChrome = { _ in false }
+        arrowMonitor.currentCursorProvider = { .arrow }
+        arrowMonitor.isOverlayPresent = { _ in arrowProbes += 1; return false }
+        arrowMonitor.captureSafetyDecision = { arrowProbes += 1; return .allowed }
+        arrowMonitor.canSnapshotPasteboard = { arrowProbes += 1; return true }
+        arrowMonitor.coordinator = SelectionRetrievalCoordinator(
+            inspect: { Self.textTarget(role: "AXGroup", selectedText: "") },
+            copyCapture: { _ in
+                XCTFail("Gesture ineligible for copy fallback must not attempt copy")
+                return nil
+            }
+        )
+        arrowMonitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+        arrowMonitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+        await arrowMonitor.debounceTask?.value
+        XCTAssertEqual(arrowProbes, 0)
+    }
+
     func testInvalidateDeliveredSelectionEmitsProgrammaticEmptyOnce() {
         let monitor = OpenSelectionMonitor(
             configuration: .default,
