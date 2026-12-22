@@ -62,6 +62,14 @@ public final class ActionUsageStore {
         settingsStore.set(.actionUsageRecency, value: cached)
     }
 
+    /// Test-isolation hook: cancels delayed writes and clears memory without touching preferences.
+    internal func resetForTesting() {
+        flushTask?.cancel()
+        flushTask = nil
+        hasPendingWrite = false
+        cached = [:]
+    }
+
     private func scheduleFlush() {
         hasPendingWrite = true
         flushTask?.cancel()

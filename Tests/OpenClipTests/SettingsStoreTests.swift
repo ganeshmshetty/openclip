@@ -187,6 +187,14 @@ final class SettingsStoreTests: XCTestCase {
     // MARK: - Read and metadata caching
 
     @MainActor
+    func testMissingKeyReturnsEachCallersDefault() {
+        let first = SettingKey<String>("test.shared.missing.default", defaultValue: "first")
+        let second = SettingKey<String>("test.shared.missing.default", defaultValue: "second")
+        XCTAssertEqual(store.get(first), "first")
+        XCTAssertEqual(store.get(second), "second")
+    }
+
+    @MainActor
     func testCachesSetScalarAndOptionalDataReads() {
         let setKey = SettingKey<Set<String>>("test.cache.set", defaultValue: [])
         let scalarKey = SettingKey<Int>("test.cache.int", defaultValue: 0)
