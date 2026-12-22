@@ -218,4 +218,89 @@ final class SubBarStateTests: XCTestCase {
         )
         XCTAssertTrue(subBar.isImmediateNeighbor(actionIndex: reported.last?.slotIndex ?? -1))
     }
+
+    @MainActor
+    func testSubBarControllerReusesHostingViewAndClearsGroupStateAcrossHideShow() async throws {
+        let settings = MemorySettingsStore()
+        settings.set(.popupPageSize, value: 2)
+        let modeStore = PopupModeStore()
+        let controller = SubBarPanelController()
+        defer { controller.hide() }
+        let firstGroup = GroupAction(
+            id: "group.first",
+            title: "First",
+            icon: .symbol("folder"),
+            chrome: ActionChrome(popupBehavior: .showSubActions)
+        )
+        let firstChildren = (0..<6).map { DummySubAction(id: "group.first.\($0)", title: "First \($0)") }
+        let secondGroup = GroupAction(
+            id: "group.second",
+            title: "Second",
+            icon: .symbol("folder"),
+            chrome: ActionChrome(popupBehavior: .showSubActions)
+        )
+        let secondChildren = (0..<6).map { DummySubAction(id: "group.second.\($0)", title: "Second \($0)") }
+        let context = ActionContext(selection: SelectionContext(text: "hello"))
+        var changedPages: [Int] = []
+
+        func show(_ group: GroupAction, _ children: [DummySubAction]) {
+            controller.show(
+                for: group,
+                parentIndex: 0,
+                subActions: children,
+                parentButtonScreenFrame: CGRect(x: 120, y: 120, width: 39, height: 34),
+                isPinned: false,
+                effectiveTheme: "classic",
+                effectiveColorScheme: .light,
+                scale: 1,
+                context: context,
+                presenter: ActionCustomizationManager.shared,
+                modeStore: modeStore,
+                settingsStore: settings,
+                onResult: { _ in },
+                onRunAI: { _ in },
+                onRunLoadingAction: { _, _ in },
+                onWillPerformAction: { _, _ in true },
+                onActionPerformed: { _ in },
+                onClickIntent: { .primary },
+                onPageChanged: { changedPages.append($0) }
+            )
+        }
+
+        show(firstGroup, firstChildren)
+        let hosting = controller.panel.contentView
+        XCTAssertTrue(hosting is SubBarPanel.ContentView)
+        XCTAssertEqual(controller.activeState?.groupID, firstGroup.id)
+        XCTAssertEqual(modeStore.subBarNavigationLayout.groupID, firstGroup.id)
+        XCTAssertEqual(modeStore.subBarNavigationLayout.slots.map(\.actionID), firstChildren.map(\.id))
+        let firstPresentation = controller.spacePresentationID
+
+        try await Task.sleep(for: .milliseconds(100))
+        modeStore.requestPageStep(.next, on: .subBar)
+        let deadline = Date().addingTimeInterval(2)
+        while changedPages.isEmpty && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(changedPages, [1], "first sub-bar must paginate from page zero to page one")
+
+        controller.hide()
+        XCTAssertNil(controller.activeState)
+        XCTAssertTrue(controller.panel.contentView === hosting, "hide must keep the persistent sub-bar hosting view")
+
+        show(secondGroup, secondChildren)
+        XCTAssertTrue(controller.panel.contentView === hosting, "show must reuse the persistent sub-bar hosting view")
+        XCTAssertEqual(controller.activeState?.groupID, secondGroup.id)
+        XCTAssertEqual(controller.activeState?.subActionIDs, secondChildren.map(\.id))
+        XCTAssertEqual(modeStore.subBarNavigationLayout.groupID, secondGroup.id)
+        XCTAssertEqual(modeStore.subBarNavigationLayout.slots.map(\.actionID), secondChildren.map(\.id))
+        XCTAssertNotEqual(controller.spacePresentationID, firstPresentation)
+
+        try await Task.sleep(for: .milliseconds(100))
+        modeStore.requestPageStep(.next, on: .subBar)
+        let secondDeadline = Date().addingTimeInterval(2)
+        while changedPages.count < 2 && Date() < secondDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(changedPages, [1, 1], "second sub-bar must start on page zero instead of keeping the previous page")
+    }
 }

@@ -16,6 +16,7 @@ import OpenSelection
 @MainActor
 public class PopupWindowController {
     var panel: PopupPanel?
+    private var hostingView: PopupPanel.ContentView?
     // Re-shows keep the AI session but invalidate pending Space recovery from an earlier presentation.
     private(set) var presentationAttemptID = UUID()
     private var didAttemptSpaceRecovery = false
@@ -48,13 +49,13 @@ public class PopupWindowController {
 
     private var hoveredAction: (any Action)?
     /// Stable ID of the hovered main-bar control (action ID, `"bar.search"`, or `"bar.chevron.*"`).
-    private var hoveredBarTargetID: String?
+    private(set) var hoveredBarTargetID: String?
     /// Left-to-right visual slot index of the hovered main-bar control, matching `ActiveSubGroupState.parentIndex`.
     private var hoveredBarSlotIndex: Int?
     /// Latest rendered button frames keyed by target in `popupHoverSpace`, reported by `PopupView`.
-    private var barHoverFrames: [PopupHoverTarget: CGRect] = [:]
+    private(set) var barHoverFrames: [PopupHoverTarget: CGRect] = [:]
     /// Latest page index rendered by `PopupView` so double-tap and chevron clicks stay in sync.
-    private var lastVisibleMainBarPage: Int = 0
+    private(set) var lastVisibleMainBarPage: Int = 0
     /// Screen-space cursor location frozen on the last keyboard action so resize/page-shift relayout under a stationary pointer doesn't hijack focus.
     private var keyboardPointerFreezeOrigin: CGPoint? = nil
     private var commandHintsDelayTask: Task<Void, Never>?
@@ -548,11 +549,17 @@ public class PopupWindowController {
             }
         )
         syncPanelAppearance(panel)
-        let hosting = PopupPanel.ContentView(rootView: rootView)
+        let existingHosting = (panel.contentView as? PopupPanel.ContentView) ?? hostingView
+        let hosting = existingHosting ?? PopupPanel.ContentView(rootView: AnyView(rootView))
         hosting.onMouseMoved = { [weak self] in self?.handleTrackingMouseMoved() }
-        panel.contentView = hosting
-        panel.contentView?.layoutSubtreeIfNeeded()
-        let size = sanitizedPopupSize(panel.contentView?.fittingSize)
+        hostingView = hosting
+        let wasAttached = panel.contentView === hosting
+        hosting.rootView = AnyView(rootView.id(aiSession))
+        if !wasAttached {
+            panel.contentView = hosting
+            hosting.layoutSubtreeIfNeeded()
+        }
+        let size = sanitizedPopupSize(hosting.fittingSize)
 
         // Card direction from the real screen position and the rendered panel size.
         let calculatedFrame = PopupPositioner.calculateFrame(
