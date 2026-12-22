@@ -1395,7 +1395,7 @@ public struct ActionEditorPage: View {
     }
 
     private func loadManifestAndScriptState() async {
-        guard !isCustomAction, !isBuiltin, !isAIPreset else { return }
+        guard !(action is CustomAction), !isBuiltin, !isAIPreset else { return }
         let action = self.action
         let loaded = await Task.detached(priority: .userInitiated) { () -> (LocatedManifest?, Bool) in
             let state = Self.locateManifest(for: action)

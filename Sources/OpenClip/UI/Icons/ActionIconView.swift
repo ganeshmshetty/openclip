@@ -306,9 +306,10 @@ private struct BoundedRemoteActionIconView: View {
             }
         }
         .task(id: url.absoluteString) {
+            image = nil
+            failed = false
             if let cached = BoundedRemoteActionIconCache.shared.image(for: url) {
                 image = cached
-                failed = false
                 return
             }
             do {
@@ -319,10 +320,12 @@ private struct BoundedRemoteActionIconView: View {
                     image = decoded
                     failed = false
                 } else {
+                    image = nil
                     failed = true
                 }
             } catch {
                 guard !Task.isCancelled else { return }
+                image = nil
                 failed = true
             }
         }
@@ -332,6 +335,7 @@ private struct BoundedRemoteActionIconView: View {
 private struct AsyncLocalActionIconView: View {
     let url: URL
     let targetDimension: CGFloat
+    @ObservedObject private var cache = LocalIconCache.shared
     @State private var image: NSImage?
     @State private var failed = false
 
@@ -349,13 +353,16 @@ private struct AsyncLocalActionIconView: View {
                     .opacity(failed ? 1 : 0.45)
             }
         }
-        .task(id: url.path) {
-            if let loaded = await LocalIconCache.shared.imageAsync(for: url) {
+        .task(id: "\(url.path)#\(cache.generation)") {
+            image = nil
+            failed = false
+            if let loaded = await cache.imageAsync(for: url) {
                 guard !Task.isCancelled else { return }
                 image = loaded
                 failed = false
             } else {
                 guard !Task.isCancelled else { return }
+                image = nil
                 failed = true
             }
         }

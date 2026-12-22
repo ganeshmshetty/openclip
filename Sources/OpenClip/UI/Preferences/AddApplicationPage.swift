@@ -140,6 +140,12 @@ public struct AddApplicationPage: View {
         .onChange(of: scanner.installedApps) { _, _ in
             rebuildAllApps()
         }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in
+            rebuildAllApps()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in
+            rebuildAllApps()
+        }
     }
 
     private var customEntry: some View {
