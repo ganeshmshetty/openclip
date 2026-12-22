@@ -28,6 +28,49 @@ final class AppRulesTests: XCTestCase {
         XCTAssertTrue(AppRules.matches(pattern: "*", app: cli))
     }
 
+    func testMatchesKeepsWildcardAndCaseInsensitiveScopedBehavior() {
+        XCTAssertTrue(AppRules.matches(pattern: "com.apple.Safari", bundleID: "com.apple.Safari"))
+        XCTAssertFalse(AppRules.matches(pattern: "com.apple.Safari", bundleID: "com.apple.Safari.Helper"))
+        XCTAssertTrue(AppRules.matches(pattern: "com.google.Chrome.*", bundleID: "com.google.Chrome"))
+        XCTAssertTrue(AppRules.matches(pattern: "com.google.Chrome.*", bundleID: "com.google.Chrome.canary"))
+        XCTAssertFalse(AppRules.matches(pattern: "com.google.Chrome.*", bundleID: "com.google.ChromeOther"))
+        XCTAssertTrue(AppRules.matches(pattern: "com.hnc.Discord*", bundleID: "com.hnc.DiscordCanary"))
+        XCTAssertFalse(AppRules.matches(pattern: "com.hnc.Discord*", bundleID: "com.hnc.Slack"))
+
+        let bundled = TargetApp(
+            bundleID: "com.example.App",
+            name: "Example",
+            executablePath: "/Applications/Alacritty.app/Contents/MacOS/Alacritty"
+        )
+        XCTAssertTrue(AppRules.matches(pattern: "process:ALACRITTY", app: bundled))
+        XCTAssertTrue(AppRules.matches(pattern: "process:alacritty", app: bundled))
+        XCTAssertTrue(AppRules.matches(pattern: "path:/applications/ALACRITTY.APP/*", app: bundled))
+        XCTAssertFalse(AppRules.matches(pattern: "path:/applications/other.app/*", app: bundled))
+        XCTAssertTrue(AppRules.matches(pattern: "com.example.App", app: bundled))
+
+        let nameOnly = TargetApp(bundleID: nil, name: "Alacritty")
+        XCTAssertTrue(AppRules.matches(pattern: "process:ALACRITTY", app: nameOnly))
+        XCTAssertFalse(AppRules.matches(pattern: "path:/applications/alacritty.app/*", app: nameOnly))
+        XCTAssertFalse(AppRules.matches(pattern: "com.example.App", app: nameOnly))
+        XCTAssertTrue(AppRules.matches(pattern: "*", app: nameOnly))
+    }
+
+    func testBuiltInRuleUsesExactAndWildcardPartitionsConsistently() {
+        XCTAssertTrue(AppRules.builtIn.rule(for: TargetApp(bundleID: "com.parallels.desktop")).isDisabled)
+        XCTAssertTrue(AppRules.builtIn.rule(for: TargetApp(bundleID: "com.parallels.desktop.console")).isDisabled)
+        XCTAssertEqual(
+            AppRules.builtIn.rule(for: TargetApp(bundleID: "com.google.Chrome.canary")).capture,
+            CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+        )
+        XCTAssertEqual(
+            AppRules.builtIn.rule(for: TargetApp(bundleID: "com.microsoft.Word")).capture,
+            CapturePolicy(allowed: [.script, .accessibility, .keyboardCopy], preferCopy: false)
+        )
+        XCTAssertTrue(AppRules.builtIn.rule(for: TargetApp(bundleID: "com.utmapp.UTM")).isDisabled)
+        XCTAssertEqual(AppRules.builtIn.rule(for: TargetApp(bundleID: "com.unknown.app")), .default)
+        XCTAssertEqual(AppRules.builtIn.rule(for: TargetApp(name: "Alacritty")), .default)
+    }
+
     func testIsBrowser() {
         XCTAssertTrue(AppCatalog.isBrowser(bundleID: "com.apple.Safari"))
         XCTAssertTrue(AppCatalog.isBrowser(bundleID: "com.google.Chrome.canary"))
