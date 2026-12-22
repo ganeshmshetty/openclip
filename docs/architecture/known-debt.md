@@ -187,6 +187,15 @@ areas; stale debt notes are worse than none.
   `onKeyUp` handler IDs, skips unchanged bindable ID sets, and enables/disables only deltas.
   `ScriptOutputSniffers` uses precompiled regular expressions, and `DefaultActionFactory` reads each
   script file once per action creation.
+- `TextLanguageDetector` samples at most 400 characters before scanning, uses the spell-only
+  `TextSpellChecking.firstCorrectlySpelledLanguage(for:)` path when appropriate, and runs
+  `NLLanguageRecognizer` off-main in `detectLanguageCode(for:)`. `OpenClipJSHost` computes
+  `textLanguage` only for scripts that reference it (including module sources scanned in the
+  package directory) and caches the result on the action context’s `VisibilityMemo`; detected
+  dates use `Date.ISO8601Format()` directly. Pasteboard `text`/`html`/`rtf` representations are
+  loaded lazily only when a script accesses them and are tied to the checked `changeCount`, so a
+  clipboard replacement returns empty rather than exposing new concealed contents; concealment and
+  `restrictedToPreview` guards remain intact.
 - Shell runtimes share one executor. `ScriptAction` script files and `CustomAction.shellScript`
   both run through `ShellProcessRunner` (one watchdog; `TimeoutFlag`/`OnceGate` live in
   `ShellProcessRunner.swift`) and translate stdout JSON via `ShellResultMapper`; `NSUserNotification`

@@ -23,6 +23,7 @@ public final class SystemTextSpellChecker: TextSpellChecking {
         let inputLanguages: (@MainActor (Set<String>) -> [String])?
         let unknownWordProbe: (@MainActor (String) -> String?)?
         let assess: (@MainActor (String, String, String?) -> SpellLanguageAssessment)?
+        let spellOnly: (@MainActor (String, String, String?) -> (wordCount: Int, misspelled: Bool))?
     }
 
     /// Whether `language` flags a nonsense probe. Languages that never do still report "not misspelled".
@@ -38,7 +39,7 @@ public final class SystemTextSpellChecker: TextSpellChecking {
     private let hooks: Hooks
 
     private init() {
-        self.hooks = Hooks(availableLanguages: nil, inputLanguages: nil, unknownWordProbe: nil, assess: nil)
+        self.hooks = Hooks(availableLanguages: nil, inputLanguages: nil, unknownWordProbe: nil, assess: nil, spellOnly: nil)
         inputSourcesObserver = DistributedNotificationCenter.default().addObserver(
             forName: Notification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String),
             object: nil,
@@ -55,13 +56,15 @@ public final class SystemTextSpellChecker: TextSpellChecking {
         availableLanguages: @escaping @MainActor () -> Set<String>,
         inputLanguages: @escaping @MainActor (Set<String>) -> [String],
         unknownWordProbe: @escaping @MainActor (String) -> String?,
-        assess: @escaping @MainActor (String, String, String?) -> SpellLanguageAssessment
+        assess: @escaping @MainActor (String, String, String?) -> SpellLanguageAssessment,
+        spellOnly: (@MainActor (String, String, String?) -> (wordCount: Int, misspelled: Bool))? = nil
     ) {
         self.hooks = Hooks(
             availableLanguages: availableLanguages,
             inputLanguages: inputLanguages,
             unknownWordProbe: unknownWordProbe,
-            assess: assess
+            assess: assess,
+            spellOnly: spellOnly
         )
     }
 
@@ -116,6 +119,65 @@ public final class SystemTextSpellChecker: TextSpellChecking {
         let value = usable.map { assess(text, language: $0, probe: probe) }
         assessmentCache = AssessmentCache(text: text, languages: usable, value: value)
         return value
+    }
+
+    public func firstCorrectlySpelledLanguage(for text: String) -> String? {
+        let available = currentAvailableLanguages()
+        let usable = Self.unique(preferredLanguages()).filter { Self.isAvailable($0, available: available) }
+        let probe = currentUnknownWordProbe(for: text)
+        if usable.isEmpty {
+            let checker = NSSpellChecker.shared
+            var wordCount = 0
+            let misspelledRange = checker.checkSpelling(
+                of: text,
+                startingAt: 0,
+                language: nil,
+                wrap: false,
+                inSpellDocumentWithTag: 0,
+                wordCount: &wordCount
+            )
+            let misspelled = misspelledRange.location != NSNotFound
+            let checked = dictionaryChecked(
+                wordCount: wordCount,
+                misspelled: misspelled,
+                hasCompletions: false,
+                language: nil,
+                probe: probe
+            )
+            guard checked && !misspelled else { return nil }
+            return preferredLanguages().first ?? "en"
+        }
+        for language in usable {
+            let misspelled: Bool
+            let wordCount: Int
+            if let hook = hooks.spellOnly {
+                let result = hook(text, language, probe)
+                wordCount = result.wordCount
+                misspelled = result.misspelled
+            } else {
+                let checker = NSSpellChecker.shared
+                var count = 0
+                let misspelledRange = checker.checkSpelling(
+                    of: text,
+                    startingAt: 0,
+                    language: language,
+                    wrap: false,
+                    inSpellDocumentWithTag: 0,
+                    wordCount: &count
+                )
+                wordCount = count
+                misspelled = misspelledRange.location != NSNotFound
+            }
+            let checked = dictionaryChecked(
+                wordCount: wordCount,
+                misspelled: misspelled,
+                hasCompletions: false,
+                language: language,
+                probe: probe
+            )
+            if checked && !misspelled { return language }
+        }
+        return nil
     }
 
     private func currentUnknownWordProbe(for text: String) -> String? {
