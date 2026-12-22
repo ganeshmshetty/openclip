@@ -35,18 +35,6 @@
             "value" : "OpenClip 需要控制其他 App 以執行你的 AppleScript 動作，並將結果貼回你正在使用的 App 中。"
           }
         },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenClip potřebuje ovládat jiné aplikace, aby mohl spouštět vaše akce AppleScript a vkládat výsledky zpět do aplikace, kterou jste používali."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenClip skal styre andre apps for at køre dine AppleScript-handlinger og indsætte resultater tilbage i den app, du bruger."
-          }
-        },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
@@ -77,52 +65,10 @@
             "value" : "OpenClip moet andere apps kunnen bedienen om je AppleScript-acties uit te voeren en resultaten terug te plakken in de app die je gebruikte."
           }
         },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenClip musi kontrolować inne aplikacje, aby uruchamiać Twoje akcje AppleScript i wklejać wyniki z powrotem do używanej aplikacji."
-          }
-        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "O OpenClip precisa controlar outros apps para executar suas ações AppleScript e colar os resultados de volta no app que você estava usando."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenClip trebuie să controleze alte aplicații pentru a rula acțiunile AppleScript și pentru a lipi rezultatele înapoi în aplicația pe care o folosești."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenClip необходимо управлять другими приложениями, чтобы запускать ваши действия AppleScript и вставлять результаты обратно в приложение, которое вы используете."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenClip potrebuje ovládať iné aplikácie, aby mohol spúšťať vaše akcie AppleScript a vkladať výsledky späť do aplikácie, ktorú používate."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenClip behöver styra andra appar för att köra dina AppleScript-åtgärder och klistra in resultat tillbaka i appen du använde."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenClip, AppleScript eylemlerinizi çalıştırmak ve sonuçları kullandığınız uygulamaya geri yapıştırmak için diğer uygulamaları denetlemelidir."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "OpenClip потрібно керувати іншими програмами, щоб запускати ваші дії AppleScript і вставляти результати назад у програму, якою ви користувалися."
           }
         }
       }
@@ -161,18 +107,6 @@
             "value" : "版權所有 © 2026 Ganesh M 及 OpenClip 貢獻者。採用 AGPL-3.0 授權。"
           }
         },
-        "cs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copyright © 2026 Ganesh M a přispěvatelé OpenClipu. Licence AGPL-3.0."
-          }
-        },
-        "da" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copyright © 2026 Ganesh M og OpenClip-bidragydere. Licenseret under AGPL-3.0."
-          }
-        },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
@@ -203,52 +137,10 @@
             "value" : "Copyright © 2026 Ganesh M en OpenClip-bijdragers. Gelicentieerd onder AGPL-3.0."
           }
         },
-        "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copyright © 2026 Ganesh M i współtwórcy OpenClip. Licencja AGPL-3.0."
-          }
-        },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copyright © 2026 Ganesh M e colaboradores do OpenClip. Licenciado sob AGPL-3.0."
-          }
-        },
-        "ro" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copyright © 2026 Ganesh M și contribuitorii OpenClip. Licențiat sub AGPL-3.0."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Авторские права © 2026 Ganesh M и участники OpenClip. Лицензия AGPL-3.0."
-          }
-        },
-        "sk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copyright © 2026 Ganesh M a prispievatelia OpenClip. Licencované pod AGPL-3.0."
-          }
-        },
-        "sv" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copyright © 2026 Ganesh M och OpenClip-bidragsgivare. Licensierad under AGPL-3.0."
-          }
-        },
-        "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Telif Hakkı © 2026 Ganesh M ve OpenClip Katkıda Bulunanlar. AGPL-3.0 lisanslıdır."
-          }
-        },
-        "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Авторське право © 2026 Ganesh M та учасники OpenClip. Ліцензія AGPL-3.0."
           }
         }
       }
