@@ -105,7 +105,9 @@ public final class OpenClipJSHost: @unchecked Sendable {
         }
 
         public static func read(from pasteboard: NSPasteboard = .general) -> PasteboardContent {
-            guard let items = pasteboard.pasteboardItems, let firstItem = items.first else {
+            let checkedChangeCount = pasteboard.changeCount
+            guard let items = pasteboard.pasteboardItems, let firstItem = items.first,
+                  pasteboard.changeCount == checkedChangeCount else {
                 return PasteboardContent()
             }
 
@@ -120,10 +122,14 @@ public final class OpenClipJSHost: @unchecked Sendable {
             let hasHtml = firstTypes.contains(.html)
             let hasRtf = firstTypes.contains(.rtf)
             let hasContent = firstTypes.contains(.string) || hasHtml || hasRtf
+            func readString(_ type: NSPasteboard.PasteboardType, expected: Bool) -> String {
+                guard expected, pasteboard.changeCount == checkedChangeCount else { return "" }
+                return pasteboard.string(forType: type) ?? ""
+            }
             let source = LazySource(
-                textReader: { pasteboard.string(forType: .string) ?? "" },
-                htmlReader: { hasHtml ? (pasteboard.string(forType: .html) ?? "") : "" },
-                rtfReader: { hasRtf ? (pasteboard.string(forType: .rtf) ?? "") : "" },
+                textReader: { readString(.string, expected: true) },
+                htmlReader: { readString(.html, expected: hasHtml) },
+                rtfReader: { readString(.rtf, expected: hasRtf) },
                 hasContent: hasContent,
                 hasHtml: hasHtml,
                 hasRtf: hasRtf,
@@ -295,6 +301,36 @@ public final class OpenClipJSHost: @unchecked Sendable {
 
     private static let textLanguageSlot = VisibilityMemo.Slot<CachedTextLanguage>("openclip.js.textLanguage.v1")
 
+    private static func scriptMayReadTextLanguage(_ request: Request) async -> Bool {
+        if request.scriptCode.contains("textLanguage") { return true }
+        guard let packageDirectory = request.packageDirectory else { return false }
+        return await Task.detached(priority: .utility) {
+            packageSourcesMayReadTextLanguage(in: packageDirectory)
+        }.value
+    }
+
+    private nonisolated static func packageSourcesMayReadTextLanguage(in directory: URL) -> Bool {
+        guard let enumerator = FileManager.default.enumerator(
+            at: directory,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
+        ) else { return false }
+        var inspected = 0
+        for case let fileURL as URL in enumerator {
+            guard inspected < 512 else { return true }
+            let ext = fileURL.pathExtension.lowercased()
+            guard ext.isEmpty || ext == "js" || ext == "cjs" || ext == "mjs" else { continue }
+            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  values.isRegularFile == true,
+                  values.isSymbolicLink != true,
+                  (values.fileSize ?? 0) <= 1_000_000,
+                  let source = try? String(contentsOf: fileURL, encoding: .utf8) else { continue }
+            inspected += 1
+            if source.contains("textLanguage") { return true }
+        }
+        return false
+    }
+
     private static func cachedTextLanguage(for request: Request) async -> String {
         if let cached = request.context.visibilityMemo.cached(textLanguageSlot) {
             return cached.code
@@ -306,10 +342,11 @@ public final class OpenClipJSHost: @unchecked Sendable {
 
     public func run(_ request: Request) async throws -> ActionResult {
         let session = self.session
-        // Compute text language only when the script may read it, off the main actor, and cache it
-        // on the presentation memo so repeated runs for the same selection skip recognition.
+        // Compute text language only when the entry script or a required module may read it,
+        // off the main actor, and cache it on the presentation memo so repeated runs for the same
+        // selection skip recognition.
         let textLanguage: String
-        if request.scriptCode.contains("textLanguage") {
+        if await Self.scriptMayReadTextLanguage(request) {
             textLanguage = await Self.cachedTextLanguage(for: request)
         } else {
             textLanguage = ""
