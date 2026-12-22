@@ -191,7 +191,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         var streamCalls: [Set<GestureOption>] = []
         var continuations: [AsyncStream<SelectionEvent>.Continuation] = []
         let streamTerminations = OSAllocatedUnfairLock(initialState: 0)
-        monitor.eventStreamFactory = { gestures, _, _, _ in
+        monitor.eventStreamFactory = { gestures, _, _, _, _ in
             streamCalls.append(gestures)
             return AsyncStream { continuation in
                 continuations.append(continuation)
@@ -551,13 +551,48 @@ final class MacSelectionMonitorTests: XCTestCase {
         XCTAssertTrue(monitor.shouldSuppress(for: "com.apple.TextEdit"))
     }
 
+    func testShouldMonitorReflectsPauseAndSuppressionChanges() async throws {
+        let store = MemorySettingsStore()
+        store.set(.isAppEnabled, value: true)
+        store.set(.isMouseHoldEnabled, value: false)
+        let monitor = makeMonitor(settingsStore: store)
+        monitor.now = { Date(timeIntervalSince1970: 1_000) }
+
+        var shouldMonitor: (@MainActor () -> Bool)?
+        var continuation: AsyncStream<SelectionEvent>.Continuation?
+        monitor.eventStreamFactory = { _, _, shouldMonitorProvider, _, _ in
+            shouldMonitor = shouldMonitorProvider
+            return AsyncStream { continuation = $0 }
+        }
+        defer {
+            monitor.stop()
+            continuation?.finish()
+        }
+
+        monitor.start()
+        try await waitUntil { shouldMonitor != nil }
+
+        XCTAssertEqual(shouldMonitor?(), true)
+
+        store.set(.pauseUntilTimestamp, value: 1_060)
+        XCTAssertEqual(shouldMonitor?(), false)
+        store.set(.pauseUntilTimestamp, value: 999)
+        XCTAssertEqual(shouldMonitor?(), true)
+
+        var suppressed = true
+        monitor.isSuppressed = { suppressed }
+        XCTAssertEqual(shouldMonitor?(), false)
+        suppressed = false
+        XCTAssertEqual(shouldMonitor?(), true)
+    }
+
     func testStartConsumesInjectedEventStreamAndStopCancels() async throws {
         let monitor = makeMonitor()
         let app = MockTestApp(bundleID: "com.apple.TextEdit", pid: 4242)
         monitor.frontmostAppProvider = { app }
 
         var continuationBox: AsyncStream<SelectionEvent>.Continuation?
-        monitor.eventStreamFactory = { _, _, _, _ in
+        monitor.eventStreamFactory = { _, _, _, _, _ in
             AsyncStream { continuation in
                 continuationBox = continuation
             }
@@ -582,7 +617,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.frontmostAppProvider = { app }
 
         var continuationBox: AsyncStream<SelectionEvent>.Continuation?
-        monitor.eventStreamFactory = { _, _, _, _ in
+        monitor.eventStreamFactory = { _, _, _, _, _ in
             AsyncStream { continuation in
                 continuationBox = continuation
             }
