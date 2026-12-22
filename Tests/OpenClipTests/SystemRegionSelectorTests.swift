@@ -36,6 +36,8 @@ final class SystemRegionSelectorTests: XCTestCase {
 
         let decoded = try XCTUnwrap(SystemRegionSelector.loadImage(url))
         try FileManager.default.removeItem(at: url)
+        XCTAssertEqual(decoded.width, width)
+        XCTAssertEqual(decoded.height, height)
 
         let readContext = try XCTUnwrap(CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8,
