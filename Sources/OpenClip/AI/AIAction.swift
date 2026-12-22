@@ -56,6 +56,6 @@ public struct AIAction: ConfigurableAction {
 
     @MainActor
     private func preset() -> AIActionPreset? {
-        AIServiceManager.shared.presets.first { $0.id == presetID }
+        AIServiceManager.shared.preset(id: presetID)
     }
 }
