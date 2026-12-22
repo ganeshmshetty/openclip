@@ -90,5 +90,5 @@ flowchart LR
 3. **No `switch action.id` string matching in UI.** Display formatting uses `ConfigurableAction.preferenceIconName` and `ActionChrome`.
 4. **Pure snippet parsing.** `OpenClipSnippetParser` is a plain string parser with no UI or `@MainActor` ties (it is nonisolated).
 5. **Pure layout math.** `PopupPositioner` is a static struct that computes panel coordinates and clamps them to screen edges.
-6. **Static previews don't share live state.** `PopupPreview` hardcodes a standard action set and passes its own `PopupHoverState()` and `isStatic: true` to `PopupView`, so it never shows the real popup's state and hovering it never leaks into the real popup.
+6. **Static previews don't share live state.** `PopupSwatch` uses a fixed action set and passes its own `PopupHoverState()` and `isStatic: true` to `PopupView`, so hovering the preview never reacts to, or leaks into, the real popup's shared state.
 7. **Standard windows unless a chrome-less card is the goal.** Preferences uses standard window chrome (`hiddenTitleBar` and `fullSizeContentView`) with `.glassSurface` content. Onboarding is a `.borderless` transparent window that redraws the card, border, and shadow itself.
