@@ -4,9 +4,9 @@ import XCTest
 
 @MainActor
 final class AIServiceManagerPresetCacheTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        TestIsolation.reset()
+    private func makeManager() -> (manager: AIServiceManager, store: MemorySettingsStore) {
+        let store = MemorySettingsStore()
+        return (AIServiceManager(settingsStore: store), store)
     }
 
     private func encoded(_ presets: [AIActionPreset]) throws -> String {
@@ -15,11 +15,7 @@ final class AIServiceManagerPresetCacheTests: XCTestCase {
     }
 
     func testPresetCacheUpdatesAfterSetterDirectPropertyAndSettingsStoreWrites() throws {
-        let manager = AIServiceManager.shared
-        let savedRaw = manager.actionPresetsJSON
-        defer {
-            DefaultSettingsStore.shared.set(.aiActionPresetsJSON, value: savedRaw)
-        }
+        let (manager, store) = makeManager()
 
         let alpha = AIActionPreset(id: "alpha", title: "Alpha", prompt: "p", isEnabled: true)
         manager.presets = [alpha]
@@ -34,18 +30,14 @@ final class AIServiceManagerPresetCacheTests: XCTestCase {
         XCTAssertNil(manager.preset(id: "alpha"))
 
         let gamma = AIActionPreset(id: "gamma", title: "Gamma", prompt: "p", isEnabled: true)
-        DefaultSettingsStore.shared.set(.aiActionPresetsJSON, value: try encoded([gamma]))
+        store.set(.aiActionPresetsJSON, value: try encoded([gamma]))
         XCTAssertEqual(manager.presets, [gamma])
         XCTAssertEqual(manager.preset(id: "gamma"), gamma)
         XCTAssertEqual(manager.preset(forActionID: "ai.preset.gamma"), gamma)
     }
 
     func testPresetCacheFallsBackToDefaultsOnEmptyOrCorruptJSON() throws {
-        let manager = AIServiceManager.shared
-        let savedRaw = manager.actionPresetsJSON
-        defer {
-            DefaultSettingsStore.shared.set(.aiActionPresetsJSON, value: savedRaw)
-        }
+        let (manager, store) = makeManager()
 
         manager.presets = [AIActionPreset(id: "custom", title: "Custom", prompt: "p")]
         manager.actionPresetsJSON = ""
@@ -53,22 +45,34 @@ final class AIServiceManagerPresetCacheTests: XCTestCase {
         XCTAssertEqual(manager.preset(id: "proofread")?.id, "proofread")
         XCTAssertNil(manager.preset(id: "custom"))
 
-        DefaultSettingsStore.shared.set(.aiActionPresetsJSON, value: "{not valid json")
+        store.set(.aiActionPresetsJSON, value: "{not valid json")
         XCTAssertEqual(manager.presets, AIServiceManager.defaultPresets)
         XCTAssertEqual(manager.preset(id: "rewrite")?.id, "rewrite")
     }
 
-    func testAIActionEnablementTracksPresetToggleAndGlobalAISwitch() {
-        let manager = AIServiceManager.shared
-        let savedRaw = manager.actionPresetsJSON
-        let savedAIEnabled = manager.isAIEnabled
-        defer {
-            DefaultSettingsStore.shared.set(.aiActionPresetsJSON, value: savedRaw)
-            manager.isAIEnabled = savedAIEnabled
-        }
+    func testDuplicatePresetIDsResolveAndUpdateFirstEntry() {
+        let (manager, _) = makeManager()
+        let first = AIActionPreset(id: "duplicate", title: "First", prompt: "p", isEnabled: true)
+        let second = AIActionPreset(id: "duplicate", title: "Second", prompt: "p", isEnabled: true)
+        manager.presets = [first, second]
 
+        XCTAssertEqual(manager.preset(id: "duplicate"), first)
+
+        var updated = first
+        updated.title = "Updated First"
+        updated.isEnabled = false
+        manager.updatePreset(updated)
+
+        XCTAssertEqual(manager.preset(id: "duplicate")?.title, "Updated First")
+        XCTAssertEqual(manager.preset(id: "duplicate")?.isEnabled, false)
+        XCTAssertEqual(manager.presets.map(\.title), ["Updated First", "Second"])
+    }
+
+    func testAIActionEnablementTracksPresetToggleAndGlobalAISwitch() {
+        let (manager, _) = makeManager()
         let context = ActionContext(selection: SelectionContext(text: "input"))
-        let action = AIAction(presetID: "toggle", title: "Toggle")
+        let action = AIAction(presetID: "toggle", title: "Toggle", manager: manager)
+
         manager.isAIEnabled = true
         manager.presets = [AIActionPreset(id: "toggle", title: "Toggle", prompt: "p", isEnabled: true)]
         XCTAssertTrue(action.isEnabled(for: context))
