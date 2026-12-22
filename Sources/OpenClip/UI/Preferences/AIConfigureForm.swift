@@ -439,6 +439,7 @@ public struct AIConfigureForm: View {
         cloudAPIKeyCommitTask = nil
         guard draftCloudAPIKey != aiManager.cloudAPIKey else { return }
         aiManager.cloudAPIKey = draftCloudAPIKey
+        draftCloudAPIKey = aiManager.cloudAPIKey
     }
 
     private func refreshCloudModelsIfStale() {

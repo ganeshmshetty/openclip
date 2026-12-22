@@ -11,6 +11,12 @@ import Security
 import Darwin
 #endif
 
+public enum SecretStoreLegacyKeychainReadResult: Sendable, Equatable {
+    case key(String)
+    case missing
+    case failed
+}
+
 public enum SecretStore {
     private static let lock = NSLock()
     private nonisolated(unsafe) static var fileURL: URL = Constants.secretsFileURL
@@ -20,7 +26,7 @@ public enum SecretStore {
         defaultValue: false
     )
     private nonisolated(unsafe) static var migrationStore: any SettingsStore = DefaultSettingsStore.shared
-    private nonisolated(unsafe) static var legacyKeychainReaderOverride: (@Sendable () -> String?)?
+    private nonisolated(unsafe) static var legacyKeychainReaderOverride: (@Sendable () -> SecretStoreLegacyKeychainReadResult)?
     private nonisolated(unsafe) static var legacyKeychainDeleterOverride: (@Sendable () -> Void)?
 
     public static func setFileURLForTesting(_ url: URL) {
@@ -42,7 +48,7 @@ public enum SecretStore {
         migrationStore = store ?? DefaultSettingsStore.shared
     }
 
-    public static func setLegacyKeychainReaderForTesting(_ reader: (@Sendable () -> String?)?) {
+    public static func setLegacyKeychainReaderForTesting(_ reader: (@Sendable () -> SecretStoreLegacyKeychainReadResult)?) {
         lock.lock()
         defer { lock.unlock() }
         legacyKeychainReaderOverride = reader
@@ -124,13 +130,17 @@ public enum SecretStore {
 
         var loaded: [String: String] = [:]
         if !migrationStore.get(legacyKeychainMigratedKey) {
-            let migrated = readLegacyKeychainLocked()
-            migrationStore.set(legacyKeychainMigratedKey, value: true)
-            if let migrated {
+            switch readLegacyKeychainLocked() {
+            case .key(let migrated):
                 loaded["aiCloudAPIKey"] = migrated
                 if saveToDiskLocked(loaded) {
+                    migrationStore.set(legacyKeychainMigratedKey, value: true)
                     deleteLegacyKeychainLocked()
                 }
+            case .missing:
+                migrationStore.set(legacyKeychainMigratedKey, value: true)
+            case .failed:
+                break
             }
         }
 
@@ -254,7 +264,7 @@ public enum SecretStore {
     }
 
     /// Best-effort one-time read of legacy Keychain credential without deleting it.
-    private static func readLegacyKeychainLocked() -> String? {
+    private static func readLegacyKeychainLocked() -> SecretStoreLegacyKeychainReadResult {
         if let legacyKeychainReaderOverride {
             return legacyKeychainReaderOverride()
         }
@@ -263,10 +273,17 @@ public enum SecretStore {
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data, let key = String(data: data, encoding: .utf8), !key.isEmpty else {
-            return nil
+        switch status {
+        case errSecSuccess:
+            guard let data = result as? Data,
+                  let key = String(data: data, encoding: .utf8),
+                  !key.isEmpty else { return .failed }
+            return .key(key)
+        case errSecItemNotFound:
+            return .missing
+        default:
+            return .failed
         }
-        return key
     }
 
     /// Deletes legacy Keychain entry only after file persistence has succeeded.
