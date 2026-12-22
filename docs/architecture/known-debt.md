@@ -216,10 +216,16 @@ areas; stale debt notes are worse than none.
   native-to-JS callbacks after initial evaluation (issue #48) reject the promise bridge via a
   per-evaluation `exceptionHandler` and surface as `.toast(.error)` without waiting for the idle
   watchdog. This does not detect detached unhandled promise rejections.
-  JS bridge lifetime is JS-thread-owned (issues #46/#47). `PolicySession` invalidates its
-  `URLSession` through `FetchTaskBox.setCloseHandler` when the run ends, instead of leaking one
-  session, delegate, and its worker threads/Mach ports per async action. No block stored on a
-  `JSValue` and no off-thread closure retains a `JSContext`/`JSValue`: `nativeFetchBlock` and
+  JS bridge lifetime is JS-thread-owned (issues #46/#47). Production fetch reuses one static
+  redirect-validating `PolicySession` built from `URLSession.shared`; a non-shared injected session
+  lazily builds its own `PolicySession` on first fetch and invalidates it through
+  `FetchTaskBox.setCloseHandler` when the run ends, so non-fetch runs allocate no session and custom
+  sessions do not leak a delegate/worker threads/Mach ports. `cancelAll()` still cancels in-flight
+  tasks for the run. Response bodies stay raw `Data` (no `Data → String → Data` round-trip), with
+  `text()` and `json()` decoding lazily. Fetch completions post to the JS `CFRunLoop` and wake it
+  immediately; the async pump sleeps in at most 0.5 s slices (shorter near the deadline) while
+  cancellation and the timeout watchdog wake that same run loop rather than polling 20 times a
+  second. No block stored on a `JSValue` and no off-thread closure retains a `JSContext`/`JSValue`: `nativeFetchBlock` and
   `fetchResponse`'s `json()` resolve the context via `JSContext.current()` (the URLSession
   completion reaches it only through `WeakJSContextBox`), in-flight resolve/reject functions live in
   a JS-thread-owned `FetchResolvers` registry the completion touches only through `WeakRef` (the
