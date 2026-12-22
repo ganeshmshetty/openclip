@@ -239,7 +239,7 @@ final class SelectionReplacerTests: XCTestCase {
         let html = "<p>Paragraph 1</p><p>Paragraph 2</p>"
         let captured = CapturedSelection(text: singleLineText, html: html)
         let normalized = captured.normalizedText()
-        XCTAssertTrue(normalized.contains("\n"), "Normalized text should restore newlines from HTML")
+        XCTAssertEqual(normalized, "Paragraph 1\nParagraph 2")
     }
 
     @MainActor
@@ -248,8 +248,89 @@ final class SelectionReplacerTests: XCTestCase {
         let rtf = Data("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Helvetica;}}\\f0\\fs24 Paragraph 1\\par Paragraph 2}".utf8)
         let captured = CapturedSelection(text: singleLineText, rtfData: rtf)
         let normalized = captured.normalizedText()
-        XCTAssertNotEqual(normalized, singleLineText, "Normalized text should be reconstructed from RTF")
-        XCTAssertTrue(normalized.contains("\n"), "Normalized text should restore paragraph breaks from RTF")
+        XCTAssertEqual(normalized, "Paragraph 1\nParagraph 2")
+    }
+
+    func testCapturedSelectionNormalizationRunsWithoutMainActorIsolation() async {
+        let captured = CapturedSelection(
+            text: "Paragraph 1 Paragraph 2",
+            html: "<p>Paragraph 1</p><p>Paragraph 2</p>",
+            rtfData: Data("{\\rtf1\\ansi Paragraph 1\\par Paragraph 2}".utf8)
+        )
+        let app = TargetApp(bundleID: "com.apple.Safari", name: "Safari", pid: 42)
+
+        let result = await Task.detached {
+            let normalized = captured.normalizedText()
+            let selection = captured.toSelection(app: app, formats: .text)
+            return (normalized, selection.text, selection.rich == nil)
+        }.value
+
+        XCTAssertEqual(result.0, "Paragraph 1\nParagraph 2")
+        XCTAssertEqual(result.1, "Paragraph 1\nParagraph 2")
+        XCTAssertTrue(result.2)
+    }
+
+    @MainActor
+    func testSingleBlockHTMLAndSingleLineRTFLeaveTextUnchanged() {
+        let cases: [CapturedSelection] = [
+            CapturedSelection(text: "Hello world", html: "<p>Hello world</p>"),
+            CapturedSelection(text: "Hello", html: "<div>Hello</div>"),
+            CapturedSelection(
+                text: "Line one",
+                rtfData: Data("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Helvetica;}}Line one}".utf8)
+            )
+        ]
+        for captured in cases {
+            XCTAssertEqual(captured.normalizedText(), captured.text)
+            XCTAssertEqual(
+                captured.toSelection(app: TargetApp(bundleID: "com.apple.Safari"), formats: .text).text,
+                captured.text
+            )
+        }
+    }
+
+    @MainActor
+    func testMultiParagraphHTMLReconstructsBreaksAndDecodesEntities() {
+        let expected = "Paragraph 1\nParagraph 2"
+        for html in [
+            "<p>Paragraph 1</p><p>Paragraph 2</p>",
+            "<div>Paragraph 1</div><div>Paragraph 2</div>",
+            "<style>p { color: red }</style><p>Paragraph 1</p><p>Paragraph 2</p>",
+            "<script>const x = '<br>';</script><p>Paragraph 1</p><p>Paragraph 2</p>"
+        ] {
+            let captured = CapturedSelection(text: "Paragraph 1 Paragraph 2", html: html)
+            XCTAssertEqual(captured.normalizedText(), expected, html)
+        }
+
+        let br = CapturedSelection(text: "Line 1 Line 2", html: "<p>Line 1<br>Line 2</p>")
+        XCTAssertEqual(br.normalizedText(), "Line 1\nLine 2")
+
+        let entities = CapturedSelection(
+            text: "Hello & world <3",
+            html: "<p>Hello &amp; <b>world</b></p><p>Next &lt;3&gt; &#39;quoted&#39;</p>"
+        )
+        XCTAssertEqual(entities.normalizedText(), "Hello & world\nNext <3> 'quoted'")
+    }
+
+    @MainActor
+    func testMultiParagraphRTFReconstructsBreaksAndDecodesEscapes() {
+        let basic = CapturedSelection(
+            text: "Paragraph 1 Paragraph 2",
+            rtfData: Data("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Helvetica;}}\\f0\\fs24 Paragraph 1\\par Paragraph 2}".utf8)
+        )
+        XCTAssertEqual(basic.normalizedText(), "Paragraph 1\nParagraph 2")
+
+        let lineBreak = CapturedSelection(
+            text: "Line 1 Line 2",
+            rtfData: Data("{\\rtf1\\ansi Line 1\\line Line 2}".utf8)
+        )
+        XCTAssertEqual(lineBreak.normalizedText(), "Line 1\nLine 2")
+
+        let escapes = CapturedSelection(
+            text: "Cafe quote",
+            rtfData: Data("{\\rtf1\\ansi Caf\\'e9 \\u8217?\\par caf\\u233? \\{ok\\}}".utf8)
+        )
+        XCTAssertEqual(escapes.normalizedText(), "Café ’\ncafé {ok}")
     }
 
     @MainActor
