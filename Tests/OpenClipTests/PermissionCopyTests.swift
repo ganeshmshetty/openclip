@@ -17,3 +17,136 @@ final class PermissionCopyTests: XCTestCase {
         }
     }
 }
+
+@MainActor
+final class PermissionManagerTests: XCTestCase {
+    private func waitUntil(
+        timeoutNanoseconds: UInt64 = 500_000_000,
+        _ condition: () -> Bool
+    ) async -> Bool {
+        let deadline = Date().addingTimeInterval(Double(timeoutNanoseconds) / 1_000_000_000)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        return condition()
+    }
+
+    func testStartStopMonitoringReferenceCountsAndStopsPolling() async {
+        var axChecks = 0
+        let manager = PermissionManager(
+            accessibilityProbe: { axChecks += 1; return false },
+            screenRecordingProbe: { false },
+            pasteboardDeniedProbe: { false },
+            pollIntervalNanoseconds: 10_000_000,
+            requestTimeout: 1,
+            accessibilityPrompt: {},
+            screenRecordingRequest: {},
+            openSettingsURL: { _ in }
+        )
+        let initialChecks = axChecks
+
+        manager.startMonitoring()
+        manager.startMonitoring()
+        XCTAssertEqual(manager.activeMonitorCount, 2)
+        XCTAssertNotNil(manager.pollingTask)
+        let polled = await waitUntil { axChecks > initialChecks }
+        XCTAssertTrue(polled)
+
+        manager.stopMonitoring()
+        XCTAssertEqual(manager.activeMonitorCount, 1)
+        XCTAssertNotNil(manager.pollingTask)
+        manager.stopMonitoring()
+        XCTAssertEqual(manager.activeMonitorCount, 0)
+        XCTAssertNil(manager.pollingTask)
+        manager.stopMonitoring()
+        XCTAssertEqual(manager.activeMonitorCount, 0)
+
+        let checksAfterStop = axChecks
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(axChecks, checksAfterStop, "Polling must stop once all monitor references release")
+    }
+
+    func testRequestPollingStopsWhenPermissionBecomesGranted() async {
+        var granted = false
+        var screenChecks = 0
+        let manager = PermissionManager(
+            accessibilityProbe: { false },
+            screenRecordingProbe: { screenChecks += 1; return granted },
+            pasteboardDeniedProbe: { false },
+            pollIntervalNanoseconds: 10_000_000,
+            requestTimeout: 5,
+            accessibilityPrompt: {},
+            screenRecordingRequest: {},
+            openSettingsURL: { _ in }
+        )
+
+        manager.monitorForPermissionRequest(.screenRecording, timeout: 5)
+        XCTAssertEqual(manager.activeMonitorCount, 0)
+        XCTAssertNotNil(manager.pollingTask)
+        let polled = await waitUntil { screenChecks > 1 }
+        XCTAssertTrue(polled)
+
+        granted = true
+        let stopped = await waitUntil { manager.pollingTask == nil }
+        XCTAssertTrue(stopped, "Request polling should stop after the permission is granted")
+        XCTAssertTrue(manager.isScreenRecordingGranted)
+
+        let checksAfterStop = screenChecks
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(screenChecks, checksAfterStop)
+    }
+
+    func testRequestPollingStopsAfterTimeoutWhenPermissionRemainsDenied() async {
+        var screenChecks = 0
+        let manager = PermissionManager(
+            accessibilityProbe: { false },
+            screenRecordingProbe: { screenChecks += 1; return false },
+            pasteboardDeniedProbe: { false },
+            pollIntervalNanoseconds: 10_000_000,
+            requestTimeout: 0.06,
+            accessibilityPrompt: {},
+            screenRecordingRequest: {},
+            openSettingsURL: { _ in }
+        )
+
+        manager.monitorForPermissionRequest(.screenRecording, timeout: 0.06)
+        XCTAssertNotNil(manager.pollingTask)
+        let stopped = await waitUntil { manager.pollingTask == nil }
+        XCTAssertTrue(stopped, "Request polling must stop after its bounded timeout")
+        XCTAssertFalse(manager.isScreenRecordingGranted)
+
+        let checksAfterStop = screenChecks
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(screenChecks, checksAfterStop)
+    }
+
+    func testScreenRecordingRequestPollingIsBoundedWhenDenied() async {
+        var screenChecks = 0
+        var requestCalls = 0
+        var openedURLs: [URL] = []
+        let manager = PermissionManager(
+            accessibilityProbe: { false },
+            screenRecordingProbe: { screenChecks += 1; return false },
+            pasteboardDeniedProbe: { false },
+            pollIntervalNanoseconds: 10_000_000,
+            requestTimeout: 0.06,
+            accessibilityPrompt: {},
+            screenRecordingRequest: { requestCalls += 1 },
+            openSettingsURL: { openedURLs.append($0) }
+        )
+
+        manager.requestScreenRecordingPermission()
+        XCTAssertEqual(manager.activeMonitorCount, 0)
+        XCTAssertNotNil(manager.pollingTask)
+
+        let completed = await waitUntil {
+            requestCalls == 1 && openedURLs.count == 1 && manager.pollingTask == nil
+        }
+        XCTAssertTrue(completed)
+        XCTAssertFalse(manager.isScreenRecordingGranted)
+        let checksAfterStop = screenChecks
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(screenChecks, checksAfterStop)
+    }
+}
