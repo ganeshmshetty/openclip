@@ -88,7 +88,7 @@ struct AboutTab: View {
                 SettingsCard("Diagnostics") {
                     SettingsRow(
                         title: "Diagnostic Report",
-                        subtitle: "Save system info, permission state, settings, rules, and recent logs to a text file."
+                        subtitle: "Save system info, permission state, non-secret settings, rules, and recent logs (includes app bundle IDs) to a text file."
                     ) {
                         Button(String(localized: "Export Diagnostics…")) {
                             DiagnosticsReportExporter.presentSavePanelAndExport { error in

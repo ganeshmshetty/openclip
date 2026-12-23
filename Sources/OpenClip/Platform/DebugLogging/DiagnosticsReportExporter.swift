@@ -32,6 +32,58 @@ public enum DiagnosticsReportExporter {
     public static let defaultLogLineLimit = 150
     public static let defaultFileName = "openclip-debug.txt"
 
+    /// Explicit allowlist of diagnostic-safe setting keys. Omits user-written commands, custom URLs,
+    /// prompts, scripts, snippets, and paths that may carry credentials or private content.
+    public static let allowedSettingKeyNames: Set<String> = [
+        SettingKey.isAppEnabled.name,
+        SettingKey.isAIEnabled.name,
+        SettingKey.isMouseHoldEnabled.name,
+        SettingKey.hasCompletedOnboarding.name,
+        SettingKey.startAtLogin.name,
+        SettingKey.showMenuBarIcon.name,
+        SettingKey.showSearchAllActions.name,
+        SettingKey.captureTextAutoCopy.name,
+        SettingKey.completionCopyToClipboard.name,
+        SettingKey.completionOnlyMisspelled.name,
+        SettingKey.completionDisplayMode.name,
+        SettingKey.playActionSound.name,
+        SettingKey.actionSoundName.name,
+        SettingKey.automaticallyChecksForUpdates.name,
+        SettingKey.automaticallyDownloadsUpdates.name,
+        SettingKey.notifyOnUpdate.name,
+        SettingKey.updateChannel.name,
+        SettingKey.popupPageSize.name,
+        SettingKey.popupBarWidth.name,
+        SettingKey.popupScale.name,
+        SettingKey.popupTheme.name,
+        SettingKey.popupAlignment.name,
+        SettingKey.popupVerticalPosition.name,
+        SettingKey.mouseHoldDuration.name,
+        SettingKey.doubleTapModifier.name,
+        SettingKey.pauseUntilTimestamp.name,
+        SettingKey.lastRunVersion.name,
+        SettingKey.lastRunBuild.name,
+        SettingKey.calendarProvider.name,
+        SettingKey.linkBrowser.name,
+        SettingKey.contextualActionsEnabled.name,
+        SettingKey.contextualPillPosition.name,
+        SettingKey.actionOrder.name,
+        SettingKey.disabledActionIDs.name,
+        SettingKey.disabledPackages.name,
+        SettingKey.disabledContextualActionIDs.name,
+        SettingKey.aiActiveProvider.name,
+        SettingKey.aiCloudService.name,
+        SettingKey.aiCloudModel.name,
+        SettingKey.aiLocalPreset.name,
+        SettingKey.aiLocalModel.name,
+        SettingKey.aiCLIPreset.name,
+        SettingKey.aiCLIModel.name
+    ]
+
+    public static func diagnosticsSettingsKeys(from keys: [AnySettingKey]) -> [AnySettingKey] {
+        keys.filter { allowedSettingKeyNames.contains($0.name) }
+    }
+
     /// Assembles a plain-text diagnostic report without secrets or clipboard contents.
     public static func buildReport(
         appVersion: String,
@@ -49,7 +101,7 @@ public enum DiagnosticsReportExporter {
 
         let snapshot = SettingsSnapshotter.capture(
             store: settingsStore,
-            keys: settingsKeys,
+            keys: diagnosticsSettingsKeys(from: settingsKeys),
             appVersion: appVersion,
             now: now
         )
@@ -66,6 +118,7 @@ public enum DiagnosticsReportExporter {
         return """
         OpenClip Diagnostics Report
         Generated: \(timestamp)
+        Note: Includes app bundle identifiers and pasteboard type UTIs from recent logs. Credentials, selected text, and clipboard contents are omitted.
 
         === System ===
         App: \(appVersion)
@@ -111,11 +164,12 @@ public enum DiagnosticsReportExporter {
             macOSVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             permissions: permissions,
             settingsStore: DefaultSettingsStore.shared,
-            settingsKeys: SettingsCatalog.all(actionIDs: actionIDs)
+            settingsKeys: diagnosticsSettingsKeys(from: SettingsCatalog.all(actionIDs: actionIDs))
         )
 
         let panel = NSSavePanel()
         panel.title = String(localized: "Export Diagnostics")
+        panel.message = String(localized: "Includes app bundle IDs from recent logs and rules. Credentials, selected text, and clipboard contents are excluded.")
         panel.nameFieldStringValue = defaultFileName
         panel.allowedContentTypes = [.plainText]
         panel.canCreateDirectories = true
