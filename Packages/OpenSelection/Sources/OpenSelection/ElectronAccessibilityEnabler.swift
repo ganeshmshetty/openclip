@@ -5,6 +5,7 @@
 internal import AppKit
 internal import ApplicationServices
 internal import Foundation
+internal import OpenSelectionCore
 
 @MainActor
 internal final class ElectronAccessibilityEnabler {
@@ -89,8 +90,11 @@ internal final class ElectronAccessibilityEnabler {
         let framework = contents.appendingPathComponent("Frameworks/Electron Framework.framework")
         if fileManager.fileExists(atPath: framework.path) { return true }
         let resources = contents.appendingPathComponent("Resources")
-        return fileManager.fileExists(atPath: resources.appendingPathComponent("app.asar").path)
-            || fileManager.fileExists(atPath: resources.appendingPathComponent("app").path)
+        if fileManager.fileExists(atPath: resources.appendingPathComponent("app.asar").path)
+            || fileManager.fileExists(atPath: resources.appendingPathComponent("app/package.json").path) {
+            return true
+        }
+        return BrowserClassifier.engine(forBundleURL: bundleURL) == .chromium
     }
 
     nonisolated static func setManualAccessibility(

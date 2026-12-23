@@ -5,6 +5,7 @@
 import AppKit
 import Core
 import Foundation
+import OpenSelectionCore
 import UniformTypeIdentifiers
 
 public struct InstalledBrowser: Identifiable, Sendable, Equatable {
@@ -36,7 +37,12 @@ public enum BrowserCatalog {
         }
 
         let httpsApps = workspace.urlsForApplications(toOpen: httpsURL)
-        let htmlApps = Set(workspace.urlsForApplications(toOpen: .html))
+        PlatformBrowserProbe.invalidateCapabilities()
+        BrowserClassifier.invalidateCache()
+        let htmlHandlers = Set(
+            (LSCopyAllRoleHandlersForContentType(UTType.html.identifier as CFString, .viewer)?
+                .takeRetainedValue() as? [String] ?? []).map { $0.lowercased() }
+        )
         let defaultAppURL = workspace.urlForApplication(toOpen: httpsURL)
         let selfBundleID = Bundle.main.bundleIdentifier
 
@@ -56,7 +62,7 @@ public enum BrowserCatalog {
                 continue
             }
 
-            let isEligible = htmlApps.contains(candidateURL)
+            let isEligible = htmlHandlers.contains(bundleID.lowercased())
                 || candidateURL == defaultAppURL
                 || BrowserDetector.isBrowser(bundleIdentifier: bundleID)
                 || isKnownLinkRouter(bundleID)

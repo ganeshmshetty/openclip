@@ -54,6 +54,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         _ = DebugLogStore.shared
         ActionSound.prepareIfEnabled()
 
+        PlatformBrowserProbe.install()
         AppSelectionCenter.shared = SelectionCenter(
             rules: RuleEngine.shared.selectionRules,
             diagnostics: OpenClipDiagnosticsSink()

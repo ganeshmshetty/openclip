@@ -38,66 +38,9 @@ public enum LinkBrowserPreference: Sendable, Equatable {
 }
 
 public enum BrowserDetector: Sendable {
-    private static let safariPatterns: [String] = [
-        "com.apple.Safari",
-        "com.apple.SafariTechnologyPreview",
-        "com.kagi.kagimacOS"
-    ]
-
-    private static let chromiumPatterns: [String] = [
-        "com.google.Chrome.*",
-        "org.chromium.*",
-        "com.brave.Browser.*",
-        "com.microsoft.edgemac.*",
-        "com.pushplaylabs.sidekick",
-        "com.vivaldi.Vivaldi.*",
-        "com.operasoftware.Opera",
-        "com.operasoftware.OperaNext",
-        "com.operasoftware.OperaDeveloper",
-        "com.operasoftware.OperaGX",
-        "com.sigmaos.sigmaos.macos",
-        "com.quark.desktop",
-        "net.imput.helium",
-        "ai.perplexity.comet",
-        "com.openai.atlas",
-        "org.ecosia.browser"
-    ]
-
-    private static let firefoxPatterns: [String] = [
-        "org.mozilla.firefox",
-        "org.mozilla.firefoxdeveloperedition",
-        "org.mozilla.nightly",
-        "net.waterfox.waterfox",
-        "org.waterfoxproject.waterfox",
-        "org.mozilla.librewolf",
-        "io.gitlab.librewolf-community.librewolf",
-        "app.zen-browser.zen",
-        "org.torproject.torbrowser",
-        "net.mullvad.mullvadbrowser",
-        "one.ablaze.floorp",
-        "com.ghostery.dawn"
-    ]
-
-    private static let arcPatterns: [String] = [
-        "company.thebrowser.*"
-    ]
-
-    private static let otherBrowserPatterns: [String] = [
-        "com.duckduckgo.macos.browser",
-        "net.imput.SigmaOS",
-        "dk.kildahl.cra.*"
-    ]
-
-    private static let browserPatterns: [String] =
-        safariPatterns + chromiumPatterns + firefoxPatterns + arcPatterns + otherBrowserPatterns
-
-    /// Returns `true` if the bundle identifier corresponds to a known web browser.
+    /// Returns `true` if the bundle identifier corresponds to a web browser.
     public static func isBrowser(bundleIdentifier: String?) -> Bool {
-        guard let bundleIdentifier = bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !bundleIdentifier.isEmpty else {
-            return false
-        }
-        return browserPatterns.contains { AppRules.matches(pattern: $0, bundleID: bundleIdentifier) }
+        BrowserClassifier.isBrowser(bundleIdentifier: bundleIdentifier)
     }
 
     /// Returns the browser to open `url` in, or `nil` when it should go through
