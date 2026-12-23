@@ -427,15 +427,19 @@ public enum PopupKeyboardDigitResolver {
 
     /// Extracts `1...9` when Command (or Command+Shift) is held; rejects Option/Control chords and unmodified digits.
     public static func digit(for event: NSEvent) -> Int? {
+        digit(for: event, layout: nil)
+    }
+
+    static func digit(for event: NSEvent, layout: KeyboardCommandLayout?) -> Int? {
         let modifiers = event.modifierFlags
             .intersection(.deviceIndependentFlagsMask)
             .subtracting([.capsLock, .function, .numericPad, .help])
         guard modifiers == .command || modifiers == [.command, .shift] else { return nil }
 
-        if let chars = event.charactersIgnoringModifiers, chars.count == 1,
-           let scalar = chars.unicodeScalars.first,
-           scalar.value >= 0x31 && scalar.value <= 0x39 {
-            return Int(scalar.value - 0x30)
+        if let key = CommandKeyResolver.commandKey(for: event, layout: layout),
+           let digit = key.first?.wholeNumberValue,
+           (1...9).contains(digit) {
+            return digit
         }
         return keyCodeDigits[event.keyCode]
     }
