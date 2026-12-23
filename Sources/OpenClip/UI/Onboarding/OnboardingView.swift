@@ -29,31 +29,26 @@ public struct MacPrimaryButtonStyle: ButtonStyle {
     public init() {}
 
     public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 12.5, weight: .semibold))
+        let label = configuration.label
+            .font(.system(size: 13, weight: .semibold))
             .foregroundColor(.white)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 6.5)
-            .background(
-                LinearGradient(
-                    colors: [Color.accentColor, Color.accentColor.opacity(0.88)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.5)
-            )
-            .shadow(
-                color: Color.accentColor.opacity(configuration.isPressed ? 0.05 : 0.2),
-                radius: configuration.isPressed ? 1.5 : 3,
-                x: 0,
-                y: configuration.isPressed ? 0.5 : 1.5
-            )
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 7)
+            .contentShape(Capsule())
+
+        Group {
+            if #available(macOS 26.0, *) {
+                label
+                    .glassEffect(.regular.tint(Color.accentColor).interactive(), in: .capsule)
+            } else {
+                label
+                    .background(Capsule().fill(Color.accentColor))
+                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
+            }
+        }
+        .opacity(configuration.isPressed ? 0.88 : 1.0)
+        .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+        .animation(.spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
     }
 }
 
@@ -64,12 +59,38 @@ public struct MacSecondaryButtonStyle: ButtonStyle {
         configuration.label
             .font(.system(size: 13, weight: .medium))
             .foregroundColor(.primary.opacity(0.85))
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 18)
             .padding(.vertical, 7)
             .settingsGlassCapsule()
             .contentShape(Capsule())
             .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
             .animation(.spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func macCapsulePrimaryButton(controlSize: ControlSize = .large) -> some View {
+        if #available(macOS 26.0, *) {
+            self
+                .buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
+                .controlSize(controlSize)
+        } else {
+            self.buttonStyle(MacPrimaryButtonStyle())
+        }
+    }
+
+    @ViewBuilder
+    func macCapsuleSecondaryButton(controlSize: ControlSize = .large) -> some View {
+        if #available(macOS 26.0, *) {
+            self
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .controlSize(controlSize)
+        } else {
+            self.buttonStyle(MacSecondaryButtonStyle())
+        }
     }
 }
 
@@ -145,19 +166,28 @@ public struct OnboardingView: View {
             Spacer()
 
             if step != .permission {
-                Button {
-                    completeOnboarding()
-                } label: {
-                    Text("Skip")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundColor(isSkipHovered ? .primary : .primary.opacity(0.85))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 4.5)
-                        .settingsGlassCapsule()
-                        .contentShape(Capsule())
+                if #available(macOS 26.0, *) {
+                    Button("Skip") {
+                        completeOnboarding()
+                    }
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.regular)
+                } else {
+                    Button {
+                        completeOnboarding()
+                    } label: {
+                        Text("Skip")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundColor(isSkipHovered ? .primary : .primary.opacity(0.85))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4.5)
+                            .settingsGlassCapsule()
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { isSkipHovered = $0 }
                 }
-                .buttonStyle(.plain)
-                .onHover { isSkipHovered = $0 }
             }
         }
         .frame(minHeight: 24)
@@ -180,7 +210,7 @@ public struct OnboardingView: View {
                         Text("Back")
                     }
                 }
-                .buttonStyle(MacSecondaryButtonStyle())
+                .macCapsuleSecondaryButton()
             }
 
             Spacer()
@@ -201,7 +231,7 @@ public struct OnboardingView: View {
                         .font(.system(size: 9.5, weight: .bold))
                 }
             }
-            .buttonStyle(MacPrimaryButtonStyle())
+            .macCapsulePrimaryButton()
             .keyboardShortcut(.defaultAction)
         }
     }
@@ -380,16 +410,30 @@ public struct OnboardingView: View {
                             .foregroundStyle(.orange)
                             .accessibilityLabel(String(localized: "Limited Access"))
                     }
-                    Button(action: action) {
-                        Text(buttonTitle)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundColor(.primary)
-                            .padding(.horizontal, 14)
-                            .frame(height: 26)
-                            .settingsGlassCapsule(tint: isProminent ? Color.accentColor : nil)
-                            .contentShape(Capsule())
+                    if #available(macOS 26.0, *) {
+                        if isProminent {
+                            Button(buttonTitle, action: action)
+                                .buttonStyle(.glassProminent)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.regular)
+                        } else {
+                            Button(buttonTitle, action: action)
+                                .buttonStyle(.glass)
+                                .buttonBorderShape(.capsule)
+                                .controlSize(.regular)
+                        }
+                    } else {
+                        Button(action: action) {
+                            Text(buttonTitle)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundColor(.primary)
+                                .padding(.horizontal, 14)
+                                .frame(height: 26)
+                                .settingsGlassCapsule(tint: isProminent ? Color.accentColor : nil)
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }

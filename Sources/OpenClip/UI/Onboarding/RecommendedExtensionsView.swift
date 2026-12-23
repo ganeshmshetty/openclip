@@ -178,8 +178,7 @@ private struct RecommendedExtensionRow: View {
                         }
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
+                .macCapsulePrimaryButton(controlSize: .small)
                 .disabled(isInstalling)
             }
         }

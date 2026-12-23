@@ -65,7 +65,7 @@ public struct PermissionRecoveryView: View {
                     Button("Open System Settings…") {
                         permissionManager.requestAccessibilityPermission()
                     }
-                    .buttonStyle(MacPrimaryButtonStyle())
+                    .macCapsulePrimaryButton()
 
                     Text(PermissionCopy.grantSteps)
                         .font(.system(size: 11))
@@ -82,7 +82,7 @@ public struct PermissionRecoveryView: View {
                 Button("Later") {
                     onDismiss()
                 }
-                .buttonStyle(MacSecondaryButtonStyle())
+                .macCapsuleSecondaryButton()
 
                 Spacer()
             }
