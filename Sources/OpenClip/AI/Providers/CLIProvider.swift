@@ -491,8 +491,9 @@ public final class CLIProvider: AIProvider {
             exited = true
         }
         let grace: TimeInterval = exited ? 2.0 : 0.2
-        let stdout = String(data: stdoutBuffer.finish(grace: grace), encoding: .utf8) ?? ""
-        let stderr = String(data: stderrBuffer.finish(grace: grace), encoding: .utf8) ?? ""
+        let finishDeadline = Date().addingTimeInterval(grace)
+        let stdout = String(data: stdoutBuffer.finish(grace: max(0, finishDeadline.timeIntervalSinceNow)), encoding: .utf8) ?? ""
+        let stderr = String(data: stderrBuffer.finish(grace: max(0, finishDeadline.timeIntervalSinceNow)), encoding: .utf8) ?? ""
         if !exited {
             return CommandCapture(exitCode: 1, timedOut: true, stdout: stdout, stderr: stderr)
         }
@@ -576,8 +577,9 @@ public final class CLIProvider: AIProvider {
 
                 await termination.wait()
                 let grace: TimeInterval = Task.isCancelled ? 0.2 : 2.0
-                outAccumulator.finish(grace: grace)
-                let errStr = errAccumulator.finish(grace: grace).trimmingCharacters(in: .whitespacesAndNewlines)
+                let finishDeadline = Date().addingTimeInterval(grace)
+                outAccumulator.finish(grace: max(0, finishDeadline.timeIntervalSinceNow))
+                let errStr = errAccumulator.finish(grace: max(0, finishDeadline.timeIntervalSinceNow)).trimmingCharacters(in: .whitespacesAndNewlines)
                 let stdoutText = outAccumulator.capturedText()
 
                 if Task.isCancelled {
