@@ -3,7 +3,7 @@
 //
 import ApplicationServices
 import Foundation
-import OpenSelectionDiagnostics
+@testable import OpenSelectionDiagnostics
 import XCTest
 
 final class InspectorTests: XCTestCase {
@@ -145,5 +145,53 @@ final class InspectorTests: XCTestCase {
         XCTAssertTrue(text.contains("PID: 4321"))
         XCTAssertTrue(text.contains("Bundle ID: com.apple.Safari"))
         XCTAssertTrue(text.contains("ax-web-area"))
+    }
+    func testFrameworkFingerprintsUseEngineAndRuntimeFamily() {
+        XCTAssertEqual(SelectionInspector.frameworkFingerprint(for: "com.apple.Safari"), .webkit)
+        XCTAssertEqual(SelectionInspector.frameworkFingerprint(for: "com.google.Chrome"), .chromium)
+        XCTAssertEqual(SelectionInspector.frameworkFingerprint(for: "org.mozilla.firefox"), .gecko)
+        XCTAssertEqual(SelectionInspector.frameworkFingerprint(for: "com.microsoft.VSCode"), .electron)
+        XCTAssertEqual(SelectionInspector.frameworkFingerprint(for: "com.microsoft.Word"), .office)
+        XCTAssertEqual(SelectionInspector.frameworkFingerprint(for: "com.apple.Terminal"), .terminal)
+        XCTAssertEqual(SelectionInspector.frameworkFingerprint(for: "com.example.Unknown"), .native)
+    }
+
+    func testOfflineAppInspectionReportsFrameworkWithoutRunningApp() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appendingPathComponent("Example.app")
+        try FileManager.default.createDirectory(
+            at: app.appendingPathComponent("Contents/Frameworks/Example Framework.framework/Versions/158.0.8127.136"),
+            withIntermediateDirectories: true
+        )
+        let plistData = try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleIdentifier": "com.example.offline-browser"],
+            format: .xml,
+            options: 0
+        )
+        try plistData.write(to: app.appendingPathComponent("Contents/Info.plist"))
+
+        let diagnostics = await SelectionInspector.diagnose(
+            target: .appBundle(app),
+            options: InspectionOptions(depth: 1, nodeBudget: 1, deadlineSeconds: 0.1)
+        )
+        XCTAssertEqual(diagnostics.target.bundleID, "com.example.offline-browser")
+        XCTAssertEqual(diagnostics.target.framework, .chromium)
+        XCTAssertEqual(diagnostics.target.pid, 0)
+        XCTAssertNil(diagnostics.liveRun)
+
+        let native = root.appendingPathComponent("Native.app")
+        try FileManager.default.createDirectory(
+            at: native.appendingPathComponent("Contents/Frameworks/Sparkle.framework/Versions/B"),
+            withIntermediateDirectories: true
+        )
+        try plistData.write(to: native.appendingPathComponent("Contents/Info.plist"))
+        XCTAssertEqual(
+            SelectionInspector.frameworkFingerprint(
+                for: "com.example.offline-browser",
+                bundleURL: native
+            ),
+            .native
+        )
     }
 }

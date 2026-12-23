@@ -23,6 +23,7 @@ enum PlatformBrowserProbe {
     static func install() {
         invalidateCapabilities()
         BrowserClassifier.installProbe(probe(bundleIdentifier:))
+        RuntimeClassifier.installBundleResolver(resolveBundleURL(bundleIdentifier:))
         installObserverIfNeeded()
     }
 
@@ -43,9 +44,14 @@ enum PlatformBrowserProbe {
         ) { _ in
             invalidateCapabilities()
             BrowserClassifier.invalidateCache()
+            RuntimeClassifier.invalidateCache()
         }
         let wrapped = ObserverToken(token)
         observer.withLock { $0 = wrapped }
+    }
+
+    private static func resolveBundleURL(bundleIdentifier: String) -> URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
     }
 
     private static func probe(bundleIdentifier: String) -> BrowserProbeResult? {

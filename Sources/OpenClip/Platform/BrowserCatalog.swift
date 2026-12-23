@@ -39,6 +39,7 @@ public enum BrowserCatalog {
         let httpsApps = workspace.urlsForApplications(toOpen: httpsURL)
         PlatformBrowserProbe.invalidateCapabilities()
         BrowserClassifier.invalidateCache()
+        RuntimeClassifier.invalidateCache()
         let htmlHandlers = Set(
             (LSCopyAllRoleHandlersForContentType(UTType.html.identifier as CFString, .viewer)?
                 .takeRetainedValue() as? [String] ?? []).map { $0.lowercased() }

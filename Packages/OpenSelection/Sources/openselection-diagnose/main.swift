@@ -2,13 +2,17 @@
 // openselection-diagnose
 //
 // Standalone diagnostic CLI for OpenSelection.
+import AppKit
 import ApplicationServices
 import Foundation
+import OpenSelectionCore
 import OpenSelectionDiagnostics
+import UniformTypeIdentifiers
 
 struct DiagnoseCLI {
     static func main() async {
         let args = CommandLine.arguments
+        installPlatformProbe()
 
         if args.contains("-h") || args.contains("--help") {
             printUsage()
@@ -52,6 +56,14 @@ struct DiagnoseCLI {
                     FileHandle.standardError.write(Data("Error: --bundle requires a bundle identifier\n".utf8))
                     exit(1)
                 }
+            case "--app":
+                if i + 1 < args.count {
+                    target = .appBundle(URL(fileURLWithPath: args[i + 1]).standardizedFileURL)
+                    i += 1
+                } else {
+                    FileHandle.standardError.write(Data("Error: --app requires an .app bundle path\n".utf8))
+                    exit(1)
+                }
             case "--delay":
                 if i + 1 < args.count, let d = Double(args[i + 1]) {
                     delay = d
@@ -89,7 +101,7 @@ struct DiagnoseCLI {
             switch target {
             case .frontmost:
                 target = .focusedAfter(delay: delay)
-            case .pid, .bundleID, .focusedAfter:
+            case .pid, .bundleID, .appBundle, .focusedAfter:
                 try? await Task.sleep(for: .seconds(delay))
             }
         }
@@ -112,6 +124,30 @@ struct DiagnoseCLI {
         }
     }
 
+    private static func installPlatformProbe() {
+        RuntimeClassifier.installBundleResolver { bundleIdentifier in
+            NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier)
+        }
+        let htmlViewers = LSCopyAllRoleHandlersForContentType(
+            UTType.html.identifier as CFString,
+            .viewer
+        )?.takeRetainedValue() as? [String] ?? []
+        let httpsURLs = NSWorkspace.shared.urlsForApplications(
+            toOpen: URL(string: "https://example.com")!
+        )
+        let httpsHandlers = Set(httpsURLs.compactMap { Bundle(url: $0)?.bundleIdentifier })
+        let capabilities = BrowserCapabilities(
+            htmlViewerBundleIDs: Set(htmlViewers),
+            httpsHandlerBundleIDs: httpsHandlers
+        )
+        BrowserClassifier.installProbe { bundleIdentifier in
+            guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
+                return nil
+            }
+            return BrowserProbeResult(bundleURL: appURL, capabilities: capabilities)
+        }
+    }
+
     private static func printUsage() {
         print("""
         openselection-diagnose: Accessibility & selection diagnostics inspector
@@ -123,6 +159,7 @@ struct DiagnoseCLI {
           --frontmost            Inspect the currently active frontmost application (default)
           --pid <pid>            Inspect the process with the given PID
           --bundle <id>          Inspect running application with bundle identifier
+          --app <path>           Inspect an .app bundle's structure/fingerprint without launching it
           --delay <sec>          Wait <sec> seconds before snapshotting (useful to switch apps)
           --json                 Output diagnostic report in formatted JSON
           --text                 Output diagnostic report in formatted human text (default)
@@ -133,6 +170,7 @@ struct DiagnoseCLI {
         EXAMPLES:
           openselection-diagnose --frontmost --delay 3 --json > report.json
           openselection-diagnose --pid 4821 --text
+          openselection-diagnose --app /Applications/Example.app --json
           openselection-diagnose --live-run --force
         """)
     }

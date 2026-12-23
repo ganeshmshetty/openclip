@@ -84,37 +84,7 @@ public struct SelectionGatePolicy: Sendable, Equatable, Codable {
 }
 
 public struct AppPolicyContext: Sendable {
-    public static let denyPastePatterns: [String] = [
-        "com.apple.Terminal",
-        "com.googlecode.iterm2",
-        "com.mitchellh.ghostty",
-        "org.alacritty",
-        "net.kovidgoyal.kitty",
-        "co.zeit.hyper",
-        "dev.warp.*",
-        "com.github.wez.wezterm",
-        "org.tabby",
-        "com.raphaelamorim.rio",
-        "com.waveterm.terminal",
-        "org.contour-terminal.contour",
-        "com.github.swordfeng.cool-retro-term",
-        "cool-retro-term",
-        "org.qtermy",
-        "com.termius.*",
-        "com.crystallogic.termius",
-        "io.coressh.shell",
-        "com.panic.Prompt",
-        "com.panic.Prompt3",
-        "com.lemonmojo.RoyalTSX.*",
-        "com.vandyke.SecureCRT",
-        "com.emtec.*",
-        "com.decentsockets.Serial",
-        "org.xquartz.*",
-        "org.macosforge.xquartz.X11",
-        "com.carnationsoftware.macwise",
-        "com.subsquid.extraterm",
-        "extraterm"
-    ]
+    public static let denyPastePatterns: [String] = AppRules.denyPastePatterns
 
     public static func isBuiltInPasteDenied(for app: TargetApp) -> Bool {
         denyPastePatterns.contains { AppRules.matches(pattern: $0, app: app) }

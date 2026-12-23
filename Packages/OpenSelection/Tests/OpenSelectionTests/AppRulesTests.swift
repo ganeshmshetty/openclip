@@ -134,7 +134,7 @@ final class AppRulesTests: XCTestCase {
 
         let codex = AppRules.builtIn.rule(for: TargetApp(bundleID: "com.openai.codex"))
         XCTAssertTrue(AppCatalog.isMultiProcess("com.openai.codex"))
-        XCTAssertEqual(codex.capture, .automatic)
+        XCTAssertEqual(codex.capture, CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false))
 
         let unknown = AppRules.builtIn.rule(for: TargetApp(bundleID: "com.example.Unknown"))
         XCTAssertEqual(unknown, .default)

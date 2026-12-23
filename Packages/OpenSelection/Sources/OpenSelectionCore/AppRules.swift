@@ -25,6 +25,43 @@ public struct AppRules: Sendable {
         "com.apple.keychainaccess"
     ])
 
+    /// Terminal/SSH patterns that use the Edit menu for copy and are never pasted into directly.
+    public static let terminalAndRemoteCopyPatterns: [String] = [
+        "com.mitchellh.ghostty",
+        "org.alacritty",
+        "net.kovidgoyal.kitty",
+        "co.zeit.hyper",
+        "dev.warp.*",
+        "com.github.wez.wezterm",
+        "org.tabby",
+        "com.raphaelamorim.rio",
+        "com.waveterm.terminal",
+        "org.contour-terminal.contour",
+        "com.github.swordfeng.cool-retro-term",
+        "cool-retro-term",
+        "org.qtermy",
+        "com.termius.*",
+        "com.crystallogic.termius",
+        "io.coressh.shell",
+        "com.panic.Prompt",
+        "com.panic.Prompt3",
+        "com.lemonmojo.RoyalTSX.*",
+        "com.vandyke.SecureCRT",
+        "com.emtec.*",
+        "com.decentsockets.Serial",
+        "org.xquartz.*",
+        "org.macosforge.xquartz.X11",
+        "com.carnationsoftware.macwise",
+        "com.subsquid.extraterm",
+        "extraterm"
+    ]
+
+    /// Terminal/SSH apps where pasting directly into the terminal is never safe.
+    public static let denyPastePatterns: [String] = [
+        "com.apple.Terminal",
+        "com.googlecode.iterm2"
+    ] + terminalAndRemoteCopyPatterns
+
     /// Wildcard-aware bundle-id match: exact equality, or a trailing `.*` / `*` prefix rule.
     public static func matches(pattern: String, bundleID: String) -> Bool {
         if pattern == "*" { return true }
@@ -137,36 +174,6 @@ package enum AppCatalog: Sendable {
         patterns.contains { AppRules.matches(pattern: $0, app: app) }
     }
 
-    package static let electronGroup: [String] = [
-        "com.microsoft.VSCode",
-        "com.microsoft.VSCodeInsiders",
-        "com.vscodium",
-        "com.visualstudio.code.oss",
-        "com.cursor.*",
-        "com.exafunction.windsurf",
-        "com.codeium.windsurf",
-        "cn.trae.app",
-        "com.byteplus.trae",
-        "md.obsidian",
-        "notion.id",
-        "com.tinyspeck.slackmacgap",
-        "com.hnc.Discord*",
-        "com.linear*",
-        "com.figma.Desktop",
-        "com.postmanlabs.mac",
-        "com.github.GitHubClient",
-        "org.whispersystems.signal-desktop",
-        "com.mattermost.Mattermost",
-        "com.todesktop.*",
-        "net.whatsapp.WhatsApp*",
-        "com.spotify.client",
-        "com.microsoft.teams*",
-        "com.insomnia.app",
-        "com.tencent.xinWeChat*",
-        "com.tencent.WeChat*",
-        "com.openai.codex"
-    ]
-
     package static let microsoftOfficeGroup: [String] = [
         "com.microsoft.Word",
         "com.microsoft.Excel",
@@ -215,20 +222,12 @@ package enum AppCatalog: Sendable {
         "com.apple.mail"
     ]
 
-    package static let keyboardCopyApps: [String] = [
-        // Code Editors & IDEs
+    package static let preferCopyApps: [String] = [
+        // Terminals not handled by the menu-copy policy
         "com.apple.Terminal",
         "com.googlecode.iterm2",
-        "com.microsoft.VSCode",
-        "com.microsoft.VSCodeInsiders",
-        "com.vscodium",
-        "com.visualstudio.code.oss",
-        "com.todesktop.230313mzl4w4u92",
-        "com.cursor.*",
-        "com.exafunction.windsurf",
-        "com.codeium.windsurf",
-        "cn.trae.app",
-        "com.byteplus.trae",
+
+        // Editors & IDEs that need synthetic copy instead of AX
         "dev.zed.*",
         "com.sublimetext.*",
         "com.sublimemerge",
@@ -243,11 +242,9 @@ package enum AppCatalog: Sendable {
         "com.google.android.studio",
         "com.rstudio.positron",
 
-        // Notes, Knowledge & Markdown
+        // Notes, knowledge & markdown
         "com.apple.Notes",
         "com.apple.iWork.Pages",
-        "notion.id",
-        "md.obsidian",
         "net.shinyfrog.bear",
         "com.lukilabs.lukiapp",
         "com.craft.Craft",
@@ -265,63 +262,17 @@ package enum AppCatalog: Sendable {
         "com.apple.iBooksX",
         "com.apple.iBooks",
 
-        // Communication & Collaboration
-        "com.tinyspeck.slackmacgap",
-        "com.hnc.Discord",
-        "com.hnc.DiscordCanary",
-        "com.hnc.DiscordPTB",
+        // Messaging, collaboration & utilities
         "ru.keepcoder.Telegram",
         "com.tdesktop.Telegram",
-        "org.whispersystems.signal-desktop",
-        "net.whatsapp.WhatsApp*",
-        "com.tencent.xinWeChat*",
-        "com.tencent.WeChat*",
-        "com.microsoft.teams",
-        "com.microsoft.teams2",
         "us.zoom.xos",
-        "com.mattermost.Mattermost",
         "Mattermost.Desktop",
         "im.riot.app",
-
-        // Design & Productivity
-        "com.linear",
-        "com.linear.Linear",
-        "com.postmanlabs.mac",
-        "com.insomnia.app",
         "com.1password.1password",
-        "com.spotify.client",
         "com.google.GeminiMacOS"
     ]
 
-    package static let menuCopyApps: [String] = [
-        "com.mitchellh.ghostty",
-        "org.alacritty",
-        "net.kovidgoyal.kitty",
-        "co.zeit.hyper",
-        "dev.warp.*",
-        "com.github.wez.wezterm",
-        "org.tabby",
-        "com.raphaelamorim.rio",
-        "com.waveterm.terminal",
-        "org.contour-terminal.contour",
-        "com.github.swordfeng.cool-retro-term",
-        "cool-retro-term",
-        "org.qtermy",
-        "com.termius.*",
-        "com.crystallogic.termius",
-        "io.coressh.shell",
-        "com.panic.Prompt",
-        "com.panic.Prompt3",
-        "com.lemonmojo.RoyalTSX.*",
-        "com.vandyke.SecureCRT",
-        "com.emtec.*",
-        "com.decentsockets.Serial",
-        "org.xquartz.*",
-        "org.macosforge.xquartz.X11",
-        "com.carnationsoftware.macwise",
-        "com.subsquid.extraterm",
-        "extraterm"
-    ]
+    package static let menuCopyApps: [String] = AppRules.terminalAndRemoteCopyPatterns
 
     package static let disabledApps: [String] = [
         "com.parallels.*",
@@ -361,37 +312,7 @@ package enum AppCatalog: Sendable {
         "org.keepassx.keepassx"
     ]
 
-    package static let denyPasteApps: [String] = [
-        "com.apple.Terminal",
-        "com.googlecode.iterm2",
-        "com.mitchellh.ghostty",
-        "org.alacritty",
-        "net.kovidgoyal.kitty",
-        "co.zeit.hyper",
-        "dev.warp.*",
-        "com.github.wez.wezterm",
-        "org.tabby",
-        "com.raphaelamorim.rio",
-        "com.waveterm.terminal",
-        "org.contour-terminal.contour",
-        "com.github.swordfeng.cool-retro-term",
-        "cool-retro-term",
-        "org.qtermy",
-        "com.termius.*",
-        "com.crystallogic.termius",
-        "io.coressh.shell",
-        "com.panic.Prompt",
-        "com.panic.Prompt3",
-        "com.lemonmojo.RoyalTSX.*",
-        "com.vandyke.SecureCRT",
-        "com.emtec.*",
-        "com.decentsockets.Serial",
-        "org.xquartz.*",
-        "org.macosforge.xquartz.X11",
-        "com.carnationsoftware.macwise",
-        "com.subsquid.extraterm",
-        "extraterm"
-    ]
+    package static let denyPasteApps: [String] = AppRules.denyPastePatterns
 
     package static let universalExcludedBundleIDs: Set<String> = [
         "com.apple.CharacterPaletteIM",
@@ -402,7 +323,7 @@ package enum AppCatalog: Sendable {
 
     private static let disabledAppsIndex = PatternIndex(disabledApps)
     private static let menuCopyAppsIndex = PatternIndex(menuCopyApps)
-    private static let keyboardCopyAppsIndex = PatternIndex(keyboardCopyApps)
+    private static let preferCopyAppsIndex = PatternIndex(preferCopyApps)
     private static let microsoftOfficeGroupIndex = PatternIndex(microsoftOfficeGroup)
     private static let nativeAppsIndex = PatternIndex(nativeApps)
 
@@ -419,8 +340,7 @@ package enum AppCatalog: Sendable {
     }
 
     package static func isMultiProcess(_ bundleID: String?) -> Bool {
-        guard let bundleID else { return false }
-        return isBrowser(bundleID: bundleID) || matchesAny(electronGroup, bundleID: bundleID)
+        RuntimeClassifier.isMultiProcess(bundleIdentifier: bundleID)
     }
 
     package static func isMicrosoftOffice(_ bundleID: String?) -> Bool {
@@ -457,14 +377,11 @@ package enum AppCatalog: Sendable {
 
         if menuCopyAppsIndex.matches(app) {
             capture = CapturePolicy(allowed: [.menuCopy], preferCopy: true)
-        } else if keyboardCopyAppsIndex.matches(app) {
-            if isMultiProcess(app.bundleID) {
-                // Electron/Chromium apps expose selections via AX once accessibility is active.
-                capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
-            } else {
-                capture = CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)
-            }
+        } else if preferCopyAppsIndex.matches(app) {
+            capture = CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)
         } else if isBrowser(bundleID: app.bundleID) {
+            capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+        } else if RuntimeClassifier.family(forBundleIdentifier: app.bundleID) == .electron {
             capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
         } else if microsoftOfficeGroupIndex.matches(app) {
             capture = CapturePolicy(allowed: [.script, .accessibility, .keyboardCopy], preferCopy: false)

@@ -71,7 +71,7 @@ final class BrowserClassifierTests: XCTestCase {
         )
         try createFile("Contents/Resources/app.asar", in: electron)
         XCTAssertEqual(BrowserClassifier.engine(forBundleURL: electron), .other)
-        XCTAssertTrue(ElectronAccessibilityEnabler.isElectronApp(bundleURL: electron))
+        XCTAssertEqual(ElectronAccessibilityEnabler.activationTarget(bundleURL: electron), .manual)
 
         let gecko = try makeBundle(identifier: "com.example.gecko")
         try createFile("Contents/Resources/omni.ja", in: gecko)
@@ -86,20 +86,21 @@ final class BrowserClassifierTests: XCTestCase {
         XCTAssertEqual(BrowserClassifier.engine(forBundleIdentifier: "org.mozilla.firefox"), .gecko)
     }
 
-    func testChromiumBrowserLayoutRequestsManualAccessibility() throws {
+    func testChromiumBrowserLayoutRequestsEnhancedUserInterface() throws {
         let phi = try makeBundle(identifier: "com.example.phi-like")
         try createDirectory(
             "Contents/Frameworks/Phi Framework.framework/Versions/158.0.8127.136",
             in: phi
         )
-        XCTAssertTrue(
-            ElectronAccessibilityEnabler.isElectronApp(bundleURL: phi),
-            "Custom-framework Chromium browsers need the same AX opt-in as Electron"
+        XCTAssertEqual(
+            ElectronAccessibilityEnabler.activationTarget(bundleURL: phi),
+            .enhanced,
+            "Custom-framework Chromium browsers need AXEnhancedUserInterface"
         )
 
         let native = try makeBundle(identifier: "com.example.native")
         try createDirectory("Contents/Frameworks/Sparkle.framework/Versions/B", in: native)
-        XCTAssertFalse(ElectronAccessibilityEnabler.isElectronApp(bundleURL: native))
+        XCTAssertNil(ElectronAccessibilityEnabler.activationTarget(bundleURL: native))
     }
 
     func testCapabilityClassificationRequiresHTTPSAndHTMLViewer() throws {

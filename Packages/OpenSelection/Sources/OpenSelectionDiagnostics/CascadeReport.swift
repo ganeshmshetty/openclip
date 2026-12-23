@@ -35,12 +35,14 @@ public enum FrameworkFingerprint: String, Sendable, Codable, Equatable {
     case native
     case webkit
     case chromium
+    case gecko
     case electron
+    case qt
+    case flutter
     case office
     case terminal
     case catalyst
     case java
-    case qt
     case unknown
 }
 

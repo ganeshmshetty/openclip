@@ -38,9 +38,18 @@ public enum SelectionInspector {
 
         let deadline = ContinuousClock.now.advanced(by: .seconds(max(0, options.deadlineSeconds)))
 
-        let targetApp = resolveRunningApplication(target: target)
+        let targetApp: NSRunningApplication?
+        let targetBundleURL: URL?
+        if case .appBundle(let bundleURL) = target {
+            targetApp = nil
+            targetBundleURL = bundleURL
+        } else {
+            targetApp = resolveRunningApplication(target: target)
+            targetBundleURL = nil
+        }
         let pid = targetApp?.processIdentifier ?? 0
         let bundleID = targetApp?.bundleIdentifier
+            ?? targetBundleURL.flatMap { Bundle(url: $0)?.bundleIdentifier }
         let liveCursor = await CursorClassifier.current
 
         let systemInfo = SystemInfo(
@@ -72,7 +81,7 @@ public enum SelectionInspector {
             bundleID: bundleID,
             architecture: targetArch,
             isRosettaTranslated: isRosetta,
-            framework: frameworkFingerprint(for: bundleID),
+            framework: frameworkFingerprint(for: bundleID, bundleURL: targetBundleURL),
             cursor: cursorKind(from: liveCursor),
             windowBounds: nil
         )
@@ -157,6 +166,8 @@ public enum SelectionInspector {
             return NSRunningApplication(processIdentifier: pid)
         case .bundleID(let bundleID):
             return NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+        case .appBundle:
+            return nil
         }
     }
 
@@ -170,13 +181,40 @@ public enum SelectionInspector {
         #endif
     }
 
-    internal static func frameworkFingerprint(for bundleID: String?) -> FrameworkFingerprint {
+    internal static func frameworkFingerprint(
+        for bundleID: String?,
+        bundleURL: URL? = nil
+    ) -> FrameworkFingerprint {
         guard let bundleID else { return .unknown }
-        if AppCatalog.isBrowser(bundleID: bundleID) {
-            return AppCatalog.isWebKitBrowser(bundleID) ? .webkit : .chromium
+        if let identity = BrowserClassifier.identity(forBundleIdentifier: bundleID) {
+            switch identity.engine {
+            case .webKit: return .webkit
+            case .chromium: return .chromium
+            case .gecko: return .gecko
+            case .other: return .unknown
+            }
         }
-        if AppCatalog.isMultiProcess(bundleID) {
-            return .electron
+        let resolvedURL = bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+        if let resolvedURL {
+            switch RuntimeClassifier.family(forBundleURL: resolvedURL) {
+            case .electron: return .electron
+            case .chromium: return .chromium
+            case .gecko: return .gecko
+            case .qt: return .qt
+            case .flutter: return .flutter
+            case .other:
+                if AppCatalog.isMicrosoftOffice(bundleID) { return .office }
+                if AppCatalog.isTerminal(bundleID) { return .terminal }
+                return .native
+            }
+        }
+        switch RuntimeClassifier.family(forBundleIdentifier: bundleID) {
+        case .electron: return .electron
+        case .chromium: return .chromium
+        case .gecko: return .gecko
+        case .qt: return .qt
+        case .flutter: return .flutter
+        case .other: break
         }
         if AppCatalog.isMicrosoftOffice(bundleID) {
             return .office

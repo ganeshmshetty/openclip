@@ -40,7 +40,7 @@ Before adding a bundle ID check, exhaust these structural alternatives:
 5. **Legitimate Exceptions (Where Bundle IDs Are Allowed)**:
    - Microsoft Office (`com.microsoft.Word`, `Excel`, `Powerpoint`): Required because Office exposes custom AppleScript Object Models (`content of text object of selection`) that prevent clipboard pollution.
    - Terminal Emulators (`AppMatching.terminalGroup`): Required because terminal emulators manage keybindings in-process and omit standard AppKit `Edit ▸ Copy` menu items.
-   - Multi-process browsers (`BrowserClassifier`, `electronGroup`): Required for IPC copy timeout deadlines (`0.65s`) and bypassing expensive AX menu tree walks that stall Chrome/Electron renderer processes. Dynamic browser identity comes from Launch Services capability checks plus bundle-structure engine markers, not a per-browser ID allowlist.
+   - Multi-process browsers/runtimes (`BrowserClassifier`, `RuntimeClassifier`): Required for IPC copy timeout deadlines (`0.65s`) and bypassing expensive AX menu tree walks that stall Chrome/Electron renderer processes. Dynamic browser identity comes from Launch Services capability checks plus bundle-structure engine markers; runtime families come from Info.plist and framework/resource layout, not a per-browser ID allowlist.
 
 ---
 

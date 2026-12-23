@@ -1,7 +1,8 @@
 // ElectronAccessibilityEnabler.swift
 // OpenSelection
 //
-// Requests Electron web-content AX trees once per process via AXManualAccessibility.
+// Requests web-content AX trees once per process: AXManualAccessibility for Electron and
+// AXEnhancedUserInterface for Chromium browsers.
 internal import AppKit
 internal import ApplicationServices
 internal import Foundation
@@ -9,28 +10,36 @@ internal import OpenSelectionCore
 
 @MainActor
 internal final class ElectronAccessibilityEnabler {
-    typealias Setter = @Sendable (pid_t) -> AXError
+    enum ActivationTarget: String, Sendable, Equatable {
+        case manual = "AXManualAccessibility"
+        case enhanced = "AXEnhancedUserInterface"
+    }
 
-    nonisolated static let attribute = "AXManualAccessibility"
+    typealias TargetResolver = @Sendable (URL?) -> ActivationTarget?
+    typealias Setter = @Sendable (pid_t, ActivationTarget) -> AXError
 
-    private let isElectron: @Sendable (URL?) -> Bool
+    private struct CachedTarget {
+        let target: ActivationTarget?
+    }
+
+    private let targetResolver: TargetResolver
     private let setter: Setter
     private let diagnostics: (any DiagnosticSink)?
     private var decided: Set<String> = []
-    private var electronCache: [URL?: Bool] = [:]
+    private var targetCache: [URL?: CachedTarget] = [:]
 
     init(
         axTimeout: TimeInterval = InternalConfiguration.default.axReadTimeout,
         diagnostics: (any DiagnosticSink)? = nil,
-        isElectron: @escaping @Sendable (URL?) -> Bool = {
-            ElectronAccessibilityEnabler.isElectronApp(bundleURL: $0)
+        targetResolver: @escaping TargetResolver = {
+            ElectronAccessibilityEnabler.activationTarget(bundleURL: $0)
         },
         setter: Setter? = nil
     ) {
         self.diagnostics = diagnostics
-        self.isElectron = isElectron
-        self.setter = setter ?? { pid in
-            ElectronAccessibilityEnabler.setManualAccessibility(pid: pid, timeout: axTimeout)
+        self.targetResolver = targetResolver
+        self.setter = setter ?? { pid, target in
+            ElectronAccessibilityEnabler.setAccessibility(pid: pid, attribute: target.rawValue, timeout: axTimeout)
         }
     }
 
@@ -41,38 +50,40 @@ internal final class ElectronAccessibilityEnabler {
         guard decided.insert(key).inserted else { return }
         let pid = app.processIdentifier
         let bundleURL = app.bundleURL
-        let bundleID = app.bundleIdentifier
-        let cached = electronCache[bundleURL]
-        let isElectron = self.isElectron
+        let browserBundleID = app.bundleIdentifier
+        let cached = targetCache[bundleURL]
+        let targetResolver = self.targetResolver
         let setter = self.setter
         let diagnostics = self.diagnostics
         Task.detached(priority: .utility) { [weak self] in
-            let electron: Bool
+            let target: ActivationTarget?
             if let cached {
-                electron = cached
+                target = cached.target
             } else {
-                electron = isElectron(bundleURL)
-                await self?.cacheElectron(electron, for: bundleURL)
+                target = targetResolver(bundleURL)
+                await self?.cacheTarget(target, for: bundleURL)
             }
-            guard electron else { return }
-            let error = setter(pid)
+            guard let target else { return }
+            let error = setter(pid, target)
             SelectionTrace.emit(
                 to: diagnostics,
                 .debug,
                 .ax,
-                "manual accessibility set",
+                "accessibility opt-in set",
                 fields: [
-                    "bundleID": bundleID.map(FieldValue.privateToken) ?? .sentinel(.unknown),
+                    "bundleID": browserBundleID.map(FieldValue.privateToken) ?? .sentinel(.unknown),
+                    "attribute": .privateToken(target.rawValue),
                     "result": .int(Int64(error.rawValue))
                 ]
             )
             guard error != .success else { return }
+            guard error != .attributeUnsupported, error != .notImplemented else { return }
             await self?.forget(key)
         }
     }
 
-    private func cacheElectron(_ electron: Bool, for bundleURL: URL?) {
-        electronCache[bundleURL] = electron
+    private func cacheTarget(_ target: ActivationTarget?, for bundleURL: URL?) {
+        targetCache[bundleURL] = CachedTarget(target: target)
     }
 
     private func forget(_ key: String) {
@@ -83,22 +94,18 @@ internal final class ElectronAccessibilityEnabler {
         "\(app.processIdentifier)-\(app.launchDate?.timeIntervalSince1970 ?? 0)"
     }
 
-    nonisolated static func isElectronApp(bundleURL: URL?) -> Bool {
-        guard let bundleURL else { return false }
-        let fileManager = FileManager.default
-        let contents = bundleURL.appendingPathComponent("Contents")
-        let framework = contents.appendingPathComponent("Frameworks/Electron Framework.framework")
-        if fileManager.fileExists(atPath: framework.path) { return true }
-        let resources = contents.appendingPathComponent("Resources")
-        if fileManager.fileExists(atPath: resources.appendingPathComponent("app.asar").path)
-            || fileManager.fileExists(atPath: resources.appendingPathComponent("app/package.json").path) {
-            return true
+    nonisolated static func activationTarget(bundleURL: URL?) -> ActivationTarget? {
+        guard let bundleURL else { return nil }
+        switch RuntimeClassifier.family(forBundleURL: bundleURL) {
+        case .electron: return .manual
+        case .chromium: return .enhanced
+        default: return nil
         }
-        return BrowserClassifier.engine(forBundleURL: bundleURL) == .chromium
     }
 
-    nonisolated static func setManualAccessibility(
+    nonisolated static func setAccessibility(
         pid: pid_t,
+        attribute: String,
         timeout: TimeInterval = InternalConfiguration.default.axReadTimeout
     ) -> AXError {
         let element = AXUIElementCreateApplication(pid)

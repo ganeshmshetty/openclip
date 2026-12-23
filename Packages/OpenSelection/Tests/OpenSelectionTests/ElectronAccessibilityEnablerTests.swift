@@ -3,6 +3,7 @@ import ApplicationServices
 import os
 import XCTest
 @testable import OpenSelection
+@testable import OpenSelectionCore
 
 @MainActor
 final class ElectronAccessibilityEnablerTests: XCTestCase {
@@ -20,8 +21,10 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
     }
 
     private final class SetterLog: @unchecked Sendable {
-        let pids = OSAllocatedUnfairLock<[pid_t]>(initialState: [])
-        var count: Int { pids.withLock { $0.count } }
+        let calls = OSAllocatedUnfairLock<[(pid_t, ElectronAccessibilityEnabler.ActivationTarget)]>(initialState: [])
+        var count: Int { calls.withLock { $0.count } }
+        var pids: [pid_t] { calls.withLock { $0.map(\.0) } }
+        var targets: [ElectronAccessibilityEnabler.ActivationTarget] { calls.withLock { $0.map(\.1) } }
     }
 
     private final class CheckLog: @unchecked Sendable {
@@ -48,7 +51,7 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         let electron = root.appendingPathComponent("Electron.app")
         let native = root.appendingPathComponent("Native.app")
         let unpacked = root.appendingPathComponent("Unpacked.app")
-        let bareAppDirectory = root.appendingPathComponent("BareAppDirectory.app")
+        let asarIntegrity = root.appendingPathComponent("Discord.app")
         try FileManager.default.createDirectory(
             at: electron.appendingPathComponent("Contents/Frameworks/Electron Framework.framework"),
             withIntermediateDirectories: true)
@@ -58,19 +61,20 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         try FileManager.default.createDirectory(
             at: unpacked.appendingPathComponent("Contents/Resources/app"),
             withIntermediateDirectories: true)
-        try Data().write(to: unpacked.appendingPathComponent("Contents/Resources/app/package.json"))
         try FileManager.default.createDirectory(
-            at: bareAppDirectory.appendingPathComponent("Contents/Resources/app"),
+            at: asarIntegrity.appendingPathComponent("Contents"),
             withIntermediateDirectories: true)
+        try PropertyListSerialization.data(
+            fromPropertyList: ["ElectronAsarIntegrity": ["Resources/default_app.asar": [:]]],
+            format: .xml,
+            options: 0
+        ).write(to: asarIntegrity.appendingPathComponent("Contents/Info.plist"))
 
-        XCTAssertTrue(ElectronAccessibilityEnabler.isElectronApp(bundleURL: electron))
-        XCTAssertFalse(ElectronAccessibilityEnabler.isElectronApp(bundleURL: native))
-        XCTAssertTrue(ElectronAccessibilityEnabler.isElectronApp(bundleURL: unpacked))
-        XCTAssertFalse(
-            ElectronAccessibilityEnabler.isElectronApp(bundleURL: bareAppDirectory),
-            "a bare Resources/app directory must not be enough"
-        )
-        XCTAssertFalse(ElectronAccessibilityEnabler.isElectronApp(bundleURL: nil))
+        XCTAssertEqual(ElectronAccessibilityEnabler.activationTarget(bundleURL: electron), .manual)
+        XCTAssertNil(ElectronAccessibilityEnabler.activationTarget(bundleURL: native))
+        XCTAssertEqual(ElectronAccessibilityEnabler.activationTarget(bundleURL: unpacked), .manual)
+        XCTAssertEqual(ElectronAccessibilityEnabler.activationTarget(bundleURL: asarIntegrity), .manual)
+        XCTAssertNil(ElectronAccessibilityEnabler.activationTarget(bundleURL: nil))
     }
 
     func testDetectsRenamedElectronFrameworkByResources() throws {
@@ -85,13 +89,24 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
             withIntermediateDirectories: true)
         try Data().write(to: renamed.appendingPathComponent("Contents/Resources/app.asar"))
 
-        XCTAssertTrue(ElectronAccessibilityEnabler.isElectronApp(bundleURL: renamed))
+        XCTAssertEqual(ElectronAccessibilityEnabler.activationTarget(bundleURL: renamed), .manual)
     }
 
-    func testSetsManualAccessibilityOncePerElectronProcess() async {
+    func testChromiumBrowsersUseEnhancedUserInterfaceInsteadOfManualAccessibility() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let phi = root.appendingPathComponent("Phi.app")
+        try FileManager.default.createDirectory(
+            at: phi.appendingPathComponent("Contents/Frameworks/Phi Framework.framework/Versions/158.0.8127.136"),
+            withIntermediateDirectories: true)
+
+        XCTAssertEqual(ElectronAccessibilityEnabler.activationTarget(bundleURL: phi), .enhanced)
+    }
+
+    func testSetsTargetOncePerProcess() async {
         let log = SetterLog()
-        let enabler = ElectronAccessibilityEnabler(isElectron: { _ in true }, setter: { pid in
-            log.pids.withLock { $0.append(pid) }
+        let enabler = ElectronAccessibilityEnabler(targetResolver: { _ in .manual }, setter: { pid, target in
+            log.calls.withLock { $0.append((pid, target)) }
             return .success
         })
         let app = StubApp(pid: 4242)
@@ -101,19 +116,20 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         enabler.enableIfNeeded(for: app)
         try? await Task.sleep(nanoseconds: 50_000_000)
 
-        XCTAssertEqual(log.pids.withLock { $0 }, [4242], "activation and every mouse-down must not re-send the AX set")
+        XCTAssertEqual(log.pids, [4242], "activation and every mouse-down must not re-send the AX set")
+        XCTAssertEqual(log.targets, [.manual])
     }
 
-    func testSkipsNonElectronAndOwnProcess() async {
+    func testSkipsUnknownAndOwnProcess() async {
         let log = SetterLog()
         let checks = CheckLog()
         let bundleURL = URL(fileURLWithPath: "/Applications/Test.app")
-        let enabler = ElectronAccessibilityEnabler(isElectron: { url in
+        let enabler = ElectronAccessibilityEnabler(targetResolver: { url in
             checks.urls.withLock { $0.append(url) }
             checks.onMainThread.withLock { $0.append(Thread.isMainThread) }
-            return false
-        }, setter: { pid in
-            log.pids.withLock { $0.append(pid) }
+            return nil
+        }, setter: { pid, target in
+            log.calls.withLock { $0.append((pid, target)) }
             return .success
         })
         enabler.enableIfNeeded(for: StubApp(pid: 777, bundleURL: bundleURL))
@@ -128,15 +144,15 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         XCTAssertEqual(checks.onMainThread.withLock { $0 }, [false], "filesystem checks run off the main actor")
     }
 
-    func testCachesElectronResultByBundleURL() async {
+    func testCachesTargetResultByBundleURL() async {
         let log = SetterLog()
         let checks = CheckLog()
         let bundleURL = URL(fileURLWithPath: "/Applications/Cached.app")
-        let enabler = ElectronAccessibilityEnabler(isElectron: { url in
+        let enabler = ElectronAccessibilityEnabler(targetResolver: { url in
             checks.urls.withLock { $0.append(url) }
-            return true
-        }, setter: { pid in
-            log.pids.withLock { $0.append(pid) }
+            return .manual
+        }, setter: { pid, target in
+            log.calls.withLock { $0.append((pid, target)) }
             return .success
         })
         enabler.enableIfNeeded(for: StubApp(pid: 1001, bundleURL: bundleURL))
@@ -146,15 +162,15 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         try? await Task.sleep(nanoseconds: 50_000_000)
 
         XCTAssertEqual(checks.urls.withLock { $0 }, [bundleURL], "restarted apps with the same bundle URL reuse the cached check")
-        XCTAssertEqual(log.pids.withLock { $0 }, [1001, 1002])
+        XCTAssertEqual(log.pids, [1001, 1002])
     }
 
-    func testSetsManualAccessibilityOnceAndRetriesFailure() async {
+    func testRetriesTransientFailureButNotUnsupportedAttribute() async {
         let log = SetterLog()
-        let enabler = ElectronAccessibilityEnabler(isElectron: { _ in true }, setter: { pid in
-            let attempt = log.pids.withLock { pids -> Int in
-                pids.append(pid)
-                return pids.count
+        let enabler = ElectronAccessibilityEnabler(targetResolver: { _ in .manual }, setter: { pid, target in
+            let attempt = log.calls.withLock { calls -> Int in
+                calls.append((pid, target))
+                return calls.count
             }
             return attempt == 1 ? .cannotComplete : .success
         })
@@ -167,5 +183,18 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         enabler.enableIfNeeded(for: app)
         try? await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(log.count, 2)
+
+        let unsupportedLog = SetterLog()
+        let unsupported = ElectronAccessibilityEnabler(targetResolver: { _ in .enhanced }, setter: { pid, target in
+            unsupportedLog.calls.withLock { $0.append((pid, target)) }
+            return .attributeUnsupported
+        })
+        let unsupportedApp = StubApp(pid: 6161)
+        unsupported.enableIfNeeded(for: unsupportedApp)
+        await waitForCalls(unsupportedLog, count: 1)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        unsupported.enableIfNeeded(for: unsupportedApp)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(unsupportedLog.count, 1, "unsupported attributes must not be retried on every gesture")
     }
 }

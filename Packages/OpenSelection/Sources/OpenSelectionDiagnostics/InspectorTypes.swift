@@ -11,6 +11,7 @@ public enum InspectionTarget: Sendable {
     case pid(pid_t)
     case bundleID(String)
     case focusedAfter(delay: TimeInterval)
+    case appBundle(URL)
 }
 
 /// Options controlling depth, budget, and invasiveness of the inspector.
