@@ -52,18 +52,21 @@ public struct SelectionTriggerResponse: Sendable {
     public let traceID: UInt64?
     public let status: SelectionTriggerStatus
     public let retrievalStatus: SelectionTriggerStatus?
+    public let blockReason: BlockReason?
 
     public init(
         context: SelectionContext? = nil,
         canPaste: Bool? = nil,
         status: SelectionTriggerStatus,
         retrievalStatus: SelectionTriggerStatus? = nil,
-        traceID: UInt64? = nil
+        traceID: UInt64? = nil,
+        blockReason: BlockReason? = nil
     ) {
         self.context = context
         self.canPaste = canPaste
         self.traceID = traceID
         self.status = status
         self.retrievalStatus = retrievalStatus
+        self.blockReason = blockReason
     }
 }

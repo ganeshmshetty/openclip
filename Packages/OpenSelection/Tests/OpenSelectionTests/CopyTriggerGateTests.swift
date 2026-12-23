@@ -1,5 +1,6 @@
 import XCTest
 import CoreGraphics
+import OpenSelectionDiagnostics
 @testable import OpenSelection
 
 final class CopyTriggerGateTests: XCTestCase {
@@ -348,5 +349,49 @@ final class CopyTriggerGateTests: XCTestCase {
             windows: [OnScreenWindowInfo(ownerPID: 999, layer: 257, frame: display)],
             at: CGPoint(x: 50, y: 50), frontmostPID: frontmost, selfPID: selfPID, displayBounds: nil),
             "unknown display must not suppress")
+    }
+
+    func testOverlaySuppressionDiagnosticIncludesOwnerBundleIDAndLayer() throws {
+        let sink = RingBufferSink(capacity: 16, minimumLevel: .debug)
+        let top = OnScreenWindowInfo(ownerPID: 999, ownerBundleID: "com.macshot.app", layer: 257, frame: display)
+
+        CopyTriggerGate.logOverlayDecision(
+            suppressed: true,
+            top: top,
+            windows: [top],
+            frontmostPID: frontmost,
+            selfPID: selfPID,
+            diagnostics: sink
+        )
+
+        let event = try XCTUnwrap(sink.snapshot().first)
+        XCTAssertEqual(event.level, .info)
+        XCTAssertEqual(event.category, .gate)
+        XCTAssertEqual(event.message, "copy gate suppressed by foreign overlay")
+        XCTAssertEqual(event.fields["ownerBundleID"], .privateToken("com.macshot.app"))
+        XCTAssertEqual(event.fields["topPID"], .int(999))
+        XCTAssertEqual(event.fields["topLayer"], .int(257))
+    }
+
+    func testStaleCaptureBackdropDiagnosticIncludesOwnerBundleID() throws {
+        let sink = RingBufferSink(capacity: 16, minimumLevel: .debug)
+        let top = OnScreenWindowInfo(ownerPID: 888, ownerBundleID: "com.apple.screencaptureui", layer: 24, frame: display)
+
+        CopyTriggerGate.logOverlayDecision(
+            suppressed: false,
+            top: top,
+            windows: [top],
+            frontmostPID: frontmost,
+            selfPID: selfPID,
+            diagnostics: sink
+        )
+
+        let event = try XCTUnwrap(sink.snapshot().first)
+        XCTAssertEqual(event.level, .debug)
+        XCTAssertEqual(event.category, .gate)
+        XCTAssertEqual(event.message, "copy gate ignored stale system capture backdrop")
+        XCTAssertEqual(event.fields["ownerBundleID"], .privateToken("com.apple.screencaptureui"))
+        XCTAssertEqual(event.fields["topPID"], .int(888))
+        XCTAssertEqual(event.fields["topLayer"], .int(24))
     }
 }

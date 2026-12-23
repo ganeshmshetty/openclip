@@ -377,7 +377,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
 
         if policy.disabled || siteMode == .disabled {
             clearSelection()
-            recordRead(.init(status: .policyBlocked))
+            recordRead(.init(status: .policyBlocked, blockReason: .ruleDisabled))
             return false
         }
 
@@ -391,7 +391,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         }
 
         guard case .selected(let selection) = event.outcome else {
-            recordRead(.init(status: SelectionTriggerStatus(outcome: event.outcome)))
+            let blockReason: BlockReason? = if case .blocked(let reason) = event.outcome { reason } else { nil }
+            recordRead(.init(status: SelectionTriggerStatus(outcome: event.outcome), blockReason: blockReason))
             latestSelection = nil
             return false
         }
@@ -559,10 +560,11 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
 
         guard !Task.isCancelled else { return false }
         let retrievalStatus = SelectionTriggerStatus(outcome: event.outcome)
+        let blockReason: BlockReason? = if case .blocked(let reason) = event.outcome { reason } else { nil }
         guard Constants.isSubstantialText(retrievedText),
               retrievedText.utf8.count <= Constants.maxTextLength else {
             let status: SelectionTriggerStatus = retrievedText.utf8.count > Constants.maxTextLength ? .tooLarge : retrievalStatus
-            recordRead(.init(status: status))
+            recordRead(.init(status: status, blockReason: status == retrievalStatus ? blockReason : nil))
             return false
         }
 
@@ -673,8 +675,12 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     private func recordRead(_ response: SelectionTriggerResponse) {
         lastReadResponse = response
         onReadOutcome?(response)
-        if let traceID = response.traceID, response.status != .selection {
-            Log.selection.debug("[Trace#\(traceID, privacy: .public)] monitor delivery outcome: \(response.status.rawValue, privacy: .public)")
+        guard response.status != .selection else { return }
+        if let traceID = response.traceID {
+            let reasonSuffix = response.blockReason.map { " (reason=\($0.rawValue))" } ?? ""
+            Log.selection.debug("[Trace#\(traceID, privacy: .public)] monitor delivery outcome: \(response.status.rawValue, privacy: .public)\(reasonSuffix, privacy: .public)")
+        } else if let blockReason = response.blockReason {
+            Log.selection.debug("monitor delivery outcome: \(response.status.rawValue, privacy: .public) (reason=\(blockReason.rawValue, privacy: .public))")
         }
     }
 

@@ -451,11 +451,38 @@ internal final class OpenSelectionMonitor {
         let safety = captureSafetyDecision()
         switch safety {
         case .deniedByAccessPolicy:
+            SelectionTrace.emit(
+                to: diagnostics,
+                .info,
+                .gate,
+                "copy fallback gate blocked",
+                fields: ["reason": .blockReason(.pasteboardDenied)]
+            )
             return .blocked(.pasteboardDenied)
-        case .blockedBySlowTypes:
+        case .blockedBySlowTypes(let matched):
+            let slowTypes = Array(Set(matched.map(\.rawValue))).sorted().joined(separator: ",")
+            SelectionTrace.emit(
+                to: diagnostics,
+                .info,
+                .gate,
+                "copy fallback gate blocked",
+                fields: [
+                    "reason": .blockReason(.slowPasteboard),
+                    "slowTypes": .privateToken(slowTypes)
+                ]
+            )
             return .blocked(.slowPasteboard)
         case .allowed, .allowedWithSlowTypes:
-            guard canSnapshotPasteboard() else { return .blocked(.copyBlocked) }
+            guard canSnapshotPasteboard() else {
+                SelectionTrace.emit(
+                    to: diagnostics,
+                    .info,
+                    .gate,
+                    "copy fallback gate blocked",
+                    fields: ["reason": .staticToken("snapshotBlocked")]
+                )
+                return .blocked(.copyBlocked)
+            }
             return .allowed
         }
     }
@@ -959,6 +986,17 @@ internal final class OpenSelectionMonitor {
             if let downPoint, !self.isPointInIgnoredWindows(downPoint),
                await self.isWindowChrome(downPoint, activeApp.processIdentifier) {
                 guard await self.isSelectionSourceActive(activeApp, point: cursor, copyToken: copyToken, skipFocusedLookup: true) else { return }
+                SelectionTrace.emit(
+                    to: self.diagnostics,
+                    .debug,
+                    .monitor,
+                    "monitor blocked gesture on window chrome",
+                    fields: [
+                        "reason": .staticToken("windowChrome"),
+                        "pid": .int(Int64(activeApp.processIdentifier)),
+                        "bundleID": activeTargetApp.bundleID.map(FieldValue.privateToken) ?? .sentinel(.unknown)
+                    ]
+                )
                 self.emitNonSelection(.blocked(.copyBlocked), app: activeTargetApp, gesture: gesture, anchor: cursor)
                 return
             }
@@ -979,6 +1017,17 @@ internal final class OpenSelectionMonitor {
                     return
                 }
                 if let gestureWindow, self.windowFrame(gestureWindow.id) != gestureWindow.frame {
+                    SelectionTrace.emit(
+                        to: self.diagnostics,
+                        .debug,
+                        .monitor,
+                        "monitor blocked multi-click after window move or resize",
+                        fields: [
+                            "reason": .staticToken("windowMovedOrResized"),
+                            "pid": .int(Int64(activeApp.processIdentifier)),
+                            "bundleID": activeTargetApp.bundleID.map(FieldValue.privateToken) ?? .sentinel(.unknown)
+                        ]
+                    )
                     self.emitNonSelection(.blocked(.copyBlocked), app: activeTargetApp, gesture: gesture, anchor: cursor)
                     return
                 }

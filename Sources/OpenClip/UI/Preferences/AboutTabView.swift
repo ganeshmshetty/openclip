@@ -87,6 +87,29 @@ struct AboutTab: View {
                 // Diagnostics
                 SettingsCard("Diagnostics") {
                     SettingsRow(
+                        title: "Diagnostic Report",
+                        subtitle: "Save system info, permission state, settings, rules, and recent logs to a text file."
+                    ) {
+                        Button(String(localized: "Export Diagnostics…")) {
+                            DiagnosticsReportExporter.presentSavePanelAndExport { error in
+                                SettingsRouter.shared.notifyError(
+                                    title: String(localized: "Export Diagnostics Failed"),
+                                    message: error.localizedDescription
+                                )
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(SettingsDesignTokens.primaryText)
+                        .padding(.horizontal, 10)
+                        .frame(height: 24)
+                        .settingsGlassCapsule()
+                        .contentShape(Capsule())
+                    }
+
+                    SettingsDivider()
+
+                    SettingsRow(
                         title: "Logs",
                         subtitle: "Attach these when reporting a problem."
                     ) {

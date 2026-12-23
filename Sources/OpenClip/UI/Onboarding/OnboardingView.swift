@@ -305,10 +305,25 @@ public struct OnboardingView: View {
                     title: PermissionCopy.paneName,
                     reason: "Read the text you select",
                     tag: "Required",
-                    isGranted: permissionManager.isAccessibilityGranted,
+                    isGranted: permissionManager.accessibilityGrantScope == .full,
+                    isWarning: permissionManager.isAccessibilityScopedOnly,
                     isProminent: true,
-                    buttonTitle: "Grant"
+                    buttonTitle: permissionManager.isAccessibilityScopedOnly ? "Open Settings" : "Grant"
                 ) { permissionManager.requestAccessibilityPermission() }
+
+                if permissionManager.isAccessibilityScopedOnly {
+                    Text(PermissionCopy.scopedAccessWarning)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if !permissionManager.isAccessibilityGranted && PermissionCopy.usesManualAddSteps {
+                    Text(PermissionCopy.grantSteps)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 permissionRow(
                     icon: "rectangle.dashed.badge.record",
@@ -316,6 +331,7 @@ public struct OnboardingView: View {
                     reason: "Capture text from your screen",
                     tag: "Optional",
                     isGranted: permissionManager.isScreenRecordingGranted,
+                    isWarning: false,
                     isProminent: false,
                     buttonTitle: "Allow"
                 ) {
@@ -337,15 +353,16 @@ public struct OnboardingView: View {
             .font(.system(size: 11.5))
             .foregroundColor(.secondary)
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: permissionManager.isAccessibilityGranted)
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: permissionManager.accessibilityGrantScope)
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: permissionManager.isScreenRecordingGranted)
     }
 
     /// One permission, one row. Both permissions share this layout; `isProminent` only changes how
     /// loudly the action button asks, so the optional one reads as quieter, not as a footnote.
     private func permissionRow(icon: String, title: LocalizedStringKey, reason: LocalizedStringKey,
-                               tag: LocalizedStringKey, isGranted: Bool, isProminent: Bool,
-                               buttonTitle: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+                               tag: LocalizedStringKey, isGranted: Bool, isWarning: Bool = false,
+                               isProminent: Bool, buttonTitle: LocalizedStringKey,
+                               action: @escaping () -> Void) -> some View {
         HStack(spacing: 12) {
             Image(systemName: icon)
                 .symbolRenderingMode(.hierarchical)
@@ -379,16 +396,24 @@ public struct OnboardingView: View {
                     .font(.system(size: 18))
                     .foregroundColor(.green)
             } else {
-                Button(action: action) {
-                    Text(buttonTitle)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundColor(.primary)
-                        .padding(.horizontal, 14)
-                        .frame(height: 26)
-                        .settingsGlassCapsule(tint: isProminent ? Color.accentColor : nil)
-                        .contentShape(Capsule())
+                HStack(spacing: 6) {
+                    if isWarning {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(.orange)
+                            .accessibilityLabel(String(localized: "Limited Access"))
+                    }
+                    Button(action: action) {
+                        Text(buttonTitle)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundColor(.primary)
+                            .padding(.horizontal, 14)
+                            .frame(height: 26)
+                            .settingsGlassCapsule(tint: isProminent ? Color.accentColor : nil)
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(12)

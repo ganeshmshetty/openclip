@@ -10399,6 +10399,70 @@
       },
       "comment": "Edit action: copy selected text to clipboard."
     },
+    "Copy Only": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nur kopieren"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo copiar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copie seule"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Solo copia"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピーのみ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "복사 전용"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alleen kopiëren"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apenas Copiar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅复制"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "僅複製"
+          }
+        }
+      }
+    },
     "Copy Result Only": {
       "localizations": {
         "zh-Hans": {
@@ -13533,6 +13597,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "Controle de Dispositivos e Acesso a Dados obrigatório"
+          }
+        }
+      }
+    },
+    "Diagnostic Report": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnosebericht"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Informe de diagnóstico"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rapport de diagnostic"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Report di diagnostica"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診断レポート"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "진단 리포트"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostisch rapport"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Relatório de Diagnóstico"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "诊断报告"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診斷報告"
           }
         }
       }
@@ -17185,6 +17313,198 @@
         }
       }
     },
+    "Export Diagnostics": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnose exportieren"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exportar diagnóstico"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exporter les diagnostics"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esporta diagnostica"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診断情報を書き出す"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "진단 정보 내보내기"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostiek exporteren"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exportar Diagnóstico"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出诊断信息"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出診斷資訊"
+          }
+        }
+      }
+    },
+    "Export Diagnostics Failed": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnoseexport fehlgeschlagen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Error al exportar el diagnóstico"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Échec de l'export des diagnostics"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esportazione diagnostica non riuscita"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診断情報の書き出しに失敗しました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "진단 정보 내보내기 실패"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exporteren van diagnostiek mislukt"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Falha ao Exportar Diagnóstico"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出诊断信息失败"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出診斷資訊失敗"
+          }
+        }
+      }
+    },
+    "Export Diagnostics…": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnose exportieren…"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exportar diagnóstico…"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exporter les diagnostics…"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esporta diagnostica…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診断情報を書き出す…"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "진단 정보 내보내기…"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Diagnostiek exporteren…"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exportar Diagnóstico…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导出诊断信息…"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "匯出診斷資訊…"
+          }
+        }
+      }
+    },
     "Export Logs": {
       "localizations": {
         "zh-Hans": {
@@ -19937,6 +20257,70 @@
         }
       }
     },
+    "Grant System & App Protection Override to detect your text selections.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Erlaube „System- & App-Schutz aufheben“, um deine Textauswahlen zu erkennen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Concede la anulación de protección del sistema y apps para detectar tus selecciones de texto."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accordez la dérogation à la protection du système et des apps pour détecter vos sélections de texte."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Concedi l'esclusione della protezione di sistema e app per rilevare il testo selezionato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テキスト選択を検出するには、「システムとアプリの保護のオーバーライド」を許可してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "텍스트 선택을 감지하려면 시스템 및 앱 보호 재정의를 허용하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sta systeem- en appbeveiliging negeren toe om je tekstselecties te detecteren."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conceda a Substituição da Proteção do Sistema e Apps para detectar suas seleções de texto."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请授予“系统与应用保护覆盖”权限以检测文本选择。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "請授予「系統與 App 保護覆寫」權限以偵測文字選取。"
+          }
+        }
+      }
+    },
     "Granted": {
       "localizations": {
         "zh-Hans": {
@@ -20829,6 +21213,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "Ícone: %@ — clique para alterar"
+          }
+        }
+      }
+    },
+    "In System Settings, click +, choose OpenClip, and select Override System Protections.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klicke in den Systemeinstellungen auf +, wähle OpenClip und aktiviere „Systemschutz aufheben“."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En Ajustes del Sistema, haz clic en +, elige OpenClip y selecciona Anular protecciones del sistema."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dans Réglages Système, cliquez sur +, choisissez OpenClip et sélectionnez Ignorer les protections du système."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In Impostazioni di Sistema, fai clic su +, scegli OpenClip e seleziona Ignora protezioni di sistema."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム設定で + をクリックし、OpenClip を選んで「システム保護をオーバーライド」を選択してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 설정에서 +를 클릭하고 OpenClip을 선택한 다음 시스템 보호 재정의를 선택하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Klik in Systeeminstellingen op +, kies OpenClip en selecteer Systeembeveiligingen negeren."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nos Ajustes do Sistema, clique em +, escolha o OpenClip e selecione Substituir Proteções do Sistema."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在系统设置中点击 +，选择 OpenClip，然后选择“覆盖系统保护”。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在系統設定中按一下 +，選擇 OpenClip，然後選擇「覆寫系統保護」。"
           }
         }
       }
@@ -22749,6 +23197,134 @@
           "stringUnit": {
             "state": "translated",
             "value": "Claro"
+          }
+        }
+      }
+    },
+    "Limited Access": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eingeschränkter Zugriff"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acceso limitado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accès limité"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Accesso limitato"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "制限付きアクセス"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "제한된 접근 권한"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beperkte toegang"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Acesso Limitado"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "权限受限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "權限受限"
+          }
+        }
+      }
+    },
+    "Limited to specific apps. Click ⓘ → Remove Access, then + → OpenClip → Override System Protections.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auf bestimmte Apps beschränkt. Klicke auf ⓘ → Zugriff entfernen, dann + → OpenClip → Systemschutz aufheben."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limitado a apps específicas. Haz clic en ⓘ → Quitar acceso y luego + → OpenClip → Anular protecciones del sistema."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limité à certaines apps. Cliquez sur ⓘ → Retirer l'accès, puis + → OpenClip → Ignorer les protections du système."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limitato ad app specifiche. Fai clic su ⓘ → Rimuovi accesso, poi + → OpenClip → Ignora protezioni di sistema."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "特定のアプリに制限されています。ⓘ → アクセスを削除をクリックし、+ → OpenClip → システム保護をオーバーライドを選択してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "특정 앱으로 제한됨. ⓘ → 접근 권한 제거를 클릭한 뒤 + → OpenClip → 시스템 보호 재정의를 선택하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Beperkt tot specifieke apps. Klik op ⓘ → Verwijder toegang, en daarna + → OpenClip → Systeembeveiligingen negeren."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Limitado a apps específicos. Clique em ⓘ → Remover Acesso e depois em + → OpenClip → Substituir Proteções do Sistema."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前仅限特定应用。请点击 ⓘ → 移除访问权限，然后点击 + → OpenClip → 覆盖系统保护。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目前僅限特定 App。請按一下 ⓘ → 移除取用權限，然後按一下 + → OpenClip → 覆寫系統保護。"
           }
         }
       }
@@ -28327,6 +28903,70 @@
         }
       }
     },
+    "OpenClip needs System & App Protection Override to detect selected text and display action bars.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip benötigt „System- & App-Schutz aufheben“, um ausgewählten Text zu erkennen und Aktionsleisten anzuzeigen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip necesita la anulación de protección del sistema y apps para detectar el texto seleccionado y mostrar las barras de acciones."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip a besoin de la dérogation à la protection du système et des apps pour détecter le texte sélectionné et afficher les barres d'actions."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip richiede l'esclusione della protezione di sistema e app per rilevare il testo selezionato e mostrare le barre delle azioni."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選択したテキストを検出してアクションバーを表示するには、OpenClip に「システムとアプリの保護のオーバーライド」が必要です。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip이 선택한 텍스트를 감지하고 동작 막대를 표시하려면 시스템 및 앱 보호 재정의가 필요합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip heeft systeem- en appbeveiliging negeren nodig om geselecteerde tekst te detecteren en actiebalken weer te geven."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O OpenClip precisa da Substituição da Proteção do Sistema e Apps para detectar o texto selecionado e exibir barras de ações."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip 需要“系统与应用保护覆盖”权限来检测所选文本并显示操作栏。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip 需要「系統與 App 保護覆寫」權限來偵測選取的文字並顯示動作列。"
+          }
+        }
+      }
+    },
     "OpenClip works in all applications by default. Add an application to configure per-app rules or exclusions.": {
       "localizations": {
         "fr": {
@@ -28387,6 +29027,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "O OpenClip funciona em todos os aplicativos por padrão. Adicione um aplicativo para configurar regras ou exclusões por app."
+          }
+        }
+      }
+    },
+    "OpenClip works in all apps automatically. Add an app only to disable it or change its trigger.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip funktioniert automatisch in allen Apps. Füge eine App nur hinzu, um es zu deaktivieren oder den Auslöser zu ändern."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip funciona en todas las apps automáticamente. Añade una app solo para desactivarlo o cambiar su activador."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip fonctionne automatiquement dans toutes les apps. Ajoutez une app uniquement pour le désactiver ou modifier son déclencheur."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip funziona automaticamente in tutte le app. Aggiungi un'app solo per disattivarlo o modificarne l'attivazione."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip はすべてのアプリで自動的に動作します。無効化やトリガーの変更が必要なアプリのみ追加してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip은 모든 앱에서 자동으로 작동합니다. 비활성화하거나 트리거를 변경할 앱만 추가하세요."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip werkt automatisch in alle apps. Voeg alleen een app toe om deze uit te schakelen of de trigger aan te passen."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O OpenClip funciona automaticamente em todos os apps. Adicione um app apenas para desativá-lo ou alterar o gatilho."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip 默认在所有应用中自动运行。仅在需要禁用或更改触发方式时添加应用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenClip 預設會在所有 App 中自動運作。僅在需要停用或變更觸發方式時新增 App。"
           }
         }
       }
@@ -34090,6 +34794,70 @@
         }
       }
     },
+    "Resume": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fortsetzen"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reanudar"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reprendre"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Riprendi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再開"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "재개"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hervatten"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retomar"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢復"
+          }
+        }
+      }
+    },
     "Resume OpenClip": {
       "localizations": {
         "zh-Hans": {
@@ -34214,6 +34982,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "Retomar OpenClip (%lld min restantes)"
+          }
+        }
+      }
+    },
+    "Resumes automatically in %lldm.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wird in %lld Min. automatisch fortgesetzt."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se reanuda automáticamente en %lld min."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reprise automatique dans %lld min."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Riprende automaticamente tra %lld min."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld分後に自動的に再開します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld분 후 자동으로 재개됩니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wordt automatisch hervat over %lld min."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retoma automaticamente em %lld min."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将在 %lld 分钟后自动恢复。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將在 %lld 分鐘後自動恢復。"
           }
         }
       }
@@ -35431,6 +36263,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "儲存檔案並關閉"
+          }
+        }
+      }
+    },
+    "Save system info, permission state, settings, rules, and recent logs to a text file.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systeminfos, Berechtigungsstatus, Einstellungen, Regeln und aktuelle Protokolle in einer Textdatei speichern."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Guarda información del sistema, permisos, ajustes, reglas y registros recientes en un archivo de texto."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enregistre les infos système, l'état des autorisations, les réglages, les règles et les journaux récents dans un fichier texte."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salva informazioni di sistema, stato dei permessi, impostazioni, regole e log recenti in un file di testo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システム情報、権限の状態、設定、ルール、最近のログをテキストファイルに保存します。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 정보, 권한 상태, 설정, 규칙 및 최근 로그를 텍스트 파일로 저장합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sla systeeminformatie, rechtenstatus, instellingen, regels en recente logboeken op in een tekstbestand."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Salva informações do sistema, permissões, ajustes, regras e registros recentes em um arquivo de texto."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将系统信息、权限状态、设置、规则和最近日志保存为文本文件。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "將系統資訊、權限狀態、設定、規則與最近記錄儲存為文字檔。"
           }
         }
       }
@@ -41577,6 +42473,198 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sistema"
+          }
+        }
+      }
+    },
+    "System & App Protection Override": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System- & App-Schutz aufheben"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anulación de protección del sistema y apps"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dérogation à la protection du système et des apps"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esclusione protezione di sistema e app"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システムとアプリの保護のオーバーライド"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 및 앱 보호 재정의"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systeem- en appbeveiliging negeren"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Substituição da Proteção do Sistema e Apps"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系统与应用保护覆盖"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "系統與 App 保護覆寫"
+          }
+        }
+      }
+    },
+    "System & App Protection Override Granted": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System- & App-Schutz aufheben gewährt"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anulación de protección del sistema y apps concedida"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dérogation à la protection du système et des apps accordée"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esclusione protezione di sistema e app concessa"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システムとアプリの保護のオーバーライドが許可されました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 및 앱 보호 재정의 허용됨"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systeem- en appbeveiliging negeren verleend"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Substituição da Proteção do Sistema e Apps Concedida"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已授予“系统与应用保护覆盖”权限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已授予「系統與 App 保護覆寫」權限"
+          }
+        }
+      }
+    },
+    "System & App Protection Override Required": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System- & App-Schutz aufheben erforderlich"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Se requiere anulación de protección del sistema y apps"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dérogation à la protection du système et des apps requise"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esclusione protezione di sistema e app richiesta"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システムとアプリの保護のオーバーライドが必要です"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "시스템 및 앱 보호 재정의 필요"
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Systeem- en appbeveiliging negeren vereist"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Substituição da Proteção do Sistema e Apps Obrigatória"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要“系统与应用保护覆盖”权限"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要「系統與 App 保護覆寫」權限"
           }
         }
       }
@@ -49459,6 +50547,70 @@
           "stringUnit": {
             "state": "translated",
             "value": "O macOS exige reativar o Controle de Dispositivos e Acesso a Dados para continuar detectando seleções de texto."
+          }
+        }
+      }
+    },
+    "macOS requires re-enabling System & App Protection Override to continue detecting text selections.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS erfordert, dass „System- & App-Schutz aufheben“ erneut aktiviert wird, um Textauswahlen weiter zu erkennen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS requiere volver a activar la anulación de protección del sistema y apps para seguir detectando selecciones de texto."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS nécessite de réactiver la dérogation à la protection du système et des apps pour continuer à détecter les sélections de texte."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS richiede di riattivare l'esclusione della protezione di sistema e app per continuare a rilevare il testo selezionato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テキスト選択の検出を続けるには、macOS で「システムとアプリの保護のオーバーライド」を再度有効にする必要があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "텍스트 선택을 계속 감지하려면 macOS에서 시스템 및 앱 보호 재정의를 다시 활성화해야 합니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS vereist dat je systeem- en appbeveiliging negeren opnieuw inschakelt om tekstselecties te blijven detecteren."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O macOS exige reativar a Substituição da Proteção do Sistema e Apps para continuar detectando seleções de texto."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 要求重新启用“系统与应用保护覆盖”以继续检测文本选择。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS 要求重新啟用「系統與 App 保護覆寫」以繼續偵測文字選取。"
           }
         }
       }
