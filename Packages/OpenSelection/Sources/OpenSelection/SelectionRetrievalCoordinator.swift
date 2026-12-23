@@ -539,19 +539,29 @@ package struct SelectionRetrievalCoordinator: Sendable {
             preferMenuCopy: isExplicitPull
         )
         if !allowCopyFallback {
-            if strategies.contains(.keyboardCopy) || strategies.contains(.menuCopy) {
+            let hadCopyStrategy = strategies.contains(.keyboardCopy) || strategies.contains(.menuCopy)
+            if hadCopyStrategy {
                 trace.recordReadStatus(.copyBlocked)
             }
             let nonCopy = strategies.filter { $0 != .keyboardCopy && $0 != .menuCopy }
             if nonCopy.isEmpty {
                 // Copy fallback is unavailable, not non-destructive AX reading.
-                if rule.capture.allowed.contains(.accessibility) || strategies.contains(.keyboardCopy) || strategies.contains(.menuCopy) {
+                if rule.capture.allowed.contains(.accessibility) || hadCopyStrategy {
                     strategies = [.axTextControl, .axWebArea]
-                    trace.log(.debug, .gate, "copy fallback disabled, trying ax only", fields: ["bundleID": bundleToken])
+                    trace.log(.debug, .gate, "copy fallback disabled, trying ax only", fields: [
+                        "bundleID": bundleToken,
+                        "reason": .staticToken("allowCopyFallbackFalse")
+                    ])
                 } else {
                     strategies = []
                 }
             } else {
+                if hadCopyStrategy {
+                    trace.log(.debug, .gate, "copy fallback disallowed", fields: [
+                        "bundleID": bundleToken,
+                        "reason": .staticToken("allowCopyFallbackFalse")
+                    ])
+                }
                 strategies = nonCopy
             }
         }
@@ -587,9 +597,15 @@ package struct SelectionRetrievalCoordinator: Sendable {
                         if trace.readStatus == .noSelection || trace.readStatus == .copyBlocked {
                             trace.recordReadStatus(blockStatus)
                         }
+                        let fields: [String: FieldValue] = [
+                            "bundleID": bundleToken,
+                            "blockStatus": .staticToken(SelectionTrace.statusToken(blockStatus))
+                        ]
                         if !strategies.contains(where: { $0 == .axTextControl || $0 == .axWebArea }) {
                             strategies.append(contentsOf: [.axTextControl, .axWebArea])
-                            trace.log(.debug, .gate, "copy fallback blocked, trying ax only", fields: ["bundleID": bundleToken])
+                            trace.log(.debug, .gate, "copy fallback blocked, trying ax only", fields: fields)
+                        } else {
+                            trace.log(.debug, .gate, "copy fallback blocked", fields: fields)
                         }
                         continue
                     }

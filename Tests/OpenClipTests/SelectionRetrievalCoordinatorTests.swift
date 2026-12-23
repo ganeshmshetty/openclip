@@ -60,4 +60,26 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         let msgs = testSink.messages.withLock { $0 }
         XCTAssertFalse(msgs.isEmpty)
     }
+
+    func testOpenClipDiagnosticsSinkExposesSlowTypesAndOwnerBundleIDWhileRedactingOtherPrivateTokens() {
+        XCTAssertEqual(
+            OpenClipDiagnosticsSink.format(
+                .privateToken("com.apple.pasteboard.promised-file-url,public.rtfd"),
+                key: "slowTypes"
+            ),
+            "com.apple.pasteboard.promised-file-url,public.rtfd"
+        )
+        XCTAssertEqual(
+            OpenClipDiagnosticsSink.format(.privateToken("com.macshot.app"), key: "ownerBundleID"),
+            "com.macshot.app"
+        )
+        XCTAssertEqual(
+            OpenClipDiagnosticsSink.format(.privateToken("com.apple.Safari"), key: "bundleID"),
+            "<private>"
+        )
+        XCTAssertEqual(
+            OpenClipDiagnosticsSink.format(.privateToken("public.utf8-plain-text"), key: "types"),
+            "<private>"
+        )
+    }
 }

@@ -23,7 +23,7 @@ public struct OpenClipDiagnosticsSink: DiagnosticSink {
         guard event.level >= minimumLevel else { return }
 
         let formattedFields = event.fields
-            .map { "\($0.key)=\(Self.format($0.value))" }
+            .map { "\($0.key)=\(Self.format($0.value, key: $0.key))" }
             .sorted()
             .joined(separator: " ")
         let line = formattedFields.isEmpty
@@ -45,7 +45,9 @@ public struct OpenClipDiagnosticsSink: DiagnosticSink {
         }
     }
 
-    private static func format(_ value: FieldValue) -> String {
+    private static let publicMetadataTokenKeys: Set<String> = ["slowTypes", "ownerBundleID"]
+
+    internal static func format(_ value: FieldValue, key: String) -> String {
         switch value {
         case .int(let v):
             return "\(v)"
@@ -79,8 +81,8 @@ public struct OpenClipDiagnosticsSink: DiagnosticSink {
             return v.rawValue
         case .staticToken(let v):
             return v.description
-        case .privateToken:
-            return "<private>"
+        case .privateToken(let v):
+            return publicMetadataTokenKeys.contains(key) ? v : "<private>"
         }
     }
 }

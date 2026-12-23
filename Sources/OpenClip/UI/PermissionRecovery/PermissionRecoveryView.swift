@@ -31,24 +31,26 @@ public struct PermissionRecoveryView: View {
         VStack(spacing: 16) {
             // Header Hero
             VStack(spacing: 8) {
-                Image(systemName: permissionManager.isAccessibilityGranted ? "checkmark.shield.fill" : (isUpdate ? "arrow.triangle.2.circlepath.circle.fill" : "hand.raised.square.fill"))
+                Image(systemName: hasFullAccess ? "checkmark.shield.fill" : (permissionManager.isAccessibilityScopedOnly ? "exclamationmark.triangle.fill" : (isUpdate ? "arrow.triangle.2.circlepath.circle.fill" : "hand.raised.square.fill")))
                     .symbolRenderingMode(.hierarchical)
                     .font(.system(size: 40))
-                    .foregroundStyle(permissionManager.isAccessibilityGranted ? Color.green : Color.accentColor)
+                    .foregroundStyle(hasFullAccess ? Color.green : (permissionManager.isAccessibilityScopedOnly ? Color.orange : Color.accentColor))
 
                 Text(isUpdate ? LocalizedStringKey("OpenClip Has Been Updated") : PermissionCopy.requiredTitle)
                     .font(.title3.weight(.bold))
 
-                Text(isUpdate ? PermissionCopy.reEnableDescription : PermissionCopy.needsAccessDescription)
+                Text(permissionManager.isAccessibilityScopedOnly
+                     ? PermissionCopy.scopedAccessWarning
+                     : (isUpdate ? PermissionCopy.reEnableDescription : PermissionCopy.needsAccessDescription))
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(permissionManager.isAccessibilityScopedOnly ? .orange : .secondary)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 8)
             }
 
             // Action / Status
-            if permissionManager.isAccessibilityGranted {
+            if hasFullAccess {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
                         .foregroundColor(.green)
@@ -65,9 +67,10 @@ public struct PermissionRecoveryView: View {
                     }
                     .buttonStyle(MacPrimaryButtonStyle())
 
-                    Text("Flip the switch next to OpenClip to ON in System Settings.")
+                    Text(PermissionCopy.grantSteps)
                         .font(.system(size: 11))
                         .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -95,8 +98,8 @@ public struct PermissionRecoveryView: View {
             autoDismissTask = nil
             permissionManager.stopMonitoring()
         }
-        .onChange(of: permissionManager.isAccessibilityGranted) { _, isGranted in
-            if isGranted && !hasAutoDismissed {
+        .onChange(of: permissionManager.accessibilityGrantScope) { _, scope in
+            if scope == .full && !hasAutoDismissed {
                 hasAutoDismissed = true
                 autoDismissTask = Task { @MainActor in
                     try? await Task.sleep(nanoseconds: 500_000_000) // 0.5s visual confirmation
@@ -105,5 +108,9 @@ public struct PermissionRecoveryView: View {
                 }
             }
         }
+    }
+
+    private var hasFullAccess: Bool {
+        permissionManager.accessibilityGrantScope == .full
     }
 }

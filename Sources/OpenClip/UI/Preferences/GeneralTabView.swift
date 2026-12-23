@@ -23,6 +23,7 @@ struct GeneralTab: View {
     @Setting(SettingKey.playActionSound) private var playActionSound
     @Setting(SettingKey.actionSoundName) private var actionSoundName
     @Setting(SettingKey.linkBrowser) private var linkBrowser
+    @Setting(SettingKey.pauseUntilTimestamp) private var pauseUntilTimestamp
     @State private var fileSaveLocation: String
     @State private var installedBrowsers: [InstalledBrowser] = []
     @ObservedObject private var launchManager = LaunchAtLoginManager.shared
@@ -46,6 +47,15 @@ struct GeneralTab: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 20) {
+                if pauseUntilTimestamp > 0 {
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        let remaining = pauseUntilTimestamp - context.date.timeIntervalSince1970
+                        if remaining > 0 {
+                            pausedBanner(remainingSeconds: remaining)
+                        }
+                    }
+                }
+
                 // Everything that decides how the popup and palette are summoned
                 SettingsCard("Selection & Mouse") {
                     SettingsToggleRow(
@@ -350,32 +360,34 @@ struct GeneralTab: View {
                 }
 
                 SettingsCard("Permissions") {
-                    SettingsRow(
-                        title: PermissionCopy.accessTitle,
-                        info: "Required to read the selected text.",
-                        systemImage: "lock.shield",
-                        plainIcon: true
-                    ) {
-                        HStack(spacing: 8) {
-                            Image(systemName: permissionManager.isAccessibilityGranted
-                                  ? "checkmark.circle.fill"
-                                  : "exclamationmark.triangle.fill")
-                                .font(.callout)
-                                .foregroundStyle(permissionManager.isAccessibilityGranted ? Color.green : Color.orange)
-                                .accessibilityLabel(permissionManager.isAccessibilityGranted
-                                                    ? String(localized: "Granted")
-                                                    : String(localized: "Access Required"))
-
-                            Button(String(localized: "Open Settings")) {
-                                permissionManager.requestAccessibilityPermission()
+                    Group {
+                        if permissionManager.isAccessibilityScopedOnly {
+                            SettingsRow(
+                                title: PermissionCopy.accessTitle,
+                                subtitleText: Text(PermissionCopy.scopedAccessWarning).foregroundStyle(Color.orange),
+                                systemImage: "lock.shield",
+                                plainIcon: true
+                            ) {
+                                accessibilityTrailingControls
                             }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(SettingsDesignTokens.primaryText)
-                            .padding(.horizontal, 10)
-                            .frame(height: 24)
-                            .settingsGlassCapsule()
-                            .contentShape(Capsule())
+                        } else if !permissionManager.isAccessibilityGranted && PermissionCopy.usesManualAddSteps {
+                            SettingsRow(
+                                title: PermissionCopy.accessTitle,
+                                subtitle: PermissionCopy.grantSteps,
+                                systemImage: "lock.shield",
+                                plainIcon: true
+                            ) {
+                                accessibilityTrailingControls
+                            }
+                        } else {
+                            SettingsRow(
+                                title: PermissionCopy.accessTitle,
+                                info: "Required to read the selected text.",
+                                systemImage: "lock.shield",
+                                plainIcon: true
+                            ) {
+                                accessibilityTrailingControls
+                            }
                         }
                     }
                     .id(GeneralSearchTarget.accessibilityAccess)
@@ -474,6 +486,67 @@ struct GeneralTab: View {
             }
             .onDisappear { permissionManager.stopMonitoring() }
         }
+    }
+
+    private var accessibilityTrailingControls: some View {
+        let hasFullAccess = permissionManager.accessibilityGrantScope == .full
+        return HStack(spacing: 8) {
+            Image(systemName: hasFullAccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.callout)
+                .foregroundStyle(hasFullAccess ? Color.green : Color.orange)
+                .accessibilityLabel(
+                    permissionManager.isAccessibilityScopedOnly
+                        ? String(localized: "Limited Access")
+                        : (hasFullAccess ? String(localized: "Granted") : String(localized: "Access Required"))
+                )
+
+            Button(String(localized: "Open Settings")) {
+                permissionManager.requestAccessibilityPermission()
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(SettingsDesignTokens.primaryText)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .settingsGlassCapsule()
+            .contentShape(Capsule())
+        }
+    }
+
+    private func pausedBanner(remainingSeconds: TimeInterval) -> some View {
+        let minutes = max(1, Int(ceil(remainingSeconds / 60.0)))
+        return HStack(spacing: 10) {
+            Image(systemName: "pause.circle.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.orange)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("OpenClip is paused")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(SettingsDesignTokens.primaryText)
+                Text(String(localized: "Resumes automatically in \(minutes)m."))
+                    .font(.caption)
+                    .foregroundStyle(SettingsDesignTokens.secondaryText)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(String(localized: "Resume")) {
+                pauseUntilTimestamp = 0.0
+                NotificationCenter.default.post(name: .openClipEnabledStateChanged, object: nil)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(SettingsDesignTokens.primaryText)
+            .padding(.horizontal, 10)
+            .frame(height: 24)
+            .settingsGlassCapsule()
+            .contentShape(Capsule())
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .settingsGlassCard(cornerRadius: SettingsDesignTokens.sectionCardRadius)
     }
 
     private var browserSelectionBinding: Binding<String> {
