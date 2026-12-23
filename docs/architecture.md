@@ -17,8 +17,8 @@ flowchart TD
   Tests --> OSD
 ```
 
-- **`Core` (`Sources/Core/`)**: Pure domain framework. Zero `AppKit` or `SwiftUI` imports. Owns action models (`Action`, `ActionChrome`, `ActionResult`, `ActionVisibility`), catalog & ordering (`ActionRegistry`, `ActionCoordinator`, `ActionSearch`), typed settings (`SettingsStore`, `SettingKey`), app rules (`RuleEngine`), snippet/manifest parsing, and `Log`.
-- **`OpenClip` (`Sources/OpenClip/`)**: macOS app target. Owns AppKit panels and SwiftUI views (`UI/Popup`, `UI/Preferences`, `UI/Onboarding`, `UI/Design`), action runtimes (`OpenClipJSHost`, `ShellProcessRunner`, `AppleScriptRunner`), AI providers (`AI/`), OCR (`Platform/OCR`), side effects (`ActionResultHandler`), secrets (`SecretStore`), and `AppDelegate`.
+- **`Core` (`Sources/Core/`)**: Pure domain framework. Zero `AppKit` or `SwiftUI` imports. Owns action models (`Action`, `ActionChrome`, `ActionResult`, `ActionVisibility`), catalog & ordering (`ActionRegistry`, `ActionCoordinator`, `ActionSearch`), typed settings (`SettingsStore`, `SettingKey`), app rules (`RuleEngine`), snippet/manifest parsing, shared subprocess execution (`ShellProcessRunner`), and `Log`.
+- **`OpenClip` (`Sources/OpenClip/`)**: macOS app target. Owns AppKit panels and SwiftUI views (`UI/Popup`, `UI/Preferences`, `UI/Onboarding`, `UI/Design`), action runtimes (`OpenClipJSHost`, `AppleScriptRunner`), AI providers (`AI/`), OCR (`Platform/OCR`), side effects (`ActionResultHandler`), secrets (`SecretStore`), and `AppDelegate`.
 - **`Packages/OpenSelection/`**: Standalone local SwiftPM package providing selection monitoring, AX/pasteboard/keyboard retrieval cascade, and diagnostics (`OpenSelectionCore`, `OpenSelection`, `OpenSelectionDiagnostics`). Runs headlessly via `swift test --package-path Packages/OpenSelection`.
 - **`OpenClipTests` (`Tests/OpenClipTests/`)**: Flat unit/integration test target. Runs with zero skips in headless CI (`./scripts/test.sh`); uses `TestIsolation.reset()` and `MemorySettingsStore`.
 
@@ -46,7 +46,7 @@ Each cross-cutting concern has one entry point; callers must not bypass it:
 | **Presentation & chrome** | `ActionCustomizationManager` + `ActionChrome` | No `switch action.id` or concrete type checks in UI. Preferences icons use `ConfigurableAction.preferenceIconName`. |
 | **Action construction** | `DefaultActionFactory` (`Sources/OpenClip/Platform/Extensions/`) | Implements `Core`'s `ActionFactory` protocol in the app target where runtimes live. |
 | **Side effects** | `ActionResultHandler` (`Sources/OpenClip/Platform/Effects/`) | Owns copy, paste, open URL, file preview/save, share services, and toasts. `PopupWindowController` handles windowing and input only. |
-| **Subprocesses** | `ShellProcessRunner` (`Sources/OpenClip/Platform/`) | All subprocess-spawning actions (`shell`, `scriptfile`, `applescript`, `shortcut`) share its pipe readers and process-group/descendant watchdog. |
+| **Subprocesses** | `ShellProcessRunner` (`Sources/Core/Extensions/`) | All subprocess-spawning actions (`shell`, `scriptfile`, `applescript`, `shortcut`) share its pipe readers and process-group/descendant watchdog. |
 | **Logging** | `Log` (`Sources/Core/Log.swift`) | Never use `print()` (except CLI stdout in `AppDelegate`) or raw `Logger(...)`. See [`logging.md`](logging.md). |
 
 ## Hard invariants
