@@ -11,7 +11,6 @@ public enum OnboardingStep: Int, CaseIterable, Identifiable, Sendable {
     case welcome = 0
     case permission = 1
     case extensions = 2
-    case done = 3
 
     public var id: Int { rawValue }
 
@@ -20,7 +19,6 @@ public enum OnboardingStep: Int, CaseIterable, Identifiable, Sendable {
         case .welcome: return "Welcome"
         case .permission: return "Access"
         case .extensions: return "Extensions"
-        case .done: return "Try It"
         }
     }
 }
@@ -81,35 +79,25 @@ public struct MacSecondaryButtonStyle: ButtonStyle {
 public struct OnboardingView: View {
     @ObservedObject private var permissionManager = PermissionManager.shared
     public var onComplete: @MainActor () -> Void
-    public var onResize: (@MainActor (CGSize) -> Void)?
 
     @State private var step: OnboardingStep = .welcome
     @State private var slideEdge: Edge = .trailing
-    @State private var hasDetectedSelection = false
     @State private var isSkipHovered = false
     @State private var didRequestScreenRecording = false
 
-    public init(
-        onComplete: @escaping @MainActor () -> Void,
-        onResize: (@MainActor (CGSize) -> Void)? = nil
-    ) {
+    public init(onComplete: @escaping @MainActor () -> Void) {
         self.onComplete = onComplete
-        self.onResize = onResize
-    }
-
-    private var isMinimizedDone: Bool {
-        step == .done && hasDetectedSelection
     }
 
     public var body: some View {
         VStack(spacing: 0) {
             // ── Top Header ─────────────────────────────────────────────
-            if step != .done && step != .permission {
+            if step != .permission {
                 topBar
                     .padding(.horizontal, 24)
                     .padding(.top, 14)
                     .padding(.bottom, 4)
-            } else if !isMinimizedDone {
+            } else {
                 Spacer()
                     .frame(height: 18)
             }
@@ -123,7 +111,6 @@ public struct OnboardingView: View {
                     case .welcome: welcomeStep
                     case .permission: permissionStep
                     case .extensions: extensionsStep
-                    case .done: doneStep
                     }
                 }
                 .transition(.push(from: slideEdge))
@@ -133,15 +120,12 @@ public struct OnboardingView: View {
             .padding(.horizontal, 28)
 
             // ── Bottom Navigation Bar ──────────────────────────────────
-            if !isMinimizedDone {
-                bottomBar
-                    .padding(.horizontal, 28)
-                    .padding(.bottom, 18)
-                    .padding(.top, 12)
-            }
+            bottomBar
+                .padding(.horizontal, 28)
+                .padding(.bottom, 18)
+                .padding(.top, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .ignoresSafeArea(.container, edges: isMinimizedDone ? .top : [])
         .background {
             // Same translucent surface as the Settings window.
             ZStack {
@@ -160,7 +144,7 @@ public struct OnboardingView: View {
         HStack(alignment: .center, spacing: 12) {
             Spacer()
 
-            if step != .done && step != .permission {
+            if step != .permission {
                 Button {
                     completeOnboarding()
                 } label: {
@@ -185,13 +169,9 @@ public struct OnboardingView: View {
         HStack {
             if step != .welcome {
                 Button {
-                    let wasMinimized = isMinimizedDone
                     slideEdge = .leading
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
                         step = OnboardingStep(rawValue: step.rawValue - 1) ?? .welcome
-                    }
-                    if wasMinimized {
-                        onResize?(CGSize(width: 470, height: 435))
                     }
                 } label: {
                     HStack(spacing: 5) {
@@ -205,32 +185,30 @@ public struct OnboardingView: View {
 
             Spacer()
 
-            if !(step == .done && hasDetectedSelection) {
-                Button {
-                    if step == .done {
-                        completeOnboarding()
-                    } else {
-                        slideEdge = .trailing
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                            step = OnboardingStep(rawValue: step.rawValue + 1) ?? .done
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(continueTitle)
-                        Image(systemName: "return")
-                            .font(.system(size: 9.5, weight: .bold))
+            Button {
+                if step == .extensions {
+                    completeOnboarding()
+                } else {
+                    slideEdge = .trailing
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        step = OnboardingStep(rawValue: step.rawValue + 1) ?? .extensions
                     }
                 }
-                .buttonStyle(MacPrimaryButtonStyle())
-                .keyboardShortcut(.defaultAction)
+            } label: {
+                HStack(spacing: 6) {
+                    Text(continueTitle)
+                    Image(systemName: "return")
+                        .font(.system(size: 9.5, weight: .bold))
+                }
             }
+            .buttonStyle(MacPrimaryButtonStyle())
+            .keyboardShortcut(.defaultAction)
         }
     }
 
     private var continueTitle: String {
         switch step {
-        case .done: return String(localized: "Get Started")
+        case .extensions: return String(localized: "Get Started")
         case .permission where !permissionManager.isAccessibilityGranted: return String(localized: "Continue without access")
         default: return String(localized: "Continue")
         }
@@ -291,7 +269,6 @@ public struct OnboardingView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .ignoresSafeArea(.container, edges: isMinimizedDone ? .top : [])
     }
 
     // MARK: - Screen 2: Permission & Privacy
@@ -435,89 +412,6 @@ public struct OnboardingView: View {
             stepHero(icon: Image(systemName: "puzzlepiece.extension.fill"), title: "Essential Extensions")
 
             RecommendedExtensionsView()
-        }
-    }
-
-    // MARK: - Screen 4: Live Interactive Payoff Sandbox
-
-    private var doneStep: some View {
-        VStack(spacing: 16) {
-            if hasDetectedSelection {
-                Spacer(minLength: 0)
-
-                VStack(spacing: 16) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 48, weight: .medium))
-                        .foregroundColor(.green)
-                        .symbolEffect(.bounce, value: hasDetectedSelection)
-                        .transition(.scale(scale: 0.5).combined(with: .opacity))
-
-                    Text("Nice, that's it.")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(.primary)
-
-                    HStack(spacing: 12) {
-                        Button {
-                            slideEdge = .leading
-                            withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                                hasDetectedSelection = false
-                                step = .extensions
-                            }
-                            onResize?(CGSize(width: 470, height: 435))
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                Text("Back")
-                            }
-                        }
-                        .buttonStyle(MacSecondaryButtonStyle())
-
-                        Button {
-                            completeOnboarding()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Text("Get Started")
-                                Image(systemName: "return")
-                                    .font(.system(size: 9.5, weight: .bold))
-                            }
-                        }
-                        .buttonStyle(MacPrimaryButtonStyle())
-                        .keyboardShortcut(.defaultAction)
-                    }
-                    .padding(.top, 2)
-                }
-                .transition(.scale(scale: 0.92).combined(with: .opacity))
-
-                Spacer(minLength: 0)
-            } else {
-                stepHero(icon: Image("MenuBarIcon"), title: "Try it", subtitle: "Select the text below and click an action.")
-
-                SandboxTextView(
-                    text: "1250 + 340",
-                    fontSize: 13
-                )
-                .frame(height: 54)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(SettingsDesignTokens.sectionCardBackground)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.accentColor.opacity(0.35), lineWidth: 1.5)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .ignoresSafeArea(.container, edges: isMinimizedDone ? .top : [])
-        .onReceive(NotificationCenter.default.publisher(for: .openClipSandboxActionPerformed)) { _ in
-            if !hasDetectedSelection {
-                withAnimation(.spring(response: 0.42, dampingFraction: 0.75)) {
-                    hasDetectedSelection = true
-                }
-                onResize?(CGSize(width: 340, height: 230))
-            }
         }
     }
 }

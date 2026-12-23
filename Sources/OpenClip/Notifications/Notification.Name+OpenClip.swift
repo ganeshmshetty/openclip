@@ -21,12 +21,6 @@ extension Notification.Name {
     /// Posted when accessibility authorization changes. The new `Bool` status travels in `object`.
     static let openClipAccessibilityChanged = Notification.Name("OpenClipAccessibilityChanged")
 
-    /// Posted when selection inside onboarding sandbox triggers a popup.
-    static let openClipShowSandboxPopup = Notification.Name("OpenClipShowSandboxPopup")
-
-    /// Posted when an action is performed while the onboarding sandbox is visible.
-    static let openClipSandboxActionPerformed = Notification.Name("OpenClipSandboxActionPerformed")
-
     /// Posted each time the Settings window is shown. Reused windows skip `onAppear`, so the sidebar scrolls on this.
     static let openClipPreferencesWindowDidShow = Notification.Name("OpenClipPreferencesWindowDidShow")
 }
