@@ -244,6 +244,26 @@ public enum ResultCardDragPhase: Sendable {
 
 // MARK: - Result Card
 
+enum ResultCardCommand: Equatable {
+    case copy
+    case toggleDiff
+    case save
+    case stepVersion(Int)
+
+    init?(event: NSEvent, layout: KeyboardCommandLayout? = nil) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags.contains(.command),
+              let key = CommandKeyResolver.commandKey(for: event, layout: layout) else { return nil }
+        switch key {
+        case "c": self = .copy
+        case "d": self = .toggleDiff
+        case "s": self = .save
+        case "z": self = .stepVersion(flags.contains(.shift) ? 1 : -1)
+        default: return nil
+        }
+    }
+}
+
 private struct ResultMarkdownHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -396,29 +416,10 @@ public struct ResultCardView: View {
     /// controller focuses this catcher instead and the same decisions still run.
     private func handleKeyEvent(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let key = event.charactersIgnoringModifiers?.lowercased()
 
         if flags.contains(.command) {
-            switch key {
-            case "c":
-                guard showsResultButtons else { return true }
-                onCopy()
-                return true
-            case "d":
-                guard hasDiff, payload.file == nil else { return false }
-                toggleDiff()
-                return true
-            case "s":
-                guard payload.file != nil || payload.color != nil else { return false }
-                if payload.color != nil { onSave?() } else { (onSave ?? onPaste)() }
-                return true
-            case "z":
-                guard showsVersionSwitcher else { return false }
-                onStepVersion?(flags.contains(.shift) ? 1 : -1)
-                return true
-            default:
-                return false
-            }
+            guard let command = ResultCardCommand(event: event) else { return false }
+            return handleCommand(command)
         }
 
         switch event.keyCode {
@@ -430,6 +431,31 @@ public struct ResultCardView: View {
             return true
         default:
             return false
+        }
+    }
+
+    private func handleCommand(_ command: ResultCardCommand) -> Bool {
+        switch command {
+        case .copy:
+            guard showsResultButtons else { return true }
+            onCopy()
+            return true
+        case .toggleDiff:
+            guard hasDiff, payload.file == nil, !isTypedVisualResult else { return false }
+            toggleDiff()
+            return true
+        case .save:
+            guard payload.file != nil || payload.color != nil else { return false }
+            if payload.color != nil {
+                onSave?()
+            } else {
+                (onSave ?? onPaste)()
+            }
+            return true
+        case .stepVersion(let delta):
+            guard showsVersionSwitcher else { return false }
+            onStepVersion?(delta)
+            return true
         }
     }
 
@@ -479,28 +505,12 @@ public struct ResultCardView: View {
             handleEscape()
             return .handled
         }
-        .onKeyPress(keys: ["d"], phases: .down) { press in
-            guard press.modifiers.contains(.command), hasDiff, payload.file == nil, !isTypedVisualResult else { return .ignored }
-            toggleDiff()
-            return .handled
-        }
-        .onKeyPress(keys: ["z"], phases: .down) { press in
-            guard press.modifiers.contains(.command), showsVersionSwitcher else { return .ignored }
-            onStepVersion?(press.modifiers.contains(.shift) ? 1 : -1)
-            return .handled
-        }
-        .onKeyPress(keys: ["s"], phases: .down) { press in
-            guard press.modifiers.contains(.command) else { return .ignored }
-            guard payload.file != nil || payload.color != nil else { return .ignored }
-            onSave?()
-            return .handled
-        }
-        .onKeyPress(keys: ["c"], phases: .down) { press in
-            guard press.modifiers.contains(.command) else { return .ignored }
-            // Nothing final to copy while an answer streams.
-            guard showsResultButtons else { return .handled }
-            onCopy()
-            return .handled
+        .onKeyPress(phases: .down) { press in
+            guard press.modifiers.contains(.command),
+                  let event = NSApp.currentEvent,
+                  event.type == .keyDown,
+                  let command = ResultCardCommand(event: event) else { return .ignored }
+            return handleCommand(command) ? .handled : .ignored
         }
         .onKeyPress(.return, phases: .down) { press in
             // SwiftUI sees Return even while the follow-up field is first responder, so apply its rules here too.

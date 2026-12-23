@@ -1033,13 +1033,12 @@ public struct PopupSearchView: View {
     static let maxShortcutRows = 9
 
     /// The 1-based row a ⌘-digit event points at, or nil. Only plain Command counts; ⌥/⇧/⌃ combos belong to others.
-    static func commandDigitRow(for event: NSEvent) -> Int? {
+    static func commandDigitRow(for event: NSEvent, layout: KeyboardCommandLayout? = nil) -> Int? {
         let modifiers = event.modifierFlags
             .intersection(.deviceIndependentFlagsMask)
             .subtracting([.capsLock, .function, .numericPad, .help])
         guard modifiers == .command else { return nil }
-        guard let characters = event.charactersIgnoringModifiers, characters.count == 1,
-              let digit = characters.first?.wholeNumberValue,
+        guard let digit = PopupKeyboardDigitResolver.digit(for: event, layout: layout),
               (1...maxShortcutRows).contains(digit) else { return nil }
         return digit
     }
