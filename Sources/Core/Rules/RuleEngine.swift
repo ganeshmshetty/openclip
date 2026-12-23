@@ -79,6 +79,10 @@ public final class RuleEngine: ObservableObject, Sendable {
         }
     }
 
+    public func invalidateResolutions() {
+        userRulesLock.withLock { $0.resolutions.removeAll(keepingCapacity: true) }
+    }
+
     public var websitePatterns: [String] {
         websiteRules.map(\.pattern)
     }

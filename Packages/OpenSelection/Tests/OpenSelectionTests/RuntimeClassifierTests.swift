@@ -60,8 +60,12 @@ final class RuntimeClassifierTests: XCTestCase {
         XCTAssertEqual(RuntimeClassifier.family(forBundleURL: electronPlist), .electron)
 
         let electronResources = try makeBundle(identifier: "com.example.electron-resources")
-        try createFile("Contents/Resources/app.asar", in: electronResources)
+        try createFile("Contents/Resources/app/package.json", in: electronResources)
         XCTAssertEqual(RuntimeClassifier.family(forBundleURL: electronResources), .electron)
+
+        let bareResourcesApp = try makeBundle(identifier: "com.example.bare-resources-app")
+        try createDirectory("Contents/Resources/app", in: bareResourcesApp)
+        XCTAssertEqual(RuntimeClassifier.family(forBundleURL: bareResourcesApp), .other)
 
         let chromium = try makeBundle(identifier: "com.example.chromium")
         try createDirectory(

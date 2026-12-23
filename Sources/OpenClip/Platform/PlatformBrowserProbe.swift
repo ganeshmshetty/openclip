@@ -3,6 +3,7 @@
 //
 // Supplies Launch Services browser capabilities to OpenSelectionCore's pure classifier.
 import AppKit
+import Core
 import Foundation
 import OpenSelectionCore
 import UniformTypeIdentifiers
@@ -45,6 +46,9 @@ enum PlatformBrowserProbe {
             invalidateCapabilities()
             BrowserClassifier.invalidateCache()
             RuntimeClassifier.invalidateCache()
+            Task { @MainActor in
+                RuleEngine.shared.invalidateResolutions()
+            }
         }
         let wrapped = ObserverToken(token)
         observer.withLock { $0 = wrapped }

@@ -51,6 +51,7 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         let electron = root.appendingPathComponent("Electron.app")
         let native = root.appendingPathComponent("Native.app")
         let unpacked = root.appendingPathComponent("Unpacked.app")
+        let bareAppDirectory = root.appendingPathComponent("BareAppDirectory.app")
         let asarIntegrity = root.appendingPathComponent("Discord.app")
         try FileManager.default.createDirectory(
             at: electron.appendingPathComponent("Contents/Frameworks/Electron Framework.framework"),
@@ -60,6 +61,10 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
             withIntermediateDirectories: true)
         try FileManager.default.createDirectory(
             at: unpacked.appendingPathComponent("Contents/Resources/app"),
+            withIntermediateDirectories: true)
+        try Data().write(to: unpacked.appendingPathComponent("Contents/Resources/app/package.json"))
+        try FileManager.default.createDirectory(
+            at: bareAppDirectory.appendingPathComponent("Contents/Resources/app"),
             withIntermediateDirectories: true)
         try FileManager.default.createDirectory(
             at: asarIntegrity.appendingPathComponent("Contents"),
@@ -73,6 +78,7 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         XCTAssertEqual(ElectronAccessibilityEnabler.activationTarget(bundleURL: electron), .manual)
         XCTAssertNil(ElectronAccessibilityEnabler.activationTarget(bundleURL: native))
         XCTAssertEqual(ElectronAccessibilityEnabler.activationTarget(bundleURL: unpacked), .manual)
+        XCTAssertNil(ElectronAccessibilityEnabler.activationTarget(bundleURL: bareAppDirectory))
         XCTAssertEqual(ElectronAccessibilityEnabler.activationTarget(bundleURL: asarIntegrity), .manual)
         XCTAssertNil(ElectronAccessibilityEnabler.activationTarget(bundleURL: nil))
     }

@@ -41,9 +41,7 @@ public enum RuntimeClassifier {
         "org.whispersystems.signal-desktop",
         "com.mattermost.Mattermost",
         "com.todesktop.*",
-        "net.whatsapp.WhatsApp*",
         "com.spotify.client",
-        "com.microsoft.teams*",
         "com.insomnia.app",
         "com.tencent.xinWeChat*",
         "com.tencent.WeChat*",
@@ -121,14 +119,9 @@ public enum RuntimeClassifier {
         if fileManager.fileExists(atPath: resources.appendingPathComponent("app.asar").path) {
             return true
         }
-        var isDirectory: ObjCBool = false
-        if fileManager.fileExists(
-            atPath: resources.appendingPathComponent("app").path,
-            isDirectory: &isDirectory
-        ), isDirectory.boolValue {
-            return true
-        }
-        return false
+        return fileManager.fileExists(
+            atPath: resources.appendingPathComponent("app/package.json").path
+        )
     }
 
     private static func hasQtFramework(in contents: URL, fileManager: FileManager) -> Bool {

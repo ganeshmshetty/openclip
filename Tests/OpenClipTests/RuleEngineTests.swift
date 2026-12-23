@@ -69,6 +69,28 @@ final class RuleEngineTests: XCTestCase {
     }
 
     @MainActor
+    func testInvalidateResolutionsRecomputesCachedRules() async {
+        let engine = RuleEngine.shared
+        _ = engine.resolvePolicies(for: "com.apple.Safari")
+        let baseline = engine.resolutionComputationCount
+        engine.invalidateResolutions()
+        _ = engine.resolvePolicies(for: "com.apple.Safari")
+        XCTAssertEqual(engine.resolutionComputationCount, baseline + 1)
+    }
+
+    @MainActor
+    func testInvalidateResolutionsPreservesUserRules() async {
+        let engine = RuleEngine.shared
+        let app = TargetApp(bundleID: "com.cache.invalidate")
+        let url = tempRulesURL()
+        defer { try? FileManager.default.removeItem(at: url) }
+        engine.addOrUpdateRule(UserAppRule(bundleIdentifiers: ["com.cache.invalidate"], denyPaste: true), saveURL: url)
+        XCTAssertTrue(engine.resolvePolicies(for: app).denyPaste)
+        engine.invalidateResolutions()
+        XCTAssertTrue(engine.resolvePolicies(for: app).denyPaste)
+    }
+
+    @MainActor
     func testWebsitesAreEmptyByDefaultAndPersist() throws {
         XCTAssertTrue(RuleEngine.shared.websitePatterns.isEmpty)
 

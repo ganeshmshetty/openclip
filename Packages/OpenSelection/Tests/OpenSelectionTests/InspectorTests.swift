@@ -178,6 +178,7 @@ final class InspectorTests: XCTestCase {
         XCTAssertEqual(diagnostics.target.bundleID, "com.example.offline-browser")
         XCTAssertEqual(diagnostics.target.framework, .chromium)
         XCTAssertEqual(diagnostics.target.pid, 0)
+        XCTAssertEqual(diagnostics.target.architecture, .unknown)
         XCTAssertNil(diagnostics.liveRun)
 
         let native = root.appendingPathComponent("Native.app")
@@ -192,6 +193,33 @@ final class InspectorTests: XCTestCase {
                 bundleURL: native
             ),
             .native
+        )
+
+        let noID = root.appendingPathComponent("NoID.app")
+        try FileManager.default.createDirectory(
+            at: noID.appendingPathComponent("Contents/Frameworks/NoID Framework.framework/Versions/158.0.8127.136"),
+            withIntermediateDirectories: true
+        )
+        let noIDDiagnostics = await SelectionInspector.diagnose(
+            target: .appBundle(noID),
+            options: InspectionOptions(depth: 1, nodeBudget: 1, deadlineSeconds: 0.1)
+        )
+        XCTAssertNil(noIDDiagnostics.target.bundleID)
+        XCTAssertEqual(noIDDiagnostics.target.framework, .chromium)
+
+        let electronBrowser = root.appendingPathComponent("ElectronBrowser.app")
+        try FileManager.default.createDirectory(
+            at: electronBrowser.appendingPathComponent("Contents/Frameworks/Electron Framework.framework/Versions/A"),
+            withIntermediateDirectories: true
+        )
+        try plistData.write(to: electronBrowser.appendingPathComponent("Contents/Info.plist"))
+        XCTAssertEqual(
+            SelectionInspector.frameworkFingerprint(
+                for: "com.example.offline-browser",
+                bundleURL: electronBrowser
+            ),
+            .electron,
+            "the requested bundle's runtime markers must win over browser identity"
         )
     }
 }

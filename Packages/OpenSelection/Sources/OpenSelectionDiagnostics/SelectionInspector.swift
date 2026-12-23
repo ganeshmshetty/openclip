@@ -38,14 +38,12 @@ public enum SelectionInspector {
 
         let deadline = ContinuousClock.now.advanced(by: .seconds(max(0, options.deadlineSeconds)))
 
-        let targetApp: NSRunningApplication?
+        let targetApp = resolveRunningApplication(target: target)
         let targetBundleURL: URL?
         if case .appBundle(let bundleURL) = target {
-            targetApp = nil
             targetBundleURL = bundleURL
         } else {
-            targetApp = resolveRunningApplication(target: target)
-            targetBundleURL = nil
+            targetBundleURL = targetApp?.bundleURL
         }
         let pid = targetApp?.processIdentifier ?? 0
         let bundleID = targetApp?.bundleIdentifier
@@ -59,7 +57,11 @@ public enum SelectionInspector {
             hostBundleID: Bundle.main.bundleIdentifier
         )
 
-        var targetArch = currentArchitecture()
+        var targetArch: TargetArchitecture = if targetApp == nil {
+            architecture(forBundleURL: targetBundleURL)
+        } else {
+            currentArchitecture()
+        }
         var isRosetta = false
         if let targetApp {
             #if arch(arm64)
@@ -181,48 +183,73 @@ public enum SelectionInspector {
         #endif
     }
 
+    private static func architecture(forBundleURL bundleURL: URL?) -> TargetArchitecture {
+        guard let bundleURL,
+              let executableArchitectures = Bundle(url: bundleURL)?.executableArchitectures?
+                  .map(\.intValue),
+              !executableArchitectures.isEmpty else {
+            return .unknown
+        }
+        let host = currentArchitecture()
+        let hostCode: Int? = switch host {
+        case .arm64: NSBundleExecutableArchitectureARM64
+        case .x86_64: NSBundleExecutableArchitectureX86_64
+        case .unknown: nil
+        }
+        if let hostCode, executableArchitectures.contains(hostCode) {
+            return host
+        }
+        if executableArchitectures.contains(NSBundleExecutableArchitectureARM64) {
+            return .arm64
+        }
+        if executableArchitectures.contains(NSBundleExecutableArchitectureX86_64) {
+            return .x86_64
+        }
+        return .unknown
+    }
+
+    private static func fingerprint(for family: RuntimeFamily) -> FrameworkFingerprint? {
+        switch family {
+        case .electron: .electron
+        case .chromium: .chromium
+        case .gecko: .gecko
+        case .qt: .qt
+        case .flutter: .flutter
+        case .other: nil
+        }
+    }
+
     internal static func frameworkFingerprint(
         for bundleID: String?,
         bundleURL: URL? = nil
     ) -> FrameworkFingerprint {
-        guard let bundleID else { return .unknown }
-        if let identity = BrowserClassifier.identity(forBundleIdentifier: bundleID) {
+        let resolvedURL = bundleURL
+            ?? bundleID.flatMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+        if let resolvedURL, let fingerprint = fingerprint(for: RuntimeClassifier.family(forBundleURL: resolvedURL)) {
+            return fingerprint
+        }
+        if let bundleID, let identity = BrowserClassifier.identity(forBundleIdentifier: bundleID) {
             switch identity.engine {
             case .webKit: return .webkit
             case .chromium: return .chromium
             case .gecko: return .gecko
-            case .other: return .unknown
+            case .other: break
             }
         }
-        let resolvedURL = bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
-        if let resolvedURL {
-            switch RuntimeClassifier.family(forBundleURL: resolvedURL) {
-            case .electron: return .electron
-            case .chromium: return .chromium
-            case .gecko: return .gecko
-            case .qt: return .qt
-            case .flutter: return .flutter
-            case .other:
-                if AppCatalog.isMicrosoftOffice(bundleID) { return .office }
-                if AppCatalog.isTerminal(bundleID) { return .terminal }
-                return .native
+        if resolvedURL == nil, let bundleID,
+           let fingerprint = fingerprint(for: RuntimeClassifier.family(forBundleIdentifier: bundleID)) {
+            return fingerprint
+        }
+        if let bundleID {
+            if AppCatalog.isMicrosoftOffice(bundleID) {
+                return .office
             }
+            if AppCatalog.isTerminal(bundleID) {
+                return .terminal
+            }
+            return .native
         }
-        switch RuntimeClassifier.family(forBundleIdentifier: bundleID) {
-        case .electron: return .electron
-        case .chromium: return .chromium
-        case .gecko: return .gecko
-        case .qt: return .qt
-        case .flutter: return .flutter
-        case .other: break
-        }
-        if AppCatalog.isMicrosoftOffice(bundleID) {
-            return .office
-        }
-        if AppCatalog.isTerminal(bundleID) {
-            return .terminal
-        }
-        return .native
+        return resolvedURL == nil ? .unknown : .native
     }
 
     internal static func cursorKind(from cursor: SelectionCursor) -> CursorKind {
