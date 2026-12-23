@@ -12,6 +12,7 @@ final class BrowserTabOpenerTests: XCTestCase {
     private func opener(private isPrivate: Bool, launchSucceeds: Bool = true, calls: Calls) -> BrowserTabOpener {
         var opener = BrowserTabOpener()
         opener.runAppleScript = { _, _ in calls.scripts += 1; throw NSError(domain: "test", code: 1) }
+        opener.canScriptTabs = { _ in true }
         opener.openWithApplication = { url, id in calls.launchServices.append((url, id)); return true }
         opener.openDefault = { _ in XCTFail("unexpected default open") }
         opener.isPrivateWindow = { _ in isPrivate }
@@ -76,6 +77,30 @@ final class BrowserTabOpenerTests: XCTestCase {
         await browserOpener.open(url, inApp: "com.google.Chrome")
         XCTAssertEqual(calls.scripts, 1, "a failed scripting dictionary is not retried on every tab open")
         XCTAssertEqual(calls.launchServices.map(\.1), ["com.google.Chrome", "com.google.Chrome"])
+    }
+
+    func testTransientAppleScriptTimeoutIsRetried() async {
+        let calls = Calls()
+        var browserOpener = BrowserTabOpener()
+        browserOpener.openWithApplication = { url, id in calls.launchServices.append((url, id)); return true }
+        browserOpener.openDefault = { _ in XCTFail("unexpected default open") }
+        browserOpener.canScriptTabs = { _ in true }
+        browserOpener.runAppleScript = { _, _ in
+            calls.scripts += 1
+            throw NSError(domain: NSOSStatusErrorDomain, code: -1712)
+        }
+        await browserOpener.open(url, inApp: "com.google.Chrome")
+        await browserOpener.open(url, inApp: "com.google.Chrome")
+        XCTAssertEqual(calls.scripts, 2, "timeouts must not disable tab scripting until restart")
+    }
+
+    func testSkipsAppleScriptWhenAppDoesNotAdvertiseScripting() async {
+        let calls = Calls()
+        var browserOpener = opener(private: false, calls: calls)
+        browserOpener.canScriptTabs = { _ in false }
+        await browserOpener.open(url, inApp: "com.google.Chrome")
+        XCTAssertEqual(calls.scripts, 0)
+        XCTAssertEqual(calls.launchServices.map(\.1), ["com.google.Chrome"])
     }
 
     func testPrivateWindowProbeFailsOpenOnAXTimeout() async {

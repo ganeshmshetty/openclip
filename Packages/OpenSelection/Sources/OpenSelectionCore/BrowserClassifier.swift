@@ -28,8 +28,8 @@ public struct BrowserCapabilities: Sendable, Equatable {
     public let httpsHandlerBundleIDs: Set<String>
 
     public init(htmlViewerBundleIDs: Set<String>, httpsHandlerBundleIDs: Set<String>) {
-        self.htmlViewerBundleIDs = htmlViewerBundleIDs
-        self.httpsHandlerBundleIDs = httpsHandlerBundleIDs
+        self.htmlViewerBundleIDs = Set(htmlViewerBundleIDs.map { $0.lowercased() })
+        self.httpsHandlerBundleIDs = Set(httpsHandlerBundleIDs.map { $0.lowercased() })
     }
 }
 
@@ -137,12 +137,13 @@ public enum BrowserClassifier {
         if let engine = staticEngine(for: bundleIdentifier) {
             return BrowserIdentity(bundleIdentifier: bundleIdentifier, engine: engine)
         }
-        if let cached = cache.withLock({ $0[bundleIdentifier] }) {
+        let key = bundleIdentifier.lowercased()
+        if let cached = cache.withLock({ $0[key] }) {
             return cached.identity
         }
         guard let probe = probeStorage.withLock({ $0 }),
               let result = probe(bundleIdentifier) else {
-            cache.withLock { $0[bundleIdentifier] = CachedIdentity(identity: nil) }
+            cache.withLock { $0[key] = CachedIdentity(identity: nil) }
             return nil
         }
         let identity = classify(
@@ -150,7 +151,7 @@ public enum BrowserClassifier {
             bundleURL: result.bundleURL,
             capabilities: result.capabilities
         )
-        cache.withLock { $0[bundleIdentifier] = CachedIdentity(identity: identity) }
+        cache.withLock { $0[key] = CachedIdentity(identity: identity) }
         return identity
     }
 
@@ -190,12 +191,13 @@ public enum BrowserClassifier {
         bundleURL: URL,
         capabilities: BrowserCapabilities
     ) -> BrowserIdentity? {
-        guard !AppCatalog.matchesAny(nonBrowserPatterns, bundleID: bundleIdentifier) else { return nil }
-        guard capabilities.httpsHandlerBundleIDs.contains(bundleIdentifier) else { return nil }
+        let normalizedID = bundleIdentifier.lowercased()
+        guard !AppCatalog.matchesAny(nonBrowserPatterns, bundleID: normalizedID) else { return nil }
+        guard capabilities.httpsHandlerBundleIDs.contains(normalizedID) else { return nil }
         let info = infoDictionary(for: bundleURL)
         let declaresBrowsingWeb = (info?["NSUserActivityTypes"] as? [String])?
             .contains("NSUserActivityTypeBrowsingWeb") ?? false
-        guard capabilities.htmlViewerBundleIDs.contains(bundleIdentifier) || declaresBrowsingWeb else {
+        guard capabilities.htmlViewerBundleIDs.contains(normalizedID) || declaresBrowsingWeb else {
             return nil
         }
         return BrowserIdentity(
@@ -282,10 +284,10 @@ public enum BrowserClassifier {
     }
 
     static func setCachedIdentityForTesting(_ identity: BrowserIdentity?, for bundleIdentifier: String) {
-        cache.withLock { $0[bundleIdentifier] = CachedIdentity(identity: identity) }
+        cache.withLock { $0[bundleIdentifier.lowercased()] = CachedIdentity(identity: identity) }
     }
 
     static func removeCachedIdentityForTesting(_ bundleIdentifier: String) {
-        _ = cache.withLock { $0.removeValue(forKey: bundleIdentifier) }
+        _ = cache.withLock { $0.removeValue(forKey: bundleIdentifier.lowercased()) }
     }
 }
