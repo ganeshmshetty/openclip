@@ -32,8 +32,8 @@ public struct MacPrimaryButtonStyle: ButtonStyle {
         let label = configuration.label
             .font(.system(size: 13, weight: .semibold))
             .foregroundColor(.white)
-            .padding(.horizontal, 18)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 5.5)
             .contentShape(Capsule())
 
         Group {
@@ -98,6 +98,8 @@ extension View {
 
 @MainActor
 public struct OnboardingView: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var permissionManager = PermissionManager.shared
     public var onComplete: @MainActor () -> Void
 
@@ -105,6 +107,9 @@ public struct OnboardingView: View {
     @State private var slideEdge: Edge = .trailing
     @State private var isSkipHovered = false
     @State private var didRequestScreenRecording = false
+    @State private var isCelebrating = false
+    @State private var showReadyState = false
+    @State private var finishTask: Task<Void, Never>?
 
     public init(onComplete: @escaping @MainActor () -> Void) {
         self.onComplete = onComplete
@@ -112,112 +117,138 @@ public struct OnboardingView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            // ── Top Header ─────────────────────────────────────────────
-            if step != .permission {
-                topBar
-                    .padding(.horizontal, 24)
-                    .padding(.top, 14)
-                    .padding(.bottom, 4)
-            } else {
-                Spacer()
-                    .frame(height: 18)
-            }
-
             // ── Center Content Area ────────────────────────────────────
-            VStack {
-                Spacer(minLength: 0)
+            if step == .welcome {
+                welcomeStep
+                    .padding(.horizontal, 28)
+                    .padding(.top, 28)
+                    .transition(.push(from: slideEdge))
+            } else if step == .extensions {
+                extensionsStep
+                    .padding(.top, 26)
+                    .transition(.push(from: slideEdge))
 
-                Group {
-                    switch step {
-                    case .welcome: welcomeStep
-                    case .permission: permissionStep
-                    case .extensions: extensionsStep
-                    }
+                // ── Bottom Navigation Bar ──────────────────────────────
+                bottomBar
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 20)
+                    .padding(.top, 12)
+            } else {
+                VStack {
+                    Spacer(minLength: 0)
+
+                    permissionStep
+                        .transition(.push(from: slideEdge))
+
+                    Spacer(minLength: 0)
                 }
-                .transition(.push(from: slideEdge))
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 28)
-
-            // ── Bottom Navigation Bar ──────────────────────────────────
-            bottomBar
                 .padding(.horizontal, 28)
-                .padding(.bottom, 18)
-                .padding(.top, 12)
+                .padding(.top, 28)
+
+                // ── Bottom Navigation Bar ──────────────────────────────
+                bottomBar
+                    .padding(.horizontal, 24)
+                    .padding(.bottom, 20)
+                    .padding(.top, 10)
+            }
         }
+        .opacity(isCelebrating ? 0 : 1)
+        .scaleEffect(isCelebrating ? 0.96 : 1)
+        .allowsHitTesting(!isCelebrating)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if showReadyState {
+                VStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.system(size: 52, weight: .medium))
+                        .foregroundStyle(.green)
+                        .symbolEffect(.bounce, value: showReadyState)
+
+                    Text("You're ready to go.")
+                        .font(.title2.weight(.semibold))
+                        .foregroundColor(.primary)
+                }
+                .transition(.scale(scale: 0.88).combined(with: .opacity))
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if step == .welcome && !isCelebrating {
+                skipButton
+                    .padding(.top, 11)
+                    .padding(.trailing, 18)
+            }
+        }
+        .ignoresSafeArea(.container, edges: .top)
         .background {
-            // Same translucent surface as the Settings window.
             ZStack {
                 VisualEffectView(material: .sidebar, blendingMode: .behindWindow, state: .active)
-                SettingsDesignTokens.windowScrim
+                Self.onboardingScrim
             }
             .ignoresSafeArea()
         }
         .onAppear { permissionManager.startMonitoring() }
-        .onDisappear { permissionManager.stopMonitoring() }
+        .onDisappear {
+            finishTask?.cancel()
+            finishTask = nil
+            permissionManager.stopMonitoring()
+        }
     }
 
     // MARK: - Top Bar
 
-    private var topBar: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Spacer()
+    private var skipButton: some View {
+        Button {
+            completeOnboarding()
+        } label: {
+            Text("Skip")
+                .font(.system(size: 12.5, weight: .medium))
+                .foregroundStyle(isSkipHovered ? Color.primary : Color.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isSkipHovered = $0 }
+        .animation(.easeOut(duration: 0.15), value: isSkipHovered)
+    }
 
-            if step != .permission {
-                if #available(macOS 26.0, *) {
-                    Button("Skip") {
-                        completeOnboarding()
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.regular)
-                } else {
-                    Button {
-                        completeOnboarding()
-                    } label: {
-                        Text("Skip")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundColor(isSkipHovered ? .primary : .primary.opacity(0.85))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 4.5)
-                            .settingsGlassCapsule()
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .onHover { isSkipHovered = $0 }
-                }
+    private var stepDots: some View {
+        HStack(spacing: 6) {
+            ForEach(OnboardingStep.allCases) { item in
+                let isActive = item == step
+                Capsule()
+                    .fill(isActive ? Color.primary.opacity(0.85) : Color.primary.opacity(0.2))
+                    .frame(width: isActive ? 14 : 6, height: 6)
+                    .animation(.spring(response: 0.3, dampingFraction: 0.8), value: step)
             }
         }
-        .frame(minHeight: 24)
+        .accessibilityHidden(true)
     }
 
     // MARK: - Bottom Navigation Bar
 
     private var bottomBar: some View {
         HStack {
-            if step != .welcome {
-                Button {
-                    slideEdge = .leading
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
-                        step = OnboardingStep(rawValue: step.rawValue - 1) ?? .welcome
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 10.5, weight: .bold))
-                        Text("Back")
-                    }
+            Button {
+                slideEdge = .leading
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                    step = OnboardingStep(rawValue: step.rawValue - 1) ?? .welcome
                 }
-                .macCapsuleSecondaryButton()
+            } label: {
+                Text("Back")
+                    .padding(.horizontal, 8)
             }
+            .macCapsuleSecondaryButton()
+
+            Spacer()
+
+            stepDots
 
             Spacer()
 
             Button {
                 if step == .extensions {
-                    completeOnboarding()
+                    celebrateAndComplete()
                 } else {
                     slideEdge = .trailing
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
@@ -228,12 +259,23 @@ public struct OnboardingView: View {
                 HStack(spacing: 6) {
                     Text(continueTitle)
                     Image(systemName: "return")
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: 10.5, weight: .bold))
                 }
+                .font(.system(size: 14, weight: .semibold))
+                .padding(.horizontal, 10)
             }
             .macCapsulePrimaryButton()
             .keyboardShortcut(.defaultAction)
         }
+    }
+
+    private static var onboardingScrim: Color {
+        Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+                return NSColor(white: 0.0, alpha: 0.36)
+            }
+            return NSColor(white: 1.0, alpha: 0.28)
+        }))
     }
 
     private var continueTitle: String {
@@ -244,36 +286,93 @@ public struct OnboardingView: View {
         }
     }
 
-    private func completeOnboarding() {
+    private func markOnboardingComplete() {
         let currentVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
         let currentBuild = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
         DefaultSettingsStore.shared.set(.lastRunVersion, value: currentVersion)
         DefaultSettingsStore.shared.set(.lastRunBuild, value: currentBuild)
         DefaultSettingsStore.shared.set(.hasCompletedOnboarding, value: true)
-        let completedAt = Date().timeIntervalSince1970
-        DefaultSettingsStore.shared.set(.onboardingCompletedAt, value: completedAt)
+        DefaultSettingsStore.shared.set(.onboardingCompletedAt, value: Date().timeIntervalSince1970)
+    }
+
+    private func completeOnboarding() {
+        markOnboardingComplete()
         onComplete()
+    }
+
+    private func celebrateAndComplete() {
+        guard !isCelebrating else { return }
+        markOnboardingComplete()
+        guard !reduceMotion else {
+            onComplete()
+            return
+        }
+        withAnimation(.easeOut(duration: 0.25)) {
+            isCelebrating = true
+        }
+        finishTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.78)) {
+                showReadyState = true
+            }
+            try? await Task.sleep(for: .milliseconds(950))
+            guard !Task.isCancelled else { return }
+            onComplete()
+        }
+    }
+
+    private func glowingHeroIcon(_ icon: Image, size: CGFloat) -> some View {
+        let isDark = colorScheme == .dark
+        return icon
+            .renderingMode(.template)
+            .symbolRenderingMode(.monochrome)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .foregroundStyle(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.34, green: 0.69, blue: 1.0),
+                        Color(red: 0.05, green: 0.45, blue: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .shadow(color: Color.accentColor.opacity(isDark ? 0.22 : 0.12), radius: 8, y: 2)
+            .background {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color.accentColor.opacity(isDark ? 0.11 : 0.06),
+                                Color.clear
+                            ],
+                            center: .center,
+                            startRadius: 4,
+                            endRadius: size * 0.9
+                        )
+                    )
+                    .frame(width: size * 1.7, height: size * 1.7)
+                    .blur(radius: 10)
+                    .allowsHitTesting(false)
+            }
     }
 
     /// The shared page header. Every step uses it so the icon, title and subtitle sit at the same
     /// place and size on every page.
     private func stepHero(icon: Image, title: LocalizedStringKey, subtitle: LocalizedStringKey? = nil) -> some View {
         VStack(spacing: 6) {
-            icon
-                .renderingMode(.template)
-                .symbolRenderingMode(.hierarchical)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 42, height: 42)
-                .foregroundStyle(Color.accentColor)
-                .padding(.bottom, 2)
+            glowingHeroIcon(icon, size: 44)
+                .padding(.bottom, 4)
 
             Text(title)
                 .font(.title2.weight(.bold))
 
             if let subtitle {
                 Text(subtitle)
-                    .font(.body)
+                    .font(.system(size: 13))
                     .foregroundColor(.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -283,20 +382,68 @@ public struct OnboardingView: View {
     // MARK: - Screen 1: Welcome & Value Concept
 
     private var welcomeStep: some View {
-        VStack(spacing: 16) {
-            HoverTiltAppIcon()
-                .frame(width: 112, height: 112)
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
 
             VStack(spacing: 8) {
-                Text("Welcome")
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundColor(.primary)
+                HoverTiltAppIcon()
+                    .frame(width: 104, height: 104)
+                    .background {
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [
+                                        Color.accentColor.opacity(0.32),
+                                        Color.accentColor.opacity(0.10),
+                                        Color.clear
+                                    ],
+                                    center: .center,
+                                    startRadius: 8,
+                                    endRadius: 84
+                                )
+                            )
+                            .frame(width: 168, height: 168)
+                            .blur(radius: 16)
+                            .allowsHitTesting(false)
+                    }
 
-                Text("Select text anywhere to get instant actions.")
-                    .font(.system(size: 14))
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
+                VStack(spacing: 5) {
+                    Text("Welcome")
+                        .font(.system(size: 25, weight: .bold))
+                        .foregroundColor(.primary)
+
+                    Text("Select text anywhere to get instant actions.")
+                        .font(.system(size: 13.5))
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                }
             }
+
+            Spacer(minLength: 0)
+
+            VStack(spacing: 14) {
+                stepDots
+
+                Button {
+                    slideEdge = .trailing
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                        step = .permission
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(continueTitle)
+                        Image(systemName: "return")
+                            .font(.system(size: 10.5, weight: .bold))
+                    }
+                    .font(.system(size: 14, weight: .semibold))
+                    .padding(.horizontal, 26)
+                    .padding(.vertical, 3)
+                }
+                .macCapsulePrimaryButton()
+                .keyboardShortcut(.defaultAction)
+            }
+
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -305,7 +452,8 @@ public struct OnboardingView: View {
 
     private var permissionStep: some View {
         VStack(spacing: 18) {
-            stepHero(icon: Image(systemName: "hand.raised.fill"), title: "Two quick permissions", subtitle: "Everything stays on your Mac.")
+            stepHero(icon: Image(systemName: "lock.shield.fill"), title: "Two quick permissions")
+                .padding(.bottom, 10)
             VStack(spacing: 10) {
                 permissionRow(
                     icon: "hand.raised.fill",
@@ -377,7 +525,7 @@ public struct OnboardingView: View {
                 .foregroundStyle(Color.accentColor)
                 .frame(width: 36, height: 36)
                 .background(
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(Color.accentColor.opacity(0.14))
                 )
 
@@ -440,11 +588,11 @@ public struct OnboardingView: View {
         .padding(12)
         .frame(maxWidth: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(SettingsDesignTokens.sectionCardBackground)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(SettingsDesignTokens.sectionCardBorder, lineWidth: 1)
         )
     }
@@ -452,11 +600,40 @@ public struct OnboardingView: View {
     // MARK: - Screen 3: Extensions (Curated Defaults)
 
     private var extensionsStep: some View {
-        VStack(spacing: 12) {
-            stepHero(icon: Image(systemName: "puzzlepiece.extension.fill"), title: "Essential Extensions")
+        HStack(spacing: 0) {
+            VStack(spacing: 10) {
+                glowingHeroIcon(Image(systemName: "puzzlepiece.extension.fill"), size: 54)
+                    .padding(.bottom, 4)
 
-            RecommendedExtensionsView()
+                Text("Essential Extensions")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(.primary)
+                    .multilineTextAlignment(.center)
+
+                Text("Pick a few to start with. You can add more anytime.")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 6)
+            }
+            .frame(width: 192)
+            .padding(.horizontal, 14)
+
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(width: 1)
+                .padding(.vertical, 12)
+
+            VStack {
+                Spacer(minLength: 0)
+                RecommendedExtensionsView()
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
