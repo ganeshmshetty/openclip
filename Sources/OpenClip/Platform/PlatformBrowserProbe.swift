@@ -9,22 +9,56 @@ import UniformTypeIdentifiers
 import os
 
 enum PlatformBrowserProbe {
+    private final class ObserverToken: @unchecked Sendable {
+        let value: NSObjectProtocol
+
+        init(_ value: NSObjectProtocol) {
+            self.value = value
+        }
+    }
+
     private static let capabilityCache = OSAllocatedUnfairLock<BrowserCapabilities?>(initialState: nil)
+    private static let observer = OSAllocatedUnfairLock<ObserverToken?>(initialState: nil)
 
     static func install() {
         invalidateCapabilities()
         BrowserClassifier.installProbe(probe(bundleIdentifier:))
+        installObserverIfNeeded()
     }
 
     static func invalidateCapabilities() {
         capabilityCache.withLock { $0 = nil }
     }
 
+    private static func installObserverIfNeeded() {
+        let needsObserver = observer.withLock { token -> Bool in
+            guard token == nil else { return false }
+            return true
+        }
+        guard needsObserver else { return }
+        let token = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification,
+            object: nil,
+            queue: nil
+        ) { _ in
+            invalidateCapabilities()
+            BrowserClassifier.invalidateCache()
+        }
+        let wrapped = ObserverToken(token)
+        observer.withLock { $0 = wrapped }
+    }
+
     private static func probe(bundleIdentifier: String) -> BrowserProbeResult? {
         guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
             return nil
         }
-        return BrowserProbeResult(bundleURL: appURL, capabilities: capabilities())
+        let key = bundleIdentifier.lowercased()
+        var snapshot = capabilities()
+        if !snapshot.htmlViewerBundleIDs.contains(key) && !snapshot.httpsHandlerBundleIDs.contains(key) {
+            invalidateCapabilities()
+            snapshot = capabilities()
+        }
+        return BrowserProbeResult(bundleURL: appURL, capabilities: snapshot)
     }
 
     private static func capabilities() -> BrowserCapabilities {

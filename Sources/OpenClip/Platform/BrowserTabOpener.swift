@@ -13,14 +13,19 @@ import OpenSelectionCore
 @MainActor
 public struct BrowserTabOpener {
     /// Browsers whose scripting dictionary lacks Chromium/Safari tab commands or failed once
-    /// already pay the timeout on every tab open; remember the failure and go straight to
-    /// LaunchServices instead.
-    private static var scriptFailedBundles: Set<String> = []
+    /// already pay the timeout on every tab open; remember unsupported failures briefly and go
+    /// straight to LaunchServices instead. Temporary failures are not remembered.
+    private static var scriptFailedUntil: [String: Date] = [:]
+    private static let scriptFailureLifetime: TimeInterval = 300
 
     public init() {}
     /// Injected so tests can avoid `osascript`.
     var runAppleScript: @MainActor @Sendable (String, TimeInterval) async throws -> String = { source, timeout in
         try await AppleScriptRunner.shared.run(source, timeout: timeout)
+    }
+    /// Whether the app advertises an AppleScript dictionary capable of the tab commands.
+    var canScriptTabs: @MainActor @Sendable (String) -> Bool = { bundleID in
+        BrowserTabOpener.hasAppleScriptSupport(bundleID: bundleID)
     }
     /// Hands the URL to the app through LaunchServices. Returns whether LaunchServices accepted it.
     var openWithApplication: @MainActor @Sendable (URL, String) async -> Bool = { url, bundleID in
@@ -118,13 +123,39 @@ public struct BrowserTabOpener {
     static let appleScriptTimeout: TimeInterval = 5
 
     static func resetScriptCapabilityCacheForTesting() {
-        scriptFailedBundles.removeAll()
+        scriptFailedUntil.removeAll()
     }
 
-    static func shouldTryAppleScript(for bundleID: String) -> Bool {
+    static func hasAppleScriptSupport(bundleID: String) -> Bool {
+        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+              let data = try? Data(contentsOf: appURL.appendingPathComponent("Contents/Info.plist")),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
+              let info = plist as? [String: Any] else {
+            return false
+        }
+        if (info["NSAppleScriptEnabled"] as? Bool) == true { return true }
+        return info["OSAScriptingDefinition"] != nil
+    }
+
+    func shouldTryAppleScript(for bundleID: String, now: Date = Date()) -> Bool {
         guard BrowserDetector.isBrowser(bundleIdentifier: bundleID) else { return false }
         if BrowserClassifier.engine(forBundleIdentifier: bundleID) == .gecko { return false }
-        return !scriptFailedBundles.contains(bundleID)
+        if let failedUntil = Self.scriptFailedUntil[bundleID], now < failedUntil { return false }
+        return canScriptTabs(bundleID)
+    }
+
+    static func isTransientScriptError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let nsError = error as NSError
+        if nsError.domain == Constants.actionErrorDomain,
+           nsError.code == Int(Constants.actionErrorCode) + 1 {
+            return true
+        }
+        if nsError.domain == NSOSStatusErrorDomain, nsError.code == -1712 {
+            return true
+        }
+        let description = nsError.localizedDescription.lowercased()
+        return description.contains("timed out") || description.contains("timeout")
     }
 
     /// Mozilla's own channels; forks name their binary and private title differently.
@@ -138,12 +169,14 @@ public struct BrowserTabOpener {
            await launchPrivateWindow(url, bundleID) {
             return
         }
-        if Self.shouldTryAppleScript(for: bundleID) {
+        if shouldTryAppleScript(for: bundleID) {
             do {
                 _ = try await runAppleScript(Self.appleScript(url: url, bundleID: bundleID), Self.appleScriptTimeout)
                 return
             } catch {
-                Self.scriptFailedBundles.insert(bundleID)
+                if !Self.isTransientScriptError(error) {
+                    Self.scriptFailedUntil[bundleID] = Date().addingTimeInterval(Self.scriptFailureLifetime)
+                }
                 Log.resultHandler.error("browser tab via AppleScript failed for \(bundleID, privacy: .public): \(error.localizedDescription, privacy: .private); falling back to LaunchServices")
             }
         }

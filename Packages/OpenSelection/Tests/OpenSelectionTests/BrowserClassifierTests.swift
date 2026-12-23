@@ -133,6 +133,19 @@ final class BrowserClassifierTests: XCTestCase {
         ))
     }
 
+    func testMixedCaseBundleIdentifierMatchesLaunchServicesSets() throws {
+        let bundle = try makeBundle(identifier: "com.example.MixedCase")
+        let identity = BrowserClassifier.classify(
+            bundleIdentifier: "com.example.MixedCase",
+            bundleURL: bundle,
+            capabilities: BrowserCapabilities(
+                htmlViewerBundleIDs: ["com.example.MixedCase"],
+                httpsHandlerBundleIDs: ["com.example.MixedCase"]
+            )
+        )
+        XCTAssertEqual(identity?.bundleIdentifier, "com.example.MixedCase")
+    }
+
     func testCapabilityClassificationUsesBrowsingWebActivityFallback() throws {
         let bundle = try makeBundle(identifier: "com.example.forgot-html")
         try writeInfoPlist(
