@@ -6,7 +6,7 @@ documentation, extension packages, and code.
 
 This file is the entry point for **code contributions**. The authoritative
 engineering reference — hard design rules, architecture, and current-state debt —
-lives in [`AGENTS.md`](AGENTS.md) and the [`docs/`](docs/index.md) hub. Both are
+lives in [`AGENTS.md`](AGENTS.md) and the [`docs/`](docs/README.md) hub. Both are
 required reading before touching code.
 
 ## Getting started
