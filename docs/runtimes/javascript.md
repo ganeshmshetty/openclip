@@ -104,6 +104,53 @@ option `label` (see `Extensions/AGENTS.md` for manifest schema details).
 The former canvas bridge (`showContent(tree, { size })` / `h()`) has been **removed**; calling
 those names surfaces a JS error (`.toast(.error)`).
 
+## Modules, npm bundling, and TypeScript
+
+A `javascript` action that runs from a file (`"script": "main.js"`) runs in module mode: the
+CommonJS bindings `require`, `module`, `exports`, and `__dirname` are in scope, and the entry file
+may load other files inside the package. Inline `scriptCode` actions keep the legacy single-file
+behavior: no `require`, `module`/`exports`, or `__dirname`.
+
+- `require('./lib/helper.js')` resolves relative to the requiring file's directory, trying the
+  exact file, `.js` appended, then `index.js` in the directory. Modules are cached per run, cycles
+  resolve to partial exports, and symlinks are resolved so an in-package symlink and its target are
+  one module whose `__dirname` is the target's directory.
+- `module` / `exports` are the current module's export object; `__dirname` is the package
+  directory. The entry script's `require` base and `__dirname` are bound to the package root, not
+  the entry file's directory, so keep entry scripts at the package root (`script: "src/main.js"`
+  resolves `require('./helper.js')` against the package root, not `src/`).
+- Entry dispatch finds, in order: a function `module.exports`; `module.exports.action`;
+  `module.exports.main`; an in-scope `action`; an in-scope `main`. The entry is called as
+  `(selection, options)`; with no match the script still runs and resolves to `.success`.
+- Resolution is contained to the extension package directory. `OpenClipModuleLoader` plus
+  `Constants.isPathSafe` enforce the canonical path boundary on the opened file descriptor;
+  `../` escapes, symlinks pointing outside, and absolute paths are rejected with
+  "resolves outside the extension package". Bare specifiers never resolve: Node builtins get
+  "Node builtin … is not available to OpenClip extensions", and other bare names get
+  "Bare specifier … is not supported; bundle npm libraries with esbuild".
+
+### npm + TypeScript bundle path
+
+Third-party libraries and TypeScript use the `--with-npm` scaffold: it writes `package.json`
+(esbuild + TypeScript dev deps), `tsconfig.json`, `src/main.ts`, `src/openclip.d.ts`, and a
+manifest whose `script` points at `dist/main.js`. Run `npm install` once, `npm run build` after
+every edit to `src/`, then install the package with `Extensions/scripts/install.sh`. The host loads
+only `dist/main.js` (`validate.sh` rejects an npm package without it and warns when the bundle is
+stale). TypeScript is supported only through this bundle path; the host never reads `.ts` files.
+`npm run typecheck` (`tsc --noEmit`) is optional.
+
+The bundle is built with `--platform=browser --target=es2020`, so Node builtins and native `.node`
+bindings are rejected at build time. There is no DOM: JavaScriptCore provides no `window`,
+`document`, or browser globals. Libraries that expect `process.env.NODE_ENV` need an esbuild
+`--define:process.env.NODE_ENV='"production"'` shim in the build script; `--inject`/`--alias` can
+provide other globals from under `src/`. No default watchdog exists for extension/custom actions:
+only runs with an explicit `Request.timeout` (such as inline previews) are killed on a budget.
+
+The manifest schema and user-facing extension authoring contract live in the extension catalog's
+`Extensions/AGENTS.md`; module containment is implemented by
+`Sources/OpenClip/Platform/Runtimes/OpenClipModuleLoader.swift` and the prelude/entry dispatch in
+`Sources/OpenClip/Platform/Runtimes/OpenClipJSHost.swift`.
+
 ## Options and preference integration
 
 Extension options declared in the manifest are resolved through the injected option store
@@ -228,6 +275,18 @@ permanently park a cooperative-pool thread. `OpenClipJSHost` refuses new synchro
 (including the top-level synchronous evaluation phase of async scripts) once
 `Constants.maxConcurrentSyncScriptEvaluations` (4) are in flight, logging at `.error` and throwing, so thread accumulation stays bounded. (Once an async script enters its promise pump loop, the sync
 gate is released while the watchdog + pump loop bounds the async phase.)
+
+JS bridge lifetime is JS-thread-owned (issues #46/#47). No block stored on a `JSValue` and no
+off-thread closure retains a `JSContext`/`JSValue`: `nativeFetchBlock` and `fetchResponse`'s
+`json()` resolve the context via `JSContext.current()` (the URLSession completion reaches it only
+through `WeakJSContextBox`), in-flight resolve/reject functions live in a JS-thread-owned
+`FetchResolvers` registry the completion touches only through `WeakRef`, and the host calls
+`FetchResolvers.clearPending()` in the same run-end `defer`, so a fetch that never settles is
+dropped too. `PromiseState.clear()` drops the settled `JSValue`s when the run ends. This keeps the
+final release of every JavaScript reference on the JS thread, which the off-thread-release hazard
+requires. `OpenClipJSHostTests.testFetchBridgeDoesNotRetainContextAfterRun` probes the finished
+`JSContext` deallocating after a fetch that calls `json()` (autorelease pool drained, since
+JavaScriptCore hands out autoreleased receipts).
 
 > **Compiler landmine:** inside the `Task.detached` closure, static members must be referenced by
 > the explicit type name (`OpenClipJSHost.execute(...)`), never `Self.execute(...)`. `Self.x` in a

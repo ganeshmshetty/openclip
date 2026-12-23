@@ -96,7 +96,7 @@ final class SyncEvaluationGate: @unchecked Sendable {
     }
 }
 
-/// Weak context box so off-thread URLSession completions never hold the last JS reference (see `known-debt.md`).
+/// Weak context box so off-thread URLSession completions never hold the last JS reference (see `docs/runtimes/javascript.md`).
 /// The evaluation retains its context for the run, so this is live exactly while the run is.
 final class WeakJSContextBox: @unchecked Sendable {
     weak var context: JSContext?
@@ -110,7 +110,7 @@ final class WeakRef<T: AnyObject>: @unchecked Sendable {
 }
 
 /// JS-thread-owned resolve/reject pairs for in-flight fetches, keyed by task identifier.
-/// Completions look them up on the JS runloop so no JS reference is held off-thread (see `known-debt.md`).
+/// Completions look them up on the JS runloop so no JS reference is held off-thread (see `docs/runtimes/javascript.md`).
 final class FetchResolvers: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [Int: (resolve: JSValue, reject: JSValue)] = [:]
