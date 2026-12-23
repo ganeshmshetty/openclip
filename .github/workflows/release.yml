@@ -62,7 +62,7 @@ jobs:
               echo "::error title=Unsigned release::Missing signing secrets:$MISSING. Tagged releases must be signed and notarized."
               exit 1
             fi
-            echo "::warning title=Unsigned release::Missing signing secrets:$MISSING. Building ad-hoc and skipping notarization — Gatekeeper will refuse these artifacts. See docs/developer-guide/signing-and-notarization.md."
+            echo "::warning title=Unsigned release::Missing signing secrets:$MISSING. Building ad-hoc and skipping notarization — Gatekeeper will refuse these artifacts. See docs/release/signing.md."
             echo "mode=adhoc" >> "$GITHUB_OUTPUT"
             echo "identity=-" >> "$GITHUB_OUTPUT"
             echo "allow_unsigned=1" >> "$GITHUB_OUTPUT"

@@ -8,7 +8,7 @@ import Foundation
 import Core
 import Vision
 
-/// Loads the Vision text model ahead of Capture Text; see `docs/architecture/known-debt.md`.
+/// Loads the Vision text model ahead of Capture Text.
 final class VisionTextRecognizer: @unchecked Sendable {
     static let shared = VisionTextRecognizer()
 
