@@ -524,7 +524,7 @@ struct GeneralTab: View {
                 Text("OpenClip is paused")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(SettingsDesignTokens.primaryText)
-                Text(String(localized: "Resumes automatically in \(minutes)m."))
+                Text(String(localized: "Resumes automatically in \(minutes) minutes."))
                     .font(.caption)
                     .foregroundStyle(SettingsDesignTokens.secondaryText)
             }

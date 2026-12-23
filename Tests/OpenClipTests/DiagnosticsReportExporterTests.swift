@@ -72,4 +72,56 @@ final class DiagnosticsReportExporterTests: XCTestCase {
         XCTAssertTrue(report.contains("(no log file found)"))
         XCTAssertTrue(report.contains("Accessibility Scope: none"))
     }
+
+    func testBuildReportExcludesSensitiveCommandURLAndUserContentSettings() {
+        let store = MemorySettingsStore()
+        store.set(.isAppEnabled, value: true)
+        store.set(.aiActiveProvider, value: "cli")
+        store.set(.aiCLICustomCommand, value: "my-cli --token SECRET_CMD_TOKEN")
+        store.set(.aiCLICustomAuthCommand, value: "echo SECRET_AUTH_TOKEN")
+        store.set(.aiCloudCustomURL, value: "https://example.com/v1?key=SECRET_URL_KEY")
+        store.set(.aiCloudCustomURLs, value: ["custom": "https://example.com?token=SECRET_URLS_TOKEN"])
+        store.set(.aiLocalURL, value: "http://user:SECRET_LOCAL_PASS@localhost:11434")
+        store.set(.aiCustomSystemPrompt, value: "SECRET_SYSTEM_PROMPT")
+        store.set(.aiActionPresetsJSON, value: #"{"a":"SECRET_PRESET_DATA"}"#)
+        store.set(.customActions, value: Data("SECRET_CUSTOM_ACTION_SCRIPT".utf8))
+
+        let report = DiagnosticsReportExporter.buildReport(
+            appVersion: "OpenClip 1.13.0 (30)",
+            macOSVersion: "Version 27.3",
+            permissions: .init(
+                isAccessibilityGranted: true,
+                accessibilityScope: .full,
+                isScreenRecordingGranted: false,
+                isPasteboardAccessDenied: false
+            ),
+            settingsStore: store,
+            settingsKeys: SettingsCatalog.all(),
+            rulesFileURL: FileManager.default.temporaryDirectory.appendingPathComponent("missing-rules-\(UUID().uuidString).json"),
+            logFileURL: FileManager.default.temporaryDirectory.appendingPathComponent("missing-log-\(UUID().uuidString).log")
+        )
+
+        XCTAssertTrue(report.contains(#""isAppEnabled" : "{\"value\":true}""#))
+        XCTAssertTrue(report.contains(#""aiActiveProvider" : "{\"value\":\"cli\"}""#))
+        for secret in [
+            "SECRET_CMD_TOKEN",
+            "SECRET_AUTH_TOKEN",
+            "SECRET_URL_KEY",
+            "SECRET_URLS_TOKEN",
+            "SECRET_LOCAL_PASS",
+            "SECRET_SYSTEM_PROMPT",
+            "SECRET_PRESET_DATA",
+            "SECRET_CUSTOM_ACTION_SCRIPT",
+            "aiCLICustomCommand",
+            "aiCLICustomAuthCommand",
+            "aiCloudCustomURL",
+            "aiCloudCustomURLs",
+            "aiLocalURL",
+            "aiCustomSystemPrompt",
+            "aiActionPresetsJSON",
+            "customActions"
+        ] {
+            XCTAssertFalse(report.contains(secret), "Diagnostic report must omit \(secret)")
+        }
+    }
 }

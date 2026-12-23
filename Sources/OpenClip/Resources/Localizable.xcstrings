@@ -21345,6 +21345,70 @@
         }
       }
     },
+    "Includes app bundle IDs from recent logs and rules. Credentials, selected text, and clipboard contents are excluded.": {
+      "localizations": {
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enthält App-Bundle-IDs aus aktuellen Protokollen und Regeln. Zugangsdaten, markierter Text und Zwischenablageinhalte sind ausgeschlossen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Incluye ID de paquete de apps de los registros recientes y reglas. Se excluyen credenciales, texto seleccionado y portapapeles."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inclut les identifiants d'apps issus des journaux récents et des règles. Les identifiants secrets, le texte sélectionné et le presse-papiers sont exclus."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Include gli ID bundle delle app dai log recenti e dalle regole. Credenziali, testo selezionato e appunti sono esclusi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近のログとルールに含まれるアプリのバンドル ID を含みます。認証情報、選択テキスト、クリップボードの内容は含まれません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최근 로그와 규칙의 앱 번들 ID를 포함합니다. 자격 증명, 선택한 텍스트, 클립보드 내용은 제외됩니다."
+          }
+        },
+        "nl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bevat app-bundel-ID's uit recente logboeken en regels. Inloggegevens, geselecteerde tekst en klembordinhoud worden uitgesloten."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inclui IDs de pacote de apps dos registros recentes e regras. Credenciais, texto selecionado e conteúdo da área de transferência são excluídos."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "包含最近日志和规则中的应用包标识符。不含凭据、所选文本和剪贴板内容。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "包含最近記錄與規則中的 App 套件識別碼。不含憑證、選取的文字與剪貼簿內容。"
+          }
+        }
+      }
+    },
     "Increase actions per page": {
       "localizations": {
         "zh-Hans": {
@@ -34986,66 +35050,180 @@
         }
       }
     },
-    "Resumes automatically in %lldm.": {
+    "Resumes automatically in %lld minutes.": {
       "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Resumes automatically in 1 minute."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Resumes automatically in %lld minutes."
+                }
+              }
+            }
+          }
+        },
         "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wird in %lld Min. automatisch fortgesetzt."
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Wird in 1 Minute automatisch fortgesetzt."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Wird in %lld Minuten automatisch fortgesetzt."
+                }
+              }
+            }
           }
         },
         "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Se reanuda automáticamente en %lld min."
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Se reanuda automáticamente en 1 minuto."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Se reanuda automáticamente en %lld minutos."
+                }
+              }
+            }
           }
         },
         "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reprise automatique dans %lld min."
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Reprise automatique dans 1 minute."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Reprise automatique dans %lld minutes."
+                }
+              }
+            }
           }
         },
         "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Riprende automaticamente tra %lld min."
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Riprende automaticamente tra 1 minuto."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Riprende automaticamente tra %lld minuti."
+                }
+              }
+            }
           }
         },
         "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld分後に自動的に再開します。"
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld分後に自動的に再開します。"
+                }
+              }
+            }
           }
         },
         "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld분 후 자동으로 재개됩니다."
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld분 후 자동으로 재개됩니다."
+                }
+              }
+            }
           }
         },
         "nl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wordt automatisch hervat over %lld min."
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Wordt automatisch hervat over 1 minuut."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Wordt automatisch hervat over %lld minuten."
+                }
+              }
+            }
           }
         },
         "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retoma automaticamente em %lld min."
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Retoma automaticamente em 1 minuto."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Retoma automaticamente em %lld minutos."
+                }
+              }
+            }
           }
         },
         "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "将在 %lld 分钟后自动恢复。"
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "将在 %lld 分钟后自动恢复。"
+                }
+              }
+            }
           }
         },
         "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "將在 %lld 分鐘後自動恢復。"
+          "variations": {
+            "plural": {
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "將在 %lld 分鐘後自動恢復。"
+                }
+              }
+            }
           }
         }
       }
@@ -36267,66 +36445,66 @@
         }
       }
     },
-    "Save system info, permission state, settings, rules, and recent logs to a text file.": {
+    "Save system info, permission state, non-secret settings, rules, and recent logs (includes app bundle IDs) to a text file.": {
       "localizations": {
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Systeminfos, Berechtigungsstatus, Einstellungen, Regeln und aktuelle Protokolle in einer Textdatei speichern."
+            "value": "Systeminfos, Berechtigungsstatus, nicht geheime Einstellungen, Regeln und aktuelle Protokolle (inkl. App-Bundle-IDs) in einer Textdatei speichern."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Guarda información del sistema, permisos, ajustes, reglas y registros recientes en un archivo de texto."
+            "value": "Guarda información del sistema, permisos, ajustes no secretos, reglas y registros recientes (incluye ID de paquete de apps) en un archivo de texto."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Enregistre les infos système, l'état des autorisations, les réglages, les règles et les journaux récents dans un fichier texte."
+            "value": "Enregistre les infos système, les autorisations, les réglages non secrets, les règles et les journaux récents (inclut les identifiants d'apps) dans un fichier texte."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Salva informazioni di sistema, stato dei permessi, impostazioni, regole e log recenti in un file di testo."
+            "value": "Salva informazioni di sistema, permessi, impostazioni non segrete, regole e log recenti (include gli ID bundle delle app) in un file di testo."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "システム情報、権限の状態、設定、ルール、最近のログをテキストファイルに保存します。"
+            "value": "システム情報、権限の状態、非機密の設定、ルール、最近のログ（アプリのバンドル ID を含む）をテキストファイルに保存します。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "시스템 정보, 권한 상태, 설정, 규칙 및 최근 로그를 텍스트 파일로 저장합니다."
+            "value": "시스템 정보, 권한 상태, 비기밀 설정, 규칙 및 최근 로그(앱 번들 ID 포함)를 텍스트 파일로 저장합니다."
           }
         },
         "nl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sla systeeminformatie, rechtenstatus, instellingen, regels en recente logboeken op in een tekstbestand."
+            "value": "Sla systeeminformatie, rechtenstatus, niet-geheime instellingen, regels en recente logboeken (inclusief app-bundel-ID's) op in een tekstbestand."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Salva informações do sistema, permissões, ajustes, regras e registros recentes em um arquivo de texto."
+            "value": "Salva informações do sistema, permissões, ajustes não secretos, regras e registros recentes (inclui IDs de pacote de apps) em um arquivo de texto."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "将系统信息、权限状态、设置、规则和最近日志保存为文本文件。"
+            "value": "将系统信息、权限状态、非机密设置、规则和最近日志（含应用包标识符）保存为文本文件。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "將系統資訊、權限狀態、設定、規則與最近記錄儲存為文字檔。"
+            "value": "將系統資訊、權限狀態、非機密設定、規則與最近記錄（含 App 套件識別碼）儲存為文字檔。"
           }
         }
       }
