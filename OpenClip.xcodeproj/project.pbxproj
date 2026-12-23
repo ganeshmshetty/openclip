@@ -486,6 +486,7 @@
 		EBE9FB46AD56F10020544D24 /* SelectionContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F741E6F7B6D8F5B61A13F0F /* SelectionContext.swift */; };
 		EBFCC9E17045FC262DA139DD /* OpenClipDiagnosticsSink.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E45DA9FD5B8A10358ECE36D /* OpenClipDiagnosticsSink.swift */; };
 		EC8A87728F97410F9FA267A2 /* ActionBindingStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10B923368046F4E0BDAC9106 /* ActionBindingStoreTests.swift */; };
+		ECB617403B4CA0B425572804 /* PlatformBrowserProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E65E3E818FE7AAA3611E27B /* PlatformBrowserProbe.swift */; };
 		ED408F095ADAD70E95B15D39 /* OpenClipJSHostTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CB9BA0577EDDA7E174755C2 /* OpenClipJSHostTests.swift */; };
 		EDCABB261A2A0C66A266B841 /* DeepLinkRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 250FCC2706D32E4D7564603C /* DeepLinkRouter.swift */; };
 		EE047575D4BBDD2F0D88A15C /* OpenClipModuleLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC570E95AD00AF13279BF5F1 /* OpenClipModuleLoader.swift */; };
@@ -871,6 +872,7 @@
 		9B8FFC9D70A7B8D88C1F6F91 /* Setting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Setting.swift; sourceTree = "<group>"; };
 		9B9D14F126A7A6B0BAF69C1B /* QuickLookPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuickLookPresenter.swift; sourceTree = "<group>"; };
 		9CF11A6B9ADC7FFCD49D1BC7 /* InlineResultEvaluatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InlineResultEvaluatorTests.swift; sourceTree = "<group>"; };
+		9E65E3E818FE7AAA3611E27B /* PlatformBrowserProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformBrowserProbe.swift; sourceTree = "<group>"; };
 		9EB4A13392161B8BC4CBF001 /* OpenClipCommonJS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenClipCommonJS.swift; sourceTree = "<group>"; };
 		9F04245B4F0896E4AFD3B9BC /* DebugLogFilter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogFilter.swift; sourceTree = "<group>"; };
 		A02DA9EB11EEA059FB081691 /* DoubleTapModifierStateMachine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoubleTapModifierStateMachine.swift; sourceTree = "<group>"; };
@@ -1280,6 +1282,7 @@
 				4953987A3DEEA1E3E220311D /* PaletteRowShortcuts.swift */,
 				07948B26DD33C5F462D65FAE /* PasteAvailabilityProbe.swift */,
 				4BB115DCDCB4749A1DDB8222 /* PermissionManager.swift */,
+				9E65E3E818FE7AAA3611E27B /* PlatformBrowserProbe.swift */,
 				9B9D14F126A7A6B0BAF69C1B /* QuickLookPresenter.swift */,
 				BF33081FB4BA95A0DF2F7A87 /* SecretStore.swift */,
 				95F0F7B6AFA4D09988DA8517 /* SystemTextSpellChecker.swift */,
@@ -2548,6 +2551,7 @@
 				24ABC449CE3810541D898C48 /* PermissionManager.swift in Sources */,
 				19FCE93857CAD6FAEB596826 /* PermissionRecoveryView.swift in Sources */,
 				A17489A5BE3089B48468E9F0 /* PermissionRecoveryWindowController.swift in Sources */,
+				ECB617403B4CA0B425572804 /* PlatformBrowserProbe.swift in Sources */,
 				F9FEC410BF86C8EA85FCD4B4 /* PopupBarKeyboardNavigator.swift in Sources */,
 				01A2A263D4D44A93E3409667 /* PopupGesturePolicy.swift in Sources */,
 				F81572C7094A8DFE873AAA02 /* PopupHoverSupport.swift in Sources */,

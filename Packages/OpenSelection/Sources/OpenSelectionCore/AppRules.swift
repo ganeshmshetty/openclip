@@ -137,57 +137,6 @@ package enum AppCatalog: Sendable {
         patterns.contains { AppRules.matches(pattern: $0, app: app) }
     }
 
-    package static let safariGroup: [String] = [
-        "com.apple.Safari",
-        "com.apple.SafariTechnologyPreview",
-        "com.kagi.kagimacOS"
-    ]
-
-    package static let chromiumGroup: [String] = [
-        "com.google.Chrome.*",
-        "org.chromium.*",
-        "com.brave.Browser.*",
-        "com.microsoft.edgemac.*",
-        "com.pushplaylabs.sidekick",
-        "com.vivaldi.Vivaldi.*",
-        "com.operasoftware.Opera",
-        "com.operasoftware.OperaNext",
-        "com.operasoftware.OperaDeveloper",
-        "com.operasoftware.OperaGX",
-        "com.sigmaos.sigmaos.macos",
-        "com.quark.desktop",
-        "net.imput.helium",
-        "ai.perplexity.comet",
-        "com.openai.atlas",
-        "org.ecosia.browser"
-    ]
-
-    package static let firefoxGroup: [String] = [
-        "org.mozilla.firefox",
-        "org.mozilla.firefoxdeveloperedition",
-        "org.mozilla.nightly",
-        "net.waterfox.waterfox",
-        "org.waterfoxproject.waterfox",
-        "org.mozilla.librewolf",
-        "io.gitlab.librewolf-community.librewolf",
-        "app.zen-browser.zen",
-        "org.torproject.torbrowser",
-        "net.mullvad.mullvadbrowser",
-        "one.ablaze.floorp",
-        "com.ghostery.dawn"
-    ]
-
-    package static let arcGroup: [String] = [
-        "company.thebrowser.*"
-    ]
-
-    package static let otherBrowserPatterns: [String] = [
-        "com.duckduckgo.macos.browser",
-        "net.imput.SigmaOS"
-    ]
-
-    package static let browserPatterns: [String] = safariGroup + chromiumGroup + firefoxGroup + arcGroup + otherBrowserPatterns
-
     package static let electronGroup: [String] = [
         "com.microsoft.VSCode",
         "com.microsoft.VSCodeInsiders",
@@ -454,13 +403,11 @@ package enum AppCatalog: Sendable {
     private static let disabledAppsIndex = PatternIndex(disabledApps)
     private static let menuCopyAppsIndex = PatternIndex(menuCopyApps)
     private static let keyboardCopyAppsIndex = PatternIndex(keyboardCopyApps)
-    private static let browserPatternsIndex = PatternIndex(browserPatterns)
     private static let microsoftOfficeGroupIndex = PatternIndex(microsoftOfficeGroup)
     private static let nativeAppsIndex = PatternIndex(nativeApps)
 
     package static func isBrowser(bundleID: String?) -> Bool {
-        guard let bundleID, !bundleID.isEmpty else { return false }
-        return browserPatternsIndex.matches(bundleID: bundleID)
+        BrowserClassifier.isBrowser(bundleIdentifier: bundleID)
     }
 
     package static func allowsPaste(for app: TargetApp) -> Bool? {
@@ -468,8 +415,7 @@ package enum AppCatalog: Sendable {
     }
 
     package static func isWebKitBrowser(_ bundleID: String?) -> Bool {
-        guard let bundleID else { return false }
-        return matchesAny(safariGroup, bundleID: bundleID)
+        BrowserClassifier.isWebKitBrowser(bundleIdentifier: bundleID)
     }
 
     package static func isMultiProcess(_ bundleID: String?) -> Bool {
@@ -518,7 +464,7 @@ package enum AppCatalog: Sendable {
             } else {
                 capture = CapturePolicy(allowed: [.keyboardCopy], preferCopy: true)
             }
-        } else if browserPatternsIndex.matches(app) {
+        } else if isBrowser(bundleID: app.bundleID) {
             capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
         } else if microsoftOfficeGroupIndex.matches(app) {
             capture = CapturePolicy(allowed: [.script, .accessibility, .keyboardCopy], preferCopy: false)

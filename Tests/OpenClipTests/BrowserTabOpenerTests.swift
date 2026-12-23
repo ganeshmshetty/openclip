@@ -12,6 +12,7 @@ final class BrowserTabOpenerTests: XCTestCase {
     private func opener(private isPrivate: Bool, launchSucceeds: Bool = true, calls: Calls) -> BrowserTabOpener {
         var opener = BrowserTabOpener()
         opener.runAppleScript = { _, _ in calls.scripts += 1; throw NSError(domain: "test", code: 1) }
+        opener.canScriptTabs = { _ in true }
         opener.openWithApplication = { url, id in calls.launchServices.append((url, id)); return true }
         opener.openDefault = { _ in XCTFail("unexpected default open") }
         opener.isPrivateWindow = { _ in isPrivate }
@@ -20,6 +21,11 @@ final class BrowserTabOpenerTests: XCTestCase {
     }
 
     private let url = URL(string: "https://example.com/?q=a%20b")!
+
+    override func setUp() {
+        super.setUp()
+        BrowserTabOpener.resetScriptCapabilityCacheForTesting()
+    }
 
     func testPrivateFirefoxUsesPrivateWindowLaunch() async {
         let calls = Calls()
@@ -40,11 +46,11 @@ final class BrowserTabOpenerTests: XCTestCase {
         )
     }
 
-    func testNonPrivateFirefoxKeepsExistingPath() async {
+    func testNonPrivateFirefoxSkipsTabScriptingAndUsesLaunchServices() async {
         let calls = Calls()
         await opener(private: false, calls: calls).open(url, inApp: "org.mozilla.firefox")
         XCTAssertTrue(calls.launched.isEmpty)
-        XCTAssertEqual(calls.scripts, 1)
+        XCTAssertEqual(calls.scripts, 0)
         XCTAssertEqual(calls.launchServices.map(\.1), ["org.mozilla.firefox"])
     }
 
@@ -60,8 +66,51 @@ final class BrowserTabOpenerTests: XCTestCase {
         let calls = Calls()
         await opener(private: true, launchSucceeds: false, calls: calls).open(url, inApp: "org.mozilla.firefox")
         XCTAssertEqual(calls.launched.count, 1)
-        XCTAssertEqual(calls.scripts, 1)
+        XCTAssertEqual(calls.scripts, 0)
         XCTAssertEqual(calls.launchServices.map(\.1), ["org.mozilla.firefox"])
+    }
+
+    func testFailedAppleScriptIsNotRetriedForSameBundle() async {
+        let calls = Calls()
+        let browserOpener = opener(private: false, calls: calls)
+        await browserOpener.open(url, inApp: "com.google.Chrome")
+        await browserOpener.open(url, inApp: "com.google.Chrome")
+        XCTAssertEqual(calls.scripts, 1, "a failed scripting dictionary is not retried on every tab open")
+        XCTAssertEqual(calls.launchServices.map(\.1), ["com.google.Chrome", "com.google.Chrome"])
+    }
+
+    func testTransientAppleScriptTimeoutIsRetried() async {
+        let calls = Calls()
+        var browserOpener = BrowserTabOpener()
+        browserOpener.openWithApplication = { url, id in calls.launchServices.append((url, id)); return true }
+        browserOpener.openDefault = { _ in XCTFail("unexpected default open") }
+        browserOpener.canScriptTabs = { _ in true }
+        browserOpener.runAppleScript = { _, _ in
+            calls.scripts += 1
+            throw NSError(domain: NSOSStatusErrorDomain, code: -1712)
+        }
+        await browserOpener.open(url, inApp: "com.google.Chrome")
+        await browserOpener.open(url, inApp: "com.google.Chrome")
+        XCTAssertEqual(calls.scripts, 2, "timeouts must not disable tab scripting until restart")
+    }
+
+    func testAdvertisesAppleScriptAcceptsLegacyStringAndRejectsEmptyDefinition() {
+        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": true]))
+        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": "YES"]))
+        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": "yes"]))
+        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["OSAScriptingDefinition": "App.sdef"]))
+        XCTAssertFalse(BrowserTabOpener.advertisesAppleScript(in: ["OSAScriptingDefinition": ""]))
+        XCTAssertFalse(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": false]))
+        XCTAssertFalse(BrowserTabOpener.advertisesAppleScript(in: [:]))
+    }
+
+    func testSkipsAppleScriptWhenAppDoesNotAdvertiseScripting() async {
+        let calls = Calls()
+        var browserOpener = opener(private: false, calls: calls)
+        browserOpener.canScriptTabs = { _ in false }
+        await browserOpener.open(url, inApp: "com.google.Chrome")
+        XCTAssertEqual(calls.scripts, 0)
+        XCTAssertEqual(calls.launchServices.map(\.1), ["com.google.Chrome"])
     }
 
     func testPrivateWindowProbeFailsOpenOnAXTimeout() async {
