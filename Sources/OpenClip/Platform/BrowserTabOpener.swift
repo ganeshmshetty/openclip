@@ -128,13 +128,31 @@ public struct BrowserTabOpener {
 
     static func hasAppleScriptSupport(bundleID: String) -> Bool {
         guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
-              let data = try? Data(contentsOf: appURL.appendingPathComponent("Contents/Info.plist")),
-              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
-              let info = plist as? [String: Any] else {
+              let info = infoDictionary(at: appURL) else {
             return false
         }
-        if (info["NSAppleScriptEnabled"] as? Bool) == true { return true }
-        return info["OSAScriptingDefinition"] != nil
+        return advertisesAppleScript(in: info)
+    }
+
+    static func advertisesAppleScript(in info: [String: Any]) -> Bool {
+        if let enabled = info["NSAppleScriptEnabled"] as? Bool, enabled { return true }
+        if let enabled = info["NSAppleScriptEnabled"] as? String,
+           enabled.caseInsensitiveCompare("YES") == .orderedSame {
+            return true
+        }
+        if let definition = info["OSAScriptingDefinition"] as? String,
+           !definition.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return false
+    }
+
+    private static func infoDictionary(at appURL: URL) -> [String: Any]? {
+        guard let data = try? Data(contentsOf: appURL.appendingPathComponent("Contents/Info.plist")),
+              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) else {
+            return nil
+        }
+        return plist as? [String: Any]
     }
 
     func shouldTryAppleScript(for bundleID: String, now: Date = Date()) -> Bool {

@@ -40,8 +40,8 @@ public enum BrowserCatalog {
         PlatformBrowserProbe.invalidateCapabilities()
         BrowserClassifier.invalidateCache()
         let htmlHandlers = Set(
-            LSCopyAllRoleHandlersForContentType(UTType.html.identifier as CFString, .viewer)?
-                .takeRetainedValue() as? [String] ?? []
+            (LSCopyAllRoleHandlersForContentType(UTType.html.identifier as CFString, .viewer)?
+                .takeRetainedValue() as? [String] ?? []).map { $0.lowercased() }
         )
         let defaultAppURL = workspace.urlForApplication(toOpen: httpsURL)
         let selfBundleID = Bundle.main.bundleIdentifier
@@ -62,7 +62,7 @@ public enum BrowserCatalog {
                 continue
             }
 
-            let isEligible = htmlHandlers.contains(bundleID)
+            let isEligible = htmlHandlers.contains(bundleID.lowercased())
                 || candidateURL == defaultAppURL
                 || BrowserDetector.isBrowser(bundleIdentifier: bundleID)
                 || isKnownLinkRouter(bundleID)

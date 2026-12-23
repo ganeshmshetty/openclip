@@ -94,6 +94,16 @@ final class BrowserTabOpenerTests: XCTestCase {
         XCTAssertEqual(calls.scripts, 2, "timeouts must not disable tab scripting until restart")
     }
 
+    func testAdvertisesAppleScriptAcceptsLegacyStringAndRejectsEmptyDefinition() {
+        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": true]))
+        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": "YES"]))
+        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": "yes"]))
+        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["OSAScriptingDefinition": "App.sdef"]))
+        XCTAssertFalse(BrowserTabOpener.advertisesAppleScript(in: ["OSAScriptingDefinition": ""]))
+        XCTAssertFalse(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": false]))
+        XCTAssertFalse(BrowserTabOpener.advertisesAppleScript(in: [:]))
+    }
+
     func testSkipsAppleScriptWhenAppDoesNotAdvertiseScripting() async {
         let calls = Calls()
         var browserOpener = opener(private: false, calls: calls)

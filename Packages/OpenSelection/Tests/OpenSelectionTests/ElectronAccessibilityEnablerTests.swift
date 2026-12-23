@@ -48,6 +48,7 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         let electron = root.appendingPathComponent("Electron.app")
         let native = root.appendingPathComponent("Native.app")
         let unpacked = root.appendingPathComponent("Unpacked.app")
+        let bareAppDirectory = root.appendingPathComponent("BareAppDirectory.app")
         try FileManager.default.createDirectory(
             at: electron.appendingPathComponent("Contents/Frameworks/Electron Framework.framework"),
             withIntermediateDirectories: true)
@@ -57,10 +58,18 @@ final class ElectronAccessibilityEnablerTests: XCTestCase {
         try FileManager.default.createDirectory(
             at: unpacked.appendingPathComponent("Contents/Resources/app"),
             withIntermediateDirectories: true)
+        try Data().write(to: unpacked.appendingPathComponent("Contents/Resources/app/package.json"))
+        try FileManager.default.createDirectory(
+            at: bareAppDirectory.appendingPathComponent("Contents/Resources/app"),
+            withIntermediateDirectories: true)
 
         XCTAssertTrue(ElectronAccessibilityEnabler.isElectronApp(bundleURL: electron))
         XCTAssertFalse(ElectronAccessibilityEnabler.isElectronApp(bundleURL: native))
         XCTAssertTrue(ElectronAccessibilityEnabler.isElectronApp(bundleURL: unpacked))
+        XCTAssertFalse(
+            ElectronAccessibilityEnabler.isElectronApp(bundleURL: bareAppDirectory),
+            "a bare Resources/app directory must not be enough"
+        )
         XCTAssertFalse(ElectronAccessibilityEnabler.isElectronApp(bundleURL: nil))
     }
 

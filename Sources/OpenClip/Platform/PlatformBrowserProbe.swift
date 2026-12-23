@@ -52,13 +52,7 @@ enum PlatformBrowserProbe {
         guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleIdentifier) else {
             return nil
         }
-        let key = bundleIdentifier.lowercased()
-        var snapshot = capabilities()
-        if !snapshot.htmlViewerBundleIDs.contains(key) && !snapshot.httpsHandlerBundleIDs.contains(key) {
-            invalidateCapabilities()
-            snapshot = capabilities()
-        }
-        return BrowserProbeResult(bundleURL: appURL, capabilities: snapshot)
+        return BrowserProbeResult(bundleURL: appURL, capabilities: capabilities())
     }
 
     private static func capabilities() -> BrowserCapabilities {

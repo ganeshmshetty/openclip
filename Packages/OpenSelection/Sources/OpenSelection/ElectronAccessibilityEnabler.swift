@@ -91,7 +91,7 @@ internal final class ElectronAccessibilityEnabler {
         if fileManager.fileExists(atPath: framework.path) { return true }
         let resources = contents.appendingPathComponent("Resources")
         if fileManager.fileExists(atPath: resources.appendingPathComponent("app.asar").path)
-            || fileManager.fileExists(atPath: resources.appendingPathComponent("app").path) {
+            || fileManager.fileExists(atPath: resources.appendingPathComponent("app/package.json").path) {
             return true
         }
         return BrowserClassifier.engine(forBundleURL: bundleURL) == .chromium
