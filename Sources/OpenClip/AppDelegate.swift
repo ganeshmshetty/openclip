@@ -268,17 +268,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
 
         NotificationCenter.default.addObserver(
-            forName: .openClipShowSandboxPopup,
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let context = notification.object as? SelectionContext else { return }
-            Task { @MainActor in
-                self?.popupController?.show(for: context, pasteAvailable: false)
-            }
-        }
-
-        NotificationCenter.default.addObserver(
             forName: .openClipEnabledStateChanged,
             object: nil,
             queue: .main
