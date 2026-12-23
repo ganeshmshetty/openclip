@@ -58,6 +58,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             rules: RuleEngine.shared.selectionRules,
             diagnostics: OpenClipDiagnosticsSink()
         )
+        PlatformBrowserProbe.install()
 
         // Remove temp calendar .ics files left by a previous session (crash or quit before its deferred cleanup).
         let launchCutoff = Date()

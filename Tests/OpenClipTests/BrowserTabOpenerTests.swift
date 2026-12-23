@@ -21,6 +21,11 @@ final class BrowserTabOpenerTests: XCTestCase {
 
     private let url = URL(string: "https://example.com/?q=a%20b")!
 
+    override func setUp() {
+        super.setUp()
+        BrowserTabOpener.resetScriptCapabilityCacheForTesting()
+    }
+
     func testPrivateFirefoxUsesPrivateWindowLaunch() async {
         let calls = Calls()
         await opener(private: true, calls: calls).open(url, inApp: "org.mozilla.firefox")
@@ -40,11 +45,11 @@ final class BrowserTabOpenerTests: XCTestCase {
         )
     }
 
-    func testNonPrivateFirefoxKeepsExistingPath() async {
+    func testNonPrivateFirefoxSkipsTabScriptingAndUsesLaunchServices() async {
         let calls = Calls()
         await opener(private: false, calls: calls).open(url, inApp: "org.mozilla.firefox")
         XCTAssertTrue(calls.launched.isEmpty)
-        XCTAssertEqual(calls.scripts, 1)
+        XCTAssertEqual(calls.scripts, 0)
         XCTAssertEqual(calls.launchServices.map(\.1), ["org.mozilla.firefox"])
     }
 
@@ -60,8 +65,17 @@ final class BrowserTabOpenerTests: XCTestCase {
         let calls = Calls()
         await opener(private: true, launchSucceeds: false, calls: calls).open(url, inApp: "org.mozilla.firefox")
         XCTAssertEqual(calls.launched.count, 1)
-        XCTAssertEqual(calls.scripts, 1)
+        XCTAssertEqual(calls.scripts, 0)
         XCTAssertEqual(calls.launchServices.map(\.1), ["org.mozilla.firefox"])
+    }
+
+    func testFailedAppleScriptIsNotRetriedForSameBundle() async {
+        let calls = Calls()
+        let browserOpener = opener(private: false, calls: calls)
+        await browserOpener.open(url, inApp: "com.google.Chrome")
+        await browserOpener.open(url, inApp: "com.google.Chrome")
+        XCTAssertEqual(calls.scripts, 1, "a failed scripting dictionary is not retried on every tab open")
+        XCTAssertEqual(calls.launchServices.map(\.1), ["com.google.Chrome", "com.google.Chrome"])
     }
 
     func testPrivateWindowProbeFailsOpenOnAXTimeout() async {

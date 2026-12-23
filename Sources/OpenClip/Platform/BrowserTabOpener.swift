@@ -8,9 +8,15 @@ import Foundation
 import AppKit
 import ApplicationServices
 import Core
+import OpenSelectionCore
 
 @MainActor
 public struct BrowserTabOpener {
+    /// Browsers whose scripting dictionary lacks Chromium/Safari tab commands or failed once
+    /// already pay the timeout on every tab open; remember the failure and go straight to
+    /// LaunchServices instead.
+    private static var scriptFailedBundles: Set<String> = []
+
     public init() {}
     /// Injected so tests can avoid `osascript`.
     var runAppleScript: @MainActor @Sendable (String, TimeInterval) async throws -> String = { source, timeout in
@@ -111,6 +117,16 @@ public struct BrowserTabOpener {
     /// Short on purpose so a busy browser never holds the action up.
     static let appleScriptTimeout: TimeInterval = 5
 
+    static func resetScriptCapabilityCacheForTesting() {
+        scriptFailedBundles.removeAll()
+    }
+
+    static func shouldTryAppleScript(for bundleID: String) -> Bool {
+        guard BrowserDetector.isBrowser(bundleIdentifier: bundleID) else { return false }
+        if BrowserClassifier.engine(forBundleIdentifier: bundleID) == .gecko { return false }
+        return !scriptFailedBundles.contains(bundleID)
+    }
+
     /// Mozilla's own channels; forks name their binary and private title differently.
     static let firefoxPrivateCapable: Set<String> = [
         "org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly"
@@ -122,11 +138,12 @@ public struct BrowserTabOpener {
            await launchPrivateWindow(url, bundleID) {
             return
         }
-        if BrowserDetector.isBrowser(bundleIdentifier: bundleID) {
+        if Self.shouldTryAppleScript(for: bundleID) {
             do {
                 _ = try await runAppleScript(Self.appleScript(url: url, bundleID: bundleID), Self.appleScriptTimeout)
                 return
             } catch {
+                Self.scriptFailedBundles.insert(bundleID)
                 Log.resultHandler.error("browser tab via AppleScript failed for \(bundleID, privacy: .public): \(error.localizedDescription, privacy: .private); falling back to LaunchServices")
             }
         }
