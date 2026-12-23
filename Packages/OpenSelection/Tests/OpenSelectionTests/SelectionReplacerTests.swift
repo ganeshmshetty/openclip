@@ -52,6 +52,35 @@ final class SelectionReplacerTests: XCTestCase {
     }
 
     @MainActor
+    func testDisallowedDirectAXPastesWithoutAttemptingWrite() async throws {
+        testPasteboard.setString("original", forType: .string)
+        let board = testPasteboard!
+        var attemptedDirectWrite = false
+        var pastedText: String?
+        let replacer = SelectionReplacer(
+            configuration: InternalConfiguration(restoreDelay: 0.01),
+            pasteboard: board,
+            boundedDirectAXReplacer: { _, _ in
+                attemptedDirectWrite = true
+                return .replaced
+            },
+            keyPoster: { _, _ in pastedText = board.string(forType: .string) },
+            appActivator: { _ in },
+            targetActiveChecker: { _ in true }
+        )
+
+        try await replacer.replace(
+            with: .plain("replacement"),
+            in: .current,
+            options: ReplaceOptions(allowsDirectAX: false)
+        )
+
+        XCTAssertFalse(attemptedDirectWrite)
+        XCTAssertEqual(pastedText, "replacement")
+        XCTAssertEqual(board.string(forType: .string), "original")
+    }
+
+    @MainActor
     func testPasteboardFallbackDeliversTransientAndRestores() async throws {
         testPasteboard.setString("original", forType: .string)
         let box = ReplacerTestBox()

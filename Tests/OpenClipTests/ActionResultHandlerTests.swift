@@ -388,7 +388,7 @@ final class ActionResultHandlerTests: XCTestCase {
                 content: RichText(html: "<i>HTML paste</i>", rtf: Data("{\\rtf1 RTF paste}".utf8))
             )
         )
-        XCTAssertEqual(capturedOptions, ReplaceOptions(restorePasteboard: false, restoreDelay: 0.42))
+        XCTAssertEqual(capturedOptions, ReplaceOptions(restorePasteboard: false, restoreDelay: 0.42, allowsDirectAX: false))
     }
 
     func testPasteResultHandlerPassesTargetAppAndRestorePreferenceToSelectionCenter() async throws {
@@ -414,7 +414,7 @@ final class ActionResultHandlerTests: XCTestCase {
 
         XCTAssertEqual(capturedReplacement, .plain("TargetAppText"))
         XCTAssertEqual(capturedApp?.processIdentifier, app.processIdentifier)
-        XCTAssertEqual(capturedOptions, ReplaceOptions(restorePasteboard: true, restoreDelay: 0.25))
+        XCTAssertEqual(capturedOptions, ReplaceOptions(restorePasteboard: true, restoreDelay: 0.25, allowsDirectAX: false))
     }
 
     func testFailedReplacePropagatesErrorWithoutTouchingPasteboard() async {
