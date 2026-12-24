@@ -4,6 +4,57 @@ All notable user-facing changes to OpenClip.
 
 ---
 
+## v1.13.1 - 2026-12-24
+
+OpenClip 1.13.1 brings performance improvements along with fixes for selection, permissions, onboarding, and browser detection.
+
+### Selection and actions
+- Replace now pastes text with Command-V and restores the clipboard instead of trusting direct Accessibility writes (#405, #404).
+- Floating overlay hit checks exclude transparent shadow rings so late triple-clicks reach the app underneath.
+- Floating overlay hit checks exclude click-through windows.
+- Whitespace-only copies settle after 80 ms instead of waiting for the full timeout.
+- Background captures wait for an active background capture instead of returning busy.
+- OpenClip classifies browsers through Launch Services and bundle metadata instead of a hardcoded list (#399).
+- Selection normalization and HTML or RTF text extraction run off the main actor (#369).
+- Content detection discards matches that cross scan boundaries (#370).
+- Selection monitoring skips work while paused (#364).
+- Selection monitoring throttles drag cursor probes (#364).
+- Selection monitoring defers copy gates until a copy runs (#368).
+- Selection logs record overlay bundle IDs, slow pasteboard types, and block reasons (#402).
+
+### Permissions and onboarding
+- macOS 27.3 builds use the System & App Protection Override label and manual-add steps (#402).
+- Permission checks separate per-app scoped access from full all-apps access on macOS 27.3 (#402).
+- Settings shows a pause banner with a minute countdown and a Resume button in General (#402).
+- General Settings puts the macOS 27.3 permission instructions inside the info popover (#402).
+- Rules lists Hotkey Only and Copy Only badges on app rows (#402).
+- Onboarding removes the Try It sandbox step and now has 3 steps (#402).
+- Onboarding uses native Liquid Glass capsule buttons on macOS 26 and newer (#402).
+- Onboarding splits the Extensions step into two columns and adds a completion screen (#402).
+- The permission recovery window matches onboarding sizing, uses capsule buttons, and shows numbered steps (#402).
+
+### Popup and AI
+- Result card command shortcuts are now layout-independent (#398).
+- The popup bar reuses hosting views and caches layout snapshots (#374).
+- The search palette caches its prewarm index and skips fixed-width measurements (#373).
+- Action resolution shares the action context and caches builtin lookups (#366).
+- Result card sizing and PDF preview checks are memoized (#371).
+- AI CLI providers wait asynchronously and bound stdout and stderr pipe drains after a timeout (#384, #396).
+- AI streaming trims layout and parsing work on the hot path (#372).
+- Inline evaluation bounds prewarm waits without cancelling running evaluations (#365).
+- Extension scanning streams package hashes and caches predicate runtimes (#367, #376).
+- Rotating log file setup runs asynchronously (#392).
+- OCR skips warm-up during active recognition (#391).
+
+### Localization
+- The app shares its 10-language roster with the extension catalog (#395).
+- The roster covers German, Spanish, French, Italian, Japanese, Korean, Dutch, Brazilian Portuguese, Simplified Chinese, and Traditional Chinese.
+
+### Contributors
+- @Joaov41 fixed Replace when apps ignore direct Accessibility writes (#404, #405).
+
+---
+
 ## v1.13.0 - 2026-12-21
 
 OpenClip 1.13 adds swipe paging for the popup bar, complete localization in 19 languages, extension-level locale catalogs, and a dedicated Extension Updates popover. Selection handling now targets AX-focused non-activating panels, recognizes Cra Browser and the Codex desktop app, and runs through a locally vendored OpenSelection package with a tighter SDK boundary.
