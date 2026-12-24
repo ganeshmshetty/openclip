@@ -28,6 +28,7 @@ internal final class AXDeadlineRunner: Sendable {
         timeout: TimeInterval,
         maxConcurrent: Int? = nil,
         fallback: T,
+        onSaturated: (@Sendable () -> Void)? = nil,
         onTimeout: (@Sendable () -> Void)? = nil,
         work: @escaping @Sendable (_ deadline: ContinuousClock.Instant) -> T
     ) async -> T {
@@ -38,7 +39,10 @@ internal final class AXDeadlineRunner: Sendable {
             count += 1
             return true
         }
-        guard acquired else { return fallback }
+        guard acquired else {
+            onSaturated?()
+            return fallback
+        }
 
         let deadline = Self.deadline(after: timeout)
         let result = await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
