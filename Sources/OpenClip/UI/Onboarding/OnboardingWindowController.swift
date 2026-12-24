@@ -38,19 +38,6 @@ public final class OnboardingWindowController: NSWindowController {
             onComplete: {
                 window.close()
                 onComplete()
-            },
-            onResize: { size in
-                let current = window.frame
-                let newOrigin = NSPoint(
-                    x: current.midX - size.width / 2,
-                    y: current.midY - size.height / 2
-                )
-                let targetFrame = NSRect(origin: newOrigin, size: size)
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.28
-                    context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    window.animator().setFrame(targetFrame, display: true)
-                }
             }
         )
 

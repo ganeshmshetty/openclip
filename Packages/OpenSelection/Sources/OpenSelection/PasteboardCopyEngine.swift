@@ -96,8 +96,15 @@ internal struct PasteboardCopyEngine {
 
         if Task.isCancelled { return InternalReadResponse(status: .cancelled) }
         guard isCopyAuthorized() else {
-            SelectionTrace.emit(to: diagnostics, .debug, .pasteboard, "copy engine suppressed, foreign overlay owns key window")
-            return InternalReadResponse(status: authorizationFailure?() ?? .overlayActive)
+            let failure = authorizationFailure?() ?? .overlayActive
+            SelectionTrace.emit(
+                to: diagnostics,
+                .debug,
+                .pasteboard,
+                "copy engine suppressed before safety check",
+                fields: ["reason": .staticToken(SelectionTrace.statusToken(failure))]
+            )
+            return InternalReadResponse(status: failure)
         }
 
         let decision = evaluateSafetyDecision(priority: priority, board: board)
@@ -105,24 +112,35 @@ internal struct PasteboardCopyEngine {
         case .allowed:
             break
         case .deniedByAccessPolicy:
-            SelectionTrace.emit(to: diagnostics, .info, .pasteboard, "copy engine withheld, clipboard reads denied by access policy")
+            SelectionTrace.emit(
+                to: diagnostics,
+                .info,
+                .pasteboard,
+                "copy engine withheld, clipboard reads denied by access policy",
+                fields: ["reason": .blockReason(.pasteboardDenied)]
+            )
             return InternalReadResponse(status: .pasteboardDenied)
         case .blockedBySlowTypes(let matched):
+            let slowTypes = Array(Set(matched.map(\.rawValue))).sorted().joined(separator: ",")
             SelectionTrace.emit(
                 to: diagnostics,
                 .info,
                 .pasteboard,
                 "copy engine withheld, slow or lazy pasteboard types declared",
-                fields: ["types": .privateToken(matched.map(\.rawValue).joined(separator: ","))]
+                fields: [
+                    "reason": .blockReason(.slowPasteboard),
+                    "slowTypes": .privateToken(slowTypes)
+                ]
             )
             return InternalReadResponse(status: .slowPasteboard)
         case .allowedWithSlowTypes(let matched):
+            let slowTypes = Array(Set(matched.map(\.rawValue))).sorted().joined(separator: ",")
             SelectionTrace.emit(
                 to: diagnostics,
                 .debug,
                 .pasteboard,
                 "explicit copy proceeding despite slow pasteboard types",
-                fields: ["types": .privateToken(matched.map(\.rawValue).joined(separator: ","))]
+                fields: ["slowTypes": .privateToken(slowTypes)]
             )
         }
 
@@ -152,7 +170,17 @@ internal struct PasteboardCopyEngine {
         guard !session.isCancelled else { return InternalReadResponse(status: .cancelled) }
         guard !Task.isCancelled, isCopyAuthorized() else {
             session.commitPermanent()
-            return InternalReadResponse(status: Task.isCancelled ? .cancelled : (authorizationFailure?() ?? .copyBlocked))
+            let status: InternalReadStatus = Task.isCancelled ? .cancelled : (authorizationFailure?() ?? .copyBlocked)
+            if status != .cancelled {
+                SelectionTrace.emit(
+                    to: diagnostics,
+                    .debug,
+                    .pasteboard,
+                    "copy engine unauthorized before trigger",
+                    fields: ["reason": .staticToken(SelectionTrace.statusToken(status))]
+                )
+            }
+            return InternalReadResponse(status: status)
         }
 
         defer {
@@ -163,7 +191,17 @@ internal struct PasteboardCopyEngine {
         await asyncTrigger()
         if (Task.isCancelled || !isCopyAuthorized()), board.changeCount == initialChangeCount {
             session.commitPermanent()
-            return InternalReadResponse(status: Task.isCancelled ? .cancelled : (authorizationFailure?() ?? .copyBlocked))
+            let status: InternalReadStatus = Task.isCancelled ? .cancelled : (authorizationFailure?() ?? .copyBlocked)
+            if status != .cancelled {
+                SelectionTrace.emit(
+                    to: diagnostics,
+                    .debug,
+                    .pasteboard,
+                    "copy engine unauthorized after trigger",
+                    fields: ["reason": .staticToken(SelectionTrace.statusToken(status))]
+                )
+            }
+            return InternalReadResponse(status: status)
         }
 
         let resolvedTimeout = timeout ?? Self.pollingTimeout(
@@ -183,6 +221,13 @@ internal struct PasteboardCopyEngine {
                 } else {
                     session.commitPermanent()
                 }
+                SelectionTrace.emit(
+                    to: diagnostics,
+                    .debug,
+                    .pasteboard,
+                    "copy engine aborted, user copy observed",
+                    fields: ["reason": .staticToken("userCopyObserved")]
+                )
                 return InternalReadResponse(status: .copyBlocked)
             }
 
@@ -209,7 +254,15 @@ internal struct PasteboardCopyEngine {
                     trace?.recordClipboardRestored(session.didRestore)
                     if Task.isCancelled { return InternalReadResponse(status: .cancelled) }
                     guard isCopyAuthorized() else {
-                        return InternalReadResponse(status: authorizationFailure?() ?? .copyBlocked)
+                        let status = authorizationFailure?() ?? .copyBlocked
+                        SelectionTrace.emit(
+                            to: diagnostics,
+                            .debug,
+                            .pasteboard,
+                            "copy engine unauthorized after restore",
+                            fields: ["reason": .staticToken(SelectionTrace.statusToken(status))]
+                        )
+                        return InternalReadResponse(status: status)
                     }
 
                     let html = rawHTML ?? rawRTFData.flatMap(Self.htmlFromRTFData)
@@ -248,6 +301,18 @@ internal struct PasteboardCopyEngine {
             let status: InternalReadStatus = Task.isCancelled ? .cancelled
                 : session.isCancelled ? .copyBlocked
                 : authorizationFailure?() ?? (userCopyLanded ? .copyBlocked : (changeCount == initialChangeCount ? .timedOut : .noSelection))
+            if status == .copyBlocked {
+                let reason: StaticToken = session.isCancelled ? "sessionCancelled"
+                    : userCopyLanded ? "userCopyLanded"
+                    : "authorizationFailure"
+                SelectionTrace.emit(
+                    to: diagnostics,
+                    .debug,
+                    .pasteboard,
+                    "copy engine ended without selection",
+                    fields: ["reason": .staticToken(reason)]
+                )
+            }
             return InternalReadResponse(status: status)
         }
 

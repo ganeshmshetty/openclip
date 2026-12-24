@@ -2,6 +2,7 @@
 // OpenSelectionTests
 import AppKit
 import OpenSelectionCore
+import OpenSelectionDiagnostics
 import XCTest
 @testable import OpenSelection
 
@@ -1456,6 +1457,68 @@ final class OpenSelectionMonitorTests: XCTestCase {
         XCTAssertEqual(windowReads, 0)
         XCTAssertEqual(captureChecks, 0)
         XCTAssertNil(monitor.debounceTask)
+    }
+
+    func testCopyFallbackGateDiagnosticsRecordSlowTypesDeniedAndSnapshotReasons() async throws {
+        let slowTypeA = NSPasteboard.PasteboardType("public.rtfd")
+        let slowTypeB = NSPasteboard.PasteboardType("com.apple.pasteboard.promised-file-url")
+
+        let cases: [(PasteboardCopySafety.CaptureDecision, Bool, BlockReason?, String, String?)] = [
+            (.blockedBySlowTypes([slowTypeA, slowTypeB]), true, .slowPasteboard, "slowPasteboard", "com.apple.pasteboard.promised-file-url,public.rtfd"),
+            (.deniedByAccessPolicy, true, .pasteboardDenied, "pasteboardDenied", nil),
+            (.allowed, false, .copyBlocked, "snapshotBlocked", nil)
+        ]
+
+        for (decision, canSnapshot, expectedBlock, expectedReason, expectedSlowTypes) in cases {
+            let sink = RingBufferSink(capacity: 64, minimumLevel: .debug)
+            let monitor = OpenSelectionMonitor(
+                configuration: InternalConfiguration(excludedBundleIDs: []),
+                rules: .none,
+                gestures: [.drag],
+                ignoreOwnProcess: true,
+                rule: { _, _ in self.axFirstRule() },
+                diagnostics: sink
+            )
+            monitor.frontmostAppProvider = { .current }
+            monitor.isSystemChrome = { _ in false }
+            monitor.currentCursorProvider = { .beam }
+            monitor.isOverlayPresent = { _ in false }
+            monitor.captureSafetyDecision = { decision }
+            monitor.canSnapshotPasteboard = { canSnapshot }
+            monitor.coordinator = SelectionRetrievalCoordinator(
+                inspect: { Self.textTarget(role: "AXGroup", selectedText: "") },
+                copyCapture: { _ in
+                    XCTFail("Blocked gate must suppress copy fallback")
+                    return nil
+                },
+                diagnostics: sink
+            )
+
+            var received: SelectionEvent?
+            monitor.onEvent = { received = $0 }
+            monitor.handleMouseDown(at: CGPoint(x: 100, y: 100))
+            monitor.handleMouseUp(app: .current, cursor: CGPoint(x: 200, y: 100), clickCount: 1)
+            await monitor.debounceTask?.value
+
+            XCTAssertEqual(received?.outcome, .blocked(expectedBlock!))
+            let events = sink.snapshot()
+            let gateEvent = try XCTUnwrap(events.first { $0.message == "copy fallback gate blocked" })
+            if expectedReason == "snapshotBlocked" {
+                XCTAssertEqual(gateEvent.fields["reason"], .staticToken("snapshotBlocked"))
+            } else {
+                XCTAssertEqual(gateEvent.fields["reason"], .blockReason(expectedBlock!))
+            }
+            if let expectedSlowTypes {
+                XCTAssertEqual(gateEvent.fields["slowTypes"], .privateToken(expectedSlowTypes))
+            } else {
+                XCTAssertNil(gateEvent.fields["slowTypes"])
+            }
+            let blockEvent = try XCTUnwrap(events.first { $0.message == "copy fallback blocked" })
+            XCTAssertEqual(
+                blockEvent.fields["blockStatus"],
+                .staticToken(SelectionTrace.statusToken(expectedBlock == .slowPasteboard ? .slowPasteboard : expectedBlock == .pasteboardDenied ? .pasteboardDenied : .copyBlocked))
+            )
+        }
     }
 
     private final class StubRunningApp: NSRunningApplication, @unchecked Sendable {

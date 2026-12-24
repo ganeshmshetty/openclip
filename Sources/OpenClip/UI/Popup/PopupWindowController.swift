@@ -1204,9 +1204,6 @@ public class PopupWindowController {
 
     private func recordActionPerformed(_ actionID: String) {
         ActionUsageStore.shared.record(actionID)
-        if isOnboardingVisible {
-            NotificationCenter.default.post(name: .openClipSandboxActionPerformed, object: actionID)
-        }
     }
 
     // MARK: - Hovered Action
