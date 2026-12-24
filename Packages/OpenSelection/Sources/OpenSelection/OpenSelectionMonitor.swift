@@ -51,9 +51,10 @@ internal final class OpenSelectionMonitor {
     var ignoreOwnProcess: Bool
 
     var ignoredWindowFrames: @MainActor () -> [CGRect]
-    var ownProcessWindowFrames: @MainActor () -> [CGRect] = {
-        guard NSClassFromString("XCTestCase") == nil else { return [] }
-        return OpenSelectionMonitor.floatingOwnWindowFrames(in: NSApp?.windows ?? [])
+    var ownProcessWindowFrames: @MainActor () -> [CGRect] = { [] }
+    var ownProcessFloatingContains: @MainActor (CGPoint) -> Bool = { point in
+        guard NSClassFromString("XCTestCase") == nil else { return false }
+        return OpenSelectionMonitor.floatingOwnWindowContains(point: point, in: NSApp?.windows ?? [])
     }
     var normalOwnProcessWindowFrames: @MainActor () -> [CGRect]? = {
         guard NSClassFromString("XCTestCase") == nil else { return nil }
@@ -64,6 +65,29 @@ internal final class OpenSelectionMonitor {
         windows
             .filter { $0.isVisible && $0.isOnActiveSpace && !$0.frame.isEmpty && $0.level > .normal }
             .map(\.frame)
+    }
+
+    /// Uses each floating window's mouse pass-through flag and content view hit region so clicks
+    /// falling through transparent shadow rings are not swallowed as clicks on OpenClip itself.
+    static func floatingOwnWindowContains(point: CGPoint, in windows: [NSWindow]) -> Bool {
+        windows.contains { window in
+            guard window.isVisible,
+                  window.isOnActiveSpace,
+                  !window.frame.isEmpty,
+                  window.level > .normal,
+                  !window.ignoresMouseEvents,
+                  window.frame.contains(point) else {
+                return false
+            }
+            guard let contentView = window.contentView else { return true }
+            let windowPoint = window.convertPoint(fromScreen: point)
+            let localPoint = contentView.convert(windowPoint, from: nil)
+            guard contentView.isMousePoint(localPoint, in: contentView.bounds) else {
+                return false
+            }
+            let hitPoint = contentView.superview.map { contentView.convert(localPoint, to: $0) } ?? windowPoint
+            return contentView.hitTest(hitPoint) != nil
+        }
     }
 
     static func normalOwnWindowFrames(in windows: [NSWindow]) -> [CGRect] {
@@ -537,7 +561,8 @@ internal final class OpenSelectionMonitor {
 
     private func probeOwnProcessPoint(_ point: CGPoint) -> (isOwnProcess: Bool, window: SelectionGestureWindow?) {
         guard ignoreOwnProcess else { return (false, nil) }
-        if CocoaWindowFrameIndex(cocoaFrames: ownProcessWindowFrames()).contains(cocoaPoint: point) {
+        if ownProcessFloatingContains(point)
+            || CocoaWindowFrameIndex(cocoaFrames: ownProcessWindowFrames()).contains(cocoaPoint: point) {
             return (true, nil)
         }
         if let normalFrames = normalOwnProcessWindowFrames(),
