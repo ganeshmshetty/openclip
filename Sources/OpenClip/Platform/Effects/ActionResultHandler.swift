@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 @preconcurrency import UserNotifications
 import CoreServices
 import Core
+import OpenSelectionCore
 import OpenSelection
 import SDWebImageSVGCoder
 
@@ -718,7 +719,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             throw CopyFailure.targetChanged
         }
         let useMenuCopy = selection.appPolicy.useMenuCopy || selection.appPolicy.capture.allowed == [.menuCopy]
-        let timeout: TimeInterval = BrowserDetector.isBrowser(bundleIdentifier: selection.sourceApp.bundleID) ? 0.4 : 0.25
+        let timeout: TimeInterval = BrowserClassifier.isBrowser(bundleIdentifier: selection.sourceApp.bundleID) ? 0.4 : 0.25
 
         let postCopyFailure: CopyFailure? = try await selectionCenter.withPasteboard { board in
             try Task.checkCancellation()

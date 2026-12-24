@@ -25,7 +25,7 @@ public struct BrowserTabOpener {
     }
     /// Whether the app advertises an AppleScript dictionary capable of the tab commands.
     var canScriptTabs: @MainActor @Sendable (String) -> Bool = { bundleID in
-        BrowserTabOpener.hasAppleScriptSupport(bundleID: bundleID)
+        BrowserClassifier.supportsAppleScript(bundleIdentifier: bundleID)
     }
     /// Hands the URL to the app through LaunchServices. Returns whether LaunchServices accepted it.
     var openWithApplication: @MainActor @Sendable (URL, String) async -> Bool = { url, bundleID in
@@ -126,37 +126,8 @@ public struct BrowserTabOpener {
         scriptFailedUntil.removeAll()
     }
 
-    static func hasAppleScriptSupport(bundleID: String) -> Bool {
-        guard let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
-              let info = infoDictionary(at: appURL) else {
-            return false
-        }
-        return advertisesAppleScript(in: info)
-    }
-
-    static func advertisesAppleScript(in info: [String: Any]) -> Bool {
-        if let enabled = info["NSAppleScriptEnabled"] as? Bool, enabled { return true }
-        if let enabled = info["NSAppleScriptEnabled"] as? String,
-           enabled.caseInsensitiveCompare("YES") == .orderedSame {
-            return true
-        }
-        if let definition = info["OSAScriptingDefinition"] as? String,
-           !definition.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return true
-        }
-        return false
-    }
-
-    private static func infoDictionary(at appURL: URL) -> [String: Any]? {
-        guard let data = try? Data(contentsOf: appURL.appendingPathComponent("Contents/Info.plist")),
-              let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) else {
-            return nil
-        }
-        return plist as? [String: Any]
-    }
-
     func shouldTryAppleScript(for bundleID: String, now: Date = Date()) -> Bool {
-        guard BrowserDetector.isBrowser(bundleIdentifier: bundleID) else { return false }
+        guard BrowserClassifier.isBrowser(bundleIdentifier: bundleID) else { return false }
         if BrowserClassifier.engine(forBundleIdentifier: bundleID) == .gecko { return false }
         if let failedUntil = Self.scriptFailedUntil[bundleID], now < failedUntil { return false }
         return canScriptTabs(bundleID)

@@ -1,9 +1,7 @@
 // BrowserDetector.swift
 // OpenClip
 //
-// Detects whether an application bundle identifier belongs to a known macOS web browser.
-// Used to route web searches and URL actions to the currently active browser without
-// triggering unwanted application switches.
+// URL-routing policy for http(s) links and browser overrides.
 import Foundation
 import OpenSelectionCore
 
@@ -38,17 +36,13 @@ public enum LinkBrowserPreference: Sendable, Equatable {
 }
 
 public enum BrowserDetector: Sendable {
-    /// Returns `true` if the bundle identifier corresponds to a web browser.
-    public static func isBrowser(bundleIdentifier: String?) -> Bool {
-        BrowserClassifier.isBrowser(bundleIdentifier: bundleIdentifier)
-    }
-
     /// Returns the browser to open `url` in, or `nil` when it should go through
     /// the system. Only http(s) links go to the source browser; custom schemes
     /// (e.g. `scratchpad:`, `goodlinks://`) would otherwise trigger the browser's
     /// "allow this website to open…" prompt.
     public static func browserToOpen(_ url: URL, sourceBundleIdentifier: String?) -> String? {
-        guard let sourceBundleIdentifier, isBrowser(bundleIdentifier: sourceBundleIdentifier),
+        guard let sourceBundleIdentifier,
+              BrowserClassifier.isBrowser(bundleIdentifier: sourceBundleIdentifier),
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
             return nil
         }
