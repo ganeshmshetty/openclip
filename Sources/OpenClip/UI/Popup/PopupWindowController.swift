@@ -16,7 +16,6 @@ import OpenSelection
 @MainActor
 public class PopupWindowController {
     var panel: PopupPanel?
-    private var hostingView: PopupPanel.ContentView?
     // Re-shows keep the AI session but invalidate pending Space recovery from an earlier presentation.
     private(set) var presentationAttemptID = UUID()
     private var didAttemptSpaceRecovery = false
@@ -547,17 +546,11 @@ public class PopupWindowController {
             }
         )
         syncPanelAppearance(panel)
-        let existingHosting = (panel.contentView as? PopupPanel.ContentView) ?? hostingView
-        let hosting = existingHosting ?? PopupPanel.ContentView(rootView: AnyView(rootView))
+        let hosting = PopupPanel.ContentView(rootView: rootView)
         hosting.onMouseMoved = { [weak self] in self?.handleTrackingMouseMoved() }
-        hostingView = hosting
-        let wasAttached = panel.contentView === hosting
-        hosting.rootView = AnyView(rootView.id(aiSession))
-        if !wasAttached {
-            panel.contentView = hosting
-            hosting.layoutSubtreeIfNeeded()
-        }
-        let size = sanitizedPopupSize(hosting.fittingSize)
+        panel.contentView = hosting
+        panel.contentView?.layoutSubtreeIfNeeded()
+        let size = sanitizedPopupSize(panel.contentView?.fittingSize)
 
         // Card direction from the real screen position and the rendered panel size.
         let calculatedFrame = PopupPositioner.calculateFrame(
