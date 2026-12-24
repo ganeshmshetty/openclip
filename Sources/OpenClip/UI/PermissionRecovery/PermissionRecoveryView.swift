@@ -9,6 +9,7 @@ import Core
 
 @MainActor
 public struct PermissionRecoveryView: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var permissionManager = PermissionManager.shared
     public let isUpdate: Bool
     public let onComplete: @MainActor () -> Void
@@ -28,68 +29,71 @@ public struct PermissionRecoveryView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 16) {
-            // Header Hero
-            VStack(spacing: 8) {
-                Image(systemName: hasFullAccess ? "checkmark.shield.fill" : (permissionManager.isAccessibilityScopedOnly ? "exclamationmark.triangle.fill" : (isUpdate ? "arrow.triangle.2.circlepath.circle.fill" : "hand.raised.square.fill")))
-                    .symbolRenderingMode(.hierarchical)
-                    .font(.system(size: 40))
-                    .foregroundStyle(hasFullAccess ? Color.green : (permissionManager.isAccessibilityScopedOnly ? Color.orange : Color.accentColor))
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+
+            VStack(spacing: 12) {
+                heroIcon
+                    .padding(.bottom, 6)
 
                 Text(isUpdate ? LocalizedStringKey("OpenClip Has Been Updated") : PermissionCopy.requiredTitle)
-                    .font(.title3.weight(.bold))
-
-                Text(permissionManager.isAccessibilityScopedOnly
-                     ? PermissionCopy.scopedAccessWarning
-                     : (isUpdate ? PermissionCopy.reEnableDescription : PermissionCopy.needsAccessDescription))
-                    .font(.subheadline)
-                    .foregroundColor(permissionManager.isAccessibilityScopedOnly ? .orange : .secondary)
+                    .font(.title2.weight(.bold))
                     .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 8)
-            }
 
-            // Action / Status
-            if hasFullAccess {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.green)
-                    Text(PermissionCopy.grantedTitle)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundColor(.green)
-                }
-                .padding(.vertical, 4)
-                .transition(.opacity.combined(with: .scale))
-            } else {
-                VStack(spacing: 8) {
-                    Button("Open System Settings…") {
-                        permissionManager.requestAccessibilityPermission()
+                if hasFullAccess {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(.green)
+                        Text(PermissionCopy.grantedTitle)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.green)
                     }
-                    .macCapsulePrimaryButton()
-
-                    Text(PermissionCopy.grantSteps)
-                        .font(.system(size: 11))
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+                    .transition(.opacity.combined(with: .scale))
+                } else {
+                    stepsView
+                        .padding(.top, 8)
                 }
             }
 
             Spacer(minLength: 0)
 
-            // Bottom bar
             HStack {
-                Button("Later") {
+                Button {
                     onDismiss()
+                } label: {
+                    Text("Later")
+                        .padding(.horizontal, 8)
                 }
                 .macCapsuleSecondaryButton()
 
                 Spacer()
+
+                if !hasFullAccess {
+                    Button {
+                        permissionManager.requestAccessibilityPermission()
+                    } label: {
+                        Text("Open System Settings…")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .padding(.horizontal, 8)
+                    }
+                    .macCapsulePrimaryButton()
+                    .keyboardShortcut(.defaultAction)
+                }
             }
         }
-        .padding(22)
-        .frame(width: 440, height: 260)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .padding(.horizontal, 24)
+        .padding(.top, 30)
+        .padding(.bottom, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea(.container, edges: .top)
+        .background {
+            ZStack {
+                VisualEffectView(material: .sidebar, blendingMode: .behindWindow, state: .active)
+                OnboardingView.onboardingScrim
+            }
+            .ignoresSafeArea()
+        }
         .onAppear {
             permissionManager.startMonitoring()
         }
@@ -110,7 +114,86 @@ public struct PermissionRecoveryView: View {
         }
     }
 
+    @ViewBuilder
+    private var stepsView: some View {
+        let isScoped = permissionManager.isAccessibilityScopedOnly
+        let items = isScoped ? PermissionCopy.scopedAccessStepItems : PermissionCopy.grantStepItems
+        if items.count == 1, let only = items.first {
+            Text(only)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+        } else {
+            VStack(alignment: .leading, spacing: 7) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    HStack(spacing: 9) {
+                        Text("\(index + 1)")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(isScoped ? Color.orange : Color.secondary)
+                            .frame(width: 18, height: 18)
+                            .background(
+                                Circle()
+                                    .fill(isScoped ? Color.orange.opacity(0.16) : Color.primary.opacity(0.08))
+                            )
+                        Text(item)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(isScoped && index == 0 ? Color.orange : Color.secondary)
+                    }
+                }
+            }
+        }
+    }
+
     private var hasFullAccess: Bool {
         permissionManager.accessibilityGrantScope == .full
+    }
+
+    private var heroIcon: some View {
+        let isDark = colorScheme == .dark
+        let symbolName = hasFullAccess
+            ? "checkmark.shield.fill"
+            : (permissionManager.isAccessibilityScopedOnly
+               ? "exclamationmark.triangle.fill"
+               : (isUpdate ? "arrow.triangle.2.circlepath.circle.fill" : "hand.raised.fill"))
+        let baseColor: Color = hasFullAccess ? .green : (permissionManager.isAccessibilityScopedOnly ? .orange : .accentColor)
+
+        return Image(systemName: symbolName)
+            .renderingMode(.template)
+            .symbolRenderingMode(.monochrome)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 42, height: 42)
+            .foregroundStyle(
+                hasFullAccess || permissionManager.isAccessibilityScopedOnly
+                    ? LinearGradient(colors: [baseColor.opacity(0.9), baseColor], startPoint: .top, endPoint: .bottom)
+                    : LinearGradient(
+                        colors: [
+                            Color(red: 0.34, green: 0.69, blue: 1.0),
+                            Color(red: 0.05, green: 0.45, blue: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+            )
+            .shadow(color: baseColor.opacity(isDark ? 0.22 : 0.12), radius: 8, y: 2)
+            .background {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                baseColor.opacity(isDark ? 0.11 : 0.06),
+                                Color.clear
+                            ],
+                            center: .center,
+                            startRadius: 4,
+                            endRadius: 38
+                        )
+                    )
+                    .frame(width: 72, height: 72)
+                    .blur(radius: 10)
+                    .allowsHitTesting(false)
+            }
     }
 }

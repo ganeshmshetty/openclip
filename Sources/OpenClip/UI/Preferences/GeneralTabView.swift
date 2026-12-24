@@ -360,35 +360,13 @@ struct GeneralTab: View {
                 }
 
                 SettingsCard("Permissions") {
-                    Group {
-                        if permissionManager.isAccessibilityScopedOnly {
-                            SettingsRow(
-                                title: PermissionCopy.accessTitle,
-                                subtitleText: Text(PermissionCopy.scopedAccessWarning).foregroundStyle(Color.orange),
-                                systemImage: "lock.shield",
-                                plainIcon: true
-                            ) {
-                                accessibilityTrailingControls
-                            }
-                        } else if !permissionManager.isAccessibilityGranted && PermissionCopy.usesManualAddSteps {
-                            SettingsRow(
-                                title: PermissionCopy.accessTitle,
-                                subtitle: PermissionCopy.grantSteps,
-                                systemImage: "lock.shield",
-                                plainIcon: true
-                            ) {
-                                accessibilityTrailingControls
-                            }
-                        } else {
-                            SettingsRow(
-                                title: PermissionCopy.accessTitle,
-                                info: "Required to read the selected text.",
-                                systemImage: "lock.shield",
-                                plainIcon: true
-                            ) {
-                                accessibilityTrailingControls
-                            }
-                        }
+                    SettingsRow(
+                        title: PermissionCopy.accessTitle,
+                        info: accessibilityRowInfo,
+                        systemImage: "lock.shield",
+                        plainIcon: true
+                    ) {
+                        accessibilityTrailingControls
                     }
                     .id(GeneralSearchTarget.accessibilityAccess)
                     .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.accessibilityAccess))
@@ -486,6 +464,15 @@ struct GeneralTab: View {
             }
             .onDisappear { permissionManager.stopMonitoring() }
         }
+    }
+
+    private var accessibilityRowInfo: LocalizedStringKey {
+        if permissionManager.isAccessibilityScopedOnly {
+            return PermissionCopy.scopedAccessWarning
+        } else if !permissionManager.isAccessibilityGranted && PermissionCopy.usesManualAddSteps {
+            return PermissionCopy.grantSteps
+        }
+        return "Required to read the selected text."
     }
 
     private var accessibilityTrailingControls: some View {

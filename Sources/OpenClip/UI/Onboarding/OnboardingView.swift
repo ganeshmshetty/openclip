@@ -269,7 +269,7 @@ public struct OnboardingView: View {
         }
     }
 
-    private static var onboardingScrim: Color {
+    static var onboardingScrim: Color {
         Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
             if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
                 return NSColor(white: 0.0, alpha: 0.36)

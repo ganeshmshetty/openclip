@@ -23,7 +23,7 @@ public final class PermissionRecoveryWindowController: NSWindowController, NSWin
         onDismiss: @escaping @MainActor () -> Void = {}
     ) {
         let window = KeyableWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 260),
+            contentRect: NSRect(x: 0, y: 0, width: 470, height: 350),
             styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
@@ -32,6 +32,8 @@ public final class PermissionRecoveryWindowController: NSWindowController, NSWin
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
         window.center()
 
@@ -53,6 +55,8 @@ public final class PermissionRecoveryWindowController: NSWindowController, NSWin
 
         let hosting = NSHostingView(rootView: view)
         hosting.translatesAutoresizingMaskIntoConstraints = false
+        hosting.wantsLayer = true
+        hosting.layer?.backgroundColor = NSColor.clear.cgColor
         window.contentView = hosting
     }
 
