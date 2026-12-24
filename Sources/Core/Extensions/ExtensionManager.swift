@@ -29,6 +29,10 @@ public final class ExtensionManager: Sendable {
     
     /// Trust-gate persistence. When nil, gating is skipped; production sets it in AppDelegate.
     public var settingsStore: (any SettingsStore)?
+
+    private var trustStore: ExtensionTrustStore? {
+        settingsStore.map(ExtensionTrustStore.init(settings:))
+    }
     
     /// App version for `minOpenClipVersion` checks; overridable for tests.
     public var appVersionProvider: @Sendable () -> String = {
@@ -85,23 +89,13 @@ public final class ExtensionManager: Sendable {
         let scanned = scan.actions
         
         let finalActions: [any Action]
-        if let settings = self.settingsStore {
-            let plan = ExtensionTrustGate.evaluate(
+        if let trustStore = self.trustStore {
+            let plan = trustStore.evaluate(
                 actions: scanned,
                 in: url,
-                trust: settings.get(.extensionTrust),
-                hashes: settings.get(.extensionTrustHashes),
-                sources: settings.get(.extensionSources),
-                isMigrated: settings.get(.extensionTrustMigrated),
-                hashSchemes: settings.get(.extensionTrustHashSchemes),
                 appVersion: self.appVersionProvider(),
                 precomputedPackages: scan.packages
             )
-            if plan.trustChanged { settings.set(.extensionTrust, value: plan.trust) }
-            if plan.hashesChanged { settings.set(.extensionTrustHashes, value: plan.hashes) }
-            if plan.hashSchemesChanged { settings.set(.extensionTrustHashSchemes, value: plan.hashSchemes) }
-            if plan.sourcesChanged { settings.set(.extensionSources, value: plan.sources) }
-            if plan.migratedChanged { settings.set(.extensionTrustMigrated, value: plan.isMigrated) }
             finalActions = plan.actions
             for event in plan.events {
                 onTrustChange?(event)
@@ -272,38 +266,13 @@ public final class ExtensionManager: Sendable {
         }
 
         // File packages default to source "package" unless one was recorded.
-        if let installedPackageID {
-            if let source {
-                prepareInstall(source: source, packageID: installedPackageID)
-            } else if self.settingsStore?.get(.extensionSources)[installedPackageID] == nil {
-                prepareInstall(source: ExtensionSource.package.rawValue, packageID: installedPackageID)
+        if let installedPackageID, let trustStore = self.trustStore {
+            let isRevoked = trustStore.preparePackageInstall(packageID: installedPackageID, explicitSource: source)
+            let wasLoadedBeforeInstall = loadedActions.contains {
+                ActionIdentity.extensionPackageID(of: $0) == installedPackageID || $0.id == installedPackageID
             }
-
-            if let settings = self.settingsStore {
-                let effectiveSource = settings.get(.extensionSources)[installedPackageID].flatMap(ExtensionSource.init)
-                let currentTrust = settings.get(.extensionTrust)[installedPackageID]
-                let isRevoked = currentTrust == ExtensionTrustState.revoked.rawValue
-                if (effectiveSource == .store || effectiveSource == .package), !isRevoked {
-                    if currentTrust != nil {
-                        var trust = settings.get(.extensionTrust)
-                        trust.removeValue(forKey: installedPackageID)
-                        settings.set(.extensionTrust, value: trust)
-                    }
-                    var hashes = settings.get(.extensionTrustHashes)
-                    if hashes.removeValue(forKey: installedPackageID) != nil {
-                        settings.set(.extensionTrustHashes, value: hashes)
-                    }
-                    var schemes = settings.get(.extensionTrustHashSchemes)
-                    if schemes.removeValue(forKey: installedPackageID) != nil {
-                        settings.set(.extensionTrustHashSchemes, value: schemes)
-                    }
-                }
-                let wasLoadedBeforeInstall = loadedActions.contains {
-                    ActionIdentity.extensionPackageID(of: $0) == installedPackageID || $0.id == installedPackageID
-                }
-                if !isRevoked && !hadExistingPackageOnDisk && !wasLoadedBeforeInstall {
-                    clearDisableSettings(for: installedPackageID, actionIDs: installedActionIDs)
-                }
+            if !isRevoked && !hadExistingPackageOnDisk && !wasLoadedBeforeInstall {
+                clearDisableSettings(for: installedPackageID, actionIDs: installedActionIDs)
             }
         }
 
@@ -400,34 +369,23 @@ public final class ExtensionManager: Sendable {
     
     /// Seeds the source for `packageID` before a load, so store installs auto-trust during gating.
     public func prepareInstall(source: String, packageID: String) {
-        guard let settings = self.settingsStore else { return }
-        var sources = settings.get(.extensionSources)
-        sources[packageID] = source
-        settings.set(.extensionSources, value: sources)
+        trustStore?.setSource(source, for: packageID)
     }
 
     /// Records the current content hash, marks the package trusted, and reloads. Fail-closed: persists
     /// nothing unless the fingerprint resolves.
     public func enablePackage(packageID: String, in directory: URL = Constants.extensionsDirectory) async {
-        guard let settings = self.settingsStore else { return }
+        guard let trustStore = self.trustStore else { return }
         guard let hash = ExtensionPackageHashResolver.packageHash(forPackageID: packageID, in: directory) else { return }
-        var trust = settings.get(.extensionTrust)
-        trust[packageID] = ExtensionTrustState.trusted.rawValue
-        settings.set(.extensionTrust, value: trust)
-        var hashes = settings.get(.extensionTrustHashes)
-        hashes[packageID] = hash
-        settings.set(.extensionTrustHashes, value: hashes)
-        var schemes = settings.get(.extensionTrustHashSchemes)
-        schemes[packageID] = ExtensionPackageHashResolver.currentSchemeVersion
-        settings.set(.extensionTrustHashSchemes, value: schemes)
+        trustStore.trust(packageID: packageID, hash: hash)
         await loadExtensions(from: directory)
     }
     
     /// Re-records the fingerprint after an authorized in-app edit. Only `trusted` packages are re-trusted;
     /// `revoked` and never-enabled (`seen`) packages keep their state, since a save is not consent.
     public func retrustAfterAuthorizedEdit(packageID: String, in directory: URL = Constants.extensionsDirectory) async {
-        guard let settings = self.settingsStore else { return }
-        guard settings.get(.extensionTrust)[packageID] == ExtensionTrustState.trusted.rawValue else {
+        guard let trustStore = self.trustStore else { return }
+        guard trustStore.isTrusted(packageID: packageID) else {
             await loadExtensions(from: directory)
             return
         }
@@ -521,19 +479,8 @@ public final class ExtensionManager: Sendable {
             throw NSError(domain: "ExtensionManager", code: 404,
                           userInfo: [NSLocalizedDescriptionKey: "No extension found for action \(actionID)."])
         }
-        if let packageID = removedPackageID, let settings = self.settingsStore {
-            var sources = settings.get(.extensionSources)
-            sources.removeValue(forKey: packageID)
-            settings.set(.extensionSources, value: sources)
-            var trust = settings.get(.extensionTrust)
-            trust.removeValue(forKey: packageID)
-            settings.set(.extensionTrust, value: trust)
-            var hashes = settings.get(.extensionTrustHashes)
-            hashes.removeValue(forKey: packageID)
-            settings.set(.extensionTrustHashes, value: hashes)
-            var schemes = settings.get(.extensionTrustHashSchemes)
-            schemes.removeValue(forKey: packageID)
-            settings.set(.extensionTrustHashSchemes, value: schemes)
+        if let packageID = removedPackageID, let trustStore = self.trustStore {
+            trustStore.remove(packageID: packageID)
             clearDisableSettings(for: packageID, actionIDs: removedActionIDs)
         }
         if let packageID = removedPackageID {
@@ -748,24 +695,7 @@ public final class ExtensionManager: Sendable {
                         }
 
                         let currentHash = ExtensionPackageHashResolver.packageHash(manifestURL: destManifestURL, manifest: updatedManifest)
-                        if let settings = self.settingsStore {
-                            var sources = settings.get(.extensionSources)
-                            sources[newPackageID] = "developer"
-                            settings.set(.extensionSources, value: sources)
-
-                            var trust = settings.get(.extensionTrust)
-                            trust[newPackageID] = "trusted"
-                            settings.set(.extensionTrust, value: trust)
-
-                            if let currentHash {
-                                var hashes = settings.get(.extensionTrustHashes)
-                                hashes[newPackageID] = currentHash
-                                settings.set(.extensionTrustHashes, value: hashes)
-                                var schemes = settings.get(.extensionTrustHashSchemes)
-                                schemes[newPackageID] = ExtensionPackageHashResolver.currentSchemeVersion
-                                settings.set(.extensionTrustHashSchemes, value: schemes)
-                            }
-                        }
+                        trustStore?.trustDeveloperCopy(packageID: newPackageID, hash: currentHash)
 
                         await loadExtensions(from: targetDir)
 
@@ -792,25 +722,7 @@ public final class ExtensionManager: Sendable {
 
                     let newPackageID = "\(Constants.customIdentifierPrefix)\(newFileName)"
                     let currentHash = ExtensionPackageHashResolver.fileHash(destinationURL)
-
-                    if let settings = self.settingsStore {
-                        var sources = settings.get(.extensionSources)
-                        sources[newPackageID] = "developer"
-                        settings.set(.extensionSources, value: sources)
-
-                        var trust = settings.get(.extensionTrust)
-                        trust[newPackageID] = "trusted"
-                        settings.set(.extensionTrust, value: trust)
-
-                        if let currentHash {
-                            var hashes = settings.get(.extensionTrustHashes)
-                            hashes[newPackageID] = currentHash
-                            settings.set(.extensionTrustHashes, value: hashes)
-                            var schemes = settings.get(.extensionTrustHashSchemes)
-                            schemes[newPackageID] = ExtensionPackageHashResolver.currentSchemeVersion
-                            settings.set(.extensionTrustHashSchemes, value: schemes)
-                        }
-                    }
+                    trustStore?.trustDeveloperCopy(packageID: newPackageID, hash: currentHash)
 
                     await loadExtensions(from: targetDir)
                     return newPackageID
