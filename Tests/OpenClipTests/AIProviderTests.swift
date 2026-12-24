@@ -827,4 +827,57 @@ final class AIProviderTests: XCTestCase {
         }
         XCTAssertEqual(recorded.snapshot.map { $0.url?.path }, ["/v1/chat/completions"])
     }
+
+    func testLocalLLMConsumerCancellationStopsStreamWithoutFallback() async throws {
+        let recorded = RecordedRequests()
+        let firstChunkSent = expectation(description: "first SSE chunk yielded")
+        let producerTerminated = expectation(description: "underlying line stream terminated")
+        let lineContinuationBox = OSAllocatedUnfairLock<AsyncThrowingStream<String, Error>.Continuation?>(initialState: nil)
+
+        let transport = AIHTTPStreamTransport { request in
+            recorded.append(request)
+            return AIHTTPStreamTransport.Response(
+                statusCode: 200,
+                isHTTP: true,
+                readErrorBody: { _ in Data() },
+                lines: {
+                    AsyncThrowingStream { continuation in
+                        lineContinuationBox.withLock { $0 = continuation }
+                        continuation.onTermination = { _ in
+                            producerTerminated.fulfill()
+                        }
+                        continuation.yield(#"data: {"choices":[{"delta":{"content":"First"}}]}"#)
+                        firstChunkSent.fulfill()
+                    }
+                }
+            )
+        }
+        let provider = LocalLLMProvider(
+            baseURL: "http://localhost:11434/v1",
+            model: "llama3.2",
+            transport: transport
+        )
+
+        let consumer = Task { () -> [String] in
+            var chunks: [String] = []
+            do {
+                for try await chunk in provider.processStream(prompt: "Go", text: "hi") {
+                    chunks.append(chunk)
+                }
+            } catch {}
+            return chunks
+        }
+
+        await fulfillment(of: [firstChunkSent], timeout: 2.0)
+        // Ensure the consumer is suspended waiting on the second line before cancelling.
+        try await Task.sleep(nanoseconds: 20_000_000)
+        consumer.cancel()
+
+        await fulfillment(of: [producerTerminated], timeout: 2.0)
+        let received = await consumer.value
+        lineContinuationBox.withLock { $0?.finish() }
+
+        XCTAssertEqual(received, ["First"])
+        XCTAssertEqual(recorded.snapshot.map { $0.url?.path }, ["/v1/chat/completions"])
+    }
 }
