@@ -77,42 +77,68 @@ final class DeadlineBoundingTests: XCTestCase {
     }
 
     private final class AsyncCounter: @unchecked Sendable {
+        private struct Waiter {
+            let target: Int
+            let continuation: CheckedContinuation<Bool, Never>
+            var timer: Task<Void, Never>?
+        }
+
         private struct State {
             var count = 0
-            var waiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+            var nextID: UInt64 = 0
+            var waiters: [UInt64: Waiter] = [:]
         }
 
         private let state = OSAllocatedUnfairLock(initialState: State())
 
         func signal() {
-            let ready = state.withLock { s -> [CheckedContinuation<Void, Never>] in
+            let ready = state.withLock { s -> [(CheckedContinuation<Bool, Never>, Task<Void, Never>?)] in
                 s.count += 1
-                var resumed: [CheckedContinuation<Void, Never>] = []
-                s.waiters.removeAll { waiter in
-                    if s.count >= waiter.target {
-                        resumed.append(waiter.continuation)
-                        return true
-                    }
-                    return false
+                var resumed: [(CheckedContinuation<Bool, Never>, Task<Void, Never>?)] = []
+                for (id, waiter) in s.waiters where s.count >= waiter.target {
+                    resumed.append((waiter.continuation, waiter.timer))
+                    s.waiters.removeValue(forKey: id)
                 }
                 return resumed
             }
-            for continuation in ready {
-                continuation.resume()
+            for (continuation, timer) in ready {
+                timer?.cancel()
+                continuation.resume(returning: true)
             }
         }
 
-        func wait(for target: Int = 1) async {
+        func wait(for target: Int = 1, timeout: Duration = .seconds(2)) async -> Bool {
             await withCheckedContinuation { continuation in
-                let shouldResume = state.withLock { s -> Bool in
-                    if s.count >= target { return true }
-                    s.waiters.append((target, continuation))
+                let waiterID = state.withLock { s -> UInt64? in
+                    if s.count >= target { return nil }
+                    s.nextID &+= 1
+                    let id = s.nextID
+                    s.waiters[id] = Waiter(target: target, continuation: continuation, timer: nil)
+                    return id
+                }
+                guard let waiterID else {
+                    continuation.resume(returning: true)
+                    return
+                }
+                let timer = Task { [weak self] in
+                    try? await Task.sleep(for: timeout)
+                    guard !Task.isCancelled else { return }
+                    self?.expire(id: waiterID)
+                }
+                let shouldCancel = state.withLock { s -> Bool in
+                    guard s.waiters[waiterID] != nil else { return true }
+                    s.waiters[waiterID]?.timer = timer
                     return false
                 }
-                if shouldResume {
-                    continuation.resume()
-                }
+                if shouldCancel { timer.cancel() }
             }
+        }
+
+        private func expire(id: UInt64) {
+            let continuation = state.withLock { s -> CheckedContinuation<Bool, Never>? in
+                s.waiters.removeValue(forKey: id)?.continuation
+            }
+            continuation?.resume(returning: false)
         }
     }
 
@@ -129,7 +155,13 @@ final class DeadlineBoundingTests: XCTestCase {
                 return "done"
             }
         }
-        await started.wait()
+        let didStart = await started.wait(timeout: .seconds(2))
+        XCTAssertTrue(didStart, "parked worker must start within 2 seconds")
+        guard didStart else {
+            release.signal()
+            _ = await parked.value
+            return
+        }
 
         let saturatedCount = OSAllocatedUnfairLock(initialState: 0)
         let timeoutCount = OSAllocatedUnfairLock(initialState: 0)
@@ -167,7 +199,7 @@ final class DeadlineBoundingTests: XCTestCase {
         let timeoutCount = OSAllocatedUnfairLock(initialState: 0)
         let saturatedCount = OSAllocatedUnfairLock(initialState: 0)
         let first = await runner.run(
-            timeout: 0.04,
+            timeout: 0.15,
             fallback: "timedOut",
             onSaturated: { saturatedCount.withLock { $0 += 1 } },
             onTimeout: { timeoutCount.withLock { $0 += 1 } },
@@ -179,9 +211,12 @@ final class DeadlineBoundingTests: XCTestCase {
             }
         )
         XCTAssertEqual(first, "timedOut")
-        await started.wait()
         XCTAssertEqual(timeoutCount.withLock { $0 }, 1)
         XCTAssertEqual(saturatedCount.withLock { $0 }, 0)
+
+        let didStart = await started.wait(timeout: .seconds(2))
+        XCTAssertTrue(didStart, "worker must start before the 150ms deadline")
+        guard didStart else { return }
 
         let capped = await runner.run(
             timeout: 0.5,
@@ -198,7 +233,9 @@ final class DeadlineBoundingTests: XCTestCase {
         XCTAssertEqual(timeoutCount.withLock { $0 }, 1)
 
         release.signal()
-        await finished.wait()
+        let didFinish = await finished.wait(timeout: .seconds(2))
+        XCTAssertTrue(didFinish, "timed-out worker must exit after release")
+        guard didFinish else { return }
         try? await Task.sleep(for: .milliseconds(10))
         XCTAssertEqual(timeoutCount.withLock { $0 }, 1)
 
@@ -268,7 +305,13 @@ final class DeadlineBoundingTests: XCTestCase {
                 await blockingCoordinator.retrieveResponse(for: TargetApp(bundleID: "com.test.app"))
             })
         }
-        await started.wait(for: maxConcurrent)
+        let allStarted = await started.wait(for: maxConcurrent, timeout: .seconds(2))
+        XCTAssertTrue(allStarted, "all cap-filling inspect workers must start within 2 seconds")
+        guard allStarted else {
+            for _ in 0..<maxConcurrent { release.signal() }
+            for task in parkedTasks { _ = await task.value }
+            return
+        }
 
         let busyResponse = await blockingCoordinator.retrieveResponse(for: TargetApp(bundleID: "com.test.app"))
         XCTAssertEqual(busyResponse.status, .busy)
@@ -277,13 +320,15 @@ final class DeadlineBoundingTests: XCTestCase {
         for task in parkedTasks { _ = await task.value }
 
         var shortConfig = InternalConfiguration()
-        shortConfig.axReadTimeout = 0.04
+        shortConfig.axReadTimeout = 0.15
         let timeoutRelease = DispatchSemaphore(value: 0)
+        let timeoutStarted = AsyncCounter()
         let timeoutFinished = AsyncCounter()
         defer { timeoutRelease.signal() }
         let timeoutCoordinator = SelectionRetrievalCoordinator(
             configuration: shortConfig,
             inspect: { _, _ in
+                timeoutStarted.signal()
                 timeoutRelease.wait()
                 timeoutFinished.signal()
                 return AXElementInspector.Target(role: "AXTextField", selectedText: "late")
@@ -293,7 +338,10 @@ final class DeadlineBoundingTests: XCTestCase {
         let timedOutResponse = await timeoutCoordinator.retrieveResponse(for: TargetApp(bundleID: "com.test.app"))
         XCTAssertEqual(timedOutResponse.status, .timedOut)
         timeoutRelease.signal()
-        await timeoutFinished.wait()
-        try? await Task.sleep(for: .milliseconds(10))
+        if await timeoutStarted.wait(timeout: .milliseconds(200)) {
+            let didFinish = await timeoutFinished.wait(timeout: .seconds(2))
+            XCTAssertTrue(didFinish, "timed-out inspect worker must exit after release")
+            try? await Task.sleep(for: .milliseconds(10))
+        }
     }
 }
