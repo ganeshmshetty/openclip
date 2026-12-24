@@ -15,6 +15,10 @@ internal struct PasteboardCopyEngine {
     typealias CopyAuthorization = @MainActor () -> Bool
     typealias SafetyPolicy = PasteboardCopySafety.CaptureMode
 
+    /// Grace window after `changeCount` advances with non-substantial text so two-phase writers
+    /// (e.g. transient `""` followed by real text) can still land without stalling the full deadline.
+    static let nonSubstantialCopySettle: Duration = .milliseconds(80)
+
     /// Test seam for physical copy observation.
     var userCopyObserved: @MainActor () -> Bool = { false }
 
@@ -147,8 +151,17 @@ internal struct PasteboardCopyEngine {
         let acquired: PasteboardSession?
         if priority == .userAction {
             acquired = try? await coordinator.acquireSession(priority: priority, pasteboard: board)
+        } else if let session = coordinator.beginSession(priority: priority, pasteboard: board) {
+            acquired = session
+        } else if coordinator.hasExclusiveBackgroundCapture(on: board), !Task.isCancelled {
+            let waitTimeout = timeout ?? Self.pollingTimeout(
+                for: NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
+                configuration: configuration
+            )
+            let waitDeadline = AXDeadlineRunner.deadline(after: waitTimeout + configuration.lateCopyGrace)
+            acquired = await coordinator.waitForBackgroundCaptureSlot(on: board, deadline: waitDeadline)
         } else {
-            acquired = coordinator.beginSession(priority: priority, pasteboard: board)
+            acquired = nil
         }
         guard let session = acquired else {
             SelectionTrace.emit(to: diagnostics, .debug, .pasteboard, "copy engine suppressed, active higher-priority pasteboard session")
@@ -212,6 +225,7 @@ internal struct PasteboardCopyEngine {
         let deadline = AXDeadlineRunner.deadline(after: resolvedTimeout + configuration.lateCopyGrace)
         var result: CapturedSelection?
         var postCopyCount: Int?
+        var nonSubstantialObservedAt: ContinuousClock.Instant?
 
         while ContinuousClock.now < deadline && !session.isCancelled {
             if userCopied.withLock({ $0 }) || userCopyObserved() {
@@ -278,6 +292,13 @@ internal struct PasteboardCopyEngine {
                         isEditable: false
                     )
                     break
+                }
+                if let observedAt = nonSubstantialObservedAt {
+                    if ContinuousClock.now - observedAt >= Self.nonSubstantialCopySettle {
+                        break
+                    }
+                } else {
+                    nonSubstantialObservedAt = ContinuousClock.now
                 }
             }
             let poll = Task { try? await Task.sleep(nanoseconds: UInt64(pollInterval * 1_000_000_000)) }
