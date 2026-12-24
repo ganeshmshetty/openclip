@@ -244,7 +244,7 @@ public struct AppPolicyContext: Sendable {
 
     public func usesKeyboardCopySurface(for app: TargetApp) -> Bool {
         guard !denyPaste, !useMenuCopy, !explicitWebArea else { return false }
-        guard !BrowserDetector.isBrowser(bundleIdentifier: app.bundleID) else { return false }
+        guard !BrowserClassifier.isBrowser(bundleIdentifier: app.bundleID) else { return false }
         return capture.allowed == [.keyboardCopy] || capture.allowed == [.accessibility, .keyboardCopy]
     }
 

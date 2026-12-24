@@ -6,6 +6,7 @@ import AppKit
 import ApplicationServices
 import Core
 import Foundation
+import OpenSelectionCore
 import os
 
 internal final class BrowserDocumentURL: Sendable {
@@ -39,7 +40,7 @@ internal final class BrowserDocumentURL: Sendable {
         }
         guard pid > 0, !Task.isCancelled else { return nil }
         let bundleID = app.bundleIdentifier
-        guard BrowserDetector.isBrowser(bundleIdentifier: bundleID) else {
+        guard BrowserClassifier.isBrowser(bundleIdentifier: bundleID) else {
             cache.withLock { $0[pid] = (nil, now) }
             return nil
         }
@@ -64,7 +65,7 @@ internal final class BrowserDocumentURL: Sendable {
     }
 
     func cachedDocumentURL(for app: NSRunningApplication, now: Date = Date()) -> URL?? {
-        guard BrowserDetector.isBrowser(bundleIdentifier: app.bundleIdentifier) else {
+        guard BrowserClassifier.isBrowser(bundleIdentifier: app.bundleIdentifier) else {
             return .some(nil)
         }
         let pid = app.processIdentifier
@@ -79,7 +80,7 @@ internal final class BrowserDocumentURL: Sendable {
     }
 
     private static func read(pid: pid_t, bundleID: String?, deadline: ContinuousClock.Instant) -> URL? {
-        guard BrowserDetector.isBrowser(bundleIdentifier: bundleID), AXIsProcessTrusted() else { return nil }
+        guard BrowserClassifier.isBrowser(bundleIdentifier: bundleID), AXIsProcessTrusted() else { return nil }
         let application = AXUIElementCreateApplication(pid)
         guard let window = BoundedAXRunner.elementAttribute(
             kAXFocusedWindowAttribute,

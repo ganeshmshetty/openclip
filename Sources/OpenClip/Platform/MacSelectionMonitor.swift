@@ -8,6 +8,7 @@ import AppKit
 import CoreGraphics
 import Core
 import OpenSelection
+import OpenSelectionCore
 
 @MainActor
 internal final class MacSelectionMonitor: SelectionMonitoring {
@@ -95,7 +96,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         self.settingsStore = settingsStore
         self.selectionCenter = center
         self.documentURLProvider = { app in
-            guard BrowserDetector.isBrowser(bundleIdentifier: app.bundleIdentifier) else { return nil }
+            guard BrowserClassifier.isBrowser(bundleIdentifier: app.bundleIdentifier) else { return nil }
             return await BrowserDocumentURL.shared.focusedDocumentURL(for: app)
         }
         self.targetProbe = { app, point in
@@ -626,7 +627,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         let policy = policyResolver(targetApp)
         guard !policy.disabled, !policy.hotkeyOnly else { return false }
         if !policy.websiteRules.isEmpty,
-           BrowserDetector.isBrowser(bundleIdentifier: targetApp.bundleID) {
+           BrowserClassifier.isBrowser(bundleIdentifier: targetApp.bundleID) {
             let runningApp = targetApp.pid.flatMap { NSRunningApplication(processIdentifier: $0) }
                 ?? frontmostAppProvider().flatMap { TargetApp($0).isSameApp(as: targetApp) ? $0 : nil }
             if let runningApp,
