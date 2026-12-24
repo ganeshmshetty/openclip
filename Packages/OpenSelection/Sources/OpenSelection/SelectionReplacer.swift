@@ -129,7 +129,7 @@ internal struct SelectionReplacer {
             || (rtfData.map { !$0.isEmpty } ?? false)
             || !flavors.isEmpty
 
-        if !isRichDocApp && !hasRichContent && options.restorePasteboard, let targetApp {
+        if options.allowsDirectAX && !isRichDocApp && !hasRichContent && options.restorePasteboard, let targetApp {
             if let focusedElementProvider, let directAXReplacer {
                 if let focused = focusedElementProvider(targetApp),
                    directAXReplacer(focused, plainText, diagnostics) {

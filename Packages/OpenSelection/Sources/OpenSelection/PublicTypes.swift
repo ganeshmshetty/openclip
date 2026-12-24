@@ -33,15 +33,20 @@ public struct ReplaceOptions: Sendable, Equatable {
     public var matchStyle: Bool
     public var restorePasteboard: Bool
     public var restoreDelay: TimeInterval?
+    /// Tries an Accessibility write before pasting. Some apps report success without changing the text,
+    /// which suppresses the paste, so hosts that need reliable delivery should pass `false`.
+    public var allowsDirectAX: Bool
 
     public init(
         matchStyle: Bool = false,
         restorePasteboard: Bool = true,
-        restoreDelay: TimeInterval? = nil
+        restoreDelay: TimeInterval? = nil,
+        allowsDirectAX: Bool = true
     ) {
         self.matchStyle = matchStyle
         self.restorePasteboard = restorePasteboard
         self.restoreDelay = restoreDelay
+        self.allowsDirectAX = allowsDirectAX
     }
 
     public static let `default` = ReplaceOptions()

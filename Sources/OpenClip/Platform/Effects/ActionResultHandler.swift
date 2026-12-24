@@ -906,7 +906,8 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         }
         let options = ReplaceOptions(
             restorePasteboard: !copyToClipboard,
-            restoreDelay: pasteboardRestoreDelay
+            restoreDelay: pasteboardRestoreDelay,
+            allowsDirectAX: false
         )
         if let replaceExecutor {
             try await replaceExecutor(replacement, destinationApp, options)
