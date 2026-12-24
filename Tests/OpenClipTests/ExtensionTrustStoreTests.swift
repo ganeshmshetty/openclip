@@ -1,5 +1,38 @@
+import Combine
 import XCTest
 @testable import Core
+
+private final class RecordingSettingsStore: SettingsStore, @unchecked Sendable {
+    private let base = MemorySettingsStore()
+    private let lock = NSLock()
+    private var writes: [String] = []
+
+    var writtenKeys: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return writes
+    }
+
+    func resetWrites() {
+        lock.lock()
+        writes.removeAll()
+        lock.unlock()
+    }
+
+    func get<T>(_ key: SettingKey<T>) -> T { base.get(key) }
+
+    func set<T>(_ key: SettingKey<T>, value: T) {
+        lock.lock()
+        writes.append(key.name)
+        lock.unlock()
+        base.set(key, value: value)
+    }
+
+    func publisher<T>(for key: SettingKey<T>) -> AnyPublisher<T, Never> { base.publisher(for: key) }
+    func metadata<T>(for key: SettingKey<T>) -> SettingMetadata? { base.metadata(for: key) }
+    func rawObject(forKey name: String) -> Any? { base.rawObject(forKey: name) }
+    func setRawObject(_ value: Any?, forKey name: String) { base.setRawObject(value, forKey: name) }
+}
 
 final class ExtensionTrustStoreTests: XCTestCase {
     func testSetAndReadSourceAndTrustPredicates() {
@@ -118,16 +151,68 @@ final class ExtensionTrustStoreTests: XCTestCase {
         XCTAssertEqual(settings.get(.extensionTrustHashes)["pkg.keep"], "keep-hash")
     }
 
-    func testEvaluatePersistsOnlyChangedKeysFromPlan() {
-        let settings = MemorySettingsStore()
+    func testEvaluatePersistsOnlyChangedKeysFromPlan() throws {
+        let settings = RecordingSettingsStore()
         let store = ExtensionTrustStore(settings: settings)
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("openclip-trust-store-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let pkgDir = dir.appendingPathComponent("sample.openclipext", isDirectory: true)
+        try FileManager.default.createDirectory(at: pkgDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let plan = store.evaluate(actions: [], in: dir, appVersion: "1.0.0", precomputedPackages: [:])
-        XCTAssertTrue(plan.actions.isEmpty)
-        XCTAssertEqual(settings.get(.extensionTrustMigrated), plan.isMigrated)
+        let packageID = "com.example.sample"
+        let manifest = ExtensionMetadata(
+            identifier: packageID,
+            name: "Sample",
+            actions: [ExtensionActionMetadata(id: "go", title: "Go", url: "https://example.com?q={text}", type: "url")]
+        )
+        let manifestURL = pkgDir.appendingPathComponent("manifest.json")
+        try JSONEncoder().encode(manifest).write(to: manifestURL)
+        let expectedHash = try XCTUnwrap(ExtensionPackageHashResolver.packageHash(manifestURL: manifestURL, manifest: manifest))
+
+        let action = URLTemplateAction(
+            id: "\(packageID).go",
+            title: "Go",
+            icon: .symbol("link"),
+            urlTemplate: "https://example.com?q={text}",
+            chrome: ActionChrome(source: .extensionPkg(packageID: packageID))
+        )
+        let precomputed = [
+            packageID: ExtensionPrecomputedPackage(
+                manifest: manifest,
+                manifestURL: manifestURL,
+                packageHash: expectedHash
+            )
+        ]
+
+        // Mark source as store so first evaluation auto-trusts and writes trust/hash/scheme/migrated.
+        store.setSource(ExtensionSource.store.rawValue, for: packageID)
+        settings.resetWrites()
+
+        let firstPlan = store.evaluate(actions: [action], in: dir, appVersion: "1.0.0", precomputedPackages: precomputed)
+        XCTAssertTrue(firstPlan.trustChanged)
+        XCTAssertTrue(firstPlan.hashesChanged)
+        XCTAssertTrue(firstPlan.hashSchemesChanged)
+        XCTAssertTrue(firstPlan.migratedChanged)
+        XCTAssertFalse(firstPlan.sourcesChanged)
+        XCTAssertTrue(store.isTrusted(packageID: packageID))
+        XCTAssertEqual(settings.get(.extensionTrustHashes)[packageID], expectedHash)
+        XCTAssertEqual(settings.get(.extensionTrustHashSchemes)[packageID], ExtensionPackageHashResolver.currentSchemeVersion)
+        XCTAssertEqual(Set(settings.writtenKeys), Set([
+            SettingKey<[String: String]>.extensionTrust.name,
+            SettingKey<[String: String]>.extensionTrustHashes.name,
+            SettingKey<[String: Int]>.extensionTrustHashSchemes.name,
+            SettingKey<Bool>.extensionTrustMigrated.name
+        ]))
+
+        // Re-evaluating the unchanged package must write zero keys.
+        settings.resetWrites()
+        let secondPlan = store.evaluate(actions: [action], in: dir, appVersion: "1.0.0", precomputedPackages: precomputed)
+        XCTAssertFalse(secondPlan.trustChanged)
+        XCTAssertFalse(secondPlan.hashesChanged)
+        XCTAssertFalse(secondPlan.hashSchemesChanged)
+        XCTAssertFalse(secondPlan.sourcesChanged)
+        XCTAssertFalse(secondPlan.migratedChanged)
+        XCTAssertTrue(settings.writtenKeys.isEmpty)
     }
 }
