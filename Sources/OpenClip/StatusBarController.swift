@@ -242,7 +242,6 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
         updateUpdateMenuItem(version: AppUpdateManager.shared.availableUpdateVersion)
 
         menu.addItem(menuItem(title: String(localized: "Report Issue…"), action: #selector(openReportIssue)))
-        menu.addItem(menuItem(title: String(localized: "Export Diagnostics…"), action: #selector(exportDiagnostics)))
 
         menu.addItem(NSMenuItem.separator())
         
@@ -728,15 +727,6 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     @objc private func openReportIssue() {
         if let url = URL(string: "https://github.com/ganeshmshetty/openclip/issues") {
             NSWorkspace.shared.open(url)
-        }
-    }
-
-    @objc private func exportDiagnostics() {
-        DiagnosticsReportExporter.presentSavePanelAndExport { error in
-            SettingsRouter.shared.notifyError(
-                title: String(localized: "Export Diagnostics Failed"),
-                message: error.localizedDescription
-            )
         }
     }
 

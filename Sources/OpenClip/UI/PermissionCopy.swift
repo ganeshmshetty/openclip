@@ -93,6 +93,26 @@ enum PermissionCopy {
         return "Flip the switch next to OpenClip to ON in System Settings."
     }
 
+    static var grantStepItems: [LocalizedStringKey] {
+        if #available(macOS 27.3, *) {
+            return [
+                "Click + in System Settings",
+                "Choose OpenClip",
+                "Select Override System Protections"
+            ]
+        }
+        return [grantSteps]
+    }
+
+    static var scopedAccessStepItems: [LocalizedStringKey] {
+        [
+            "Click ⓘ → Remove Access",
+            "Click + in System Settings",
+            "Choose OpenClip",
+            "Select Override System Protections"
+        ]
+    }
+
     static var scopedAccessWarning: LocalizedStringKey {
         "Limited to specific apps. Click ⓘ → Remove Access, then + → OpenClip → Override System Protections."
     }
