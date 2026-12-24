@@ -187,6 +187,28 @@ final class PasteboardCoordinatorTests: XCTestCase {
         coordinator.cancelAndClear(pasteboard: board)
     }
 
+    func testWaitForBackgroundCaptureSlotRespectsCancellationWithoutPreempting() async {
+        let board = createTestPasteboard()
+        defer { board.releaseGlobally() }
+        let coordinator = PasteboardCoordinator()
+        let capture = coordinator.beginSession(priority: .backgroundCapture, pasteboard: board)!
+        coordinator.markCopyPosted(for: capture)
+        defer { capture.commitPermanent() }
+
+        let waiterTask = Task { @MainActor in
+            await coordinator.waitForBackgroundCaptureSlot(
+                on: board,
+                deadline: ContinuousClock.now + .seconds(2)
+            )
+        }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        waiterTask.cancel()
+        let acquired = await waiterTask.value
+
+        XCTAssertNil(acquired)
+        XCTAssertTrue(coordinator.isSessionActive(for: capture))
+    }
+
     func testBackToBackSessionsReuseCachedBaselineSnapshotUntilExternalCopy() {
         let board = createTestPasteboard(initial: "Screenshot Placeholder")
         defer { board.releaseGlobally() }

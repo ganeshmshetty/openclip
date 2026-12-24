@@ -978,6 +978,66 @@ final class OpenSelectionMonitorTests: XCTestCase {
         XCTAssertEqual(frames, [floatingWindow.frame])
     }
 
+    func testFloatingOwnWindowContainsExcludesShadowRingAndClickThroughWindows() {
+        final class InsetClickableView: NSView {
+            let inset: CGFloat
+            init(frame: NSRect, inset: CGFloat) {
+                self.inset = inset
+                super.init(frame: frame)
+            }
+            @available(*, unavailable)
+            required init?(coder: NSCoder) { fatalError() }
+            override func isMousePoint(_ point: NSPoint, in rect: NSRect) -> Bool {
+                bounds.insetBy(dx: inset, dy: inset).contains(point)
+            }
+        }
+
+        final class HitTestExcludedRingView: NSView {
+            let inset: CGFloat
+            init(frame: NSRect, inset: CGFloat) {
+                self.inset = inset
+                super.init(frame: frame)
+            }
+            @available(*, unavailable)
+            required init?(coder: NSCoder) { fatalError() }
+            override func hitTest(_ point: NSPoint) -> NSView? {
+                let local = convert(point, from: superview)
+                return bounds.insetBy(dx: inset, dy: inset).contains(local) ? self : nil
+            }
+        }
+
+        let insetPanel = NSPanel(
+            contentRect: NSRect(x: 500, y: 100, width: 200, height: 100),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        insetPanel.level = .popUpMenu
+        insetPanel.contentView = InsetClickableView(frame: NSRect(x: 0, y: 0, width: 200, height: 100), inset: 28)
+        insetPanel.orderFront(nil)
+        defer { insetPanel.orderOut(nil) }
+
+        XCTAssertFalse(OpenSelectionMonitor.floatingOwnWindowContains(point: CGPoint(x: 510, y: 110), in: [insetPanel]))
+        XCTAssertTrue(OpenSelectionMonitor.floatingOwnWindowContains(point: CGPoint(x: 600, y: 150), in: [insetPanel]))
+
+        insetPanel.ignoresMouseEvents = true
+        XCTAssertFalse(OpenSelectionMonitor.floatingOwnWindowContains(point: CGPoint(x: 600, y: 150), in: [insetPanel]))
+
+        let hitTestPanel = NSPanel(
+            contentRect: NSRect(x: 500, y: 100, width: 200, height: 100),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        hitTestPanel.level = .popUpMenu
+        hitTestPanel.contentView = HitTestExcludedRingView(frame: NSRect(x: 0, y: 0, width: 200, height: 100), inset: 12)
+        hitTestPanel.orderFront(nil)
+        defer { hitTestPanel.orderOut(nil) }
+
+        XCTAssertFalse(OpenSelectionMonitor.floatingOwnWindowContains(point: CGPoint(x: 505, y: 105), in: [hitTestPanel]))
+        XCTAssertTrue(OpenSelectionMonitor.floatingOwnWindowContains(point: CGPoint(x: 600, y: 150), in: [hitTestPanel]))
+    }
+
     func testMonitorAppliesResolvedRuleGateBeforeRetrieval() async {
         let monitor = makeMonitor(
             rule: { _, _ in
