@@ -1,5 +1,5 @@
-import OpenSelectionCore
 import XCTest
+@testable import Core
 @testable import OpenClip
 
 @MainActor

@@ -323,7 +323,7 @@ internal struct PasteboardCopyEngine {
                 : session.isCancelled ? .copyBlocked
                 : authorizationFailure?() ?? (userCopyLanded ? .copyBlocked : (changeCount == initialChangeCount ? .timedOut : .noSelection))
             if status == .copyBlocked {
-                let reason: StaticToken = session.isCancelled ? "sessionCancelled"
+                let reason: DiagnosticEvent.StaticToken = session.isCancelled ? "sessionCancelled"
                     : userCopyLanded ? "userCopyLanded"
                     : "authorizationFailure"
                 SelectionTrace.emit(

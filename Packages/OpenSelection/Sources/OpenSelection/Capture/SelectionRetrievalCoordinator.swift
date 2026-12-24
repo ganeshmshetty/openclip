@@ -21,10 +21,10 @@ internal struct CopyEvidence: Sendable, Equatable {
         }
     }
 
-    let kind: EvidenceKind
+    let kind: DiagnosticEvent.EvidenceKind
     let strength: Strength
 
-    init(_ kind: EvidenceKind, _ strength: Strength) {
+    init(_ kind: DiagnosticEvent.EvidenceKind, _ strength: Strength) {
         self.kind = kind
         self.strength = strength
     }

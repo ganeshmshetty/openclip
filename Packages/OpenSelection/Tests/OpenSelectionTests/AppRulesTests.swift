@@ -79,6 +79,49 @@ final class AppRulesTests: XCTestCase {
         XCTAssertFalse(AppCatalog.isBrowser(bundleID: "com.apple.TextEdit"))
         XCTAssertFalse(AppCatalog.isBrowser(bundleID: nil))
         XCTAssertFalse(AppCatalog.isBrowser(bundleID: ""))
+        XCTAssertTrue(AppCatalog.isWebKitBrowser("com.apple.Safari"))
+        XCTAssertTrue(AppCatalog.isWebKitBrowser("com.kagi.kagimacOS"))
+        XCTAssertFalse(AppCatalog.isWebKitBrowser("com.google.Chrome"))
+    }
+
+    func testEngineForBundleURL() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("AppCatalogEngineTests-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+
+        let chromium = root.appendingPathComponent("Chromium.app")
+        try fm.createDirectory(
+            at: chromium.appendingPathComponent("Contents/Frameworks/Chromium Framework.framework/Versions/130.0.6723.58"),
+            withIntermediateDirectories: true
+        )
+        XCTAssertEqual(AppCatalog.engine(forBundleURL: chromium), .chromium)
+
+        let chromiumPlist = root.appendingPathComponent("ChromiumPlist.app")
+        try fm.createDirectory(at: chromiumPlist.appendingPathComponent("Contents"), withIntermediateDirectories: true)
+        let plistData = try PropertyListSerialization.data(
+            fromPropertyList: ["Chromium version": "130.0.0.0"],
+            format: .xml,
+            options: 0
+        )
+        try plistData.write(to: chromiumPlist.appendingPathComponent("Contents/Info.plist"))
+        XCTAssertEqual(AppCatalog.engine(forBundleURL: chromiumPlist), .chromium)
+
+        let electron = root.appendingPathComponent("Electron.app")
+        try fm.createDirectory(
+            at: electron.appendingPathComponent("Contents/Frameworks/Electron Framework.framework/Versions/A"),
+            withIntermediateDirectories: true
+        )
+        XCTAssertEqual(AppCatalog.engine(forBundleURL: electron), .other)
+
+        let gecko = root.appendingPathComponent("Gecko.app")
+        try fm.createDirectory(at: gecko.appendingPathComponent("Contents/Resources"), withIntermediateDirectories: true)
+        try Data().write(to: gecko.appendingPathComponent("Contents/Resources/omni.ja"))
+        XCTAssertEqual(AppCatalog.engine(forBundleURL: gecko), .gecko)
+
+        let geckoXUL = root.appendingPathComponent("GeckoXUL.app")
+        try fm.createDirectory(at: geckoXUL.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+        try Data().write(to: geckoXUL.appendingPathComponent("Contents/MacOS/XUL"))
+        XCTAssertEqual(AppCatalog.engine(forBundleURL: geckoXUL), .gecko)
     }
 
     func testDefaultExcludedBundleIDs() {
