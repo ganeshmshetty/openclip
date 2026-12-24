@@ -16,9 +16,18 @@ public final class CloudAPIProvider: AIProvider {
     /// Replacement for the system prompt's role and behavior rules (Settings → AI → System Prompt);
     /// nil uses the built-in text.
     public let customGuidelines: String?
+    private let transport: AIHTTPStreamTransport
 
-    public init(apiKey: String, model: String, serviceProvider: CloudServiceProvider = .openai, customBaseURL: String = "", customGuidelines: String? = nil) {
+    public init(
+        apiKey: String,
+        model: String,
+        serviceProvider: CloudServiceProvider = .openai,
+        customBaseURL: String = "",
+        customGuidelines: String? = nil,
+        transport: AIHTTPStreamTransport = .live
+    ) {
         self.customGuidelines = customGuidelines
+        self.transport = transport
         self.apiKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         let requestedModel = trimmedModel.isEmpty ? (serviceProvider.defaultModels.first ?? "gpt-6.1-terra") : trimmedModel
@@ -52,52 +61,46 @@ public final class CloudAPIProvider: AIProvider {
     }
 
     private func stream(systemPrompt systemInstruction: String, messages: [AIChatMessage]) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
-            guard !apiKey.isEmpty else {
-                continuation.finish(throwing: AIError.missingAPIKey)
-                return
-            }
+        guard !apiKey.isEmpty else {
+            return AsyncThrowingStream { $0.finish(throwing: AIError.missingAPIKey) }
+        }
 
-            let streamTask: Task<Void, Never>
+        let apiKey = self.apiKey
+        let model = self.model
+        let serviceProvider = self.serviceProvider
+        let baseURL = self.effectiveBaseURL
+        let transport = self.transport
+
+        return AIHTTPStreamTransport.makeStream { continuation in
             switch serviceProvider {
             case .anthropic:
-                streamTask = Task {
-                    do {
-                        for try await chunk in self.streamAnthropic(systemPrompt: systemInstruction, messages: messages) {
-                            continuation.yield(chunk)
-                        }
-                        AIRequestSupport.finishStream(continuation)
-                    } catch {
-                        continuation.finish(throwing: error)
-                    }
-                }
+                try await Self.streamAnthropic(
+                    apiKey: apiKey,
+                    model: model,
+                    baseURL: baseURL,
+                    systemPrompt: systemInstruction,
+                    messages: messages,
+                    transport: transport
+                ) { continuation.yield($0) }
             case .google:
-                streamTask = Task {
-                    do {
-                        for try await chunk in self.streamGemini(systemPrompt: systemInstruction, messages: messages) {
-                            continuation.yield(chunk)
-                        }
-                        AIRequestSupport.finishStream(continuation)
-                    } catch {
-                        continuation.finish(throwing: error)
-                    }
-                }
+                try await Self.streamGemini(
+                    apiKey: apiKey,
+                    model: model,
+                    baseURL: baseURL,
+                    systemPrompt: systemInstruction,
+                    messages: messages,
+                    transport: transport
+                ) { continuation.yield($0) }
             case .openai, .deepseek, .groq, .openrouter, .opencode, .opencodeGo, .mistral, .xai, .cerebras, .together, .fireworks, .custom:
-                let baseURL = effectiveBaseURL
-                streamTask = Task {
-                    do {
-                        for try await chunk in self.streamOpenAICompatible(systemPrompt: systemInstruction, messages: messages, baseURL: baseURL) {
-                            continuation.yield(chunk)
-                        }
-                        AIRequestSupport.finishStream(continuation)
-                    } catch {
-                        continuation.finish(throwing: error)
-                    }
-                }
-            }
-
-            continuation.onTermination = { _ in
-                streamTask.cancel()
+                try await Self.streamOpenAICompatible(
+                    apiKey: apiKey,
+                    model: model,
+                    serviceProvider: serviceProvider,
+                    baseURL: baseURL,
+                    systemPrompt: systemInstruction,
+                    messages: messages,
+                    transport: transport
+                ) { continuation.yield($0) }
             }
         }
     }
@@ -114,7 +117,7 @@ public final class CloudAPIProvider: AIProvider {
         Self.resolveBaseURL(provider: serviceProvider, customBaseURL: customBaseURL)
     }
 
-    private func isOpenAIReasoningModel(_ model: String) -> Bool {
+    nonisolated private static func isOpenAIReasoningModel(_ model: String, serviceProvider: CloudServiceProvider) -> Bool {
         guard serviceProvider == .openai else { return false }
         let lastComponent = model.split(separator: "/").last.map(String.init) ?? model
         let lower = lastComponent.lowercased()
@@ -122,9 +125,9 @@ public final class CloudAPIProvider: AIProvider {
     }
 
     /// OpenCode routes requests by conversation; Go rejects requests without the session header.
-    private static let openCodeSessionID = UUID().uuidString
+    nonisolated private static let openCodeSessionID = UUID().uuidString
 
-    private static func applyOpenCodeHeaders(to request: inout URLRequest, provider: CloudServiceProvider) {
+    nonisolated private static func applyOpenCodeHeaders(to request: inout URLRequest, provider: CloudServiceProvider) {
         guard provider == .opencode || provider == .opencodeGo else { return }
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
         request.setValue(openCodeSessionID, forHTTPHeaderField: "x-opencode-session")
@@ -133,140 +136,77 @@ public final class CloudAPIProvider: AIProvider {
 
     // MARK: - OpenAI-compatible chat completions
 
-    private func streamOpenAICompatible(systemPrompt: String, messages: [AIChatMessage], baseURL: String) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    let base = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
-                    let endpoint = "\(base)/chat/completions"
-                    guard let url = URL(string: endpoint) else {
-                        continuation.finish(throwing: AIError.invalidURL(endpoint))
-                        return
-                    }
-
-                    var request = URLRequest(url: url, timeoutInterval: AIRequestSupport.timeoutInterval)
-                    request.httpMethod = "POST"
-                    request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-                    Self.applyOpenCodeHeaders(to: &request, provider: serviceProvider)
-
-                    let systemRole = isOpenAIReasoningModel(model) ? "developer" : "system"
-                    let body = OpenAIChatRequest(
-                        model: model,
-                        messages: [.init(role: systemRole, content: systemPrompt)]
-                            + messages.map { .init(role: $0.role.rawValue, content: $0.content) },
-                        stream: true
-                    )
-                    request.httpBody = try JSONEncoder().encode(body)
-
-                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
-                    guard let http = response as? HTTPURLResponse else {
-                        continuation.finish(throwing: AIError.invalidResponse)
-                        return
-                    }
-                    guard http.statusCode == 200 else {
-                        var errorBytes = Data()
-                        for try await byte in bytes {
-                            errorBytes.append(byte)
-                            if errorBytes.count > 1024 { break }
-                        }
-                        let httpError = AIRequestSupport.httpErrorMessage(status: http.statusCode, data: errorBytes)
-                        Log.ai.error("OpenAI-compatible request failed: \(httpError.localizedDescription)")
-                        continuation.finish(throwing: httpError)
-                        return
-                    }
-
-                    struct StreamChunk: Decodable {
-                        struct Choice: Decodable {
-                            struct Delta: Decodable {
-                                let content: String?
-                            }
-                            let delta: Delta?
-                        }
-                        let choices: [Choice]?
-                    }
-
-                    let decoder = JSONDecoder()
-                    for try await line in bytes.lines {
-                        guard !Task.isCancelled else { break }
-                        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard trimmed.hasPrefix("data:") else { continue }
-                        let dataStr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
-                        if dataStr == "[DONE]" { break }
-                        guard let chunkData = dataStr.data(using: .utf8) else { continue }
-                        if let decoded = try? decoder.decode(StreamChunk.self, from: chunkData),
-                           let content = decoded.choices?.first?.delta?.content, !content.isEmpty {
-                            continuation.yield(content)
-                        }
-                    }
-                    AIRequestSupport.finishStream(continuation)
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { _ in
-                task.cancel()
-            }
+    nonisolated private static func streamOpenAICompatible(
+        apiKey: String,
+        model: String,
+        serviceProvider: CloudServiceProvider,
+        baseURL: String,
+        systemPrompt: String,
+        messages: [AIChatMessage],
+        transport: AIHTTPStreamTransport,
+        yieldText: (String) -> Void
+    ) async throws {
+        let base = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
+        let endpoint = "\(base)/chat/completions"
+        guard let url = URL(string: endpoint) else {
+            throw AIError.invalidURL(endpoint)
         }
+
+        var request = URLRequest(url: url, timeoutInterval: AIRequestSupport.timeoutInterval)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        applyOpenCodeHeaders(to: &request, provider: serviceProvider)
+
+        let systemRole = isOpenAIReasoningModel(model, serviceProvider: serviceProvider) ? "developer" : "system"
+        let body = OpenAIChatRequest(
+            model: model,
+            messages: [.init(role: systemRole, content: systemPrompt)]
+                + messages.map { .init(role: $0.role.rawValue, content: $0.content) },
+            stream: true
+        )
+        request.httpBody = try JSONEncoder().encode(body)
+
+        let response = try await transport.open(request)
+        try await AIHTTPStreamTransport.validateHTTP200(response, logContext: "OpenAI-compatible request")
+        try await AIHTTPStreamTransport.readOpenAICompatibleStream(response.lines(), yieldText: yieldText)
     }
 
     // MARK: - Anthropic Messages API
 
-    private func streamAnthropic(systemPrompt: String, messages: [AIChatMessage]) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    let base = effectiveBaseURL.hasSuffix("/") ? String(effectiveBaseURL.dropLast()) : effectiveBaseURL
-                    let endpoint = "\(base)/messages"
-                    guard let url = URL(string: endpoint) else {
-                        continuation.finish(throwing: AIError.invalidURL(endpoint))
-                        return
-                    }
-
-                    var request = URLRequest(url: url, timeoutInterval: AIRequestSupport.timeoutInterval)
-                    request.httpMethod = "POST"
-                    request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-                    request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-                    let body = AnthropicMessagesRequest(
-                        model: model,
-                        maxTokens: 4096,
-                        system: systemPrompt,
-                        messages: messages.map { .init(role: $0.role.rawValue, content: $0.content) },
-                        stream: true
-                    )
-                    request.httpBody = try JSONEncoder().encode(body)
-
-                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
-                    guard let http = response as? HTTPURLResponse else {
-                        continuation.finish(throwing: AIError.invalidResponse)
-                        return
-                    }
-                    guard http.statusCode == 200 else {
-                        var errorBytes = Data()
-                        for try await byte in bytes {
-                            errorBytes.append(byte)
-                            if errorBytes.count > 1024 { break }
-                        }
-                        let httpError = AIRequestSupport.httpErrorMessage(status: http.statusCode, data: errorBytes)
-                        Log.ai.error("Anthropic request failed: \(httpError.localizedDescription)")
-                        continuation.finish(throwing: httpError)
-                        return
-                    }
-
-                    try await Self.readAnthropicEvents(bytes.lines) { text in
-                        continuation.yield(text)
-                    }
-                    AIRequestSupport.finishStream(continuation)
-                } catch {
-                    continuation.finish(throwing: error)
-                }
-            }
-            continuation.onTermination = { _ in
-                task.cancel()
-            }
+    nonisolated private static func streamAnthropic(
+        apiKey: String,
+        model: String,
+        baseURL: String,
+        systemPrompt: String,
+        messages: [AIChatMessage],
+        transport: AIHTTPStreamTransport,
+        yieldText: (String) -> Void
+    ) async throws {
+        let base = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
+        let endpoint = "\(base)/messages"
+        guard let url = URL(string: endpoint) else {
+            throw AIError.invalidURL(endpoint)
         }
+
+        var request = URLRequest(url: url, timeoutInterval: AIRequestSupport.timeoutInterval)
+        request.httpMethod = "POST"
+        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        let body = AnthropicMessagesRequest(
+            model: model,
+            maxTokens: 4096,
+            system: systemPrompt,
+            messages: messages.map { .init(role: $0.role.rawValue, content: $0.content) },
+            stream: true
+        )
+        request.httpBody = try JSONEncoder().encode(body)
+
+        let response = try await transport.open(request)
+        try await AIHTTPStreamTransport.validateHTTP200(response, logContext: "Anthropic request")
+        try await readAnthropicEvents(response.lines(), yieldText: yieldText)
     }
 
     private struct AnthropicStreamEvent: Decodable {
@@ -280,16 +220,12 @@ public final class CloudAPIProvider: AIProvider {
 
     static func readAnthropicEvents<Lines: AsyncSequence>(
         _ lines: Lines,
+        isolation: isolated (any Actor)? = #isolation,
         yieldText: (String) -> Void
     ) async throws where Lines.Element == String {
         let decoder = JSONDecoder()
-        for try await line in lines {
-            try Task.checkCancellation()
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.hasPrefix("data:") else { continue }
-            let payload = trimmed.dropFirst(5).trimmingCharacters(in: .whitespacesAndNewlines)
-            if payload == "[DONE]" { break }
-            guard let event = try? decoder.decode(AnthropicStreamEvent.self, from: Data(payload.utf8)) else { continue }
+        try await AIHTTPStreamTransport.readSSEPayloads(lines, isolation: isolation) { payload in
+            guard let event = try? decoder.decode(AnthropicStreamEvent.self, from: Data(payload.utf8)) else { return }
             if event.type == "error" {
                 throw AIError.providerUnavailable(String(localized: "The AI provider interrupted the response. Try again."))
             }
@@ -301,66 +237,45 @@ public final class CloudAPIProvider: AIProvider {
 
     // MARK: - Google Gemini API
 
-    private func streamGemini(systemPrompt: String, messages: [AIChatMessage]) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
-                do {
-                    let base = effectiveBaseURL.hasSuffix("/") ? String(effectiveBaseURL.dropLast()) : effectiveBaseURL
-                    let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
-                    let endpoint = "\(base)/models/\(encodedModel):streamGenerateContent?alt=sse"
-                    guard let url = URL(string: endpoint) else {
-                        continuation.finish(throwing: AIError.invalidURL(endpoint))
-                        return
-                    }
+    nonisolated private static func streamGemini(
+        apiKey: String,
+        model: String,
+        baseURL: String,
+        systemPrompt: String,
+        messages: [AIChatMessage],
+        transport: AIHTTPStreamTransport,
+        yieldText: (String) -> Void
+    ) async throws {
+        let base = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
+        let encodedModel = model.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? model
+        let endpoint = "\(base)/models/\(encodedModel):streamGenerateContent?alt=sse"
+        guard let url = URL(string: endpoint) else {
+            throw AIError.invalidURL(endpoint)
+        }
 
-                    var request = URLRequest(url: url, timeoutInterval: AIRequestSupport.timeoutInterval)
-                    request.httpMethod = "POST"
-                    request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
-                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        var request = URLRequest(url: url, timeoutInterval: AIRequestSupport.timeoutInterval)
+        request.httpMethod = "POST"
+        request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-                    let body = GeminiChatRequest(
-                        systemInstruction: .init(parts: [.init(text: systemPrompt)]),
-                        contents: messages.map { .init(role: $0.role == .assistant ? "model" : "user", parts: [.init(text: $0.content)]) }
-                    )
-                    request.httpBody = try JSONEncoder().encode(body)
+        let body = GeminiChatRequest(
+            systemInstruction: .init(parts: [.init(text: systemPrompt)]),
+            contents: messages.map { .init(role: $0.role == .assistant ? "model" : "user", parts: [.init(text: $0.content)]) }
+        )
+        request.httpBody = try JSONEncoder().encode(body)
 
-                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
-                    guard let http = response as? HTTPURLResponse else {
-                        continuation.finish(throwing: AIError.invalidResponse)
-                        return
-                    }
-                    guard http.statusCode == 200 else {
-                        var errorBytes = Data()
-                        for try await byte in bytes {
-                            errorBytes.append(byte)
-                            if errorBytes.count > 1024 { break }
-                        }
-                        let httpError = AIRequestSupport.httpErrorMessage(status: http.statusCode, data: errorBytes)
-                        Log.ai.error("Gemini request failed: \(httpError.localizedDescription)")
-                        continuation.finish(throwing: httpError)
-                        return
-                    }
+        let response = try await transport.open(request)
+        try await AIHTTPStreamTransport.validateHTTP200(response, logContext: "Gemini request")
 
-                    let decoder = JSONDecoder()
-                    for try await line in bytes.lines {
-                        guard !Task.isCancelled else { break }
-                        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard trimmed.hasPrefix("data:") else { continue }
-                        let dataStr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard let chunkData = dataStr.data(using: .utf8) else { continue }
-                        if let decoded = try? decoder.decode(GeminiChatResponse.self, from: chunkData),
-                           let text = decoded.candidates?.first?.content?.parts?.first?.text, !text.isEmpty {
-                            continuation.yield(text)
-                        }
-                    }
-                    AIRequestSupport.finishStream(continuation)
-                } catch {
-                    continuation.finish(throwing: error)
-                }
+        let decoder = JSONDecoder()
+        try await AIHTTPStreamTransport.readSSEPayloads(response.lines()) { payload in
+            guard let chunkData = payload.data(using: .utf8),
+                  let decoded = try? decoder.decode(GeminiChatResponse.self, from: chunkData),
+                  let text = decoded.candidates?.first?.content?.parts?.first?.text,
+                  !text.isEmpty else {
+                return
             }
-            continuation.onTermination = { _ in
-                task.cancel()
-            }
+            yieldText(text)
         }
     }
 

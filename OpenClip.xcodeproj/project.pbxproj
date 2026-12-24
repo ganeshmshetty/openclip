@@ -334,6 +334,7 @@
 		A4E5C8D67CA65BB32559291A /* DefaultAppRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 074DF8EB3340407D7E993ED7 /* DefaultAppRules.swift */; };
 		A571B116559543251679E39F /* ExtensionManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 704D6BE45F2AF94603F2FA07 /* ExtensionManifest.swift */; };
 		A580D05C2847CE1E3838B371 /* QuickLookPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B9D14F126A7A6B0BAF69C1B /* QuickLookPresenter.swift */; };
+		A5ACF5970CF0CC638EE59BF4 /* AIHTTPStreamTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 240D28A1DD08A179E752137C /* AIHTTPStreamTransport.swift */; };
 		A652770546448411955ADD0E /* SettingsToolbarAccessories.swift in Sources */ = {isa = PBXBuildFile; fileRef = FE01BC94B28C281E99C97DDE /* SettingsToolbarAccessories.swift */; };
 		A66B18217019AD923D439C3E /* ExplicitSelectionTrigger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31674CB2C96E132EA70255C5 /* ExplicitSelectionTrigger.swift */; };
 		A68E3E6C2500AB9707C47DBD /* ActionChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 108E36CD124AAFD86FD11118 /* ActionChrome.swift */; };
@@ -625,6 +626,7 @@
 		20C4D27D498FCD6DFC9A9AB5 /* SettingsNavigationStack.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsNavigationStack.swift; sourceTree = "<group>"; };
 		21BC5F36101A0DE0E8903EDD /* ActionChromeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionChromeTests.swift; sourceTree = "<group>"; };
 		2270EB6437E6958485F18346 /* ActionSoundPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionSoundPolicy.swift; sourceTree = "<group>"; };
+		240D28A1DD08A179E752137C /* AIHTTPStreamTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIHTTPStreamTransport.swift; sourceTree = "<group>"; };
 		250FCC2706D32E4D7564603C /* DeepLinkRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeepLinkRouter.swift; sourceTree = "<group>"; };
 		2582277236A4342581920E66 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		26747E7621DE707FAC1645A5 /* AppleScriptAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleScriptAction.swift; sourceTree = "<group>"; };
@@ -1101,6 +1103,7 @@
 		0334C4BE1DC0DB7B6A7F6C57 /* Providers */ = {
 			isa = PBXGroup;
 			children = (
+				240D28A1DD08A179E752137C /* AIHTTPStreamTransport.swift */,
 				38E0B09A0FCBBCF4C67A0FFF /* AppleIntelligenceProvider.swift */,
 				2F38F3BCCF8CDF7BE3D3F35C /* CLIProvider.swift */,
 				04A301A4491F390FF1881828 /* CLIToolCatalog.swift */,
@@ -2423,6 +2426,7 @@
 				5217746177125684C4C0D562 /* AIConfigureForm.swift in Sources */,
 				E08ED28B83C178CDE6D30E2C /* AIConversation.swift in Sources */,
 				D4A6AFDA144AEA1F534D5516 /* AICustomActionBuilder.swift in Sources */,
+				A5ACF5970CF0CC638EE59BF4 /* AIHTTPStreamTransport.swift in Sources */,
 				15824AED38C85C502028BB5C /* AIPage.swift in Sources */,
 				D0D36E658373B46A93874A28 /* AIPresetModelSection.swift in Sources */,
 				C25FB276103A8CB85C7D2AE7 /* AIProvider.swift in Sources */,
