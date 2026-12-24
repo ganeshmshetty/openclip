@@ -29,11 +29,7 @@ private struct AXBox: @unchecked Sendable { let element: AXUIElement }
 internal final class CopyMenuProbe {
     private var cached: [pid_t: AXBox] = [:]
     private var inFlight: [pid_t: Task<CopyMenuState, Never>] = [:]
-    private let queue = DispatchQueue(
-        label: "com.openselection.copy-menu-probe",
-        qos: .userInitiated,
-        attributes: .concurrent
-    )
+    private let runner: AXDeadlineRunner
     nonisolated(unsafe) private var terminationObserver: (any NSObjectProtocol)?
 
     private let readEnabled: @Sendable (AXUIElement, TimeInterval) -> EnabledRead
@@ -55,6 +51,7 @@ internal final class CopyMenuProbe {
         }
     ) {
         self.maxConcurrent = maxConcurrent
+        self.runner = AXDeadlineRunner(label: "com.openselection.copy-menu-probe", maxConcurrent: maxConcurrent)
         self.readEnabled = readEnabled
         self.discover = discover
         terminationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -134,16 +131,6 @@ internal final class CopyMenuProbe {
         }
     }
 
-    private actor ConcurrencyGate {
-        private var inFlight = 0
-        func tryAcquire(limit: Int) -> Bool {
-            guard inFlight < limit else { return false }
-            inFlight += 1
-            return true
-        }
-        func release() { inFlight -= 1 }
-    }
-    private let gate = ConcurrencyGate()
     var maxConcurrent: Int
 
     func run<T: Sendable>(
@@ -151,23 +138,8 @@ internal final class CopyMenuProbe {
         fallback: T,
         _ work: @escaping @Sendable () -> T
     ) async -> T {
-        guard await gate.tryAcquire(limit: maxConcurrent) else {
-            return fallback
-        }
-        return await withCheckedContinuation { c in
-            let resume = OnceResume<T>()
-            let watchdog = TaskBox()
-            watchdog.set(Task {
-                try? await Task.sleep(nanoseconds: UInt64(hardLimit * 1_000_000_000))
-                resume.resume(c, with: fallback)
-            })
-            queue.async {
-                let result = work()
-                Task {
-                    await self.gate.release()
-                    if resume.resume(c, with: result) { watchdog.cancel() }
-                }
-            }
+        await runner.run(timeout: hardLimit, maxConcurrent: maxConcurrent, fallback: fallback) { _ in
+            work()
         }
     }
 }
