@@ -336,12 +336,13 @@ final class ShellProcessRunnerTests: XCTestCase {
         XCTAssertEqual(output.stderr.trimmingCharacters(in: .whitespacesAndNewlines), "screencapture: failed")
     }
 
+    @MainActor
     func testRunPreCancelledTaskThrowsWithoutLaunching() async throws {
         let tempDir = try makeTempDir(prefix: "openclip-run-precancel")
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let marker = tempDir.appendingPathComponent("ran")
 
-        let task = Task {
+        let task = Task { @MainActor in
             try await ShellProcessRunner.run(ShellProcessRunner.Invocation(
                 executableURL: URL(fileURLWithPath: "/bin/sh"),
                 arguments: ["-c", "touch '\(marker.path)'"],
