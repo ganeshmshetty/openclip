@@ -9,6 +9,7 @@
 import Foundation
 import JavaScriptCore
 import Core
+import OpenSelectionCore
 import AppKit
 
 /// Stateless facade over a URLSession, one JS run per call. `@unchecked Sendable`: only `let session`
@@ -1265,7 +1266,7 @@ public final class OpenClipJSHost: @unchecked Sendable {
         // Resolution order: configuration > toast > effects > string return > success.
         let effects = evaluation.effects
         let sourceID = request.context.selection.sourceApp.bundleID
-        let browserID = BrowserDetector.isBrowser(bundleIdentifier: sourceID) ? sourceID : nil
+        let browserID = BrowserClassifier.isBrowser(bundleIdentifier: sourceID) ? sourceID : nil
         let raw: ActionResult
         if let configuration = collected.configuration {
             raw = .openConfiguration(configuration)

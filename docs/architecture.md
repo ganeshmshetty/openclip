@@ -47,6 +47,7 @@ Each cross-cutting concern has one entry point; callers must not bypass it:
 | **Action construction** | `DefaultActionFactory` (`Sources/OpenClip/Platform/Extensions/`) | Implements `Core`'s `ActionFactory` protocol in the app target where runtimes live. |
 | **Side effects** | `ActionResultHandler` (`Sources/OpenClip/Platform/Effects/`) | Owns copy, paste, open URL, file preview/save, share services, and toasts. `PopupWindowController` handles windowing and input only. |
 | **Subprocesses** | `ShellProcessRunner` (`Sources/Core/Extensions/`) | All subprocess-spawning actions (`shell`, `scriptfile`, `applescript`, `shortcut`) and `CLIProvider` share its capture/streaming/throwing entry points, shared-deadline EOF pipe draining, and process-group/descendant watchdog. |
+| **Browsers** | `BrowserClassifier` (`OpenSelectionCore`) + `PlatformBrowserProbe` (`Sources/OpenClip/Platform/`) | `PlatformBrowserProbe` owns the single Launch Services adapter, snapshot, and invalidation path; `BrowserClassifier` owns classification, link-router patterns, and cached `Info.plist` / AppleScript metadata. `BrowserCatalog` and `BrowserTabOpener` consume that seam; `BrowserDetector` handles URL-routing policy only. |
 | **Logging** | `Log` (`Sources/Core/Log.swift`) | Never use `print()` (except CLI stdout in `AppDelegate`) or raw `Logger(...)`. See [`logging.md`](logging.md). |
 
 ## Hard invariants

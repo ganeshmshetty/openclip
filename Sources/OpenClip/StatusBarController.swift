@@ -7,6 +7,7 @@ import SwiftUI
 import Combine
 import Core
 import OpenSelection
+import OpenSelectionCore
 import KeyboardShortcuts
 
 @MainActor
@@ -324,7 +325,7 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
             cachedMenuURL = nil
             updateRootMenuDynamicItems()
             if documentURLProvider == nil, let app = currentTargetApp,
-               BrowserDetector.isBrowser(bundleIdentifier: app.bundleIdentifier) {
+               BrowserClassifier.isBrowser(bundleIdentifier: app.bundleIdentifier) {
                 menuURLRefreshTask?.cancel()
                 let pid = app.processIdentifier
                 menuURLRefreshTask = Task { @MainActor [weak self] in

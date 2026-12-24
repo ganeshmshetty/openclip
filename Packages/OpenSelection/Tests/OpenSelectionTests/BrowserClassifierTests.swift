@@ -221,4 +221,76 @@ final class BrowserClassifierTests: XCTestCase {
             CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
         )
     }
+
+    func testLinkRouterPatternsExcludeRoutersCaseInsensitively() throws {
+        for routerID in [
+            "com.sindresorhus.Velja",
+            "com.sindresorhus.velja",
+            "net.kassien.Finicky",
+            "com.choosyosx.Choosy",
+            "com.browserosaurus",
+            "app.openin.OpenIn"
+        ] {
+            XCTAssertTrue(BrowserClassifier.isLinkRouter(bundleIdentifier: routerID), routerID)
+            let bundle = try makeBundle(identifier: routerID)
+            XCTAssertNil(
+                BrowserClassifier.classify(
+                    bundleIdentifier: routerID,
+                    bundleURL: bundle,
+                    capabilities: BrowserCapabilities(
+                        htmlViewerBundleIDs: [routerID],
+                        httpsHandlerBundleIDs: [routerID]
+                    )
+                ),
+                "\(routerID) must not be classified as a web browser"
+            )
+        }
+        XCTAssertFalse(BrowserClassifier.isLinkRouter(bundleIdentifier: "com.apple.Safari"))
+        XCTAssertFalse(BrowserClassifier.isLinkRouter(bundleIdentifier: nil))
+    }
+
+    func testSupportsAppleScriptCachesMetadataAndSharesInvalidation() throws {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            var count = 0
+            func increment() { lock.lock(); count += 1; lock.unlock() }
+            var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+        }
+
+        let bundleID = "com.example.scriptable-browser"
+        let bundle = try makeBundle(identifier: bundleID)
+        try writeInfoPlist(["OSAScriptingDefinition": "Browser.sdef"], to: bundle)
+        let probeCalls = Counter()
+        BrowserClassifier.installProbe { identifier in
+            guard identifier == bundleID else { return nil }
+            probeCalls.increment()
+            return BrowserProbeResult(
+                bundleURL: bundle,
+                capabilities: BrowserCapabilities(
+                    htmlViewerBundleIDs: [bundleID],
+                    httpsHandlerBundleIDs: [bundleID]
+                )
+            )
+        }
+
+        XCTAssertTrue(BrowserClassifier.supportsAppleScript(bundleIdentifier: bundleID))
+        XCTAssertTrue(BrowserClassifier.supportsAppleScript(bundleIdentifier: bundleID))
+        XCTAssertTrue(BrowserClassifier.isBrowser(bundleIdentifier: bundleID))
+        XCTAssertEqual(probeCalls.value, 1, "metadata and identity must share one probe/plist read")
+
+        try writeInfoPlist([:], to: bundle)
+        BrowserClassifier.invalidateCache()
+        XCTAssertFalse(BrowserClassifier.supportsAppleScript(bundleIdentifier: bundleID))
+        XCTAssertEqual(probeCalls.value, 2)
+    }
+
+    func testAdvertisesAppleScriptAcceptsLegacyStringAndRejectsEmptyDefinition() {
+        XCTAssertTrue(BrowserClassifier.advertisesAppleScript(in: ["NSAppleScriptEnabled": true]))
+        XCTAssertTrue(BrowserClassifier.advertisesAppleScript(in: ["NSAppleScriptEnabled": "YES"]))
+        XCTAssertTrue(BrowserClassifier.advertisesAppleScript(in: ["NSAppleScriptEnabled": "yes"]))
+        XCTAssertTrue(BrowserClassifier.advertisesAppleScript(in: ["OSAScriptingDefinition": "App.sdef"]))
+        XCTAssertFalse(BrowserClassifier.advertisesAppleScript(in: ["OSAScriptingDefinition": ""]))
+        XCTAssertFalse(BrowserClassifier.advertisesAppleScript(in: ["NSAppleScriptEnabled": false]))
+        XCTAssertFalse(BrowserClassifier.advertisesAppleScript(in: [:]))
+    }
 }

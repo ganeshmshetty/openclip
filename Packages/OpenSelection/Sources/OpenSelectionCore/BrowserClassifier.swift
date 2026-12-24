@@ -46,8 +46,15 @@ public struct BrowserProbeResult: Sendable, Equatable {
 public typealias BrowserProbe = @Sendable (String) -> BrowserProbeResult?
 
 public enum BrowserClassifier {
-    private struct CachedIdentity: Sendable {
-        let identity: BrowserIdentity?
+    private struct BundleMetadata: Sendable, Equatable {
+        let declaresBrowsingWeb: Bool
+        let supportsAppleScript: Bool
+        let hasChromiumVersion: Bool
+    }
+
+    private struct CachedEntry: Sendable {
+        var identity: BrowserIdentity??
+        var metadata: BundleMetadata?
     }
 
     private static let safariPatterns: [String] = [
@@ -100,6 +107,15 @@ public enum BrowserClassifier {
         "dk.kildahl.cra.*"
     ]
 
+    /// Link-router utilities that can claim http(s) without hosting browser page content.
+    public static let linkRouterPatterns: [String] = [
+        "com.sindresorhus.Velja",
+        "net.kassien.Finicky",
+        "com.choosyosx.Choosy",
+        "com.browserosaurus",
+        "app.openin.*"
+    ]
+
     /// Apps that can claim http(s) and HTML handling without hosting browser page content.
     private static let nonBrowserPatterns: [String] = [
         "com.apple.Terminal",
@@ -113,15 +129,13 @@ public enum BrowserClassifier {
         "com.raphaelamorim.rio",
         "com.waveterm.terminal",
         "com.carnationsoftware.macwise",
-        "com.hegenberg.BetterTouchTool",
-        "com.sindresorhus.Velja",
-        "net.kassien.Finicky",
-        "com.choosyosx.Choosy",
-        "com.browserosaurus",
-        "app.openin.*"
-    ]
+        "com.hegenberg.BetterTouchTool"
+    ] + linkRouterPatterns
 
-    private static let cache = OSAllocatedUnfairLock<[String: CachedIdentity]>(initialState: [:])
+    private static let lowercasedLinkRouterPatterns = linkRouterPatterns.map { $0.lowercased() }
+    private static let lowercasedNonBrowserPatterns = nonBrowserPatterns.map { $0.lowercased() }
+
+    private static let cache = OSAllocatedUnfairLock<[String: CachedEntry]>(initialState: [:])
     private static let probeStorage = OSAllocatedUnfairLock<BrowserProbe?>(initialState: nil)
 
     /// Installs the host's Launch Services probe. OpenSelectionCore stays AppKit-free; the
@@ -138,25 +152,85 @@ public enum BrowserClassifier {
             return BrowserIdentity(bundleIdentifier: bundleIdentifier, engine: engine)
         }
         let key = bundleIdentifier.lowercased()
-        if let cached = cache.withLock({ $0[key] }) {
-            return cached.identity
+        if let cached = cache.withLock({ $0[key]?.identity }) {
+            return cached
         }
         guard let probe = probeStorage.withLock({ $0 }),
               let result = probe(bundleIdentifier) else {
-            cache.withLock { $0[key] = CachedIdentity(identity: nil) }
+            cache.withLock { storage in
+                var entry = storage[key] ?? CachedEntry()
+                entry.identity = .some(nil)
+                storage[key] = entry
+            }
             return nil
         }
+        let metadata = bundleMetadata(for: result.bundleURL)
         let identity = classify(
             bundleIdentifier: bundleIdentifier,
             bundleURL: result.bundleURL,
-            capabilities: result.capabilities
+            capabilities: result.capabilities,
+            metadata: metadata
         )
-        cache.withLock { $0[key] = CachedIdentity(identity: identity) }
+        cache.withLock { storage in
+            var entry = storage[key] ?? CachedEntry()
+            entry.identity = .some(identity)
+            entry.metadata = metadata
+            storage[key] = entry
+        }
         return identity
     }
 
     public static func isBrowser(bundleIdentifier: String?) -> Bool {
         identity(forBundleIdentifier: bundleIdentifier) != nil
+    }
+
+    public static func isLinkRouter(bundleIdentifier: String?) -> Bool {
+        guard let bundleIdentifier = normalized(bundleIdentifier)?.lowercased() else { return false }
+        return AppCatalog.matchesAny(lowercasedLinkRouterPatterns, bundleID: bundleIdentifier)
+    }
+
+    public static func supportsAppleScript(bundleIdentifier: String?) -> Bool {
+        guard let bundleIdentifier = normalized(bundleIdentifier) else { return false }
+        let key = bundleIdentifier.lowercased()
+        if let metadata = cache.withLock({ $0[key]?.metadata }) {
+            return metadata.supportsAppleScript
+        }
+        guard let probe = probeStorage.withLock({ $0 }),
+              let result = probe(bundleIdentifier) else {
+            return false
+        }
+        let metadata = bundleMetadata(for: result.bundleURL)
+        cache.withLock { storage in
+            var entry = storage[key] ?? CachedEntry()
+            entry.metadata = metadata
+            if entry.identity == nil {
+                if let engine = staticEngine(for: bundleIdentifier) {
+                    entry.identity = .some(BrowserIdentity(bundleIdentifier: bundleIdentifier, engine: engine))
+                } else {
+                    entry.identity = .some(classify(
+                        bundleIdentifier: bundleIdentifier,
+                        bundleURL: result.bundleURL,
+                        capabilities: result.capabilities,
+                        metadata: metadata
+                    ))
+                }
+            }
+            storage[key] = entry
+        }
+        return metadata.supportsAppleScript
+    }
+
+    public static func advertisesAppleScript(in info: [String: Any]) -> Bool {
+        if let enabled = info["NSAppleScriptEnabled"] as? Bool, enabled { return true }
+        if let enabled = info["NSAppleScriptEnabled"] as? String,
+           enabled.caseInsensitiveCompare("YES") == .orderedSame {
+            return true
+        }
+        if let definition = info["OSAScriptingDefinition"] as? String,
+           !definition.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return true
+        }
+        return false
     }
 
     public static func engine(forBundleIdentifier bundleIdentifier: String?) -> BrowserEngine? {
@@ -175,11 +249,10 @@ public enum BrowserClassifier {
     /// `XUL`; Chromium-family bundles ship a framework with a 4-part version directory, while
     /// Electron bundles use `Versions/A`.
     public static func engine(forBundleURL bundleURL: URL) -> BrowserEngine {
-        engine(forBundleURL: bundleURL, infoDictionary: infoDictionary(for: bundleURL))
+        engine(forBundleURL: bundleURL, metadata: bundleMetadata(for: bundleURL))
     }
 
-    /// Clears dynamic classification results; installProbe also refreshes the platform capability
-    /// cache when the host needs to pick up a newly installed browser.
+    /// Clears dynamic classification and cached bundle metadata.
     public static func invalidateCache() {
         cache.withLock { $0.removeAll(keepingCapacity: true) }
     }
@@ -191,29 +264,40 @@ public enum BrowserClassifier {
         bundleURL: URL,
         capabilities: BrowserCapabilities
     ) -> BrowserIdentity? {
+        classify(
+            bundleIdentifier: bundleIdentifier,
+            bundleURL: bundleURL,
+            capabilities: capabilities,
+            metadata: bundleMetadata(for: bundleURL)
+        )
+    }
+
+    private static func classify(
+        bundleIdentifier: String,
+        bundleURL: URL,
+        capabilities: BrowserCapabilities,
+        metadata: BundleMetadata
+    ) -> BrowserIdentity? {
         let normalizedID = bundleIdentifier.lowercased()
-        guard !AppCatalog.matchesAny(nonBrowserPatterns, bundleID: normalizedID) else { return nil }
+        guard !AppCatalog.matchesAny(lowercasedNonBrowserPatterns, bundleID: normalizedID) else { return nil }
         guard capabilities.httpsHandlerBundleIDs.contains(normalizedID) else { return nil }
-        let info = infoDictionary(for: bundleURL)
-        let declaresBrowsingWeb = (info?["NSUserActivityTypes"] as? [String])?
-            .contains("NSUserActivityTypeBrowsingWeb") ?? false
-        guard capabilities.htmlViewerBundleIDs.contains(normalizedID) || declaresBrowsingWeb else {
+        guard capabilities.htmlViewerBundleIDs.contains(normalizedID) || metadata.declaresBrowsingWeb else {
             return nil
         }
         return BrowserIdentity(
             bundleIdentifier: bundleIdentifier,
-            engine: engine(forBundleURL: bundleURL, infoDictionary: info)
+            engine: engine(forBundleURL: bundleURL, metadata: metadata)
         )
     }
 
-    private static func engine(forBundleURL bundleURL: URL, infoDictionary: [String: Any]?) -> BrowserEngine {
+    private static func engine(forBundleURL bundleURL: URL, metadata: BundleMetadata) -> BrowserEngine {
         let contents = bundleURL.appendingPathComponent("Contents", isDirectory: true)
         let fileManager = FileManager.default
         if fileManager.fileExists(atPath: contents.appendingPathComponent("Resources/omni.ja").path)
             || fileManager.fileExists(atPath: contents.appendingPathComponent("MacOS/XUL").path) {
             return .gecko
         }
-        if let info = infoDictionary, info["Chromium version"] is String {
+        if metadata.hasChromiumVersion {
             return .chromium
         }
         if hasChromiumFrameworkLayout(in: contents, fileManager: fileManager) {
@@ -258,6 +342,19 @@ public enum BrowserClassifier {
         return nil
     }
 
+    private static func bundleMetadata(for bundleURL: URL) -> BundleMetadata {
+        guard let info = infoDictionary(for: bundleURL) else {
+            return BundleMetadata(declaresBrowsingWeb: false, supportsAppleScript: false, hasChromiumVersion: false)
+        }
+        let declaresBrowsingWeb = (info["NSUserActivityTypes"] as? [String])?
+            .contains("NSUserActivityTypeBrowsingWeb") ?? false
+        return BundleMetadata(
+            declaresBrowsingWeb: declaresBrowsingWeb,
+            supportsAppleScript: advertisesAppleScript(in: info),
+            hasChromiumVersion: info["Chromium version"] is String
+        )
+    }
+
     private static func infoDictionary(for bundleURL: URL) -> [String: Any]? {
         let plistURL = bundleURL.appendingPathComponent("Contents/Info.plist")
         guard let data = try? Data(contentsOf: plistURL) else { return nil }
@@ -284,7 +381,11 @@ public enum BrowserClassifier {
     }
 
     static func setCachedIdentityForTesting(_ identity: BrowserIdentity?, for bundleIdentifier: String) {
-        cache.withLock { $0[bundleIdentifier.lowercased()] = CachedIdentity(identity: identity) }
+        cache.withLock { storage in
+            var entry = storage[bundleIdentifier.lowercased()] ?? CachedEntry()
+            entry.identity = .some(identity)
+            storage[bundleIdentifier.lowercased()] = entry
+        }
     }
 
     static func removeCachedIdentityForTesting(_ bundleIdentifier: String) {
