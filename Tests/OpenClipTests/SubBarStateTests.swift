@@ -220,7 +220,7 @@ final class SubBarStateTests: XCTestCase {
     }
 
     @MainActor
-    func testSubBarControllerReusesHostingViewAndClearsGroupStateAcrossHideShow() async throws {
+    func testSubBarControllerReplacesHostingViewAndClearsGroupStateAcrossHideShow() async throws {
         let settings = MemorySettingsStore()
         settings.set(.popupPageSize, value: 2)
         let modeStore = PopupModeStore()
@@ -285,10 +285,10 @@ final class SubBarStateTests: XCTestCase {
 
         controller.hide()
         XCTAssertNil(controller.activeState)
-        XCTAssertTrue(controller.panel.contentView === hosting, "hide must keep the persistent sub-bar hosting view")
+        XCTAssertNil(controller.panel.contentView, "hide must detach the sub-bar hosting view")
 
         show(secondGroup, secondChildren)
-        XCTAssertTrue(controller.panel.contentView === hosting, "show must reuse the persistent sub-bar hosting view")
+        XCTAssertTrue(controller.panel.contentView !== hosting, "show must create a fresh sub-bar hosting view")
         XCTAssertEqual(controller.activeState?.groupID, secondGroup.id)
         XCTAssertEqual(controller.activeState?.subActionIDs, secondChildren.map(\.id))
         XCTAssertEqual(modeStore.subBarNavigationLayout.groupID, secondGroup.id)

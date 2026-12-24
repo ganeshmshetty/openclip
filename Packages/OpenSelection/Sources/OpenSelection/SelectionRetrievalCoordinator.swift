@@ -92,22 +92,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
     package typealias MenuPress = @Sendable (AXUIElement?) -> Void
     package typealias ScriptRunner = @Sendable (String) async throws -> String
 
-    private static let axInspectQueue = DispatchQueue(
-        label: "com.openselection.ax-inspect",
-        qos: .userInitiated,
-        attributes: .concurrent
-    )
-
-    private actor InspectConcurrencyGate {
-        private var inFlight = 0
-        func tryAcquire(limit: Int) -> Bool {
-            guard inFlight < limit else { return false }
-            inFlight += 1
-            return true
-        }
-        func release() { inFlight -= 1 }
-    }
-    private static let inspectGate = InspectConcurrencyGate()
+    private static let inspectRunner = AXDeadlineRunner(label: "com.openselection.ax-inspect")
 
     package let configuration: InternalConfiguration
     private let inspect: TargetProvider
@@ -1024,35 +1009,26 @@ package struct SelectionRetrievalCoordinator: Sendable {
         let phaseStart = trace?.elapsedMicros ?? 0
         trace?.addMetric("axInspects")
         defer { if let trace { trace.addMetric("axInspectMicros", trace.elapsedMicros - phaseStart) } }
-        guard await Self.inspectGate.tryAcquire(limit: configuration.axMaxConcurrentInspects) else {
-            trace?.recordReadStatus(.busy)
-            trace?.log(.warning, .ax, "inspect concurrency cap reached")
-            return nil
-        }
         let inspect = self.inspect
         let timeoutSeconds = self.configuration.axReadTimeout
-        let deadline = AXDeadlineRunner.deadline(after: timeoutSeconds)
-        return await withCheckedContinuation { (continuation: CheckedContinuation<AXElementInspector.Target?, Never>) in
-            let resume = OnceResume<AXElementInspector.Target?>()
-            let timeout = TaskBox()
-
-            timeout.set(Task {
-                try? await Task.sleep(nanoseconds: UInt64(timeoutSeconds * 1_000_000_000))
-                if resume.resume(continuation, with: nil, beforeResume: { trace?.recordReadStatus(.timedOut) }) {
-                    trace?.log(.warning, .ax, "ax inspect deadline exceeded", fields: [
-                        "timeoutMicros": .micros(UInt32(timeoutSeconds * 1_000_000))
-                    ])
-                }
-            })
-
-            Self.axInspectQueue.async {
-                let target = inspect(deadline, trace)
-                Task {
-                    await Self.inspectGate.release()
-                    if resume.resume(continuation, with: target) { timeout.cancel() }
-                }
+        return await Self.inspectRunner.run(
+            timeout: timeoutSeconds,
+            maxConcurrent: configuration.axMaxConcurrentInspects,
+            fallback: nil,
+            onSaturated: {
+                trace?.recordReadStatus(.busy)
+                trace?.log(.warning, .ax, "inspect concurrency cap reached")
+            },
+            onTimeout: {
+                trace?.recordReadStatus(.timedOut)
+                trace?.log(.warning, .ax, "ax inspect deadline exceeded", fields: [
+                    "timeoutMicros": .micros(UInt32(timeoutSeconds * 1_000_000))
+                ])
+            },
+            work: { deadline in
+                inspect(deadline, trace)
             }
-        }
+        )
     }
 
     private static func pressCopyMenuWithWatchdog(
@@ -1062,32 +1038,20 @@ package struct SelectionRetrievalCoordinator: Sendable {
         maxConcurrent: Int,
         trace: SelectionTrace?
     ) async {
-        guard await inspectGate.tryAcquire(limit: maxConcurrent) else {
-            return
-        }
-
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let resume = OnceResume<Void>()
-            let watchdog = TaskBox()
-
-            watchdog.set(Task {
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                if resume.resume(continuation, with: ()) {
-                    trace?.log(.warning, .ax, "menu press deadline exceeded", fields: [
-                        "timeoutMicros": .micros(UInt32(timeout * 1_000_000))
-                    ])
-                }
-            })
-
-            nonisolated(unsafe) let element = app
-            axInspectQueue.async {
+        nonisolated(unsafe) let element = app
+        await inspectRunner.run(
+            timeout: timeout,
+            maxConcurrent: maxConcurrent,
+            fallback: (),
+            onTimeout: {
+                trace?.log(.warning, .ax, "menu press deadline exceeded", fields: [
+                    "timeoutMicros": .micros(UInt32(timeout * 1_000_000))
+                ])
+            },
+            work: { _ in
                 press(element)
-                Task {
-                    await inspectGate.release()
-                    if resume.resume(continuation, with: ()) { watchdog.cancel() }
-                }
             }
-        }
+        )
     }
 
     // MARK: - Utilities
