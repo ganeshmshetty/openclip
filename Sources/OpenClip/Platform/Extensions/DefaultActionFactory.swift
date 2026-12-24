@@ -135,45 +135,53 @@ public final class DefaultActionFactory: ActionFactory, Sendable {
         return result
     }
 
-    /// Wraps `action` per manifest metadata. `menuRelevance` stays outermost so RelevanceProviding surfaces on the registered action.
+    /// Wraps `action` in at most one `DecoratedAction` when any manifest decoration is declared.
     private func decorate(_ action: any Action, metadata: ExtensionActionMetadata, manifest: ExtensionMetadata, directoryURL: URL) -> any Action {
         var result = action
         if metadata.captureRtf == true || metadata.captureHtml == true {
             result = RichInputAction(base: result, captureRtf: metadata.captureRtf == true,
                                      captureHtml: metadata.captureHtml == true, capture: captureRichSelection)
         }
-        result = applyPredicate(to: result, metadata: metadata, manifest: manifest, directoryURL: directoryURL)
         let declaredKeywords = (metadata.keywords ?? []) + (manifest.keywords ?? [])
-        if !declaredKeywords.isEmpty {
-            result = KeywordDecoratedAction(base: result, keywords: declaredKeywords)
+        let keywordsOverride: [String]? = declaredKeywords.isEmpty ? nil : declaredKeywords
+        let deliveryOverride = delivery(from: metadata)
+        let menuRelevanceRegex = metadata.menuRelevance.flatMap { $0.isEmpty ? nil : $0 }
+        let predicateSpec = visibilityPredicateSpec(metadata: metadata, manifest: manifest, directoryURL: directoryURL)
+        guard keywordsOverride != nil || deliveryOverride != nil || menuRelevanceRegex != nil || predicateSpec != nil else {
+            return result
         }
-        if let delivery = delivery(from: metadata) {
-            result = DeliveryDecoratedAction(base: result, delivery: delivery)
-        }
-        if metadata.menuRelevance != nil {
-            result = MenuDecoratedAction(
-                base: result,
-                menuRelevanceRegex: metadata.menuRelevance
-            )
-        }
-        return result
+        return DecoratedAction(
+            base: result,
+            keywordsOverride: keywordsOverride,
+            deliveryOverride: deliveryOverride,
+            menuRelevanceRegex: menuRelevanceRegex,
+            visibilityPredicate: predicateSpec
+        )
     }
 
-    /// Adds the optional `requirements.predicate` gate inside the other decorators so menu relevance and
-    /// delivery still surface on the registered action.
     private func applyPredicate(
         to action: any Action,
         metadata: ExtensionActionMetadata,
         manifest: ExtensionMetadata,
         directoryURL: URL
     ) -> any Action {
-        guard let predicatePath = metadata.requirements?.predicate,
-              !predicatePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+        guard let spec = visibilityPredicateSpec(metadata: metadata, manifest: manifest, directoryURL: directoryURL) else {
             return action
         }
+        return DecoratedAction(base: action, visibilityPredicate: spec)
+    }
+
+    private func visibilityPredicateSpec(
+        metadata: ExtensionActionMetadata,
+        manifest: ExtensionMetadata,
+        directoryURL: URL
+    ) -> VisibilityPredicateSpec? {
+        guard let predicatePath = metadata.requirements?.predicate,
+              !predicatePath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
         let rules = ExtensionActionRules(requirements: metadata.requirements, legacyRegex: metadata.regex)
-        return PredicateDecoratedAction(
-            base: action,
+        return VisibilityPredicateSpec(
             rules: rules,
             predicatePath: predicatePath,
             packageRoot: directoryURL,

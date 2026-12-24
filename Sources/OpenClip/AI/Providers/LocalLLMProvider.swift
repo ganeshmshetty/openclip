@@ -78,9 +78,17 @@ public final class LocalLLMProvider: AIProvider {
     /// Replacement for the system prompt's role and behavior rules (Settings → AI → System Prompt);
     /// nil uses the built-in text.
     public let customGuidelines: String?
+    private let transport: AIHTTPStreamTransport
 
-    public init(baseURL: String, model: String, disableThinking: Bool = false, customGuidelines: String? = nil) {
+    public init(
+        baseURL: String,
+        model: String,
+        disableThinking: Bool = false,
+        customGuidelines: String? = nil,
+        transport: AIHTTPStreamTransport = .live
+    ) {
         self.customGuidelines = customGuidelines
+        self.transport = transport
         self.baseURL = AIRequestSupport.normalizedBaseURL(baseURL, fallback: "http://localhost:1234/v1")
         let trimmedModel = model.trimmingCharacters(in: .whitespacesAndNewlines)
         self.model = trimmedModel.isEmpty ? "default" : trimmedModel
@@ -107,131 +115,84 @@ public final class LocalLLMProvider: AIProvider {
     }
 
     private func stream(systemInstruction: String, messages: [AIChatMessage]) -> AsyncThrowingStream<String, Error> {
-        AsyncThrowingStream { continuation in
-            let task = Task {
+        let baseURL = self.baseURL
+        let model = self.model
+        let disableThinking = self.disableThinking
+        let transport = self.transport
+
+        return AIHTTPStreamTransport.makeStream { continuation in
+            if let chatURL = Self.resolveChatCompletionsURL(baseURL: baseURL) {
                 do {
-
-                    // 1. Try standard OpenAI-compatible /chat/completions endpoint
-                    let chatURL = Self.resolveChatCompletionsURL(baseURL: baseURL)
-                    if let chatURL {
-                        do {
-                            var request = URLRequest(url: chatURL, timeoutInterval: AIRequestSupport.timeoutInterval)
-                            request.httpMethod = "POST"
-                            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-                            let body = OpenAIChatRequest(
-                                model: model,
-                                messages: [.init(role: "system", content: systemInstruction)]
-                                    + messages.map { .init(role: $0.role.rawValue, content: $0.content) },
-                                stream: true,
-                                reasoningEffort: disableThinking ? "none" : nil
-                            )
-                            request.httpBody = try JSONEncoder().encode(body)
-
-                            let (bytes, response) = try await URLSession.shared.bytes(for: request)
-                            if let http = response as? HTTPURLResponse, http.statusCode == 200 {
-                                struct StreamChunk: Decodable {
-                                    struct Choice: Decodable {
-                                        struct Delta: Decodable {
-                                            let content: String?
-                                        }
-                                        let delta: Delta?
-                                    }
-                                    let choices: [Choice]?
-                                }
-
-                                let decoder = JSONDecoder()
-                                for try await line in bytes.lines {
-                                    guard !Task.isCancelled else { break }
-                                    let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    guard trimmed.hasPrefix("data:") else { continue }
-                                    let dataStr = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
-                                    if dataStr == "[DONE]" { break }
-                                    guard let chunkData = dataStr.data(using: .utf8) else { continue }
-                                    if let decoded = try? decoder.decode(StreamChunk.self, from: chunkData),
-                                       let content = decoded.choices?.first?.delta?.content, !content.isEmpty {
-                                        continuation.yield(content)
-                                    }
-                                }
-                                AIRequestSupport.finishStream(continuation)
-                                return
-                            }
-                        } catch {
-                            // If cancellation, rethrow
-                            if Task.isCancelled { throw error }
-                            Log.ai.debug("OpenAI-compatible chat completion failed on \(chatURL.absoluteString); trying Ollama native fallback: \(error.localizedDescription)")
-                        }
-                    }
-
-                    // 2. Fallback to native Ollama /api/generate endpoint if chat completions unavailable
-                    let ollamaURL = Self.resolveOllamaGenerateURL(baseURL: baseURL)
-                    guard let ollamaURL else {
-                        continuation.finish(throwing: AIError.invalidURL(baseURL))
-                        return
-                    }
-
-                    let fullPrompt = ([systemInstruction] + messages.map(\.content)).joined(separator: "\n\n")
-                    var request = URLRequest(url: ollamaURL, timeoutInterval: AIRequestSupport.timeoutInterval)
+                    var request = URLRequest(url: chatURL, timeoutInterval: AIRequestSupport.timeoutInterval)
                     request.httpMethod = "POST"
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-                    struct OllamaGenerateRequest: Encodable {
-                        let model: String
-                        let prompt: String
-                        let stream: Bool
-                        let think: Bool?
-                    }
-                    struct OllamaGenerateResponse: Decodable {
-                        let response: String?
-                        let done: Bool?
-                    }
-
-                    let body = OllamaGenerateRequest(
+                    let body = OpenAIChatRequest(
                         model: model,
-                        prompt: fullPrompt,
+                        messages: [.init(role: "system", content: systemInstruction)]
+                            + messages.map { .init(role: $0.role.rawValue, content: $0.content) },
                         stream: true,
-                        think: disableThinking ? false : nil
+                        reasoningEffort: disableThinking ? "none" : nil
                     )
                     request.httpBody = try JSONEncoder().encode(body)
 
-                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
-                    guard let http = response as? HTTPURLResponse else {
-                        continuation.finish(throwing: AIError.invalidResponse)
+                    let response = try await transport.open(request)
+                    if response.isHTTP, response.statusCode == 200 {
+                        try await AIHTTPStreamTransport.readOpenAICompatibleStream(response.lines()) {
+                            continuation.yield($0)
+                        }
                         return
                     }
-                    guard http.statusCode == 200 else {
-                        var errorBytes = Data()
-                        for try await byte in bytes {
-                            errorBytes.append(byte)
-                            if errorBytes.count > 1024 { break }
-                        }
-                        let httpError = AIRequestSupport.httpErrorMessage(status: http.statusCode, data: errorBytes)
-                        Log.ai.error("Local LLM request failed: \(httpError.localizedDescription)")
-                        continuation.finish(throwing: httpError)
-                        return
-                    }
-
-                    let decoder = JSONDecoder()
-                    for try await line in bytes.lines {
-                        guard !Task.isCancelled else { break }
-                        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty, let lineData = trimmed.data(using: .utf8) else { continue }
-                        if let decoded = try? decoder.decode(OllamaGenerateResponse.self, from: lineData) {
-                            if let chunk = decoded.response, !chunk.isEmpty {
-                                continuation.yield(chunk)
-                            }
-                            if decoded.done == true {
-                                break
-                            }
-                        }
-                    }
-                    AIRequestSupport.finishStream(continuation)
                 } catch {
-                    continuation.finish(throwing: error)
+                    if Task.isCancelled || error is CancellationError { throw error }
+                    Log.ai.debug("OpenAI-compatible chat completion failed on \(chatURL.absoluteString); trying Ollama native fallback: \(error.localizedDescription)")
                 }
             }
-            continuation.onTermination = { _ in
-                task.cancel()
+
+            guard let ollamaURL = Self.resolveOllamaGenerateURL(baseURL: baseURL) else {
+                throw AIError.invalidURL(baseURL)
+            }
+
+            let fullPrompt = ([systemInstruction] + messages.map(\.content)).joined(separator: "\n\n")
+            var request = URLRequest(url: ollamaURL, timeoutInterval: AIRequestSupport.timeoutInterval)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+            struct OllamaGenerateRequest: Encodable {
+                let model: String
+                let prompt: String
+                let stream: Bool
+                let think: Bool?
+            }
+            struct OllamaGenerateResponse: Decodable {
+                let response: String?
+                let done: Bool?
+            }
+
+            let body = OllamaGenerateRequest(
+                model: model,
+                prompt: fullPrompt,
+                stream: true,
+                think: disableThinking ? false : nil
+            )
+            request.httpBody = try JSONEncoder().encode(body)
+
+            let response = try await transport.open(request)
+            try await AIHTTPStreamTransport.validateHTTP200(response, logContext: "Local LLM request")
+
+            let decoder = JSONDecoder()
+            for try await line in response.lines() {
+                try Task.checkCancellation()
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, let lineData = trimmed.data(using: .utf8) else { continue }
+                if let decoded = try? decoder.decode(OllamaGenerateResponse.self, from: lineData) {
+                    if let chunk = decoded.response, !chunk.isEmpty {
+                        continuation.yield(chunk)
+                    }
+                    if decoded.done == true {
+                        break
+                    }
+                }
             }
         }
     }
@@ -290,7 +251,7 @@ public final class LocalLLMProvider: AIProvider {
         throw AIError.invalidResponse
     }
 
-    private static func resolveChatCompletionsURL(baseURL: String) -> URL? {
+    nonisolated private static func resolveChatCompletionsURL(baseURL: String) -> URL? {
         let trimmed = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
         if trimmed.hasSuffix("/v1") {
             return URL(string: "\(trimmed)/chat/completions")
@@ -306,7 +267,7 @@ public final class LocalLLMProvider: AIProvider {
         return URL(string: "\(trimmed)/v1/models") ?? URL(string: "\(trimmed)/models")
     }
 
-    private static func resolveOllamaGenerateURL(baseURL: String) -> URL? {
+    nonisolated private static func resolveOllamaGenerateURL(baseURL: String) -> URL? {
         let trimmed = baseURL.hasSuffix("/") ? String(baseURL.dropLast()) : baseURL
         let root = trimmed.replacingOccurrences(of: "/v1", with: "")
         return URL(string: "\(root)/api/generate")

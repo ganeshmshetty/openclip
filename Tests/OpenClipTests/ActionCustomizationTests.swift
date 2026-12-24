@@ -120,32 +120,31 @@ final class ActionCustomizationTests: XCTestCase {
         XCTAssertEqual(manager.tableIcon(for: customAction), .symbol("leaf.fill"))
 
         // Decorated with delivery (e.g. toast / secondary)
-        let deliveryDecorated = DeliveryDecoratedAction(
+        let deliveryDecorated = DecoratedAction(
             base: customAction,
-            delivery: ActionDelivery(primaryToast: StatusFeedback(message: "Done", style: .success))
+            deliveryOverride: ActionDelivery(primaryToast: StatusFeedback(message: "Done", style: .success))
         )
         XCTAssertEqual(manager.tableIcon(for: deliveryDecorated), .symbol("leaf.fill"))
 
         // Decorated with keywords
-        let keywordDecorated = KeywordDecoratedAction(
+        let keywordDecorated = DecoratedAction(
             base: customAction,
-            keywords: ["lookup", "search"]
+            keywordsOverride: ["lookup", "search"]
         )
         XCTAssertEqual(manager.tableIcon(for: keywordDecorated), .symbol("leaf.fill"))
 
         // Decorated with menu relevance
-        let menuDecorated = MenuDecoratedAction(
+        let menuDecorated = DecoratedAction(
             base: customAction,
             menuRelevanceRegex: ".*"
         )
         XCTAssertEqual(manager.tableIcon(for: menuDecorated), .symbol("leaf.fill"))
 
-        // Multi-nested decorations (as produced by DefaultActionFactory.decorate)
-        let multiDecorated = MenuDecoratedAction(
-            base: DeliveryDecoratedAction(
-                base: KeywordDecoratedAction(base: customAction, keywords: ["leafy"]),
-                delivery: ActionDelivery(primaryToast: StatusFeedback(message: "Looked up", style: .success))
-            ),
+        // Combined decorations (as produced by DefaultActionFactory.decorate)
+        let multiDecorated = DecoratedAction(
+            base: customAction,
+            keywordsOverride: ["leafy"],
+            deliveryOverride: ActionDelivery(primaryToast: StatusFeedback(message: "Looked up", style: .success)),
             menuRelevanceRegex: ".*"
         )
         XCTAssertEqual(manager.tableIcon(for: multiDecorated), .symbol("leaf.fill"))
@@ -157,9 +156,9 @@ final class ActionCustomizationTests: XCTestCase {
             icon: .symbol("globe"),
             urlTemplate: "https://example.com"
         )
-        let decoratedURLAction = DeliveryDecoratedAction(
+        let decoratedURLAction = DecoratedAction(
             base: urlAction,
-            delivery: ActionDelivery(primaryToast: StatusFeedback(message: "Translating", style: .info))
+            deliveryOverride: ActionDelivery(primaryToast: StatusFeedback(message: "Translating", style: .info))
         )
         XCTAssertEqual(manager.tableIcon(for: decoratedURLAction), .symbol("globe"))
 
@@ -170,9 +169,9 @@ final class ActionCustomizationTests: XCTestCase {
             icon: .symbol("bookmark.fill"),
             scriptURL: URL(fileURLWithPath: "/tmp/save.sh")
         )
-        let decoratedScriptAction = DeliveryDecoratedAction(
+        let decoratedScriptAction = DecoratedAction(
             base: scriptAction,
-            delivery: ActionDelivery(primaryToast: StatusFeedback(message: "Saved", style: .success))
+            deliveryOverride: ActionDelivery(primaryToast: StatusFeedback(message: "Saved", style: .success))
         )
         XCTAssertEqual(manager.tableIcon(for: decoratedScriptAction), .symbol("bookmark.fill"))
     }
