@@ -243,6 +243,7 @@ final class ActiveTargetGuardTests: XCTestCase {
                 return pid == 70452
             },
             isOverlayPresent: { _ in false },
+            mouseLocation: { .zero },
             waitForModifiers: {},
             postKey: { _, _ in
                 posted.value += 1
