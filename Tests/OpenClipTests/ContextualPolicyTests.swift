@@ -75,7 +75,7 @@ final class ContextualPolicyTests: XCTestCase {
     }
 
     func testMenuRelevanceIsContextual() {
-        let action = MenuDecoratedAction(
+        let action = DecoratedAction(
             base: RulesAction(),
             menuRelevanceRegex: "\\S"
         )

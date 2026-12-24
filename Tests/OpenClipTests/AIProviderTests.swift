@@ -1,3 +1,4 @@
+import os
 import XCTest
 @testable import OpenClip
 
@@ -601,5 +602,282 @@ final class AIProviderTests: XCTestCase {
             XCTFail("A live producer must finish cleanly, got \(error)")
         }
         XCTAssertEqual(received, ["chunk"])
+    }
+
+    // MARK: - AIHTTPStreamTransport offline streaming tests
+
+    private final class RecordedRequests: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [URLRequest] = []
+
+        func append(_ request: URLRequest) {
+            lock.lock()
+            items.append(request)
+            lock.unlock()
+        }
+
+        var snapshot: [URLRequest] {
+            lock.lock()
+            defer { lock.unlock() }
+            return items
+        }
+    }
+
+    private func collectStream(_ stream: AsyncThrowingStream<String, Error>) async throws -> [String] {
+        var chunks: [String] = []
+        for try await chunk in stream {
+            chunks.append(chunk)
+        }
+        return chunks
+    }
+
+    func testCloudOpenAICompatibleStreamsSSEAndStopsAtDone() async throws {
+        let recorded = RecordedRequests()
+        let sse = """
+        data: {"choices":[{"delta":{"content":"Hello "}}]}
+        data: {"choices":[{"delta":{"content":"world"}}]}
+        data: [DONE]
+        data: {"choices":[{"delta":{"content":"ignored"}}]}
+        """
+        let transport = AIHTTPStreamTransport { request in
+            recorded.append(request)
+            return .init(statusCode: 200, body: sse)
+        }
+        let provider = CloudAPIProvider(
+            apiKey: "sk-test",
+            model: "o3-mini",
+            serviceProvider: .openai,
+            transport: transport
+        )
+
+        let chunks = try await collectStream(provider.processStream(prompt: "Greet", text: "hi"))
+        XCTAssertEqual(chunks, ["Hello ", "world"])
+        let req = try XCTUnwrap(recorded.snapshot.first)
+        XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer sk-test")
+        let body = try XCTUnwrap(req.httpBody)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        let messages = try XCTUnwrap(json["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages.first?["role"] as? String, "developer")
+    }
+
+    func testCloudHTTPErrorCapsErrorBodyAndMapsToHTTPStatus() async throws {
+        let oversized = String(repeating: "E", count: 2500)
+        let capturedLimit = OSAllocatedUnfairLock(initialState: 0)
+        let transport = AIHTTPStreamTransport { _ in
+            AIHTTPStreamTransport.Response(
+                statusCode: 429,
+                isHTTP: true,
+                readErrorBody: { limit in
+                    capturedLimit.withLock { $0 = limit }
+                    return Data(oversized.prefix(limit).utf8)
+                },
+                lines: { AsyncThrowingStream { $0.finish() } }
+            )
+        }
+        let provider = CloudAPIProvider(
+            apiKey: "sk-test",
+            model: "gpt-4o-mini",
+            serviceProvider: .openai,
+            transport: transport
+        )
+
+        do {
+            _ = try await collectStream(provider.processStream(prompt: "Greet", text: "hi"))
+            XCTFail("Expected AIError.httpStatus")
+        } catch AIError.httpStatus(let code, let message) {
+            XCTAssertEqual(code, 429)
+            XCTAssertEqual(capturedLimit.withLock { $0 }, AIHTTPStreamTransport.maxErrorBodyBytes)
+            XCTAssertEqual(message?.count, 200)
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+    }
+
+    func testCloudAnthropicErrorEventThrowsProviderUnavailableAndSendsHeaders() async throws {
+        let recorded = RecordedRequests()
+        let sse = """
+        data: {"type":"content_block_delta","delta":{"text":"Part"}}
+        data: {"type":"error","error":{"message":"Secret detail"}}
+        data: {"type":"content_block_delta","delta":{"text":"After"}}
+        """
+        let transport = AIHTTPStreamTransport { request in
+            recorded.append(request)
+            return .init(statusCode: 200, body: sse)
+        }
+        let provider = CloudAPIProvider(
+            apiKey: "ant-key",
+            model: "claude-sonnet-4-5",
+            serviceProvider: .anthropic,
+            transport: transport
+        )
+
+        do {
+            _ = try await collectStream(provider.processStream(prompt: "Fix", text: "hi"))
+            XCTFail("Expected AIError.providerUnavailable")
+        } catch AIError.providerUnavailable(let message) {
+            XCTAssertFalse(message.contains("Secret detail"))
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+        let req = try XCTUnwrap(recorded.snapshot.first)
+        XCTAssertEqual(req.value(forHTTPHeaderField: "x-api-key"), "ant-key")
+        XCTAssertEqual(req.value(forHTTPHeaderField: "anthropic-version"), "2023-06-01")
+    }
+
+    func testCloudGeminiStreamsSSEAndSendsAPIKeyHeader() async throws {
+        let recorded = RecordedRequests()
+        let sse = """
+        data: {"candidates":[{"content":{"parts":[{"text":"Alpha "}]}}]}
+        data: {"candidates":[{"content":{"parts":[{"text":"Beta"}]}}]}
+        """
+        let transport = AIHTTPStreamTransport { request in
+            recorded.append(request)
+            return .init(statusCode: 200, body: sse)
+        }
+        let provider = CloudAPIProvider(
+            apiKey: "gem-key",
+            model: "gemini-2.5-flash",
+            serviceProvider: .google,
+            transport: transport
+        )
+
+        let chunks = try await collectStream(provider.processStream(prompt: "Go", text: "hi"))
+        XCTAssertEqual(chunks, ["Alpha ", "Beta"])
+        let req = try XCTUnwrap(recorded.snapshot.first)
+        XCTAssertEqual(req.value(forHTTPHeaderField: "x-goog-api-key"), "gem-key")
+        XCTAssertTrue(req.url?.absoluteString.hasSuffix(":streamGenerateContent?alt=sse") == true)
+    }
+
+    func testLocalLLMStreamsOpenAICompatibleSSEAndStopsAtDone() async throws {
+        let recorded = RecordedRequests()
+        let sse = """
+        data: {"choices":[{"delta":{"content":"Local "}}]}
+        data: {"choices":[{"delta":{"content":"OK"}}]}
+        data: [DONE]
+        data: {"choices":[{"delta":{"content":"trailing"}}]}
+        """
+        let transport = AIHTTPStreamTransport { request in
+            recorded.append(request)
+            return .init(statusCode: 200, body: sse)
+        }
+        let provider = LocalLLMProvider(
+            baseURL: "http://localhost:11434/v1",
+            model: "qwen2.5",
+            disableThinking: true,
+            transport: transport
+        )
+
+        let chunks = try await collectStream(provider.processStream(prompt: "Go", text: "hi"))
+        XCTAssertEqual(chunks, ["Local ", "OK"])
+        XCTAssertEqual(recorded.snapshot.count, 1)
+        let req = try XCTUnwrap(recorded.snapshot.first)
+        XCTAssertEqual(req.url?.path, "/v1/chat/completions")
+        let body = try XCTUnwrap(req.httpBody)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        XCTAssertEqual(json["reasoning_effort"] as? String, "none")
+    }
+
+    func testLocalLLMFallsBackToOllamaNDJSONOnChatFailure() async throws {
+        let recorded = RecordedRequests()
+        let ndjson = """
+        {"response":"Ollama ","done":false}
+        {"response":"reply","done":true}
+        {"response":"ignored","done":false}
+        """
+        let transport = AIHTTPStreamTransport { request in
+            recorded.append(request)
+            if request.url?.path == "/v1/chat/completions" {
+                return .init(statusCode: 404, body: "not found")
+            }
+            return .init(statusCode: 200, body: ndjson)
+        }
+        let provider = LocalLLMProvider(
+            baseURL: "http://localhost:11434/v1",
+            model: "llama3.2",
+            disableThinking: true,
+            transport: transport
+        )
+
+        let chunks = try await collectStream(provider.processStream(prompt: "Go", text: "hi"))
+        XCTAssertEqual(chunks, ["Ollama ", "reply"])
+        XCTAssertEqual(recorded.snapshot.map { $0.url?.path }, ["/v1/chat/completions", "/api/generate"])
+        let ollamaBody = try XCTUnwrap(recorded.snapshot.last?.httpBody)
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: ollamaBody) as? [String: Any])
+        XCTAssertEqual(json["think"] as? Bool, false)
+    }
+
+    func testLocalLLMCancellationDoesNotFallBackToOllama() async throws {
+        let recorded = RecordedRequests()
+        let transport = AIHTTPStreamTransport { request in
+            recorded.append(request)
+            throw CancellationError()
+        }
+        let provider = LocalLLMProvider(
+            baseURL: "http://localhost:11434/v1",
+            model: "llama3.2",
+            transport: transport
+        )
+
+        do {
+            _ = try await collectStream(provider.processStream(prompt: "Go", text: "hi"))
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
+        }
+        XCTAssertEqual(recorded.snapshot.map { $0.url?.path }, ["/v1/chat/completions"])
+    }
+
+    func testLocalLLMConsumerCancellationStopsStreamWithoutFallback() async throws {
+        let recorded = RecordedRequests()
+        let firstChunkSent = expectation(description: "first SSE chunk yielded")
+        let producerTerminated = expectation(description: "underlying line stream terminated")
+        let lineContinuationBox = OSAllocatedUnfairLock<AsyncThrowingStream<String, Error>.Continuation?>(initialState: nil)
+
+        let transport = AIHTTPStreamTransport { request in
+            recorded.append(request)
+            return AIHTTPStreamTransport.Response(
+                statusCode: 200,
+                isHTTP: true,
+                readErrorBody: { _ in Data() },
+                lines: {
+                    AsyncThrowingStream { continuation in
+                        lineContinuationBox.withLock { $0 = continuation }
+                        continuation.onTermination = { _ in
+                            producerTerminated.fulfill()
+                        }
+                        continuation.yield(#"data: {"choices":[{"delta":{"content":"First"}}]}"#)
+                        firstChunkSent.fulfill()
+                    }
+                }
+            )
+        }
+        let provider = LocalLLMProvider(
+            baseURL: "http://localhost:11434/v1",
+            model: "llama3.2",
+            transport: transport
+        )
+
+        let consumer = Task { () -> [String] in
+            var chunks: [String] = []
+            do {
+                for try await chunk in provider.processStream(prompt: "Go", text: "hi") {
+                    chunks.append(chunk)
+                }
+            } catch {}
+            return chunks
+        }
+
+        await fulfillment(of: [firstChunkSent], timeout: 2.0)
+        // Ensure the consumer is suspended waiting on the second line before cancelling.
+        try await Task.sleep(nanoseconds: 20_000_000)
+        consumer.cancel()
+
+        await fulfillment(of: [producerTerminated], timeout: 2.0)
+        let received = await consumer.value
+        lineContinuationBox.withLock { $0?.finish() }
+
+        XCTAssertEqual(received, ["First"])
+        XCTAssertEqual(recorded.snapshot.map { $0.url?.path }, ["/v1/chat/completions"])
     }
 }
