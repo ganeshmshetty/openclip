@@ -1325,12 +1325,10 @@ public struct ActionEditorPage: View {
         ScriptOutputSniffers.shellProducesText(code: code)
     }
 
-    nonisolated private static func unwrapBase(_ action: any Action) -> any Action {
+    nonisolated static func unwrapBase(_ action: any Action) -> any Action {
         var cur = action
         while true {
-            if let d = cur as? DeliveryDecoratedAction { cur = d.base; continue }
-            if let k = cur as? KeywordDecoratedAction { cur = k.base; continue }
-            if let m = cur as? MenuDecoratedAction { cur = m.base; continue }
+            if let decorated = cur as? DecoratedAction { cur = decorated.base; continue }
             if let rich = cur as? RichInputAction { cur = rich.base; continue }
             break
         }
