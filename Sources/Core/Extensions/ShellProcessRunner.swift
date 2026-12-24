@@ -878,14 +878,13 @@ public enum ShellProcessRunner {
                 watchdog?.cancel()
                 watchdog = nil
 
-                let wasCancelled = processBox.isCancelled
                 let wasTimedOut = timeoutFlag.isTimedOut
-                let grace = (wasCancelled || wasTimedOut) ? abortedDrainGrace : normalDrainGrace
+                let grace = (processBox.isCancelled || wasTimedOut) ? abortedDrainGrace : normalDrainGrace
                 didFinishPipes = true
                 // Drain before reading buffers: terminationHandler can fire before readabilityHandler finishes.
                 finishPipes(stdout: outReader, stderr: errReader, grace: grace)
 
-                if wasCancelled {
+                if processBox.isCancelled {
                     throw CancellationError()
                 }
 
@@ -898,7 +897,9 @@ public enum ShellProcessRunner {
                 }
 
                 return Output(
-                    stdout: String(data: outReader.data, encoding: .utf8) ?? "",
+                    stdout: onStdoutLine == nil
+                        ? (String(data: outReader.data, encoding: .utf8) ?? "")
+                        : String(decoding: outReader.data, as: UTF8.self),
                     stderr: String(data: errReader.data, encoding: .utf8) ?? "",
                     terminationStatus: process.terminationStatus
                 )
