@@ -172,13 +172,7 @@ public final class InlineResultEvaluator {
         switch action {
         case let javaScriptAction as JavaScriptAction:
             return javaScriptAction
-        case let decorated as DeliveryDecoratedAction:
-            return javaScriptAction(from: decorated.base)
-        case let decorated as KeywordDecoratedAction:
-            return javaScriptAction(from: decorated.base)
-        case let decorated as MenuDecoratedAction:
-            return javaScriptAction(from: decorated.base)
-        case let decorated as PredicateDecoratedAction:
+        case let decorated as DecoratedAction:
             return javaScriptAction(from: decorated.base)
         case let decorated as RichInputAction:
             return javaScriptAction(from: decorated.base)

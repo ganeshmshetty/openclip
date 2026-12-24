@@ -147,11 +147,9 @@ final class InlineResultEvaluatorTests: XCTestCase {
             chrome: ActionChrome(isInlineResult: true),
             optionStore: SettingsActionOptionStore(store: MemorySettingsStore())
         )
-        let action: any Action = MenuDecoratedAction(
-            base: DeliveryDecoratedAction(
-                base: KeywordDecoratedAction(base: javaScriptAction, keywords: ["infinite"]),
-                delivery: nil
-            )
+        let action: any Action = DecoratedAction(
+            base: javaScriptAction,
+            keywordsOverride: ["infinite"]
         )
         let context = ActionContext(selection: SelectionContext(text: "input"))
         let initialInFlightCount = OpenClipJSHost.syncEvaluationGate.inFlightCount
