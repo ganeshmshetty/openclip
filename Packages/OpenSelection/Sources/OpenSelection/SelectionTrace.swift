@@ -313,7 +313,7 @@ package final class SelectionTrace: Sendable {
         log(level, .cascade, "selection completed", fields: fields)
     }
 
-    private static func statusToken(_ status: InternalReadStatus) -> StaticToken {
+    internal static func statusToken(_ status: InternalReadStatus) -> StaticToken {
         switch status {
         case .selection: "selection"
         case .noSelection: "noSelection"

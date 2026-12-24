@@ -20,7 +20,7 @@ public struct AppRulesTab: View {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 6) {
                     applicationsCard
-                    Text("Application rules control triggers and paste behavior.")
+                    Text("OpenClip works in all apps automatically. Add an app only to disable it or change its trigger.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .padding(.leading, 4)
@@ -324,6 +324,17 @@ private struct AppRuleRowView: View {
 
             Spacer()
 
+            if isHotkeyOnly || isPasteDenied {
+                HStack(spacing: 6) {
+                    if isHotkeyOnly {
+                        ruleBadge("Hotkey Only")
+                    }
+                    if isPasteDenied {
+                        ruleBadge("Copy Only")
+                    }
+                }
+            }
+
             // Disable Toggle
             Toggle("", isOn: Binding(
                 get: { !isDisabled },
@@ -403,5 +414,14 @@ private struct AppRuleRowView: View {
             .accessibilityLabel("More Actions")
         }
         .padding(.vertical, 4)
+    }
+
+    private func ruleBadge(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Color.primary.opacity(0.07)))
     }
 }

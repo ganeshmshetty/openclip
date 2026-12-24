@@ -4,16 +4,30 @@ import SwiftUI
 
 final class PermissionCopyTests: XCTestCase {
     func testPrivacyPaneNameFollowsTheOS() {
-        if #available(macOS 27.0, *) {
+        if #available(macOS 27.3, *) {
+            XCTAssertEqual(PermissionCopy.paneName, "System & App Protection Override")
+            XCTAssertEqual(PermissionCopy.accessTitle, "System & App Protection Override")
+            XCTAssertEqual(PermissionCopy.accessTitleKey, "System & App Protection Override")
+            XCTAssertEqual(PermissionCopy.requiredTitle, "System & App Protection Override Required")
+            XCTAssertEqual(PermissionCopy.grantedTitle, "System & App Protection Override Granted")
+            XCTAssertTrue(PermissionCopy.usesManualAddSteps)
+            XCTAssertEqual(PermissionCopy.grantSteps, "In System Settings, click +, choose OpenClip, and select Override System Protections.")
+        } else if #available(macOS 27.0, *) {
             XCTAssertEqual(PermissionCopy.paneName, "Device Control and Data Access")
             XCTAssertEqual(PermissionCopy.accessTitle, "Device Control and Data Access")
             XCTAssertEqual(PermissionCopy.accessTitleKey, "Device Control and Data Access")
             XCTAssertEqual(PermissionCopy.requiredTitle, "Device Control and Data Access Required")
+            XCTAssertEqual(PermissionCopy.grantedTitle, "Device Control and Data Access Granted")
+            XCTAssertFalse(PermissionCopy.usesManualAddSteps)
+            XCTAssertEqual(PermissionCopy.grantSteps, "Flip the switch next to OpenClip to ON in System Settings.")
         } else {
             XCTAssertEqual(PermissionCopy.paneName, "Accessibility")
             XCTAssertEqual(PermissionCopy.accessTitle, "Accessibility Access")
             XCTAssertEqual(PermissionCopy.accessTitleKey, "Accessibility Access")
             XCTAssertEqual(PermissionCopy.requiredTitle, "Accessibility Access Required")
+            XCTAssertEqual(PermissionCopy.grantedTitle, "Accessibility Permission Granted")
+            XCTAssertFalse(PermissionCopy.usesManualAddSteps)
+            XCTAssertEqual(PermissionCopy.grantSteps, "Flip the switch next to OpenClip to ON in System Settings.")
         }
     }
 }
@@ -228,5 +242,74 @@ final class PermissionManagerTests: XCTestCase {
         let checksAfterStop = screenChecks
         try? await Task.sleep(nanoseconds: 80_000_000)
         XCTAssertEqual(screenChecks, checksAfterStop)
+    }
+
+    func testAccessibilityGrantScopeTransitionsNoneScopedFull() {
+        var trusted = false
+        var allApps = false
+        let manager = PermissionManager(
+            accessibilityProbe: { trusted },
+            accessibilityAllAppsProbe: { allApps },
+            screenRecordingProbe: { false },
+            pasteboardDeniedProbe: { false },
+            pollIntervalNanoseconds: 10_000_000,
+            requestTimeout: 1,
+            accessibilityPrompt: {},
+            screenRecordingRequest: {},
+            openSettingsURL: { _ in }
+        )
+
+        XCTAssertFalse(manager.isAccessibilityGranted)
+        XCTAssertFalse(manager.isAccessibilityScopedOnly)
+        XCTAssertEqual(manager.accessibilityGrantScope, .none)
+
+        trusted = true
+        allApps = false
+        manager.checkStatus()
+        XCTAssertTrue(manager.isAccessibilityGranted)
+        XCTAssertTrue(manager.isAccessibilityScopedOnly)
+        XCTAssertEqual(manager.accessibilityGrantScope, .scoped)
+
+        allApps = true
+        manager.checkStatus()
+        XCTAssertTrue(manager.isAccessibilityGranted)
+        XCTAssertFalse(manager.isAccessibilityScopedOnly)
+        XCTAssertEqual(manager.accessibilityGrantScope, .full)
+
+        trusted = false
+        manager.checkStatus()
+        XCTAssertFalse(manager.isAccessibilityGranted)
+        XCTAssertFalse(manager.isAccessibilityScopedOnly)
+        XCTAssertEqual(manager.accessibilityGrantScope, .none)
+    }
+
+    func testAccessibilityRequestPollingContinuesWhileScopedUntilFull() async {
+        let trusted = true
+        var allApps = false
+        var allAppsChecks = 0
+        let manager = PermissionManager(
+            accessibilityProbe: { trusted },
+            accessibilityAllAppsProbe: { allAppsChecks += 1; return allApps },
+            screenRecordingProbe: { false },
+            pasteboardDeniedProbe: { false },
+            pollIntervalNanoseconds: 10_000_000,
+            requestTimeout: 5,
+            accessibilityPrompt: {},
+            screenRecordingRequest: {},
+            openSettingsURL: { _ in }
+        )
+
+        XCTAssertTrue(manager.isAccessibilityScopedOnly)
+        manager.monitorForPermissionRequest(.accessibility, timeout: 5)
+        XCTAssertNotNil(manager.pollingTask, "Polling must continue while access is scoped-only")
+
+        let polled = await waitUntil { allAppsChecks > 2 }
+        XCTAssertTrue(polled)
+
+        allApps = true
+        let stopped = await waitUntil { manager.pollingTask == nil }
+        XCTAssertTrue(stopped, "Polling should stop once full all-apps access is granted")
+        XCTAssertEqual(manager.accessibilityGrantScope, .full)
+        XCTAssertFalse(manager.isAccessibilityScopedOnly)
     }
 }

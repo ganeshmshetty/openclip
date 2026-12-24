@@ -699,6 +699,48 @@ final class MacSelectionMonitorTests: XCTestCase {
         XCTAssertEqual(monitor.lastReadResponse?.status, .targetChanged)
     }
 
+    func testProcessEventLogsSpecificBlockReason() async {
+        final class TestLogSink: LogSink, @unchecked Sendable {
+            let messages = OSAllocatedUnfairLock<[String]>(initialState: [])
+            func record(date: Date, category: String, level: Core.LogLevel, message: String) {
+                if category == "selection" {
+                    messages.withLock { $0.append(message) }
+                }
+            }
+        }
+
+        let previousSinks = Log.currentSinks()
+        let testSink = TestLogSink()
+        Log.addSink(testSink)
+        defer { Log.restoreSinks(previousSinks) }
+
+        let monitor = makeMonitor()
+        let app = MockTestApp(bundleID: "com.apple.TextEdit", pid: 4242)
+        monitor.frontmostAppProvider = { app }
+
+        let reasons: [BlockReason] = [
+            .slowPasteboard,
+            .pasteboardDenied,
+            .overlayActive,
+            .copyEvidenceMissing,
+            .copyBlocked
+        ]
+        for reason in reasons {
+            let handled = await monitor.processEvent(makeEvent(outcome: .blocked(reason), app: TargetApp(app)))
+            XCTAssertFalse(handled)
+            XCTAssertEqual(monitor.lastReadResponse?.status, .copyBlocked)
+            XCTAssertEqual(monitor.lastReadResponse?.blockReason, reason)
+        }
+
+        let messages = testSink.messages.withLock { $0 }
+        for reason in reasons {
+            XCTAssertTrue(
+                messages.contains { $0.contains("monitor delivery outcome: copyBlocked (reason=\(reason.rawValue))") },
+                "Missing log for \(reason.rawValue); got \(messages)"
+            )
+        }
+    }
+
     private func waitUntil(
         timeout: TimeInterval = 1.0,
         condition: @escaping @MainActor () -> Bool

@@ -139,6 +139,25 @@ internal enum CopyTriggerGate {
             intent: intent
         )
         let top = windows.first { $0.layer >= 0 && $0.alpha > 0 && $0.frame.contains(point) && canOwnKeyWindow($0) }
+        logOverlayDecision(
+            suppressed: suppressed,
+            top: top,
+            windows: windows,
+            frontmostPID: frontmostPID,
+            selfPID: ProcessInfo.processInfo.processIdentifier,
+            diagnostics: diagnostics
+        )
+        return suppressed
+    }
+
+    static func logOverlayDecision(
+        suppressed: Bool,
+        top: OnScreenWindowInfo?,
+        windows: [OnScreenWindowInfo],
+        frontmostPID: pid_t?,
+        selfPID: pid_t,
+        diagnostics: (any DiagnosticSink)?
+    ) {
         if suppressed {
             SelectionTrace.emit(
                 to: diagnostics,
@@ -147,9 +166,10 @@ internal enum CopyTriggerGate {
                 "copy gate suppressed by foreign overlay",
                 fields: [
                     "frontmostPID": .int(Int64(frontmostPID ?? -1)),
-                    "selfPID": .int(Int64(ProcessInfo.processInfo.processIdentifier)),
+                    "selfPID": .int(Int64(selfPID)),
                     "topPID": .int(Int64(top?.ownerPID ?? -1)),
-                    "topLayer": .int(Int64(top?.layer ?? -1))
+                    "topLayer": .int(Int64(top?.layer ?? -1)),
+                    "ownerBundleID": top?.ownerBundleID.map(FieldValue.privateToken) ?? .sentinel(.unknown)
                 ]
             )
         } else if let top, let bundleID = top.ownerBundleID, systemCaptureBundleIDs.contains(bundleID),
@@ -161,11 +181,11 @@ internal enum CopyTriggerGate {
                 "copy gate ignored stale system capture backdrop",
                 fields: [
                     "topPID": .int(Int64(top.ownerPID)),
-                    "topLayer": .int(Int64(top.layer))
+                    "topLayer": .int(Int64(top.layer)),
+                    "ownerBundleID": .privateToken(bundleID)
                 ]
             )
         }
-        return suppressed
     }
 
     static func systemWindows() -> [OnScreenWindowInfo] {
