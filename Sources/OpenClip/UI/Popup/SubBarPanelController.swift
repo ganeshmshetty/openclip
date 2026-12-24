@@ -11,7 +11,6 @@ import Core
 @MainActor
 public final class SubBarPanelController {
     public private(set) var panel: SubBarPanel
-    private var hostingView: SubBarPanel.ContentView?
     private var graceTask: Task<Void, Never>?
     private var dwellTask: Task<Void, Never>?
     public private(set) var activeState: ActiveSubGroupState?
@@ -143,17 +142,11 @@ public final class SubBarPanelController {
             }
         )
 
-        let existingHosting = (panel.contentView as? SubBarPanel.ContentView) ?? hostingView
-        let hosting = existingHosting ?? SubBarPanel.ContentView(rootView: AnyView(contentView))
+        let hosting = SubBarPanel.ContentView(rootView: AnyView(contentView))
         hosting.onMouseMoved = { [weak self] in self?.onTrackingMouseMoved?() }
-        self.hostingView = hosting
-        let wasAttached = panel.contentView === hosting
-        hosting.rootView = AnyView(contentView.id(spacePresentationID))
         panel.appearance = NSAppearance(named: effectiveColorScheme == .dark ? .darkAqua : .aqua)
-        if !wasAttached {
-            panel.contentView = hosting
-            hosting.layoutSubtreeIfNeeded()
-        }
+        panel.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
 
         let fit = hosting.fittingSize
         let panelWidth = max(fit.width, PopupMetrics.actionButtonWidth)
@@ -349,6 +342,7 @@ public final class SubBarPanelController {
         panel.horizontalAnchor = .none
         panel.ignoresMouseEvents = false
         panel.orderOut(nil)
+        panel.contentView = nil
         onDismiss?()
     }
 

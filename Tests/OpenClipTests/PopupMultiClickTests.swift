@@ -114,7 +114,6 @@ final class PopupMultiClickTests: XCTestCase {
         try await waitUntil { controller.hoveredBarTargetID == "first.2" }
 
         controller.hide()
-        XCTAssertTrue(controller.panel?.contentView === hosting, "hide must keep the persistent main-bar hosting view")
         XCTAssertNil(PopupHoverState.shared.location)
 
         for action in firstActions {
@@ -128,7 +127,7 @@ final class PopupMultiClickTests: XCTestCase {
         }
 
         controller.show(for: context(text: "second"), pasteAvailable: true)
-        XCTAssertTrue(controller.panel?.contentView === hosting, "show must reuse the persistent main-bar hosting view")
+        XCTAssertTrue(controller.panel?.contentView !== hosting, "show must create a fresh main-bar hosting view")
         XCTAssertEqual(controller.currentActionContext?.selection.text, "second")
         try await waitUntil {
             controller.modeStore.mainBarNavigationLayout.slots.map(\.actionID) == secondActions.map(\.id)
