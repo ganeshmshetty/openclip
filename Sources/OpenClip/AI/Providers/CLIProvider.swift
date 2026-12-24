@@ -3,7 +3,6 @@
 //
 // AI text processing via local command-line tools. Preset details live in CLIToolCatalog.
 import Foundation
-import Darwin
 import Core
 
 /// Result of an install command run by the settings UI.
@@ -448,161 +447,50 @@ public final class CLIProvider: AIProvider {
         timeout: TimeInterval,
         environment: CapturedEnvironment = .cli
     ) -> CommandCapture {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        if environment == .cli {
-            process.environment = cliEnvironment()
-        }
-
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        let stdinPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        process.standardInput = stdinPipe
-
-        let stdoutBuffer = DataBuffer(handle: stdoutPipe.fileHandleForReading)
-        let stderrBuffer = DataBuffer(handle: stderrPipe.fileHandleForReading)
-        stdoutBuffer.start()
-        stderrBuffer.start()
-
-        let exitedSemaphore = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exitedSemaphore.signal() }
-
-        do {
-            try process.run()
-        } catch {
-            _ = stdoutBuffer.finish(grace: 0)
-            _ = stderrBuffer.finish(grace: 0)
-            try? stdinPipe.fileHandleForWriting.close()
-            try? stdoutPipe.fileHandleForWriting.close()
-            try? stderrPipe.fileHandleForWriting.close()
-            return CommandCapture(exitCode: 1, timedOut: false, stdout: "", stderr: error.localizedDescription)
-        }
-        try? stdinPipe.fileHandleForWriting.close()
-
-        let waitResult = exitedSemaphore.wait(timeout: .now() + max(0, timeout))
-        let exited: Bool
-        if waitResult == .timedOut {
-            ShellProcessRunner.terminateProcessGroup(process)
-            exited = false
-        } else {
-            exited = true
-        }
-        let grace: TimeInterval = exited ? 2.0 : 0.2
-        let finishDeadline = Date().addingTimeInterval(grace)
-        let stdout = String(data: stdoutBuffer.finish(grace: max(0, finishDeadline.timeIntervalSinceNow)), encoding: .utf8) ?? ""
-        let stderr = String(data: stderrBuffer.finish(grace: max(0, finishDeadline.timeIntervalSinceNow)), encoding: .utf8) ?? ""
-        if !exited {
-            return CommandCapture(exitCode: 1, timedOut: true, stdout: stdout, stderr: stderr)
-        }
-        return CommandCapture(exitCode: process.terminationStatus, timedOut: false, stdout: stdout, stderr: stderr)
-    }
-
-    private final class ProcessTerminationSignal: @unchecked Sendable {
-        private let lock = NSLock()
-        private var terminated = false
-        private var continuation: CheckedContinuation<Void, Never>?
-
-        func signal() {
-            lock.lock()
-            guard !terminated else {
-                lock.unlock()
-                return
-            }
-            terminated = true
-            let continuation = continuation
-            self.continuation = nil
-            lock.unlock()
-            continuation?.resume()
-        }
-
-        func wait() async {
-            await withCheckedContinuation { continuation in
-                lock.lock()
-                if terminated {
-                    lock.unlock()
-                    continuation.resume()
-                } else {
-                    self.continuation = continuation
-                    lock.unlock()
-                }
-            }
-        }
+        let env: [String: String]? = environment == .cli ? cliEnvironment() : nil
+        let result = ShellProcessRunner.capture(ShellProcessRunner.Invocation(
+            executableURL: URL(fileURLWithPath: executable),
+            arguments: arguments,
+            environment: env,
+            stdinText: nil,
+            timeout: timeout
+        ))
+        return CommandCapture(
+            exitCode: result.terminationStatus,
+            timedOut: result.timedOut,
+            stdout: result.stdout,
+            stderr: result.stderr
+        )
     }
 
     nonisolated static func runStreamingProcess(
         invocation: ProcessInvocation,
         continuation: AsyncThrowingStream<String, Error>.Continuation
     ) async throws {
-        try Task.checkCancellation()
-
-        let process = Process()
-        process.executableURL = invocation.executableURL
-        process.arguments = invocation.arguments
-        process.environment = invocation.environment
-
-        let stdOutPipe = Pipe()
-        let stdErrPipe = Pipe()
-        let stdInPipe = Pipe()
-        process.standardOutput = stdOutPipe
-        process.standardError = stdErrPipe
-        process.standardInput = stdInPipe
-
-        let termination = ProcessTerminationSignal()
-        process.terminationHandler = { _ in termination.signal() }
         let decoder = JSONDecoder()
-        let outAccumulator = LineStreamAccumulator(handle: stdOutPipe.fileHandleForReading) { line in
-            if let parsed = parseOutputLine(line, output: invocation.output, jsonDecoder: decoder), !parsed.isEmpty {
-                continuation.yield(parsed)
+        do {
+            let output = try await ShellProcessRunner.stream(
+                ShellProcessRunner.Invocation(
+                    executableURL: invocation.executableURL,
+                    arguments: invocation.arguments,
+                    environment: invocation.environment,
+                    stdinText: invocation.stdinText,
+                    timeout: nil
+                ),
+                onStdoutLine: { line in
+                    if let parsed = parseOutputLine(line, output: invocation.output, jsonDecoder: decoder), !parsed.isEmpty {
+                        continuation.yield(parsed)
+                    }
+                }
+            )
+            if output.terminationStatus != 0 {
+                let message = failureMessage(stderr: output.stderr, stdout: output.stdout, status: output.terminationStatus)
+                continuation.finish(throwing: AIError.providerUnavailable(message))
+                return
             }
-        }
-        let errAccumulator = StderrAccumulator(handle: stdErrPipe.fileHandleForReading)
-
-        outAccumulator.start()
-        errAccumulator.start()
-
-        await withTaskCancellationHandler {
-            do {
-                try process.run()
-                if Task.isCancelled {
-                    ShellProcessRunner.terminateProcessGroup(process)
-                }
-
-                if let stdinText = invocation.stdinText, let data = stdinText.data(using: .utf8) {
-                    try? stdInPipe.fileHandleForWriting.write(contentsOf: data)
-                }
-                try? stdInPipe.fileHandleForWriting.close()
-
-                await termination.wait()
-                let grace: TimeInterval = Task.isCancelled ? 0.2 : 2.0
-                let finishDeadline = Date().addingTimeInterval(grace)
-                outAccumulator.finish(grace: max(0, finishDeadline.timeIntervalSinceNow))
-                let errStr = errAccumulator.finish(grace: max(0, finishDeadline.timeIntervalSinceNow)).trimmingCharacters(in: .whitespacesAndNewlines)
-                let stdoutText = outAccumulator.capturedText()
-
-                if Task.isCancelled {
-                    continuation.finish(throwing: CancellationError())
-                    return
-                }
-                if process.terminationStatus != 0 {
-                    let message = failureMessage(stderr: errStr, stdout: stdoutText, status: process.terminationStatus)
-                    continuation.finish(throwing: AIError.providerUnavailable(message))
-                    return
-                }
-
-                continuation.finish()
-            } catch {
-                outAccumulator.finish(grace: 0)
-                _ = errAccumulator.finish(grace: 0)
-                try? stdInPipe.fileHandleForWriting.close()
-                try? stdOutPipe.fileHandleForWriting.close()
-                try? stdErrPipe.fileHandleForWriting.close()
-                continuation.finish(throwing: error)
-            }
-        } onCancel: {
-            ShellProcessRunner.terminateProcessGroup(process)
+            continuation.finish()
+        } catch {
+            continuation.finish(throwing: error)
         }
     }
 
@@ -664,92 +552,7 @@ public final class CLIProvider: AIProvider {
     }
 }
 
-// MARK: - Thread-safe Accumulators
-
-/// Drains bytes already buffered on a pipe without blocking, for use once the EOF grace window
-/// has elapsed and a child or grandchild may still hold the write end open.
-private func drainPipedBytesWithoutBlocking(_ handle: FileHandle) -> Data {
-    var drained = Data()
-    let fd = handle.fileDescriptor
-    guard fd >= 0 else { return drained }
-    let flags = fcntl(fd, F_GETFL)
-    if flags >= 0 {
-        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
-    }
-
-    var buffer = [UInt8](repeating: 0, count: 16384)
-    var iterations = 0
-    while iterations < 256 {
-        let bytesRead = read(fd, &buffer, buffer.count)
-        if bytesRead > 0 {
-            drained.append(contentsOf: buffer[0..<bytesRead])
-            iterations += 1
-        } else if bytesRead < 0 && errno == EINTR {
-            continue
-        } else {
-            break
-        }
-    }
-    return drained
-}
-
-private final class DataBuffer: @unchecked Sendable {
-    private let handle: FileHandle
-    private let lock = NSLock()
-    private var data = Data()
-    private let eofGroup = DispatchGroup()
-    private var eofPending = false
-    private var isFinished = false
-
-    init(handle: FileHandle) {
-        self.handle = handle
-    }
-
-    func start() {
-        lock.lock()
-        eofPending = true
-        eofGroup.enter()
-        lock.unlock()
-        handle.readabilityHandler = { [weak self] fh in
-            guard let self else { return }
-            self.lock.lock()
-            defer { self.lock.unlock() }
-            guard !self.isFinished else { return }
-            let available = fh.availableData
-            if available.isEmpty {
-                self.isFinished = true
-                fh.readabilityHandler = nil
-                if self.eofPending {
-                    self.eofPending = false
-                    self.eofGroup.leave()
-                }
-            } else {
-                self.data.append(available)
-            }
-        }
-    }
-
-    func finish(grace: TimeInterval = 2.0) -> Data {
-        _ = eofGroup.wait(timeout: .now() + grace)
-        lock.lock()
-        if !isFinished {
-            isFinished = true
-            handle.readabilityHandler = nil
-            if eofPending {
-                eofPending = false
-                eofGroup.leave()
-            }
-            data.append(drainPipedBytesWithoutBlocking(handle))
-        } else {
-            handle.readabilityHandler = nil
-        }
-        let result = data
-        data.removeAll(keepingCapacity: false)
-        try? handle.close()
-        lock.unlock()
-        return result
-    }
-}
+// MARK: - Line Buffer
 
 struct CLIOutputLineBuffer {
     private var pending = Data()
@@ -779,145 +582,6 @@ struct CLIOutputLineBuffer {
         let line = String(decoding: pending, as: UTF8.self)
         pending.removeAll()
         return line
-    }
-}
-
-private final class LineStreamAccumulator: @unchecked Sendable {
-    private let handle: FileHandle
-    private let lock = NSLock()
-    private var lineBuffer = CLIOutputLineBuffer()
-    private var captured = Data()
-    private let eofGroup = DispatchGroup()
-    private var eofPending = false
-    private var isFinished = false
-    private let onLine: @Sendable (String) -> Void
-
-    init(handle: FileHandle, onLine: @escaping @Sendable (String) -> Void) {
-        self.handle = handle
-        self.onLine = onLine
-    }
-
-    func start() {
-        lock.withLock {
-            eofPending = true
-            eofGroup.enter()
-        }
-        handle.readabilityHandler = { [weak self] fh in
-            guard let self else { return }
-            self.lock.withLock {
-                guard !self.isFinished else { return }
-                let bytes = fh.availableData
-                if bytes.isEmpty {
-                    self.isFinished = true
-                    fh.readabilityHandler = nil
-                    if self.eofPending {
-                        self.eofPending = false
-                        self.eofGroup.leave()
-                    }
-                    self.finishLocked()
-                } else {
-                    self.consumeLocked(bytes)
-                }
-            }
-        }
-    }
-
-    func finish(grace: TimeInterval = 2.0) {
-        _ = eofGroup.wait(timeout: .now() + grace)
-        lock.withLock {
-            if isFinished {
-                handle.readabilityHandler = nil
-                try? handle.close()
-                return
-            }
-            isFinished = true
-            handle.readabilityHandler = nil
-            if eofPending {
-                eofPending = false
-                eofGroup.leave()
-            }
-            let tail = drainPipedBytesWithoutBlocking(handle)
-            if !tail.isEmpty {
-                consumeLocked(tail)
-            }
-            finishLocked()
-            try? handle.close()
-        }
-    }
-
-    private func consumeLocked(_ bytes: Data) {
-        captured.append(bytes)
-        for line in lineBuffer.append(bytes) {
-            onLine(line)
-        }
-    }
-
-    private func finishLocked() {
-        isFinished = true
-        if let line = lineBuffer.finish() {
-            onLine(line)
-        }
-    }
-
-    func capturedText() -> String {
-        lock.withLock { String(decoding: captured, as: UTF8.self) }
-    }
-}
-
-private final class StderrAccumulator: @unchecked Sendable {
-    private let handle: FileHandle
-    private let lock = NSLock()
-    private var data = Data()
-    private let eofGroup = DispatchGroup()
-    private var eofPending = false
-    private var isFinished = false
-
-    init(handle: FileHandle) {
-        self.handle = handle
-    }
-
-    func start() {
-        lock.lock()
-        eofPending = true
-        eofGroup.enter()
-        lock.unlock()
-        handle.readabilityHandler = { [weak self] fh in
-            guard let self else { return }
-            self.lock.lock()
-            defer { self.lock.unlock() }
-            guard !self.isFinished else { return }
-            let available = fh.availableData
-            if available.isEmpty {
-                self.isFinished = true
-                fh.readabilityHandler = nil
-                if self.eofPending {
-                    self.eofPending = false
-                    self.eofGroup.leave()
-                }
-            } else {
-                self.data.append(available)
-            }
-        }
-    }
-
-    func finish(grace: TimeInterval = 2.0) -> String {
-        _ = eofGroup.wait(timeout: .now() + grace)
-        lock.lock()
-        if !isFinished {
-            isFinished = true
-            handle.readabilityHandler = nil
-            if eofPending {
-                eofPending = false
-                eofGroup.leave()
-            }
-            data.append(drainPipedBytesWithoutBlocking(handle))
-        } else {
-            handle.readabilityHandler = nil
-        }
-        let result = data
-        try? handle.close()
-        lock.unlock()
-        return String(data: result, encoding: .utf8) ?? ""
     }
 }
 
