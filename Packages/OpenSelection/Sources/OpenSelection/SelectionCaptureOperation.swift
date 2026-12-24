@@ -79,48 +79,31 @@ internal struct SelectionCaptureOperation {
         guard sourcePID > 0, isSelectionCurrent() else {
             return InternalReadResponse(status: .targetChanged)
         }
-        let initialFrontmost = frontmostPID()
+        let targetGuard = ActiveTargetGuard(
+            targetPID: sourcePID,
+            frontmostPID: frontmostPID,
+            excludeSelfPID: true,
+            verifyNonActivatingFocus: targetActiveChecker,
+            isOverlayPresent: isOverlayPresent,
+            isStillCurrent: isSelectionCurrent
+        )
         let selfPID = ProcessInfo.processInfo.processIdentifier
-        let isNonActivatingTarget: Bool = {
-            guard initialFrontmost != sourcePID, initialFrontmost != selfPID else { return false }
-            if targetActiveChecker != nil { return true }
-            return NSRunningApplication(processIdentifier: sourcePID)?.activationPolicy != .regular
-        }()
-        let checkTargetActiveAsync: @MainActor () async -> Bool = {
-            if frontmostPID() == sourcePID { return true }
-            if let targetActiveChecker { return await targetActiveChecker(sourcePID) }
-            guard let app = NSRunningApplication(processIdentifier: sourcePID) else { return false }
-            return await FocusedAppIdentity.isTargetActive(app)
-        }
-        if initialFrontmost != sourcePID && initialFrontmost != selfPID {
-            guard isNonActivatingTarget, await checkTargetActiveAsync() else {
+        if targetGuard.initialFrontmostPID != sourcePID && targetGuard.initialFrontmostPID != selfPID {
+            guard targetGuard.isNonActivating, await targetGuard.verifyTargetActiveAsync() else {
                 return InternalReadResponse(status: .targetChanged)
             }
         }
         guard await activateSource(sourcePID) else {
             return InternalReadResponse(status: .targetChanged)
         }
-        let current: @MainActor () -> Bool = {
-            guard isSelectionCurrent(), !Task.isCancelled else { return false }
-            let nowFrontmost = frontmostPID()
-            if nowFrontmost == sourcePID { return true }
-            return isNonActivatingTarget && nowFrontmost == initialFrontmost
-        }
-        let authorized: @MainActor () -> Bool = {
-            current() && !isOverlayPresent()
-        }
-        guard current() else { return InternalReadResponse(status: .targetChanged) }
-        guard authorized() else { return InternalReadResponse(status: .overlayActive) }
+        guard targetGuard.isCurrent() else { return InternalReadResponse(status: .targetChanged) }
+        guard targetGuard.isAuthorized() else { return InternalReadResponse(status: .overlayActive) }
 
         let engine = PasteboardCopyEngine(
             configuration: configuration,
             coordinator: coordinator,
-            authorizationFailure: {
-                if Task.isCancelled { return .cancelled }
-                if !current() { return .targetChanged }
-                return isOverlayPresent() ? .overlayActive : .copyBlocked
-            },
-            isCopyAuthorized: authorized,
+            authorizationFailure: { targetGuard.authorizationFailure(fallback: .copyBlocked) },
+            isCopyAuthorized: { targetGuard.isAuthorized() },
             pasteboardAccess: pasteboardAccess,
             safetyPolicy: .explicit,
             diagnostics: diagnostics
@@ -132,21 +115,18 @@ internal struct SelectionCaptureOperation {
             timeout: PasteboardCopyEngine.pollingTimeout(for: bundleIdentifier, configuration: configuration),
             priority: .userAction,
             asyncTrigger: {
-                guard authorized() else { return }
-                if isNonActivatingTarget, frontmostPID() != sourcePID {
-                    guard await checkTargetActiveAsync(), authorized() else { return }
-                }
+                guard await targetGuard.verifyAuthorizedAsync() else { return }
                 if useMenuCopy {
                     do {
                         try await NativeCopyOperation.pressMenuCopy(
                             processIdentifier: sourcePID,
                             timeout: configuration.axReadTimeout,
                             menuProbe: menuProbe,
-                            isAuthorized: authorized
+                            isAuthorized: { targetGuard.isAuthorized() }
                         )
                         return
                     } catch {
-                        guard fallbackToKeyboardCopy, !(error is CancellationError), authorized() else {
+                        guard fallbackToKeyboardCopy, !(error is CancellationError), targetGuard.isAuthorized() else {
                             commandFailure = error
                             return
                         }
@@ -154,12 +134,12 @@ internal struct SelectionCaptureOperation {
                     }
                 }
                 await waitForModifiers()
-                guard authorized() else { return }
+                guard targetGuard.isAuthorized() else { return }
                 postCopy()
             }
         )
         if Task.isCancelled { return InternalReadResponse(status: .cancelled) }
-        guard current() else { return InternalReadResponse(status: .targetChanged) }
+        guard targetGuard.isCurrent() else { return InternalReadResponse(status: .targetChanged) }
         if commandFailure != nil { return InternalReadResponse(status: .copyBlocked) }
         guard let content = response.result else {
             return InternalReadResponse(status: response.status)
