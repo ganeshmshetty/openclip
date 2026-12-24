@@ -548,19 +548,23 @@ public enum ShellProcessRunner {
         public var stdinText: String?
         /// nil runs with no watchdog; the subprocess lives until it exits or is cancelled.
         public var timeout: TimeInterval?
+        /// When false, `run(_:)` returns `Output` on non-zero exit instead of throwing.
+        public var throwsOnNonZeroExit: Bool
 
         public init(
             executableURL: URL,
             arguments: [String],
             environment: [String: String]? = [:],
             stdinText: String? = nil,
-            timeout: TimeInterval? = nil
+            timeout: TimeInterval? = nil,
+            throwsOnNonZeroExit: Bool = true
         ) {
             self.executableURL = executableURL
             self.arguments = arguments
             self.environment = environment
             self.stdinText = stdinText
             self.timeout = timeout
+            self.throwsOnNonZeroExit = throwsOnNonZeroExit
         }
     }
 
@@ -755,10 +759,10 @@ public enum ShellProcessRunner {
         try await executeAsync(invocation, onStdoutLine: onStdoutLine)
     }
 
-    /// Runs to completion or timeout. Throws on non-zero exit, timeout, and task cancellation.
+    /// Runs to completion or timeout. Throws on timeout and task cancellation, and on non-zero exit unless `throwsOnNonZeroExit` is false.
     public static func run(_ invocation: Invocation) async throws -> Output {
         let output = try await executeAsync(invocation, onStdoutLine: nil)
-        if output.terminationStatus != 0 {
+        if invocation.throwsOnNonZeroExit, output.terminationStatus != 0 {
             let errMsg = output.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? "Script exited with code \(output.terminationStatus)"
                 : output.stderr

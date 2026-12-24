@@ -322,6 +322,90 @@ final class ShellProcessRunnerTests: XCTestCase {
         }
     }
 
+    func testRunWithThrowsOnNonZeroExitFalseReturnsOutputAndStderr() async throws {
+        let output = try await ShellProcessRunner.run(ShellProcessRunner.Invocation(
+            executableURL: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "printf 'partial'; printf 'screencapture: failed\\n' >&2; exit 5"],
+            environment: nil,
+            timeout: 2,
+            throwsOnNonZeroExit: false
+        ))
+
+        XCTAssertEqual(output.terminationStatus, 5)
+        XCTAssertEqual(output.stdout, "partial")
+        XCTAssertEqual(output.stderr.trimmingCharacters(in: .whitespacesAndNewlines), "screencapture: failed")
+    }
+
+    func testRunPreCancelledTaskThrowsWithoutLaunching() async throws {
+        let tempDir = try makeTempDir(prefix: "openclip-run-precancel")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let marker = tempDir.appendingPathComponent("ran")
+
+        let task = Task {
+            try await ShellProcessRunner.run(ShellProcessRunner.Invocation(
+                executableURL: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", "touch '\(marker.path)'"],
+                environment: nil,
+                timeout: nil,
+                throwsOnNonZeroExit: false
+            ))
+        }
+        task.cancel()
+
+        do {
+            _ = try await task.value
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    func testRunCancellationTerminatesSubprocessAndThrows() async throws {
+        let tempDir = try makeTempDir(prefix: "openclip-run-cancel")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let pidFile = tempDir.appendingPathComponent("proc.pid")
+        defer { killPID(from: pidFile) }
+
+        let task = Task {
+            try await ShellProcessRunner.run(ShellProcessRunner.Invocation(
+                executableURL: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", "echo $$ > '\(pidFile.path)'; exec sleep 10"],
+                environment: nil,
+                timeout: nil,
+                throwsOnNonZeroExit: false
+            ))
+        }
+
+        let readyDeadline = Date().addingTimeInterval(2)
+        while readPID(from: pidFile) == nil {
+            guard Date() < readyDeadline else {
+                task.cancel()
+                return XCTFail("subprocess did not start in time")
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let pid = try XCTUnwrap(readPID(from: pidFile))
+
+        let started = Date()
+        task.cancel()
+        do {
+            _ = try await task.value
+            XCTFail("Expected CancellationError")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
+        }
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1.5)
+
+        let exitDeadline = Date().addingTimeInterval(1.5)
+        while Date() < exitDeadline, isProcessAlive(pid) {
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        XCTAssertFalse(isProcessAlive(pid))
+    }
+
     private func makeTempDir(prefix: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
