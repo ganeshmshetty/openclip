@@ -1,9 +1,10 @@
 import Core
 import Foundation
+import OpenSelectionCore
 
 internal enum WebsitePolicyGate {
     static func mayCheckDisabledWebsite(bundleID: String?, policy: AppPolicyContext) -> Bool {
-        BrowserDetector.isBrowser(bundleIdentifier: bundleID)
+        BrowserClassifier.isBrowser(bundleIdentifier: bundleID)
             && policy.websiteRules.contains { $0.mode == .disabled }
     }
 

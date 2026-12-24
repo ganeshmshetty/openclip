@@ -1,3 +1,4 @@
+import OpenSelectionCore
 import XCTest
 @testable import OpenClip
 
@@ -25,6 +26,11 @@ final class BrowserTabOpenerTests: XCTestCase {
     override func setUp() {
         super.setUp()
         BrowserTabOpener.resetScriptCapabilityCacheForTesting()
+    }
+
+    override func tearDown() {
+        PlatformBrowserProbe.install(adapter: .live, observeWorkspace: false)
+        super.tearDown()
     }
 
     func testPrivateFirefoxUsesPrivateWindowLaunch() async {
@@ -95,13 +101,58 @@ final class BrowserTabOpenerTests: XCTestCase {
     }
 
     func testAdvertisesAppleScriptAcceptsLegacyStringAndRejectsEmptyDefinition() {
-        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": true]))
-        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": "YES"]))
-        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": "yes"]))
-        XCTAssertTrue(BrowserTabOpener.advertisesAppleScript(in: ["OSAScriptingDefinition": "App.sdef"]))
-        XCTAssertFalse(BrowserTabOpener.advertisesAppleScript(in: ["OSAScriptingDefinition": ""]))
-        XCTAssertFalse(BrowserTabOpener.advertisesAppleScript(in: ["NSAppleScriptEnabled": false]))
-        XCTAssertFalse(BrowserTabOpener.advertisesAppleScript(in: [:]))
+        XCTAssertTrue(BrowserClassifier.advertisesAppleScript(in: ["NSAppleScriptEnabled": true]))
+        XCTAssertTrue(BrowserClassifier.advertisesAppleScript(in: ["NSAppleScriptEnabled": "YES"]))
+        XCTAssertTrue(BrowserClassifier.advertisesAppleScript(in: ["NSAppleScriptEnabled": "yes"]))
+        XCTAssertTrue(BrowserClassifier.advertisesAppleScript(in: ["OSAScriptingDefinition": "App.sdef"]))
+        XCTAssertFalse(BrowserClassifier.advertisesAppleScript(in: ["OSAScriptingDefinition": ""]))
+        XCTAssertFalse(BrowserClassifier.advertisesAppleScript(in: ["NSAppleScriptEnabled": false]))
+        XCTAssertFalse(BrowserClassifier.advertisesAppleScript(in: [:]))
+    }
+
+    func testCanScriptTabsUsesConsolidatedBrowserMetadataAdapter() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openclip-tab-opener-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        func makeApp(_ bundleID: String, plist: [String: Any]) throws -> URL {
+            let url = tempRoot.appendingPathComponent("\(bundleID).app", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: url.appendingPathComponent("Contents", isDirectory: true),
+                withIntermediateDirectories: true
+            )
+            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try data.write(to: url.appendingPathComponent("Contents/Info.plist"))
+            return url
+        }
+
+        let scriptableID = "com.example.scriptable-tab-browser"
+        let plainID = "com.example.plain-tab-browser"
+        let scriptableURL = try makeApp(scriptableID, plist: ["OSAScriptingDefinition": "Tabs.sdef"])
+        let plainURL = try makeApp(plainID, plist: [:])
+        let urls = [scriptableID: scriptableURL, plainID: plainURL]
+        let idsByURL = [scriptableURL: scriptableID, plainURL: plainID]
+
+        PlatformBrowserProbe.install(
+            adapter: BrowserLaunchServicesAdapter(
+                htmlViewerBundleIDs: { [scriptableID, plainID] },
+                httpsApplicationURLs: { [scriptableURL, plainURL] },
+                defaultHTTPSApplicationURL: { scriptableURL },
+                applicationURL: { urls[$0] },
+                bundleIdentifier: { idsByURL[$0] },
+                displayName: { $0.deletingPathExtension().lastPathComponent }
+            ),
+            observeWorkspace: false
+        )
+
+        let opener = BrowserTabOpener()
+        XCTAssertTrue(opener.shouldTryAppleScript(for: scriptableID))
+        XCTAssertFalse(opener.shouldTryAppleScript(for: plainID))
+
+        let updatedData = try PropertyListSerialization.data(fromPropertyList: [:], format: .xml, options: 0)
+        try updatedData.write(to: scriptableURL.appendingPathComponent("Contents/Info.plist"))
+        PlatformBrowserProbe.invalidate()
+        XCTAssertFalse(opener.shouldTryAppleScript(for: scriptableID))
     }
 
     func testSkipsAppleScriptWhenAppDoesNotAdvertiseScripting() async {

@@ -1,5 +1,6 @@
 import XCTest
 import JavaScriptCore
+import OpenSelectionCore
 @testable import Core
 @testable import OpenClip
 
@@ -1989,7 +1990,7 @@ final class OpenClipJSHostTests: XCTestCase {
                 guard case .sequence(let effects) = result else { return XCTFail("Expected ordered effects") }
                 XCTAssertEqual(effects.count, 4)
                 for (index, expected) in ["https://example.com", "http://example.org"].enumerated() {
-                    if BrowserDetector.isBrowser(bundleIdentifier: sourceID) {
+                    if BrowserClassifier.isBrowser(bundleIdentifier: sourceID) {
                         guard case .openURLInApp(let url, let bundleID) = effects[index] else {
                             return XCTFail("Expected source-browser routing without content requirements")
                         }

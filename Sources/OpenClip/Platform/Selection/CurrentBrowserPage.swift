@@ -7,6 +7,7 @@
 import AppKit
 import Combine
 import Core
+import OpenSelectionCore
 
 @MainActor
 final class CurrentBrowserPage: NSObject, ObservableObject {
@@ -26,7 +27,7 @@ final class CurrentBrowserPage: NSObject, ObservableObject {
         }
         super.init()
         if let front = NSWorkspace.shared.frontmostApplication,
-           BrowserDetector.isBrowser(bundleIdentifier: front.bundleIdentifier) {
+           BrowserClassifier.isBrowser(bundleIdentifier: front.bundleIdentifier) {
             lastBrowser = front
         }
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -58,7 +59,7 @@ final class CurrentBrowserPage: NSObject, ObservableObject {
 
     @objc private func handleAppActivated(_ notification: Notification) {
         guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-              BrowserDetector.isBrowser(bundleIdentifier: app.bundleIdentifier) else { return }
+              BrowserClassifier.isBrowser(bundleIdentifier: app.bundleIdentifier) else { return }
         lastBrowser = app
     }
 }

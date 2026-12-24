@@ -337,7 +337,7 @@ public final class RuleEngine: ObservableObject, Sendable {
             override: resolved,
             builtInRule: builtIn,
             denyPaste: resolved?.denyPaste ?? AppPolicyContext.isBuiltInPasteDenied(for: app),
-            explicitWebArea: resolved?.explicitWebArea ?? BrowserDetector.isBrowser(bundleIdentifier: app.bundleID)
+            explicitWebArea: resolved?.explicitWebArea ?? BrowserClassifier.isBrowser(bundleIdentifier: app.bundleID)
         )
         state.resolutions[key] = resolution
         return resolution
