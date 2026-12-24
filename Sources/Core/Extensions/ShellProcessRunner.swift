@@ -76,20 +76,117 @@ final class ProcessBox: @unchecked Sendable {
     }
 }
 
+/// Drains bytes already buffered on a pipe without blocking once the EOF grace window elapses.
+private func drainPipedBytesWithoutBlocking(_ handle: FileHandle) -> Data {
+    var drained = Data()
+    let fd = handle.fileDescriptor
+    guard fd >= 0 else { return drained }
+    let flags = fcntl(fd, F_GETFL)
+    if flags >= 0 {
+        _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+    }
+
+    var chunkBuf = [UInt8](repeating: 0, count: 16384)
+    var drainIterations = 0
+    while drainIterations < 256 {
+        let bytesRead = read(fd, &chunkBuf, chunkBuf.count)
+        if bytesRead > 0 {
+            drained.append(contentsOf: chunkBuf[0..<bytesRead])
+            drainIterations += 1
+        } else if bytesRead < 0 && errno == EINTR {
+            continue
+        } else {
+            break
+        }
+    }
+    return drained
+}
+
+private struct PipeLineBuffer {
+    private var pending = Data()
+
+    mutating func append(_ bytes: Data) -> [String] {
+        guard !bytes.isEmpty else { return [] }
+        var searchStart = pending.endIndex
+        pending.append(bytes)
+        var lineStart = pending.startIndex
+        var lines: [String] = []
+
+        while let newline = pending[searchStart...].firstIndex(of: 0x0A) {
+            var lineEnd = newline
+            if lineEnd > lineStart, pending[lineEnd - 1] == 0x0D {
+                lineEnd -= 1
+            }
+            lines.append(String(decoding: pending[lineStart..<lineEnd], as: UTF8.self))
+            lineStart = newline + 1
+            searchStart = lineStart
+        }
+
+        pending.removeSubrange(pending.startIndex..<lineStart)
+        return lines
+    }
+
+    mutating func finish() -> String? {
+        guard !pending.isEmpty else { return nil }
+        let line = String(decoding: pending, as: UTF8.self)
+        pending.removeAll()
+        return line
+    }
+}
+
+private final class ProcessTerminationSignal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var terminated = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func signal() {
+        lock.lock()
+        guard !terminated else {
+            lock.unlock()
+            return
+        }
+        terminated = true
+        let continuation = continuation
+        self.continuation = nil
+        lock.unlock()
+        continuation?.resume()
+    }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            lock.lock()
+            if terminated {
+                lock.unlock()
+                continuation.resume()
+            } else {
+                self.continuation = continuation
+                lock.unlock()
+            }
+        }
+    }
+}
+
 /// Reads a pipe via GCD so a child (or grandchild) holding the fd open cannot block the caller.
 private final class PipeAccumulator: @unchecked Sendable {
     private let handle: FileHandle
+    private let onLine: (@Sendable (String) -> Void)?
     private let lock = NSLock()
     private var buffer = Data()
+    private var lineBuffer = PipeLineBuffer()
     private let eofGroup = DispatchGroup()
+    private var eofPending = false
     private var isFinished = false
 
-    init(fileHandle: FileHandle) {
+    init(fileHandle: FileHandle, onLine: (@Sendable (String) -> Void)? = nil) {
         self.handle = fileHandle
+        self.onLine = onLine
     }
 
     func start() {
+        lock.lock()
+        eofPending = true
         eofGroup.enter()
+        lock.unlock()
         handle.readabilityHandler = { [weak self] fh in
             guard let self else { return }
             self.lock.lock()
@@ -98,50 +195,52 @@ private final class PipeAccumulator: @unchecked Sendable {
             let chunk = fh.availableData
             if chunk.isEmpty {
                 self.isFinished = true
-                self.handle.readabilityHandler = nil
-                self.eofGroup.leave()
+                fh.readabilityHandler = nil
+                self.leaveEOFLocked()
+                self.flushTrailingLineLocked()
             } else {
-                self.buffer.append(chunk)
+                self.consumeLocked(chunk)
             }
         }
     }
 
-    /// Waits at most `grace` seconds for EOF, then drains and closes.
-    func finish(grace: TimeInterval = 2.0) {
-        _ = eofGroup.wait(timeout: .now() + grace)
+    /// Waits at most until `deadline` for EOF, then drains non-blockingly and closes.
+    func finish(deadline: DispatchTime) {
+        _ = eofGroup.wait(timeout: deadline)
         lock.lock()
         defer { lock.unlock() }
-        guard !isFinished else {
-            try? handle.close()
-            return
-        }
-        isFinished = true
-        handle.readabilityHandler = nil
-        eofGroup.leave()
-
-        let fd = handle.fileDescriptor
-        if fd >= 0 {
-            let flags = fcntl(fd, F_GETFL)
-            if flags >= 0 {
-                _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        if !isFinished {
+            isFinished = true
+            handle.readabilityHandler = nil
+            leaveEOFLocked()
+            let tail = drainPipedBytesWithoutBlocking(handle)
+            if !tail.isEmpty {
+                consumeLocked(tail)
             }
-
-            var chunkBuf = [UInt8](repeating: 0, count: 16384)
-            var drainIterations = 0
-            let maxDrainIterations = 256
-            while drainIterations < maxDrainIterations {
-                let bytesRead = read(fd, &chunkBuf, chunkBuf.count)
-                if bytesRead > 0 {
-                    buffer.append(contentsOf: chunkBuf[0..<bytesRead])
-                    drainIterations += 1
-                } else if bytesRead < 0 && errno == EINTR {
-                    continue
-                } else {
-                    break
-                }
-            }
+            flushTrailingLineLocked()
+        } else {
+            handle.readabilityHandler = nil
         }
         try? handle.close()
+    }
+
+    private func consumeLocked(_ bytes: Data) {
+        buffer.append(bytes)
+        guard let onLine else { return }
+        for line in lineBuffer.append(bytes) {
+            onLine(line)
+        }
+    }
+
+    private func flushTrailingLineLocked() {
+        guard let onLine, let line = lineBuffer.finish() else { return }
+        onLine(line)
+    }
+
+    private func leaveEOFLocked() {
+        guard eofPending else { return }
+        eofPending = false
+        eofGroup.leave()
     }
 
     var data: Data {
@@ -435,12 +534,16 @@ public enum ShellResultMapper {
     }
 }
 
-/// Runs a subprocess to completion or the watchdog timeout. Throws on non-zero exit and on timeout.
+/// Shared subprocess executor for script actions and CLI AI providers.
 public enum ShellProcessRunner {
+    private static let normalDrainGrace: TimeInterval = 2.0
+    private static let abortedDrainGrace: TimeInterval = 0.2
+
     public struct Invocation: Sendable {
         public var executableURL: URL
         public var arguments: [String]
-        public var environment: [String: String]
+        /// nil inherits the current process environment; an explicit dictionary replaces it.
+        public var environment: [String: String]?
         /// Text written to the subprocess's stdin (then the pipe is closed). nil leaves stdin unseeded.
         public var stdinText: String?
         /// nil runs with no watchdog; the subprocess lives until it exits or is cancelled.
@@ -449,7 +552,7 @@ public enum ShellProcessRunner {
         public init(
             executableURL: URL,
             arguments: [String],
-            environment: [String: String] = [:],
+            environment: [String: String]? = [:],
             stdinText: String? = nil,
             timeout: TimeInterval? = nil
         ) {
@@ -465,6 +568,13 @@ public enum ShellProcessRunner {
         public let stdout: String
         public let stderr: String
         public let terminationStatus: Int32
+    }
+
+    public struct CaptureResult: Sendable {
+        public let stdout: String
+        public let stderr: String
+        public let terminationStatus: Int32
+        public let timedOut: Bool
     }
 
     public static func terminateProcessGroup(_ process: Process, fallbackDelay: TimeInterval = 0.5) {
@@ -569,7 +679,145 @@ public enum ShellProcessRunner {
         return errno == EPERM
     }
 
+    /// Runs to completion or timeout without throwing. Launch failures return exit code 1 with stderr.
+    public static func capture(_ invocation: Invocation) -> CaptureResult {
+        let process = makeProcess(for: invocation)
+        let stdOutPipe = Pipe()
+        let stdErrPipe = Pipe()
+        let stdInPipe = Pipe()
+        process.standardOutput = stdOutPipe
+        process.standardError = stdErrPipe
+        process.standardInput = stdInPipe
+
+        let outReader = PipeAccumulator(fileHandle: stdOutPipe.fileHandleForReading)
+        let errReader = PipeAccumulator(fileHandle: stdErrPipe.fileHandleForReading)
+        outReader.start()
+        errReader.start()
+
+        let exitedSemaphore = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exitedSemaphore.signal() }
+
+        do {
+            try process.run()
+        } catch {
+            finishPipes(stdout: outReader, stderr: errReader, grace: 0)
+            try? stdInPipe.fileHandleForWriting.close()
+            try? stdOutPipe.fileHandleForWriting.close()
+            try? stdErrPipe.fileHandleForWriting.close()
+            return CaptureResult(stdout: "", stderr: error.localizedDescription, terminationStatus: 1, timedOut: false)
+        }
+
+        let timeoutFlag = TimeoutFlag()
+        let watchdog: DispatchSourceTimer?
+        if let budget = invocation.timeout, invocation.stdinText != nil {
+            watchdog = startWatchdog(timeout: max(0, budget), process: process, timeoutFlag: timeoutFlag)
+        } else {
+            watchdog = nil
+        }
+        defer { watchdog?.cancel() }
+
+        writeAndCloseStdin(invocation.stdinText, to: stdInPipe.fileHandleForWriting)
+
+        let waitResult: DispatchTimeoutResult
+        if let budget = invocation.timeout {
+            waitResult = exitedSemaphore.wait(timeout: .now() + max(0, budget))
+        } else {
+            exitedSemaphore.wait()
+            waitResult = .success
+        }
+
+        let exited: Bool
+        if waitResult == .timedOut {
+            if !timeoutFlag.isTimedOut {
+                timeoutFlag.markTimedOut()
+                terminateProcessGroup(process, fallbackDelay: 0.5)
+            }
+            exited = false
+        } else {
+            exited = !timeoutFlag.isTimedOut
+        }
+        watchdog?.cancel()
+
+        finishPipes(stdout: outReader, stderr: errReader, grace: exited ? normalDrainGrace : abortedDrainGrace)
+        let stdout = String(data: outReader.data, encoding: .utf8) ?? ""
+        let stderr = String(data: errReader.data, encoding: .utf8) ?? ""
+        if !exited {
+            return CaptureResult(stdout: stdout, stderr: stderr, terminationStatus: 1, timedOut: true)
+        }
+        return CaptureResult(stdout: stdout, stderr: stderr, terminationStatus: process.terminationStatus, timedOut: false)
+    }
+
+    /// Streams each stdout line while capturing stdout/stderr. Returns non-zero exit codes without throwing.
+    public static func stream(
+        _ invocation: Invocation,
+        onStdoutLine: @escaping @Sendable (String) -> Void
+    ) async throws -> Output {
+        try await executeAsync(invocation, onStdoutLine: onStdoutLine)
+    }
+
+    /// Runs to completion or timeout. Throws on non-zero exit, timeout, and task cancellation.
     public static func run(_ invocation: Invocation) async throws -> Output {
+        let output = try await executeAsync(invocation, onStdoutLine: nil)
+        if output.terminationStatus != 0 {
+            let errMsg = output.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "Script exited with code \(output.terminationStatus)"
+                : output.stderr
+            throw NSError(
+                domain: Constants.actionErrorDomain,
+                code: Int(output.terminationStatus),
+                userInfo: [NSLocalizedDescriptionKey: errMsg]
+            )
+        }
+        return output
+    }
+
+    private static func makeProcess(for invocation: Invocation) -> Process {
+        let process = Process()
+        process.executableURL = invocation.executableURL
+        process.arguments = invocation.arguments
+        if let environment = invocation.environment {
+            process.environment = environment
+        }
+        return process
+    }
+
+    private static func writeAndCloseStdin(_ text: String?, to handle: FileHandle) {
+        if let textData = text?.data(using: .utf8) {
+            try? handle.write(contentsOf: textData)
+        }
+        try? handle.close()
+    }
+
+    private static func startWatchdog(
+        timeout: TimeInterval,
+        process: Process,
+        timeoutFlag: TimeoutFlag
+    ) -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: .global())
+        timer.schedule(deadline: .now() + timeout, leeway: .milliseconds(50))
+        timer.setEventHandler { [weak process] in
+            guard let process, process.isRunning else { return }
+            timeoutFlag.markTimedOut()
+            terminateProcessGroup(process, fallbackDelay: 0.5)
+        }
+        timer.resume()
+        return timer
+    }
+
+    private static func finishPipes(
+        stdout: PipeAccumulator,
+        stderr: PipeAccumulator,
+        grace: TimeInterval
+    ) {
+        let deadline = DispatchTime.now() + max(0, grace)
+        stdout.finish(deadline: deadline)
+        stderr.finish(deadline: deadline)
+    }
+
+    private static func executeAsync(
+        _ invocation: Invocation,
+        onStdoutLine: (@Sendable (String) -> Void)?
+    ) async throws -> Output {
         try Task.checkCancellation()
 
         let processBox = ProcessBox()
@@ -580,10 +828,7 @@ public enum ShellProcessRunner {
                     throw CancellationError()
                 }
 
-                let process = Process()
-                process.executableURL = invocation.executableURL
-                process.arguments = invocation.arguments
-                process.environment = invocation.environment
+                let process = makeProcess(for: invocation)
 
                 let stdOutPipe = Pipe()
                 process.standardOutput = stdOutPipe
@@ -592,81 +837,70 @@ public enum ShellProcessRunner {
                 let stdInPipe = Pipe()
                 process.standardInput = stdInPipe
 
-                // GCD pipe readers never block a cooperative thread, even if the child is stuck.
-                let outReader = PipeAccumulator(fileHandle: stdOutPipe.fileHandleForReading)
+                let outReader = PipeAccumulator(fileHandle: stdOutPipe.fileHandleForReading, onLine: onStdoutLine)
                 let errReader = PipeAccumulator(fileHandle: stdErrPipe.fileHandleForReading)
+                let termination = ProcessTerminationSignal()
+                process.terminationHandler = { _ in termination.signal() }
                 outReader.start()
                 errReader.start()
 
                 var watchdog: DispatchSourceTimer?
+                var didFinishPipes = false
                 defer {
                     watchdog?.cancel()
-                    outReader.finish()
-                    errReader.finish()
+                    if !didFinishPipes {
+                        finishPipes(stdout: outReader, stderr: errReader, grace: 0)
+                        try? stdInPipe.fileHandleForWriting.close()
+                        try? stdOutPipe.fileHandleForWriting.close()
+                        try? stdErrPipe.fileHandleForWriting.close()
+                    }
                 }
 
                 try process.run()
                 processBox.set(process)
 
                 if processBox.isCancelled {
-                    process.waitUntilExit()
+                    await termination.wait()
+                    didFinishPipes = true
+                    finishPipes(stdout: outReader, stderr: errReader, grace: abortedDrainGrace)
                     throw CancellationError()
                 }
 
-                // GCD-timer watchdog, armed before the stdin write so a child that never reads
-                // stdin is still killed on budget. No explicit timeout means no watchdog.
+                // Armed before stdin write so a child that never reads stdin is still killed on budget.
                 let timeoutFlag = TimeoutFlag()
                 if let budget = invocation.timeout {
-                    let timer = DispatchSource.makeTimerSource(queue: .global())
-                    timer.schedule(deadline: .now() + budget, leeway: .milliseconds(50))
-                    timer.setEventHandler { [weak process] in
-                        guard let process, process.isRunning else { return }
-                        timeoutFlag.markTimedOut()
-                        terminateProcessGroup(process, fallbackDelay: 0.5)
-                    }
-                    timer.resume()
-                    watchdog = timer
+                    watchdog = startWatchdog(timeout: budget, process: process, timeoutFlag: timeoutFlag)
                 }
 
-                // Seed and close stdin so a script reading it always sees EOF.
-                if let textData = invocation.stdinText?.data(using: .utf8) {
-                    try? stdInPipe.fileHandleForWriting.write(contentsOf: textData)
-                }
-                try? stdInPipe.fileHandleForWriting.close()
+                writeAndCloseStdin(invocation.stdinText, to: stdInPipe.fileHandleForWriting)
 
-                process.waitUntilExit()
+                await termination.wait()
+                watchdog?.cancel()
+                watchdog = nil
+
+                let wasTimedOut = timeoutFlag.isTimedOut
+                let grace = (processBox.isCancelled || wasTimedOut) ? abortedDrainGrace : normalDrainGrace
+                didFinishPipes = true
+                // Drain before reading buffers: terminationHandler can fire before readabilityHandler finishes.
+                finishPipes(stdout: outReader, stderr: errReader, grace: grace)
 
                 if processBox.isCancelled {
                     throw CancellationError()
                 }
 
-                if timeoutFlag.isTimedOut, let budget = invocation.timeout {
-                    throw NSError(domain: Constants.actionErrorDomain,
-                                  code: Int(Constants.actionErrorCode) + 1,
-                                  userInfo: [NSLocalizedDescriptionKey: "Script timed out after \(Int(budget)) seconds"])
-                }
-
-                // Drain before reading buffers: waitUntilExit() can return before the handlers
-                // have consumed all output. The defer runs too late for this.
-                outReader.finish()
-                errReader.finish()
-
-                let outData = outReader.data
-                let errData = errReader.data
-
-                if process.terminationStatus != 0 {
-                    let errText = String(data: errData, encoding: .utf8) ?? ""
-                    let errMsg = errText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                        ? "Script exited with code \(process.terminationStatus)"
-                        : errText
-                    throw NSError(domain: Constants.actionErrorDomain,
-                                  code: Int(process.terminationStatus),
-                                  userInfo: [NSLocalizedDescriptionKey: errMsg])
+                if wasTimedOut, let budget = invocation.timeout {
+                    throw NSError(
+                        domain: Constants.actionErrorDomain,
+                        code: Int(Constants.actionErrorCode) + 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Script timed out after \(Int(budget)) seconds"]
+                    )
                 }
 
                 return Output(
-                    stdout: String(data: outData, encoding: .utf8) ?? "",
-                    stderr: String(data: errData, encoding: .utf8) ?? "",
+                    stdout: onStdoutLine == nil
+                        ? (String(data: outReader.data, encoding: .utf8) ?? "")
+                        : String(decoding: outReader.data, as: UTF8.self),
+                    stderr: String(data: errReader.data, encoding: .utf8) ?? "",
                     terminationStatus: process.terminationStatus
                 )
             }.value
