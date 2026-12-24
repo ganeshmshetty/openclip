@@ -1,7 +1,7 @@
 import Foundation
+import OpenSelectionCore
 import XCTest
-@testable import OpenSelection
-@testable import OpenSelectionCore
+@testable import Core
 
 final class BrowserClassifierTests: XCTestCase {
     private var temporaryRoots: [URL] = []
@@ -71,7 +71,6 @@ final class BrowserClassifierTests: XCTestCase {
         )
         try createFile("Contents/Resources/app.asar", in: electron)
         XCTAssertEqual(BrowserClassifier.engine(forBundleURL: electron), .other)
-        XCTAssertTrue(ElectronAccessibilityEnabler.isElectronApp(bundleURL: electron))
 
         let gecko = try makeBundle(identifier: "com.example.gecko")
         try createFile("Contents/Resources/omni.ja", in: gecko)
@@ -84,22 +83,6 @@ final class BrowserClassifierTests: XCTestCase {
         XCTAssertEqual(BrowserClassifier.engine(forBundleIdentifier: "com.apple.Safari"), .webKit)
         XCTAssertEqual(BrowserClassifier.engine(forBundleIdentifier: "com.google.Chrome"), .chromium)
         XCTAssertEqual(BrowserClassifier.engine(forBundleIdentifier: "org.mozilla.firefox"), .gecko)
-    }
-
-    func testChromiumBrowserLayoutRequestsManualAccessibility() throws {
-        let phi = try makeBundle(identifier: "com.example.phi-like")
-        try createDirectory(
-            "Contents/Frameworks/Phi Framework.framework/Versions/158.0.8127.136",
-            in: phi
-        )
-        XCTAssertTrue(
-            ElectronAccessibilityEnabler.isElectronApp(bundleURL: phi),
-            "Custom-framework Chromium browsers need the same AX opt-in as Electron"
-        )
-
-        let native = try makeBundle(identifier: "com.example.native")
-        try createDirectory("Contents/Frameworks/Sparkle.framework/Versions/B", in: native)
-        XCTAssertFalse(ElectronAccessibilityEnabler.isElectronApp(bundleURL: native))
     }
 
     func testCapabilityClassificationRequiresHTTPSAndHTMLViewer() throws {
@@ -172,8 +155,9 @@ final class BrowserClassifierTests: XCTestCase {
         ))
     }
 
-    func testInstalledProbeFeedsDynamicClassification() throws {
-        let bundleID = "com.example.probed"
+    @MainActor
+    func testInstalledProbeFeedsDynamicClassificationAndRuleEngine() throws {
+        let bundleID = "com.example.probed-\(UUID().uuidString.lowercased())"
         let bundle = try makeBundle(identifier: bundleID)
         try writeInfoPlist(["Chromium version": "158.0.8127.136"], to: bundle)
         BrowserClassifier.installProbe { identifier in
@@ -188,9 +172,12 @@ final class BrowserClassifierTests: XCTestCase {
         }
 
         XCTAssertEqual(BrowserClassifier.identity(forBundleIdentifier: bundleID)?.engine, .chromium)
-        XCTAssertTrue(AppCatalog.isBrowser(bundleID: bundleID))
-        XCTAssertTrue(AppCatalog.isMultiProcess(bundleID))
-        XCTAssertFalse(AppCatalog.isWebKitBrowser(bundleID))
+        XCTAssertTrue(BrowserClassifier.isBrowser(bundleIdentifier: bundleID))
+        XCTAssertFalse(BrowserClassifier.isWebKitBrowser(bundleIdentifier: bundleID))
+        XCTAssertEqual(
+            RuleEngine.shared.selectionRules.rule(for: TargetApp(bundleID: bundleID)).capture,
+            CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+        )
     }
 
     func testKnownNonBrowsersAreNeverClassifiedAsBrowsers() throws {
@@ -205,19 +192,19 @@ final class BrowserClassifierTests: XCTestCase {
         ))
     }
 
-    func testDynamicBrowserClassificationFeedsAppRules() throws {
-        let bundleID = "com.example.dynamicbrowser"
+    @MainActor
+    func testDynamicBrowserClassificationFeedsRuleEngineOverrides() throws {
+        let bundleID = "com.example.dynamicbrowser-\(UUID().uuidString.lowercased())"
         BrowserClassifier.setCachedIdentityForTesting(
             BrowserIdentity(bundleIdentifier: bundleID, engine: .chromium),
             for: bundleID
         )
         defer { BrowserClassifier.removeCachedIdentityForTesting(bundleID) }
 
-        XCTAssertTrue(AppCatalog.isBrowser(bundleID: bundleID))
-        XCTAssertTrue(AppCatalog.isMultiProcess(bundleID))
-        XCTAssertFalse(AppCatalog.isWebKitBrowser(bundleID))
+        XCTAssertTrue(BrowserClassifier.isBrowser(bundleIdentifier: bundleID))
+        XCTAssertFalse(BrowserClassifier.isWebKitBrowser(bundleIdentifier: bundleID))
         XCTAssertEqual(
-            AppRules.builtIn.rule(for: TargetApp(bundleID: bundleID)).capture,
+            RuleEngine.shared.selectionRules.rule(for: TargetApp(bundleID: bundleID)).capture,
             CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
         )
     }

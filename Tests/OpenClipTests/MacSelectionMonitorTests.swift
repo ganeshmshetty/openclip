@@ -191,8 +191,8 @@ final class MacSelectionMonitorTests: XCTestCase {
         var streamCalls: [Set<GestureOption>] = []
         var continuations: [AsyncStream<SelectionEvent>.Continuation] = []
         let streamTerminations = OSAllocatedUnfairLock(initialState: 0)
-        monitor.eventStreamFactory = { gestures, _, _, _, _ in
-            streamCalls.append(gestures)
+        monitor.eventStreamFactory = { configuration in
+            streamCalls.append(configuration.gestures)
             return AsyncStream { continuation in
                 continuations.append(continuation)
                 continuation.onTermination = { _ in
@@ -560,8 +560,8 @@ final class MacSelectionMonitorTests: XCTestCase {
 
         var shouldMonitor: (@MainActor () -> Bool)?
         var continuation: AsyncStream<SelectionEvent>.Continuation?
-        monitor.eventStreamFactory = { _, _, shouldMonitorProvider, _, _ in
-            shouldMonitor = shouldMonitorProvider
+        monitor.eventStreamFactory = { configuration in
+            shouldMonitor = configuration.shouldMonitor
             return AsyncStream { continuation = $0 }
         }
         defer {
@@ -592,7 +592,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.frontmostAppProvider = { app }
 
         var continuationBox: AsyncStream<SelectionEvent>.Continuation?
-        monitor.eventStreamFactory = { _, _, _, _, _ in
+        monitor.eventStreamFactory = { _ in
             AsyncStream { continuation in
                 continuationBox = continuation
             }
@@ -617,7 +617,7 @@ final class MacSelectionMonitorTests: XCTestCase {
         monitor.frontmostAppProvider = { app }
 
         var continuationBox: AsyncStream<SelectionEvent>.Continuation?
-        monitor.eventStreamFactory = { _, _, _, _, _ in
+        monitor.eventStreamFactory = { _ in
             AsyncStream { continuation in
                 continuationBox = continuation
             }

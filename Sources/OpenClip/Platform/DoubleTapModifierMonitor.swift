@@ -40,7 +40,7 @@ internal final class DoubleTapModifierMonitor {
         NSWorkspace.shared.frontmostApplication
     }
     internal var focusedAppProvider: @MainActor () async -> NSRunningApplication? = {
-        await SelectionCenter.focusedApplication()
+        await ApplicationFocus.focusedApplication()
     }
     internal var currentMouseLocation: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
     internal var now: @MainActor () -> Date = { Date() }
@@ -264,7 +264,7 @@ internal final class DoubleTapModifierMonitor {
     ) async {
         let focused = await focusedAppProvider()
         guard activeTriggerID == taskID, !Task.isCancelled else { return }
-        let resolvedApp = SelectionCenter.preferredActiveApplication(frontmost: frontApp, focused: focused) ?? frontApp
+        let resolvedApp = ApplicationFocus.preferredActiveApplication(frontmost: frontApp, focused: focused) ?? frontApp
         let resolvedTarget = TargetApp(resolvedApp)
         let isNonActivating = resolvedApp.processIdentifier != frontApp.processIdentifier
         let initialFrontPID = frontApp.processIdentifier
