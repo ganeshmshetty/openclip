@@ -170,16 +170,16 @@ final class ContextualActionClassifierTests: XCTestCase {
 
     func testMenuRelevanceRegexIsContextual() {
         assertAgreement(
-            MenuDecoratedAction(base: StubAction(id: "com.test.plain"), menuRelevanceRegex: "\\S"),
+            DecoratedAction(base: StubAction(id: "com.test.plain"), menuRelevanceRegex: "\\S"),
             contextual: true,
             description: "Matches pattern: \\S"
         )
         assertAgreement(
-            MenuDecoratedAction(base: StubAction(id: "com.test.plain"), menuRelevanceRegex: nil),
+            DecoratedAction(base: StubAction(id: "com.test.plain"), menuRelevanceRegex: nil),
             contextual: false
         )
         assertAgreement(
-            MenuDecoratedAction(base: StubAction(id: "com.test.plain"), menuRelevanceRegex: ""),
+            DecoratedAction(base: StubAction(id: "com.test.plain"), menuRelevanceRegex: ""),
             contextual: false
         )
     }
@@ -187,26 +187,26 @@ final class ContextualActionClassifierTests: XCTestCase {
     func testDecoratedActionsAgreeWithBaseTrigger() {
         let content = contentAction()
         assertAgreement(
-            MenuDecoratedAction(base: content, menuRelevanceRegex: nil),
+            DecoratedAction(base: content, menuRelevanceRegex: nil),
             contextual: true,
             description: "Detected content: url, email"
         )
         assertAgreement(
-            KeywordDecoratedAction(base: content, keywords: ["links"]),
+            DecoratedAction(base: content, keywordsOverride: ["links"]),
             contextual: true,
             description: "Detected content: url, email"
         )
         assertAgreement(
-            DeliveryDecoratedAction(base: content, delivery: .none),
+            DecoratedAction(base: content, deliveryOverride: .none),
             contextual: true,
             description: "Detected content: url, email"
         )
         assertAgreement(
-            KeywordDecoratedAction(base: StubAction(id: "com.test.plain"), keywords: ["plain"]),
+            DecoratedAction(base: StubAction(id: "com.test.plain"), keywordsOverride: ["plain"]),
             contextual: false
         )
         assertAgreement(
-            DeliveryDecoratedAction(base: StubAction(id: "com.test.plain"), delivery: .none),
+            DecoratedAction(base: StubAction(id: "com.test.plain"), deliveryOverride: .none),
             contextual: false
         )
     }

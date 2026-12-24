@@ -264,8 +264,8 @@ final class DefaultActionFactoryTests: XCTestCase {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
 
-        guard let decorated = await factory.createAction(metadata: declaring, manifest: manifest, directoryURL: tempDir, index: 0) as? MenuDecoratedAction else {
-            return XCTFail("Declaring action should be wrapped in MenuDecoratedAction")
+        guard let decorated = await factory.createAction(metadata: declaring, manifest: manifest, directoryURL: tempDir, index: 0) as? DecoratedAction else {
+            return XCTFail("Declaring action should be wrapped in DecoratedAction")
         }
         XCTAssertEqual(decorated.id, "pkg.slug")
         XCTAssertTrue(decorated.base is URLTemplateAction)
@@ -275,7 +275,7 @@ final class DefaultActionFactoryTests: XCTestCase {
 
         let plainAction = await factory.createAction(metadata: plain, manifest: manifest, directoryURL: tempDir, index: 1)
         XCTAssertTrue(plainAction is URLTemplateAction)
-        XCTAssertFalse(plainAction is MenuDecoratedAction)
+        XCTAssertFalse(plainAction is DecoratedAction)
 
         try? FileManager.default.removeItem(at: tempDir)
     }
@@ -298,7 +298,7 @@ final class DefaultActionFactoryTests: XCTestCase {
         XCTAssertEqual(flattened.count, 2)
         XCTAssertTrue(flattened[0] is GroupAction)
         XCTAssertEqual(flattened[1].id, "pkg.tools.upper")
-        XCTAssertFalse(flattened[1] is MenuDecoratedAction, "sub-actions without menuRelevance stay plain")
+        XCTAssertFalse(flattened[1] is DecoratedAction, "sub-actions without menuRelevance stay plain")
 
         try? FileManager.default.removeItem(at: tempDir)
     }
@@ -465,9 +465,9 @@ final class DefaultActionFactoryTests: XCTestCase {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
 
-        guard let action = await factory.createAction(metadata: declaring, manifest: manifest, directoryURL: tempDir, index: 0) as? DeliveryDecoratedAction else {
+        guard let action = await factory.createAction(metadata: declaring, manifest: manifest, directoryURL: tempDir, index: 0) as? DecoratedAction else {
             try? FileManager.default.removeItem(at: tempDir)
-            return XCTFail("Declaring action should be wrapped in DeliveryDecoratedAction")
+            return XCTFail("Declaring action should be wrapped in DecoratedAction")
         }
         XCTAssertEqual(action.id, "pkg.sec")
         XCTAssertTrue(action.base is URLTemplateAction)
@@ -481,7 +481,7 @@ final class DefaultActionFactoryTests: XCTestCase {
 
         let plainAction = await factory.createAction(metadata: plain, manifest: manifest, directoryURL: tempDir, index: 1)
         XCTAssertNil(plainAction?.delivery)
-        XCTAssertFalse(plainAction is DeliveryDecoratedAction)
+        XCTAssertFalse(plainAction is DecoratedAction)
 
         try? FileManager.default.removeItem(at: tempDir)
     }
@@ -500,9 +500,9 @@ final class DefaultActionFactoryTests: XCTestCase {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
 
-        guard let action = await factory.createAction(metadata: declaring, manifest: manifest, directoryURL: tempDir, index: 0) as? DeliveryDecoratedAction else {
+        guard let action = await factory.createAction(metadata: declaring, manifest: manifest, directoryURL: tempDir, index: 0) as? DecoratedAction else {
             try? FileManager.default.removeItem(at: tempDir)
-            return XCTFail("Declaring action should be wrapped in DeliveryDecoratedAction")
+            return XCTFail("Declaring action should be wrapped in DecoratedAction")
         }
         guard case .toast(let feedback)? = action.delivery?.secondary else {
             try? FileManager.default.removeItem(at: tempDir)
@@ -528,25 +528,17 @@ final class DefaultActionFactoryTests: XCTestCase {
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try? FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
 
-        guard let menu = await factory.createAction(metadata: combo, manifest: manifest, directoryURL: tempDir, index: 0) as? MenuDecoratedAction else {
+        guard let decorated = await factory.createAction(metadata: combo, manifest: manifest, directoryURL: tempDir, index: 0) as? DecoratedAction else {
             try? FileManager.default.removeItem(at: tempDir)
-            return XCTFail("Both declarations should keep menuRelevance decoration outermost")
+            return XCTFail("Both declarations should collapse into a single DecoratedAction")
         }
-        guard let delivery = menu.base as? DeliveryDecoratedAction else {
+        XCTAssertTrue(decorated.base is URLTemplateAction, "Single DecoratedAction must wrap the concrete action directly")
+        guard case .paste(let value)? = decorated.delivery?.secondary else {
             try? FileManager.default.removeItem(at: tempDir)
-            return XCTFail("menuRelevance outer wrapper should carry the DeliveryDecoratedAction inside")
-        }
-        guard case .paste(let value)? = delivery.delivery?.secondary else {
-            try? FileManager.default.removeItem(at: tempDir)
-            return XCTFail("secondary should map to .paste")
+            return XCTFail("DecoratedAction should expose declared delivery")
         }
         XCTAssertEqual(value, "alt")
-        // The declared delivery must stay reachable on the outermost wrapper the registry holds.
-        guard case .paste(let outerValue)? = menu.delivery?.secondary else {
-            try? FileManager.default.removeItem(at: tempDir)
-            return XCTFail("MenuDecoratedAction should forward delivery to its base")
-        }
-        XCTAssertEqual(outerValue, "alt")
+        XCTAssertEqual(decorated.menuRelevanceRegex, "\\s")
 
         try? FileManager.default.removeItem(at: tempDir)
     }
@@ -713,7 +705,7 @@ final class DefaultActionFactoryTests: XCTestCase {
             directoryURL: directory,
             index: 0
         )
-        let action = try XCTUnwrap(created as? DeliveryDecoratedAction)
+        let action = try XCTUnwrap(created as? DecoratedAction)
         guard case .success? = action.delivery?.secondary else {
             return XCTFail("Expected blocked secondary openURL to fall back to .success")
         }
