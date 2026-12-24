@@ -229,14 +229,11 @@ public final class SelectionCenter {
                         pasteboard: config.pasteboard,
                         frontmostPID: { frontmostProvider()?.processIdentifier },
                         menuState: { await probe.settledState(for: $0, timeout: min(0.15, config.axReadTimeout)) },
-                        overlayPresent: {
-                            if let overlayCheck { return overlayCheck(.automaticCapture) }
-                            return CopyTriggerGate.isForeignOverlayPresent(
-                                at: NSEvent.mouseLocation,
-                                intent: .automaticCapture,
-                                diagnostics: sink
-                            )
-                        },
+                        overlayPresent: ActiveTargetGuard.overlayChecker(
+                            intent: .automaticCapture,
+                            override: overlayCheck,
+                            diagnostics: sink
+                        ),
                         diagnostics: sink
                     )
                 },
@@ -283,14 +280,11 @@ public final class SelectionCenter {
                     frontmostPID: { frontmostProvider()?.processIdentifier },
                     targetActiveChecker: richTargetActiveChecker,
                     pasteboard: internalConfig.pasteboard,
-                    isOverlayPresent: {
-                        if let overlayCheck { return overlayCheck(.explicitUserCopy) }
-                        return CopyTriggerGate.isForeignOverlayPresent(
-                            at: NSEvent.mouseLocation,
-                            intent: .explicitUserCopy,
-                            diagnostics: sink
-                        )
-                    },
+                    isOverlayPresent: ActiveTargetGuard.overlayChecker(
+                        intent: .explicitUserCopy,
+                        override: overlayCheck,
+                        diagnostics: sink
+                    ),
                     pasteboardAccess: pasteboardAccess,
                     diagnostics: sink
                 )
@@ -308,62 +302,41 @@ public final class SelectionCenter {
                 let overlayCheck = overlayChecker
                 let frontmostProvider = frontmostAppProvider
                 let focusedProvider = focusedAppProvider
-                let requestedPID = targetNSApp?.processIdentifier
-                let initialFrontmostPID = frontmostProvider()?.processIdentifier
-                let isNonActivatingTarget = (targetNSApp?.activationPolicy != .regular)
-                    && (requestedPID != nil)
-                    && (requestedPID != initialFrontmostPID)
-                let isOverlayBlocked: @MainActor @Sendable () -> Bool = {
-                    overlayCheck?(.explicitUserCopy) ?? CopyTriggerGate.isForeignOverlayPresent(
-                        at: NSEvent.mouseLocation,
-                        intent: .explicitUserCopy,
-                        diagnostics: sink
-                    )
-                }
-                let isTargetActive: @MainActor @Sendable () -> Bool = {
-                    guard let requestedPID, requestedPID > 0 else { return true }
-                    let currentFrontPID = frontmostProvider()?.processIdentifier
-                    if currentFrontPID == requestedPID { return true }
-                    return isNonActivatingTarget && currentFrontPID == initialFrontmostPID
-                }
-                let isAuthorized: @MainActor @Sendable () -> Bool = {
-                    !Task.isCancelled && isTargetActive() && !isOverlayBlocked()
-                }
-                let explicitTargetActiveChecker: (@MainActor @Sendable (pid_t) async -> Bool)?
-                if isNonActivatingTarget {
-                    explicitTargetActiveChecker = { @MainActor @Sendable pid in
+                let isOverlayBlocked = ActiveTargetGuard.overlayChecker(
+                    intent: .explicitUserCopy,
+                    override: overlayCheck,
+                    diagnostics: sink
+                )
+                let verifyNonActivatingFocus: (@MainActor @Sendable (pid_t) async -> Bool)?
+                if let targetNSApp, targetNSApp.activationPolicy != .regular {
+                    verifyNonActivatingFocus = { @MainActor @Sendable pid in
                         if frontmostProvider()?.processIdentifier == pid { return true }
                         return (await focusedProvider())?.processIdentifier == pid
                     }
                 } else {
-                    explicitTargetActiveChecker = nil
+                    verifyNonActivatingFocus = nil
                 }
+                let targetGuard = ActiveTargetGuard(
+                    targetPID: targetNSApp?.processIdentifier,
+                    frontmostPID: { frontmostProvider()?.processIdentifier },
+                    verifyNonActivatingFocus: verifyNonActivatingFocus,
+                    isOverlayPresent: isOverlayBlocked
+                )
                 let coordinator = SelectionRetrievalCoordinator(
                     configuration: config,
                     pasteboardCoordinator: pbCoordinator,
                     menuProbe: menuProbe,
                     inspect: inspectProvider,
                     detailedCopyCapture: { request in
-                        if isNonActivatingTarget, let requestedPID {
-                            let frontMatches = await MainActor.run { frontmostProvider()?.processIdentifier == requestedPID }
-                            if !frontMatches {
-                                let focusedMatches = await MainActor.run { focusedProvider }
-                                let focusedPID = (await focusedMatches())?.processIdentifier
-                                if focusedPID != requestedPID {
-                                    return InternalReadResponse(status: .targetChanged)
-                                }
-                            }
+                        if targetGuard.isNonActivating, !(await targetGuard.verifyTargetActiveAsync()) {
+                            return InternalReadResponse(status: .targetChanged)
                         }
                         return await MainActor.run {
                             PasteboardCopyEngine(
                                 configuration: config,
                                 coordinator: pbCoordinator,
-                                authorizationFailure: {
-                                    if Task.isCancelled { return .cancelled }
-                                    if !isTargetActive() { return .targetChanged }
-                                    return isOverlayBlocked() ? .overlayActive : nil
-                                },
-                                isCopyAuthorized: isAuthorized,
+                                authorizationFailure: { targetGuard.authorizationFailure() },
+                                isCopyAuthorized: { targetGuard.isAuthorized() },
                                 pasteboardAccess: access,
                                 safetyPolicy: .explicit,
                                 diagnostics: sink
@@ -371,12 +344,12 @@ public final class SelectionCenter {
                         }.captureResponse(
                             pasteboard: config.pasteboard,
                             priority: .userAction,
-                            asyncTrigger: { await request.perform(isAuthorized: isAuthorized) }
+                            asyncTrigger: { await request.perform(isAuthorized: { targetGuard.isAuthorized() }) }
                         )
                     },
                     scriptRunner: scriptRunner,
                     frontmostPID: { frontmostProvider()?.processIdentifier },
-                    targetActiveChecker: explicitTargetActiveChecker,
+                    targetActiveChecker: targetGuard.isNonActivating ? verifyNonActivatingFocus : nil,
                     isOverlayPresent: { _ in isOverlayBlocked() },
                     waitForModifiers: waitForModifiersProvider ?? {
                         await KeyboardEventPoster.waitForConflictingModifiersToRelease()

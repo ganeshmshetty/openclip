@@ -146,65 +146,7 @@ internal final class OpenSelectionMonitor {
     private(set) var pressGeneration: UInt64 = 0
     private(set) var selectionSourceApp: NSRunningApplication?
 
-    @MainActor
-    private final class ActiveCopyTarget {
-        struct Token: Equatable { let id: UInt64 }
-
-        private var nextID: UInt64 = 0
-        private var activeToken: Token?
-        private var sourcePID: pid_t?
-        private var frontmostPID: pid_t?
-        private var isNonActivating = false
-        private var focusedValid = true
-        var focusedAppProvider: @MainActor () async -> NSRunningApplication? = {
-            await FocusedAppIdentity.resolveFocusedApplication()
-        }
-        var frontmostAppProvider: @MainActor () -> NSRunningApplication? = {
-            NSWorkspace.shared.frontmostApplication
-        }
-
-        var isCurrentlyNonActivating: Bool { activeToken != nil && isNonActivating }
-        var currentToken: Token? { activeToken }
-
-        @discardableResult
-        func begin(source: pid_t, frontmost: pid_t?) -> Token {
-            nextID &+= 1
-            let token = Token(id: nextID)
-            activeToken = token
-            sourcePID = source
-            frontmostPID = frontmost
-            isNonActivating = (frontmost != nil && source != frontmost)
-            focusedValid = true
-            return token
-        }
-
-        func setFocusedValid(_ valid: Bool, for token: Token) {
-            guard activeToken == token else { return }
-            focusedValid = valid
-        }
-
-        func invalidateIfNonActivating() {
-            if isNonActivating { focusedValid = false }
-        }
-
-        func end(_ token: Token) {
-            guard activeToken == token else { return }
-            activeToken = nil
-            sourcePID = nil
-            frontmostPID = nil
-            isNonActivating = false
-            focusedValid = true
-        }
-
-        func currentPID(frontmostNow: pid_t?) -> pid_t? {
-            guard activeToken != nil, let sourcePID else { return frontmostNow }
-            guard frontmostPID == frontmostNow else { return nil }
-            guard !isNonActivating || focusedValid else { return nil }
-            return sourcePID
-        }
-    }
-
-    private let activeCopyTarget = ActiveCopyTarget()
+    private let activeCopyTarget = ActiveTargetGuard.Session()
     private var mouseDownFrontmostDeferred = false
     private var lastDragCursorSampleTime: TimeInterval?
     var uptimeProvider: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
@@ -341,7 +283,7 @@ internal final class OpenSelectionMonitor {
             coordinator: pasteboardCoordinator,
             request: request,
             pasteboard: config.pasteboard,
-            frontmostPID: { copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) },
+            frontmostPID: { copyTarget.currentPID() },
             menuState: { [menuProbe, config] pid in
                 await menuProbe.settledState(for: pid, timeout: min(0.15, config.axReadTimeout))
             },
@@ -349,20 +291,7 @@ internal final class OpenSelectionMonitor {
                 guard let self else { return true }
                 return self.isOverlayPresent(NSEvent.mouseLocation)
             },
-            targetStillActive: {
-                guard copyTarget.isCurrentlyNonActivating,
-                      let token = copyTarget.currentToken else { return true }
-                guard let expectedPID = copyTarget.currentPID(frontmostNow: copyTarget.frontmostAppProvider()?.processIdentifier) else {
-                    return false
-                }
-                guard let focused = await copyTarget.focusedAppProvider() else {
-                    copyTarget.setFocusedValid(false, for: token)
-                    return false
-                }
-                let ok = focused.processIdentifier == expectedPID
-                if !ok { copyTarget.setFocusedValid(false, for: token) }
-                return ok
-            },
+            targetStillActive: { await copyTarget.verifyTargetStillActive() },
             safetyDecisionProvider: { [weak self] in
                 guard let self else { return .deniedByAccessPolicy }
                 return self.captureSafetyDecision()
@@ -534,7 +463,7 @@ internal final class OpenSelectionMonitor {
     private func isSelectionSourceActive(
         _ app: NSRunningApplication,
         point: CGPoint,
-        copyToken: ActiveCopyTarget.Token? = nil,
+        copyToken: ActiveTargetGuard.Session.Token? = nil,
         skipFocusedLookup: Bool = false
     ) async -> Bool {
         let targetApp = TargetApp(app)

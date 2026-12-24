@@ -170,22 +170,23 @@ package struct SelectionRetrievalCoordinator: Sendable {
             }
             let mouseLocationClosure = mouseLocation
             self.copyCapture = { request in
-                let coordinator = await MainActor.run { pasteboardCoordinator ?? PasteboardCoordinator() }
-                let targetActive: @MainActor @Sendable () -> Bool = request.isTargetActive ?? { true }
-                let isAuthorized: @MainActor @Sendable () -> Bool = {
-                    !Task.isCancelled && targetActive() && !isOverlayClosure(mouseLocationClosure())
+                let (coordinator, targetGuard) = await MainActor.run {
+                    let coordinator = pasteboardCoordinator ?? PasteboardCoordinator()
+                    let targetGuard = ActiveTargetGuard(
+                        targetPID: nil,
+                        frontmostPID: { nil },
+                        isOverlayPresent: { isOverlayClosure(mouseLocationClosure()) },
+                        isStillCurrent: request.isTargetActive ?? { true }
+                    )
+                    return (coordinator, targetGuard)
                 }
                 return await PasteboardCopyEngine(
                     configuration: configuration,
                     coordinator: coordinator,
-                    authorizationFailure: {
-                        if Task.isCancelled { return .cancelled }
-                        if !targetActive() { return .targetChanged }
-                        return isOverlayClosure(mouseLocationClosure()) ? .overlayActive : nil
-                    },
-                    isCopyAuthorized: isAuthorized,
+                    authorizationFailure: { targetGuard.authorizationFailure() },
+                    isCopyAuthorized: { targetGuard.isAuthorized() },
                     diagnostics: diagnostics
-                ).captureResponse(asyncTrigger: { await request.perform(isAuthorized: isAuthorized) })
+                ).captureResponse(asyncTrigger: { await request.perform(isAuthorized: { targetGuard.isAuthorized() }) })
             }
         }
         self.menuPress = menuPress
@@ -228,6 +229,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
             menuPress: menuPress,
             scriptRunner: scriptRunner,
             frontmostPID: frontmostPID,
+            targetActiveChecker: targetActiveChecker,
             isOverlayPresent: isOverlayPresent,
             mouseLocation: mouseLocation,
             waitForModifiers: waitForModifiers,
@@ -877,44 +879,18 @@ package struct SelectionRetrievalCoordinator: Sendable {
                     let activeChecker = self.targetActiveChecker
                     let isOverlayPresent = self.isOverlayPresent
                     let mouseLocation = self.mouseLocation
-                    let initialFrontmost = await MainActor.run { frontmostPID() }
-                    let targetPID = app.pid
-                    let isNonActivatingTarget: Bool = {
-                        guard let targetPID, targetPID > 0, targetPID != initialFrontmost else { return false }
-                        if activeChecker != nil { return true }
-                        return NSRunningApplication(processIdentifier: targetPID)?.activationPolicy != .regular
-                    }()
-                    let targetCheck: @MainActor @Sendable () -> Bool = {
-                        if let frontmost = frontmostPID() {
-                            if let pid = targetPID, pid > 0 {
-                                if frontmost == pid { return true }
-                                if isNonActivatingTarget, let initialFrontmost {
-                                    return frontmost == initialFrontmost
-                                }
-                                return false
-                            } else if let initialFrontmost {
-                                return frontmost == initialFrontmost
-                            }
-                            return true
-                        }
-                        return targetPID == nil && initialFrontmost == nil
+                    let targetGuard = await MainActor.run {
+                        ActiveTargetGuard(
+                            targetPID: app.pid,
+                            frontmostPID: frontmostPID,
+                            verifyNonActivatingFocus: activeChecker,
+                            isOverlayPresent: { isOverlayPresent(mouseLocation()) }
+                        )
                     }
-                    isTargetActive = targetCheck
+                    isTargetActive = { targetGuard.isTargetActiveSync() }
                     asyncTrigger = { @MainActor isEngineAuthorized in
                         await waitForModifiers()
-                        guard !Task.isCancelled, isEngineAuthorized(), targetCheck() else { return }
-                        if isNonActivatingTarget, let pid = targetPID, pid > 0, frontmostPID() != pid {
-                            let stillFocused: Bool
-                            if let activeChecker {
-                                stillFocused = await activeChecker(pid)
-                            } else if let runningApp = NSRunningApplication(processIdentifier: pid) {
-                                stillFocused = await FocusedAppIdentity.isTargetActive(runningApp)
-                            } else {
-                                stillFocused = false
-                            }
-                            guard stillFocused, !Task.isCancelled, isEngineAuthorized(), targetCheck() else { return }
-                        }
-                        guard !isOverlayPresent(mouseLocation()) else { return }
+                        guard isEngineAuthorized(), await targetGuard.verifyAuthorizedAsync(), isEngineAuthorized() else { return }
                         postKey(copyKey, .maskCommand)
                     }
                 } else {
