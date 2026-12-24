@@ -123,6 +123,46 @@ internal final class PasteboardCoordinator: Sendable {
         }
     }
 
+    func hasExclusiveBackgroundCapture(on pasteboard: NSPasteboard = .general) -> Bool {
+        let name = pasteboard.name
+        guard store.waitingUserActions[name, default: 0] == 0,
+              let state = store.states[name] else { return false }
+        return state.isExclusive && state.session.priority == .backgroundCapture
+    }
+
+    /// Waits for an in-flight exclusive background capture to finish without preempting it,
+    /// returning `nil` if cancelled, timed out, or superseded by a user action.
+    func waitForBackgroundCaptureSlot(
+        on pasteboard: NSPasteboard = .general,
+        deadline: ContinuousClock.Instant
+    ) async -> PasteboardSession? {
+        let name = pasteboard.name
+        while !Task.isCancelled && ContinuousClock.now < deadline {
+            if let session = beginSession(priority: .backgroundCapture, pasteboard: pasteboard) {
+                return session
+            }
+            guard hasExclusiveBackgroundCapture(on: pasteboard) else { return nil }
+            let remaining = deadline - ContinuousClock.now
+            guard remaining > .zero else { return nil }
+            let waiter = Task { @MainActor [weak self] in
+                guard let self, self.hasExclusiveBackgroundCapture(on: pasteboard) else { return }
+                await self.waitForRelease(on: name)
+            }
+            let timeoutTask = Task { @MainActor in
+                try? await Task.sleep(for: remaining)
+                waiter.cancel()
+            }
+            await withTaskCancellationHandler {
+                await waiter.value
+            } onCancel: {
+                waiter.cancel()
+                timeoutTask.cancel()
+            }
+            timeoutTask.cancel()
+        }
+        return nil
+    }
+
     private func waitForRelease(on name: NSPasteboard.Name) async {
         let id = UUID()
         let store = self.store

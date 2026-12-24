@@ -476,6 +476,77 @@ final class PasteboardCopyEngineTests: XCTestCase {
         XCTAssertNotNil(captured?.html)
         XCTAssertNotNil(captured?.rtfData, "an HTML-only copy must still yield an RTF representation")
     }
+
+    @MainActor
+    func testWhitespaceOnlyCopyRestoresEarlyInsteadOfWaitingFullDeadline() async {
+        let pasteboard = makePasteboard()
+        pasteboard.setString("Original", forType: .string)
+
+        let engine = PasteboardCopyEngine()
+        let start = ContinuousClock.now
+        let response = await engine.captureResponse(pasteboard: pasteboard, timeout: 1.0) {
+            pasteboard.clearContents()
+            pasteboard.setString(" ", forType: .string)
+        }
+        let elapsed = ContinuousClock.now - start
+
+        XCTAssertEqual(response.status, .noSelection)
+        XCTAssertNil(response.result)
+        XCTAssertEqual(pasteboard.string(forType: .string), "Original")
+        XCTAssertLessThan(elapsed, .milliseconds(500), "whitespace-only copy must settle and restore before the full timeout")
+    }
+
+    @MainActor
+    func testSupersedingCaptureWaitsForCancelledInFlightWhitespaceCaptureAndSucceeds() async {
+        let pasteboard = makePasteboard()
+        pasteboard.setString("Original", forType: .string)
+
+        let coordinator = PasteboardCoordinator()
+        let engine = PasteboardCopyEngine(coordinator: coordinator)
+        let firstPosted = expectation(description: "first synthetic copy posted")
+
+        let firstTask = Task { @MainActor in
+            await engine.captureResponse(pasteboard: pasteboard, timeout: 0.6) {
+                pasteboard.clearContents()
+                pasteboard.setString(" ", forType: .string)
+                firstPosted.fulfill()
+            }
+        }
+
+        await fulfillment(of: [firstPosted], timeout: 1.0)
+        firstTask.cancel()
+
+        let secondResponse = await engine.captureResponse(pasteboard: pasteboard, timeout: 0.6) {
+            pasteboard.clearContents()
+            pasteboard.setString("Full selected line", forType: .string)
+        }
+        let firstResponse = await firstTask.value
+
+        XCTAssertEqual(firstResponse.status, .cancelled)
+        XCTAssertEqual(secondResponse.status, .selection)
+        XCTAssertEqual(secondResponse.result?.text, "Full selected line")
+        XCTAssertEqual(pasteboard.string(forType: .string), "Original")
+    }
+
+    @MainActor
+    func testBackgroundCaptureDoesNotWaitBehindUserActionSession() async {
+        let pasteboard = makePasteboard()
+        pasteboard.setString("Original", forType: .string)
+
+        let coordinator = PasteboardCoordinator()
+        let userSession = try! await coordinator.acquireSession(priority: .userAction, pasteboard: pasteboard)
+        defer { userSession.commitPermanent() }
+
+        let engine = PasteboardCopyEngine(coordinator: coordinator)
+        let start = ContinuousClock.now
+        let response = await engine.captureResponse(pasteboard: pasteboard, timeout: 1.0) {
+            XCTFail("background capture must not trigger copy behind an active user action")
+        }
+        let elapsed = ContinuousClock.now - start
+
+        XCTAssertEqual(response.status, .busy)
+        XCTAssertLessThan(elapsed, .milliseconds(250))
+    }
 }
 
 private final class DummyLazyDataProvider: NSObject, NSPasteboardItemDataProvider {
