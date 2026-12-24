@@ -221,6 +221,65 @@ final class ShellProcessRunnerTests: XCTestCase {
         XCTAssertFalse(isProcessAlive(childPID))
     }
 
+    func testStreamCancellationDuringDrainThrowsCancellationError() async throws {
+        let tempDir = try makeTempDir(prefix: "openclip-stream-cancel-drain")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let childPIDFile = tempDir.appendingPathComponent("child.pid")
+        defer { killPID(from: childPIDFile) }
+
+        let collector = LineCollector()
+        let script = "sleep 6 & echo $! > '\(childPIDFile.path)'; echo exited"
+        let task = Task {
+            try await ShellProcessRunner.stream(
+                ShellProcessRunner.Invocation(
+                    executableURL: URL(fileURLWithPath: "/bin/sh"),
+                    arguments: ["-c", script],
+                    environment: nil,
+                    timeout: 5
+                ),
+                onStdoutLine: { collector.append($0) }
+            )
+        }
+
+        let readyDeadline = Date().addingTimeInterval(2)
+        while readPID(from: childPIDFile) == nil || collector.snapshot.isEmpty {
+            guard Date() < readyDeadline else {
+                task.cancel()
+                return XCTFail("child process did not start in time")
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        // Let the shell exit so cancellation happens while finishPipes waits for EOF.
+        try await Task.sleep(nanoseconds: 100_000_000)
+        task.cancel()
+
+        do {
+            _ = try await task.value
+            XCTFail("Expected CancellationError when cancelled during drain")
+        } catch is CancellationError {
+        } catch {
+            XCTFail("Expected CancellationError, got \(error)")
+        }
+    }
+
+    func testStreamPreservesReadableStdoutAroundInvalidUTF8Bytes() async throws {
+        let collector = LineCollector()
+        let output = try await ShellProcessRunner.stream(
+            ShellProcessRunner.Invocation(
+                executableURL: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", #"printf 'caf\351 failed'; exit 2"#],
+                environment: nil,
+                timeout: 5
+            ),
+            onStdoutLine: { collector.append($0) }
+        )
+
+        XCTAssertEqual(output.terminationStatus, 2)
+        XCTAssertTrue(output.stdout.contains("caf"))
+        XCTAssertTrue(output.stdout.contains("failed"))
+        XCTAssertTrue(output.stdout.contains("\u{FFFD}"))
+    }
+
     func testRunTimeoutThrowsActionTimeoutCodeAndRespectsShortDrainGrace() async throws {
         let tempDir = try makeTempDir(prefix: "openclip-run-timeout")
         defer { try? FileManager.default.removeItem(at: tempDir) }
