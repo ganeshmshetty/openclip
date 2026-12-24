@@ -6,23 +6,9 @@
 import Foundation
 
 public enum ContextualActionClassifier {
-    /// Unwraps any decorator actions (MenuDecoratedAction, KeywordDecoratedAction, DeliveryDecoratedAction)
-    /// to get the underlying concrete Action instance.
+    /// Unwraps any `DecoratedAction` layers to get the underlying concrete `Action` instance.
     public static func unwrap(_ action: any Action) -> any Action {
-        var current = action
-        while true {
-            if let decorated = current as? MenuDecoratedAction {
-                current = decorated.base
-            } else if let decorated = current as? KeywordDecoratedAction {
-                current = decorated.base
-            } else if let decorated = current as? DeliveryDecoratedAction {
-                current = decorated.base
-            } else if let decorated = current as? PredicateDecoratedAction {
-                current = decorated.base
-            } else {
-                return current
-            }
-        }
+        DecoratedAction.unwrap(action)
     }
 
     /// True when the action specifies specialized content/pattern detection.
@@ -64,7 +50,7 @@ public enum ContextualActionClassifier {
     /// True when the action has any trigger condition: menu relevance, built-in identity,
     /// content requirements, URL-template regex, or rules regex/legacy regex.
     static func hasAutomaticTrigger(_ action: any Action) -> Bool {
-        if let decorated = action as? MenuDecoratedAction,
+        if let decorated = action as? DecoratedAction,
            let pattern = decorated.menuRelevanceRegex, !pattern.isEmpty {
             return true
         }
@@ -102,7 +88,7 @@ public enum ContextualActionClassifier {
 
     /// User-facing description of what triggers this action (e.g. "Math expressions", "Web links and URLs").
     public static func triggerDescription(for action: any Action) -> String? {
-        if let decorated = action as? MenuDecoratedAction,
+        if let decorated = action as? DecoratedAction,
            let pattern = decorated.menuRelevanceRegex, !pattern.isEmpty {
             return String(localized: "Matches pattern: \(pattern)")
         }
