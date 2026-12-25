@@ -386,17 +386,21 @@ internal struct PasteboardCopyEngine {
 
     static func pollingTimeout(
         for bundleID: String?,
+        isBrowser: Bool? = nil,
         configuration: InternalConfiguration = .default
     ) -> TimeInterval {
+        if isBrowser == true {
+            return configuration.multiProcessCopyTimeout
+        }
         guard let bundleID else { return configuration.pasteboardCopyTimeout }
-        if isMultiProcess(bundleID) {
+        if isMultiProcess(bundleID, isBrowser: isBrowser) {
             return configuration.multiProcessCopyTimeout
         }
         return configuration.pasteboardCopyTimeout
     }
 
-    static func isMultiProcess(_ bundleID: String) -> Bool {
-        AppCatalog.isMultiProcess(bundleID)
+    static func isMultiProcess(_ bundleID: String, isBrowser: Bool? = nil) -> Bool {
+        AppCatalog.isMultiProcess(bundleID, isBrowser: isBrowser)
     }
 
     static func isBrowser(_ bundleID: String) -> Bool {

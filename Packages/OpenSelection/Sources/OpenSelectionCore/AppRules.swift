@@ -546,9 +546,10 @@ package enum AppCatalog: Sendable {
         return parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
     }
 
-    package static func isMultiProcess(_ bundleID: String?) -> Bool {
+    package static func isMultiProcess(_ bundleID: String?, isBrowser isBrowserOverride: Bool? = nil) -> Bool {
+        if isBrowserOverride == true { return true }
         guard let bundleID else { return false }
-        return isBrowser(bundleID: bundleID) || matchesAny(electronGroup, bundleID: bundleID)
+        return (isBrowserOverride ?? isBrowser(bundleID: bundleID)) || matchesAny(electronGroup, bundleID: bundleID)
     }
 
     package static func isMicrosoftOffice(_ bundleID: String?) -> Bool {

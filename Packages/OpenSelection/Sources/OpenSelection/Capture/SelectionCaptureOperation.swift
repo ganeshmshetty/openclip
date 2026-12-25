@@ -72,6 +72,7 @@ internal struct SelectionCaptureOperation {
     func capture(
         sourcePID: pid_t,
         bundleIdentifier: String?,
+        isBrowser: Bool? = nil,
         useMenuCopy: Bool,
         fallbackToKeyboardCopy: Bool = false,
         isSelectionCurrent: @escaping @MainActor () -> Bool = { true }
@@ -112,7 +113,11 @@ internal struct SelectionCaptureOperation {
         var finalStrategy: InternalStrategy = useMenuCopy ? .menuCopy : .keyboardCopy
         let response = await engine.captureResponse(
             pasteboard: pasteboard,
-            timeout: PasteboardCopyEngine.pollingTimeout(for: bundleIdentifier, configuration: configuration),
+            timeout: PasteboardCopyEngine.pollingTimeout(
+                for: bundleIdentifier,
+                isBrowser: isBrowser,
+                configuration: configuration
+            ),
             priority: .userAction,
             asyncTrigger: {
                 guard await targetGuard.verifyAuthorizedAsync() else { return }

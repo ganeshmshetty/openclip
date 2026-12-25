@@ -6,8 +6,6 @@ Read, monitor, copy, and replace text selections across macOS applications with 
 
 `OpenSelection` is a Swift 6 macOS 14+ SDK built on Apple system frameworks. Use the static ``OpenSelection`` namespace for zero-config calls, or construct a ``SelectionCenter`` instance to customize rules, timeouts, pasteboards, and diagnostic sinks.
 
-Explicit `cut` and existing-clipboard `paste` operations are intentionally omitted in v1.
-
 ## Topics
 
 ### Zero-Config Entry Points
@@ -30,7 +28,7 @@ Explicit `cut` and existing-clipboard `paste` operations are intentionally omitt
 - ``SelectionCenter/replace(with:in:options:)``
 - ``SelectionCenter/copy(in:options:)``
 - ``SelectionCenter/canEdit(in:at:)``
-- ``SelectionCenter/canPaste(in:)``
+- ``SelectionCenter/canPaste(in:respectingPolicy:)``
 - ``SelectionCenter/withPasteboard(concealed:_:)``
 
 ### Configuration & Events

@@ -173,7 +173,7 @@ final class ActionResultHandlerTests: XCTestCase {
         let selection = SelectionContext(text: "AX plain text", sourceApp: TargetApp(source), selectionGeneration: 12)
         try await handler.handle(.copySelection(selection), in: nil, targetApp: source,
                                  isSelectionCurrent: { $0.selectionGeneration == 12 })
-        XCTAssertEqual(capturedOptions?.timeout, 0.25)
+        XCTAssertNil(capturedOptions?.timeout)
         XCTAssertEqual(capturedOptions?.preferMenuCopy, false)
         XCTAssertEqual(capturedOptions?.activateIfNeeded, true)
         XCTAssertEqual(board.changeCount, copiedCount)
@@ -251,7 +251,7 @@ final class ActionResultHandlerTests: XCTestCase {
         }
     }
 
-    func testLiveCopyUsesMenuCopyAndBrowserTimeout() async throws {
+    func testLiveCopyUsesMenuCopyAndDelegatesTimeoutToSDK() async throws {
         let source = SourceApp()
         var captured: CopyOptions?
         let handler = DefaultActionResultHandler(
@@ -266,7 +266,7 @@ final class ActionResultHandlerTests: XCTestCase {
         )
         try await handler.handle(.copySelection(selection), in: nil, targetApp: source)
         XCTAssertEqual(captured?.preferMenuCopy, true)
-        XCTAssertEqual(captured?.timeout, 0.4)
+        XCTAssertNil(captured?.timeout)
     }
 
     private func makeHandler(
