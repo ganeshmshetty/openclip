@@ -694,4 +694,66 @@ final class OpenSelectionFacadeTests: XCTestCase {
             0.25
         )
     }
+
+    func testCapturePreservesAppRuleIsBrowserOverride() async {
+        final class CustomForkApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 76543 }
+            override var bundleIdentifier: String? { "com.example.custom-fork" }
+            override var activationPolicy: NSApplication.ActivationPolicy { .regular }
+            override var isTerminated: Bool { false }
+        }
+
+        let board = NSPasteboard(name: .init("com.openselection.tests.isbrowser.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+
+        let rtfdItem = NSPasteboardItem()
+        rtfdItem.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("public.rtfd"))
+        board.writeObjects([rtfdItem])
+
+        let fork = CustomForkApp()
+        let rules = AppRules.none.overriding { app in
+            guard app.bundleID == "com.example.custom-fork" else { return nil }
+            return AppRule(
+                capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true),
+                isBrowser: true
+            )
+        }
+        let center = SelectionCenter(
+            configuration: SelectionCenter.Configuration(timeout: 0.05, excludedBundleIDs: [], pasteboard: board),
+            rules: rules
+        )
+        center.frontmostAppProvider = { fork }
+        center.cursorProvider = { .unknown }
+        center.overlayChecker = { _ in false }
+        center.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXGroup", selectedText: "")
+        }
+
+        // With isBrowser preserved through SelectionCenter.captureInternal, the passive
+        // evidence gate accepts cursor == .unknown as .browserCursorUnknown (weak evidence)
+        // and proceeds to the menu gate (.copyBlocked for fake PID) instead of rejecting
+        // with .copyEvidenceMissing.
+        let browserOutcome = await center.capture(in: fork, passive: true)
+        XCTAssertEqual(browserOutcome, .blocked(.copyBlocked))
+
+        let nonBrowserRules = AppRules.none.overriding { app in
+            guard app.bundleID == "com.example.custom-fork" else { return nil }
+            return AppRule(
+                capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true),
+                isBrowser: false
+            )
+        }
+        let nonBrowserCenter = SelectionCenter(
+            configuration: SelectionCenter.Configuration(timeout: 0.05, excludedBundleIDs: [], pasteboard: board),
+            rules: nonBrowserRules
+        )
+        nonBrowserCenter.frontmostAppProvider = { fork }
+        nonBrowserCenter.cursorProvider = { .unknown }
+        nonBrowserCenter.overlayChecker = { _ in false }
+        nonBrowserCenter.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXGroup", selectedText: "")
+        }
+        let nonBrowserOutcome = await nonBrowserCenter.capture(in: fork, passive: true)
+        XCTAssertEqual(nonBrowserOutcome, .blocked(.copyEvidenceMissing))
+    }
 }

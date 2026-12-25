@@ -119,7 +119,7 @@ public enum SelectionInspector {
                 }
             }
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
-                liveRun = await runLiveCascade(for: targetApp)
+                liveRun = await runLiveCascade(for: targetApp, rules: rules)
             }
         }
 
@@ -138,9 +138,9 @@ public enum SelectionInspector {
     // MARK: - Internal Probing
 
     @MainActor
-    private static func runLiveCascade(for runningApp: NSRunningApplication) async -> CascadeReport {
+    private static func runLiveCascade(for runningApp: NSRunningApplication, rules: AppRules) async -> CascadeReport {
         let trace = SelectionTrace.create(trigger: .programmatic)
-        let center = SelectionCenter()
+        let center = SelectionCenter(rules: rules)
         _ = await center.captureWithTrace(in: runningApp, passive: true, trace: trace)
         return trace.buildReport()
     }

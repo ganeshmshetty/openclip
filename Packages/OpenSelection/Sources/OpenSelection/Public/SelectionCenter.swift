@@ -153,7 +153,12 @@ public final class SelectionCenter {
         }
 
         let effectivePolicy = policy ?? appRule.capture
-        let effectiveRule = AppRule(capture: effectivePolicy, gate: appRule.gate, isDisabled: appRule.isDisabled)
+        let effectiveRule = AppRule(
+            capture: effectivePolicy,
+            gate: appRule.gate,
+            isDisabled: appRule.isDisabled,
+            isBrowser: appRule.isBrowser
+        )
         let allowsCopy = !effectivePolicy.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
         let wantsRich = !formats.isSubset(of: [.plainText])
 
