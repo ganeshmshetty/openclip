@@ -17,7 +17,6 @@ It depends only on Apple system frameworks (`AppKit`, `ApplicationServices`, `Co
 | `OpenSelectionCore` | Pure domain models (`Selection`, `RichText`, `CaptureOutcome`, `CapturePolicy`, `AppRule`, `AppRules`, `TargetApp`, `PasteboardFlavor`). Zero AppKit imports. |
 | `OpenSelection` | Main macOS SDK (`OpenSelection`, `SelectionCenter`, `EventConfiguration`, `CopyOptions`, `ReplaceOptions`, `ApplicationFocus`, `Permissions`, `OpenSelectionError`, diagnostics vocabulary). Re-exports `OpenSelectionCore`. |
 | `OpenSelectionDiagnostics` | Reusable diagnostic sinks (`OSLogSink`, `RingBufferSink`, `SignpostSink`), `SelectionInspector`, and `CascadeReport`. |
-| `openselection-diagnose` | CLI inspector for Accessibility capabilities, focus, and live capture cascades. |
 
 Run the package tests from the repository root:
 
@@ -215,19 +214,6 @@ let center = SelectionCenter(diagnostics: sink)
 - `DiagnosticEvent.Cursor`
 - `DiagnosticEvent.Sentinel`
 - `DiagnosticEvent.StaticToken`
-
-### CLI Inspector (`openselection-diagnose`)
-
-Inspect the frontmost app, a specific PID, or a bundle identifier from the terminal:
-
-```bash
-swift run --package-path Packages/OpenSelection openselection-diagnose --frontmost
-swift run --package-path Packages/OpenSelection openselection-diagnose --bundle com.apple.TextEdit --json
-swift run --package-path Packages/OpenSelection openselection-diagnose --pid 1234 --delay 2
-swift run --package-path Packages/OpenSelection openselection-diagnose --frontmost --live-run --force
-```
-
-Flags: `--frontmost`, `--pid <int>`, `--bundle <id>` (`--bundle-id`), `--delay <seconds>`, `--json`, `--text`, `--live-run`, `--force` (`-f`), `--help` (`-h`).
 
 ---
 
