@@ -47,7 +47,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
         NSWorkspace.shared.frontmostApplication
     }
     internal var focusedAppProvider: @MainActor () async -> NSRunningApplication? = {
-        await SelectionCenter.focusedApplication()
+        await ApplicationFocus.focusedApplication()
     }
     internal var currentMouseLocation: @MainActor () -> CGPoint = {
         NSEvent.mouseLocation
@@ -70,15 +70,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
     internal var pasteboardAccessProvider: @MainActor () -> PasteboardAccess = {
         Permissions.current.pasteboard
     }
-    internal var eventStreamFactory: (
-        @MainActor (
-            Set<GestureOption>,
-            Bool,
-            @escaping @MainActor () -> Bool,
-            @escaping @MainActor (TargetApp) -> Bool,
-            (@MainActor (NSRunningApplication, TargetApp) async -> AppRule?)?
-        ) -> AsyncStream<SelectionEvent>
-    )?
+    internal var eventStreamFactory: (@MainActor (EventConfiguration) -> AsyncStream<SelectionEvent>)?
 
     internal static func visibleOwnWindowFrames() -> [CGRect] {
         NSApp.windows
@@ -99,17 +91,13 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             guard BrowserClassifier.isBrowser(bundleIdentifier: app.bundleIdentifier) else { return nil }
             return await BrowserDocumentURL.shared.focusedDocumentURL(for: app)
         }
-        self.targetProbe = { app, point in
+        self.targetProbe = { [weak center] app, point in
             let pid = app.processIdentifier
-            guard pid > 0, !app.isTerminated else {
+            guard pid > 0, !app.isTerminated, let center else {
                 return HoldTargetState(isEditable: nil, canPaste: nil)
             }
-            async let editableTask: Bool? = if let point {
-                await FocusedEditabilityProbe.shared.isEditable(at: point, pid: pid)
-            } else {
-                await FocusedEditabilityProbe.shared.probe(pid: pid)
-            }
-            async let pasteTask: Bool? = PasteAvailabilityProbe.liveCanPaste(in: app)
+            async let editableTask: Bool? = center.canEdit(in: app, at: point)
+            async let pasteTask: Bool? = center.canPaste(in: app, respectingPolicy: false)
             return await HoldTargetState(isEditable: editableTask, canPaste: pasteTask)
         }
     }
@@ -210,14 +198,14 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             return await self.resolveSelectionRule(for: app, targetApp: targetApp)
         }
 
-        let stream = eventStreamFactory?(gestures, true, shouldMonitor, shouldCapture, ruleResolver)
-            ?? selectionCenter.events(
-                on: gestures,
-                ignoreOwnProcess: true,
-                shouldMonitor: shouldMonitor,
-                shouldCapture: shouldCapture,
-                rule: ruleResolver
-            )
+        let configuration = EventConfiguration(
+            gestures: gestures,
+            ignoreOwnProcess: true,
+            shouldMonitor: shouldMonitor,
+            shouldCapture: shouldCapture,
+            rule: ruleResolver
+        )
+        let stream = eventStreamFactory?(configuration) ?? selectionCenter.events(configuration)
 
         streamTask = Task { @MainActor [weak self] in
             for await event in stream {
@@ -344,7 +332,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             return AppRule(
                 capture: CapturePolicy(allowed: nonIntrusive, preferCopy: false),
                 gate: appPolicy.gate.openSelectionGate,
-                isDisabled: false
+                isDisabled: false,
+                isBrowser: appPolicy.selectionRule.isBrowser
             )
         }
         return appPolicy.selectionRule

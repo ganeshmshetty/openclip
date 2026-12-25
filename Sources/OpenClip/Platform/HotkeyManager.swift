@@ -30,7 +30,7 @@ public final class HotkeyManager {
     internal var captureSelection: (@MainActor (NSRunningApplication) async -> CaptureOutcome)?
     internal var frontmostPIDProvider: @MainActor @Sendable () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
     internal var focusedAppProvider: @MainActor () async -> NSRunningApplication? = {
-        await SelectionCenter.focusedApplication()
+        await ApplicationFocus.focusedApplication()
     }
     private var cancellables = Set<AnyCancellable>()
     internal private(set) var enabledHotkeyIDs: Set<String> = []
@@ -427,7 +427,7 @@ public final class HotkeyManager {
         let initialFrontPID = frontmostApp?.processIdentifier
         if requestedPID == nil {
             let focused = await focusedAppProvider()
-            let preferred = SelectionCenter.preferredActiveApplication(frontmost: frontmostApp, focused: focused)
+            let preferred = ApplicationFocus.preferredActiveApplication(frontmost: frontmostApp, focused: focused)
             resolvedFrontApp = preferred
             isNonActivating = (preferred != nil && preferred?.processIdentifier != initialFrontPID)
         } else {

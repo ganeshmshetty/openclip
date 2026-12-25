@@ -81,36 +81,15 @@ public struct TraceID: Hashable, Sendable, Codable, CustomStringConvertible {
 
 /// Literal-only message preventing dynamic user text or clipboard content from
 /// ever being interpolated into log messages at compile time.
-public struct LogMessage: ExpressibleByStringLiteral, Sendable, CustomStringConvertible {
-    public let text: StaticString
+package struct LogMessage: ExpressibleByStringLiteral, Sendable, CustomStringConvertible {
+    package let text: StaticString
 
-    public init(stringLiteral value: StaticString) {
+    package init(stringLiteral value: StaticString) {
         self.text = value
     }
 
-    public var description: String {
+    package var description: String {
         "\(text)"
-    }
-}
-
-/// Compile-time literal token wrapper for static diagnostic keys/labels.
-public struct StaticToken: ExpressibleByStringLiteral, Sendable, Equatable, Hashable, CustomStringConvertible {
-    public let rawValue: StaticString
-
-    public init(stringLiteral value: StaticString) {
-        self.rawValue = value
-    }
-
-    public var description: String {
-        "\(rawValue)"
-    }
-
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        "\(lhs.rawValue)" == "\(rhs.rawValue)"
-    }
-
-    public func hash(into hasher: inout Hasher) {
-        hasher.combine("\(rawValue)")
     }
 }
 
@@ -225,58 +204,8 @@ public enum TriggerSource: String, Sendable, Codable, Equatable, CaseIterable {
     }
 }
 
-/// Closed menu probe state representation for diagnostic fields.
-public enum MenuStateField: String, Sendable, Codable, Equatable {
-    case enabled
-    case disabled
-    case unknownTimeout
-    case unknownNoMenuBar
-    case unknownNoCopyItem
-    case unknownUnreadable
-}
-
-/// Closed vocabulary for copy evidence reasons.
-public enum EvidenceKind: String, Sendable, Codable, Equatable {
-    case axSelectedText = "ax-selected-text"
-    case axMarkerText = "ax-marker-text"
-    case axSelectedTextRange = "ax-selected-text-range"
-    case beamCursorTextControl = "beam-cursor+text-control"
-    case beamCursor = "beam-cursor"
-    case axTextControl = "ax-text-control"
-    case axEmptyBrowserFallback = "ax-empty-browser-fallback"
-    case browserCursorUnknown = "browser-cursor:unknown"
-    case browserCursorPointingHand = "browser-cursor:pointingHand"
-    case selectionGestureDragEnd = "selection-gesture:dragEnd"
-    case selectionGestureDoubleClick = "selection-gesture:doubleClick"
-    case selectionGestureMouseUp = "selection-gesture:mouseUp"
-    case waivedAXBlindSurface = "waived-ax-blind-surface"
-    case richEnrichment = "rich-enrichment"
-    case explicit = "explicit"
-    case unspecified = "unspecified"
-    case test = "test"
-}
-
-/// Closed vocabulary for strategy fallback reasons.
-public enum FallbackReasonField: String, Sendable, Codable, Equatable {
-    case noSelection
-    case rangeZero
-    case valueNil
-    case pasteboardUnchanged
-    case whitespaceOnly
-    case timedOut
-    case failed
-    case skipped
-    case cancelled
-    case richEnrichment
-}
-
-/// Closed cursor classification for diagnostic fields.
-public enum CursorField: String, Sendable, Codable, Equatable {
-    case beam, arrow, pointingHand, other, unknown
-}
-
 package extension SelectionCursor {
-    var fieldValue: CursorField {
+    var fieldValue: DiagnosticEvent.Cursor {
         switch self {
         case .beam: .beam
         case .arrow: .arrow
@@ -287,13 +216,6 @@ package extension SelectionCursor {
     }
 }
 
-/// Closed sentinel values for missing diagnostic identifiers.
-public enum SentinelField: String, Sendable, Codable, Equatable {
-    case unavailable
-    case unknown
-    case none
-}
-
 /// Closed value vocabulary for structured diagnostic fields.
 public enum FieldValue: Sendable, Equatable, Encodable {
     case int(Int64)
@@ -302,16 +224,16 @@ public enum FieldValue: Sendable, Equatable, Encodable {
     case presence(TextPresence)
     case ax(AXErrorCode)
     case stage(CascadeStage)
-    case cursor(CursorField)
+    case cursor(DiagnosticEvent.Cursor)
     case trigger(TriggerSource)
     case captureSource(CaptureSource)
     case blockReason(BlockReason)
     case failureReason(FailureReason)
-    case menuState(MenuStateField)
-    case evidence(EvidenceKind)
-    case fallback(FallbackReasonField)
-    case sentinel(SentinelField)
-    case staticToken(StaticToken)
+    case menuState(DiagnosticEvent.MenuState)
+    case evidence(DiagnosticEvent.EvidenceKind)
+    case fallback(DiagnosticEvent.FallbackReason)
+    case sentinel(DiagnosticEvent.Sentinel)
+    case staticToken(DiagnosticEvent.StaticToken)
     case privateToken(String)
 
     private enum CodingKeys: String, CodingKey {
@@ -378,6 +300,78 @@ public enum FieldValue: Sendable, Equatable, Encodable {
 
 /// Structured, content-free diagnostic event emitted during selection operations.
 public struct DiagnosticEvent: Sendable, Encodable {
+    public enum MenuState: String, Sendable, Codable, Equatable {
+        case enabled
+        case disabled
+        case unknownTimeout
+        case unknownNoMenuBar
+        case unknownNoCopyItem
+        case unknownUnreadable
+    }
+
+    public enum EvidenceKind: String, Sendable, Codable, Equatable {
+        case axSelectedText = "ax-selected-text"
+        case axMarkerText = "ax-marker-text"
+        case axSelectedTextRange = "ax-selected-text-range"
+        case beamCursorTextControl = "beam-cursor+text-control"
+        case beamCursor = "beam-cursor"
+        case axTextControl = "ax-text-control"
+        case axEmptyBrowserFallback = "ax-empty-browser-fallback"
+        case browserCursorUnknown = "browser-cursor:unknown"
+        case browserCursorPointingHand = "browser-cursor:pointingHand"
+        case selectionGestureDragEnd = "selection-gesture:dragEnd"
+        case selectionGestureDoubleClick = "selection-gesture:doubleClick"
+        case selectionGestureMouseUp = "selection-gesture:mouseUp"
+        case waivedAXBlindSurface = "waived-ax-blind-surface"
+        case richEnrichment = "rich-enrichment"
+        case explicit = "explicit"
+        case unspecified = "unspecified"
+        case test = "test"
+    }
+
+    public enum FallbackReason: String, Sendable, Codable, Equatable {
+        case noSelection
+        case rangeZero
+        case valueNil
+        case pasteboardUnchanged
+        case whitespaceOnly
+        case timedOut
+        case failed
+        case skipped
+        case cancelled
+        case richEnrichment
+    }
+
+    public enum Cursor: String, Sendable, Codable, Equatable {
+        case beam, arrow, pointingHand, other, unknown
+    }
+
+    public enum Sentinel: String, Sendable, Codable, Equatable {
+        case unavailable
+        case unknown
+        case none
+    }
+
+    public struct StaticToken: ExpressibleByStringLiteral, Sendable, Equatable, Hashable, CustomStringConvertible {
+        public let rawValue: StaticString
+
+        public init(stringLiteral value: StaticString) {
+            self.rawValue = value
+        }
+
+        public var description: String {
+            "\(rawValue)"
+        }
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            "\(lhs.rawValue)" == "\(rhs.rawValue)"
+        }
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine("\(rawValue)")
+        }
+    }
+
     public let traceID: TraceID
     public let level: LogLevel
     public let category: LogCategory

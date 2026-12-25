@@ -50,6 +50,24 @@ final class EditabilityProbeTests: XCTestCase {
         ))
     }
 
+    func testEditableControlChecksSettabilityAndNonStandardRoles() {
+        XCTAssertTrue(EditabilityProbe.isEditableControl(
+            role: "AXTextField", isValueSettable: true, isSelectedTextSettable: false
+        ))
+        XCTAssertTrue(EditabilityProbe.isEditableControl(
+            role: "AXTextArea", isValueSettable: nil, isSelectedTextSettable: nil
+        ))
+        XCTAssertFalse(EditabilityProbe.isEditableControl(
+            role: "AXTextField", isValueSettable: false, isSelectedTextSettable: false
+        ))
+        XCTAssertTrue(EditabilityProbe.isEditableControl(
+            role: "AXGroup", isValueSettable: false, isSelectedTextSettable: true
+        ))
+        XCTAssertFalse(EditabilityProbe.isEditableControl(
+            role: "AXGroup", isValueSettable: nil, isSelectedTextSettable: false
+        ))
+    }
+
     @MainActor
     func testPointLookupRespectsDeadlineAndCancellation() async {
         let unblock = DispatchSemaphore(value: 0)

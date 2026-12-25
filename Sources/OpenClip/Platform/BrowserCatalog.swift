@@ -3,8 +3,8 @@
 //
 // Discovers installed web browsers and macOS link routers from PlatformBrowserProbe's snapshot.
 import AppKit
+import Core
 import Foundation
-import OpenSelectionCore
 
 public struct InstalledBrowser: Identifiable, Sendable, Equatable {
     public var id: String { bundleIdentifier }

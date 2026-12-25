@@ -16,6 +16,7 @@ internal struct PasteAvailabilityProbe: Sendable {
     private let lookup: Lookup
     private let runner: AXDeadlineRunner
     private let diagnostics: (any DiagnosticSink)?
+    private let requiresAXTrust: Bool
     let timeout: TimeInterval
     let maxConcurrent: Int
 
@@ -31,11 +32,12 @@ internal struct PasteAvailabilityProbe: Sendable {
         self.maxConcurrent = configuration.pasteProbeMaxConcurrent
         self.runner = Self.sharedRunner
         self.diagnostics = diagnostics
+        self.requiresAXTrust = true
     }
 
     init(
         lookup: @escaping @Sendable (pid_t) -> Bool?,
-        timeout: TimeInterval = 0.2,
+        timeout: TimeInterval = 0.4,
         maxConcurrent: Int = 4,
         diagnostics: (any DiagnosticSink)? = nil
     ) {
@@ -44,11 +46,12 @@ internal struct PasteAvailabilityProbe: Sendable {
         self.maxConcurrent = maxConcurrent
         self.runner = Self.sharedRunner
         self.diagnostics = diagnostics
+        self.requiresAXTrust = false
     }
 
     init(
         lookupWithDeadline lookup: @escaping Lookup,
-        timeout: TimeInterval = 0.2,
+        timeout: TimeInterval = 0.4,
         maxConcurrent: Int = 4,
         diagnostics: (any DiagnosticSink)? = nil
     ) {
@@ -57,6 +60,7 @@ internal struct PasteAvailabilityProbe: Sendable {
         self.maxConcurrent = maxConcurrent
         self.runner = Self.sharedRunner
         self.diagnostics = diagnostics
+        self.requiresAXTrust = false
     }
 
     @MainActor
@@ -64,7 +68,8 @@ internal struct PasteAvailabilityProbe: Sendable {
         if let allowsPaste {
             return allowsPaste
         }
-        guard let app, !app.isTerminated else { return nil }
+        guard let app, !app.isTerminated, app.processIdentifier > 0 else { return nil }
+        if requiresAXTrust && !AXIsProcessTrusted() { return nil }
         return await probePaste(pid: app.processIdentifier)
     }
 
@@ -123,28 +128,24 @@ internal struct PasteAvailabilityProbe: Sendable {
         deadline: ContinuousClock.Instant? = nil,
         timeout: TimeInterval = 0.5
     ) -> Bool? {
+        guard pid > 0, AXIsProcessTrusted() else { return nil }
         let appElement = AXUIElementCreateApplication(pid)
-        guard let pasteItem = AXMenuNavigator.findMenuItem(
+        let effectiveDeadline = deadline ?? AXDeadlineRunner.deadline(after: timeout)
+        switch AXMenuNavigator.probeMenuItem(
             .paste,
             in: appElement,
-            requireEnabled: false,
+            matchingShortcutOnly: false,
             timeout: timeout,
-            deadline: deadline
-        ) else {
+            deadline: effectiveDeadline
+        ) {
+        case .found(_, let isEnabled):
+            return isEnabled
+        case .notFound, .noMenuBar, .timedOut:
             return nil
         }
-        return enabledState(of: pasteItem, timeout: timeout)
     }
 
     nonisolated static func isPaste(title: String?, cmdChar: String?, cmdCharModifiers: UInt?) -> Bool {
         AXMenuNavigator.matches(.paste, title: title, identifier: nil, cmdChar: cmdChar, cmdModifiers: cmdCharModifiers)
-    }
-
-    private nonisolated static func enabledState(of element: AXUIElement, timeout: TimeInterval) -> Bool? {
-        AXUIElementSetMessagingTimeout(element, Float(timeout))
-        var enabledRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXEnabledAttribute as CFString, &enabledRef) == .success,
-              let value = enabledRef as? Bool else { return nil }
-        return value
     }
 }

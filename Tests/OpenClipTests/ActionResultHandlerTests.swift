@@ -63,11 +63,11 @@ final class ActionResultHandlerTests: XCTestCase {
         defer { board.releaseGlobally() }
         board.setString("Original", forType: .string)
         let source = SourceApp()
-        let poster = RecordingPoster()
+        var copyCalled = false
         let handler = DefaultActionResultHandler(
-            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
-            pasteboardRestoreDelay: 0.01, appActivator: { _ in }, targetActiveChecker: { _ in true },
-            frontmostPID: { 99999 }, copyOverlayPresent: { true }
+            settingsStore: MemorySettingsStore(), pasteboard: board,
+            pasteboardRestoreDelay: 0.01, copyOverlayPresent: { true },
+            copyExecutor: { _, _ in copyCalled = true }
         )
         do {
             try await handler.handle(.copySelection(SelectionContext(text: "Text", sourceApp: TargetApp(source))),
@@ -76,7 +76,7 @@ final class ActionResultHandlerTests: XCTestCase {
         } catch {
             XCTAssertEqual(error.localizedDescription, "Finish the screen capture before copying.")
         }
-        XCTAssertTrue(poster.keys.isEmpty)
+        XCTAssertFalse(copyCalled)
         XCTAssertEqual(board.string(forType: .string), "Original")
     }
 
@@ -151,44 +151,54 @@ final class ActionResultHandlerTests: XCTestCase {
         defer { board.releaseGlobally() }
         board.setString("Old clipboard", forType: .string)
         let source = SourceApp()
-        let poster = RecordingPoster()
         let custom = NSPasteboard.PasteboardType("com.test.obsidian-table")
         var copiedCount = 0
-        poster.onPost = {
-            let item = NSPasteboardItem()
-            item.setString("**Bold**", forType: .string)
-            item.setString("<b>Bold</b>", forType: .html)
-            item.setData(Data([1, 2, 3]), forType: custom)
-            board.clearContents()
-            board.writeObjects([item])
-            copiedCount = board.changeCount
-        }
+        var capturedOptions: CopyOptions?
         let handler = DefaultActionResultHandler(
-            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
-            pasteboardRestoreDelay: 0.01, appActivator: { _ in }, targetActiveChecker: { _ in true },
-            frontmostPID: { 99999 }, copyOverlayPresent: { false }
+            settingsStore: MemorySettingsStore(), pasteboard: board,
+            pasteboardRestoreDelay: 0.01, copyOverlayPresent: { false },
+            copyExecutor: { app, options in
+                XCTAssertEqual(app.processIdentifier, source.processIdentifier)
+                XCTAssertEqual(options.shouldProceed?(), true)
+                capturedOptions = options
+                let item = NSPasteboardItem()
+                item.setString("**Bold**", forType: .string)
+                item.setString("<b>Bold</b>", forType: .html)
+                item.setData(Data([1, 2, 3]), forType: custom)
+                board.clearContents()
+                board.writeObjects([item])
+                copiedCount = board.changeCount
+            }
         )
         let selection = SelectionContext(text: "AX plain text", sourceApp: TargetApp(source), selectionGeneration: 12)
         try await handler.handle(.copySelection(selection), in: nil, targetApp: source,
                                  isSelectionCurrent: { $0.selectionGeneration == 12 })
-        XCTAssertEqual(poster.keys, [KeyboardEventPoster.copyVirtualKey])
+        XCTAssertNil(capturedOptions?.timeout)
+        XCTAssertEqual(capturedOptions?.preferMenuCopy, false)
+        XCTAssertEqual(capturedOptions?.activateIfNeeded, true)
         XCTAssertEqual(board.changeCount, copiedCount)
         XCTAssertEqual(board.data(forType: custom), Data([1, 2, 3]))
         XCTAssertEqual(board.string(forType: .html), "<b>Bold</b>")
         XCTAssertEqual(board.string(forType: .string), "**Bold**")
     }
 
-    func testLiveCopyRejectsSelectionChangedDuringActivation() async throws {
+    func testLiveCopyRejectsSelectionChangedBeforeAndDuringCopy() async throws {
         let board = NSPasteboard(name: .init("OpenClipNativeCopy-\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
         board.setString("Original", forType: .string)
         let source = SourceApp()
-        let poster = RecordingPoster()
         var current = true
+        var copyCalled = false
         let handler = DefaultActionResultHandler(
-            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
-            pasteboardRestoreDelay: 0.01, appActivator: { _ in },
-            targetActiveChecker: { _ in current = false; return true }, frontmostPID: { 99999 }
+            settingsStore: MemorySettingsStore(), pasteboard: board,
+            pasteboardRestoreDelay: 0.01, copyOverlayPresent: { false },
+            copyExecutor: { _, options in
+                copyCalled = true
+                current = false
+                if options.shouldProceed?() == false {
+                    throw OpenSelectionError.targetUnavailable
+                }
+            }
         )
         let selection = SelectionContext(text: "Old selection", sourceApp: TargetApp(source))
         do {
@@ -198,64 +208,65 @@ final class ActionResultHandlerTests: XCTestCase {
         } catch {
             XCTAssertEqual(error.localizedDescription, "The source selection is no longer available.")
         }
-        XCTAssertTrue(poster.keys.isEmpty)
+        XCTAssertTrue(copyCalled)
         XCTAssertEqual(board.string(forType: .string), "Original")
-    }
 
-    func testLiveCopyRefusesDifferentForegroundApplicationWithoutActivatingSource() async throws {
-        let board = NSPasteboard(name: .init("OpenClipNativeCopy-\(UUID().uuidString)"))
-        defer { board.releaseGlobally() }
-        board.setString("Original", forType: .string)
-        let poster = RecordingPoster()
-        var activated = false
-        let handler = DefaultActionResultHandler(
-            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
-            pasteboardRestoreDelay: 0.01, appActivator: { _ in activated = true },
-            targetActiveChecker: { _ in true }, frontmostPID: { 88888 }
-        )
-        let source = SourceApp()
+        copyCalled = false
         do {
-            try await handler.handle(.copySelection(SelectionContext(text: "Text", sourceApp: TargetApp(source))),
-                                     in: nil, targetApp: source)
-            XCTFail("Copy must not switch back to an unrelated app")
+            try await handler.handle(.copySelection(selection), in: nil, targetApp: source,
+                                     isSelectionCurrent: { _ in false })
+            XCTFail("A stale selection must be rejected before calling copyExecutor")
         } catch {
             XCTAssertEqual(error.localizedDescription, "The source selection is no longer available.")
         }
-        XCTAssertFalse(activated)
-        XCTAssertTrue(poster.keys.isEmpty)
-        XCTAssertEqual(board.string(forType: .string), "Original")
+        XCTAssertFalse(copyCalled)
     }
 
-    func testLiveCopyPostWriteTargetChangedDoesNotRollBackClipboard() async throws {
-        let board = NSPasteboard(name: .init("OpenClipNativeCopy-\(UUID().uuidString)"))
-        defer { board.releaseGlobally() }
-        board.setString("Original", forType: .string)
+    func testLiveCopyMapsOpenSelectionErrorsToLocalizedMessages() async throws {
         let source = SourceApp()
-        let poster = RecordingPoster()
-        var frontmost: pid_t = 99999
-        poster.onPost = {
-            board.clearContents()
-            board.setString("Copied from app", forType: .string)
-            frontmost = 88888
-        }
-        let handler = DefaultActionResultHandler(
-            settingsStore: MemorySettingsStore(), keyboardPoster: poster, pasteboard: board,
-            pasteboardRestoreDelay: 0.01, appActivator: { _ in },
-            targetActiveChecker: { _ in true }, frontmostPID: { frontmost },
-            copyOverlayPresent: { false }
-        )
-        do {
-            try await handler.handle(
-                .copySelection(SelectionContext(text: "Text", sourceApp: TargetApp(source))),
-                in: nil,
-                targetApp: source
+        let cases: [(OpenSelectionError, String)] = [
+            (.targetUnavailable, "The source selection is no longer available."),
+            (.cancelled, "The source selection is no longer available."),
+            (.commandUnavailable, "The application's Copy command is unavailable."),
+            (.pasteboardDenied, "The application's Copy command is unavailable."),
+            (.timedOut, "The application did not confirm Copy in time."),
+            (.copyBlocked, "Finish the screen capture before copying.")
+        ]
+        for (sdkError, expected) in cases {
+            let handler = DefaultActionResultHandler(
+                settingsStore: MemorySettingsStore(),
+                copyOverlayPresent: { false },
+                copyExecutor: { _, _ in throw sdkError }
             )
-            XCTFail("Expected targetChanged error when foreground app changed after Copy")
-        } catch {
-            XCTAssertEqual(error.localizedDescription, "The source selection is no longer available.")
+            do {
+                try await handler.handle(
+                    .copySelection(SelectionContext(text: "Text", sourceApp: TargetApp(source))),
+                    in: nil,
+                    targetApp: source
+                )
+                XCTFail("Expected localized error for \(sdkError)")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, expected)
+            }
         }
-        XCTAssertEqual(poster.keys, [KeyboardEventPoster.copyVirtualKey])
-        XCTAssertEqual(board.string(forType: .string), "Copied from app")
+    }
+
+    func testLiveCopyUsesMenuCopyAndDelegatesTimeoutToSDK() async throws {
+        let source = SourceApp()
+        var captured: CopyOptions?
+        let handler = DefaultActionResultHandler(
+            settingsStore: MemorySettingsStore(),
+            copyOverlayPresent: { false },
+            copyExecutor: { _, options in captured = options }
+        )
+        let selection = SelectionContext(
+            text: "Text",
+            sourceApp: TargetApp(bundleID: "com.apple.Safari", pid: source.processIdentifier),
+            appPolicy: AppPolicyContext(useMenuCopy: true)
+        )
+        try await handler.handle(.copySelection(selection), in: nil, targetApp: source)
+        XCTAssertEqual(captured?.preferMenuCopy, true)
+        XCTAssertNil(captured?.timeout)
     }
 
     private func makeHandler(

@@ -7,7 +7,7 @@ internal import AppKit
 internal import ApplicationServices
 internal import Foundation
 internal import OpenSelection
-internal import OpenSelectionCore
+public import OpenSelectionCore
 
 /// Primary diagnostic entry point for analyzing selection retrieval conditions.
 public enum SelectionInspector {
@@ -30,7 +30,8 @@ public enum SelectionInspector {
     /// Performs diagnostic inspection of the target application.
     public static func diagnose(
         target: InspectionTarget = .frontmost,
-        options: InspectionOptions = .init()
+        options: InspectionOptions = .init(),
+        rules: AppRules = .builtIn
     ) async -> TargetDiagnostics {
         if case .focusedAfter(let delay) = target, delay > 0 {
             try? await Task.sleep(for: .seconds(delay))
@@ -67,12 +68,13 @@ public enum SelectionInspector {
             #endif
         }
 
+        let isBrowserOverride = targetApp.flatMap { rules.rule(for: TargetApp($0)).isBrowser }
         let targetSnapshot = TargetSnapshot(
             pid: pid,
             bundleID: bundleID,
             architecture: targetArch,
             isRosettaTranslated: isRosetta,
-            framework: frameworkFingerprint(for: bundleID),
+            framework: frameworkFingerprint(for: bundleID, isBrowser: isBrowserOverride),
             cursor: cursorKind(from: liveCursor),
             windowBounds: nil
         )
@@ -101,6 +103,7 @@ public enum SelectionInspector {
 
         let preflights = evaluatePreflights(
             bundleID: bundleID,
+            isBrowser: isBrowserOverride,
             focusChain: focusChain,
             menuProbe: menuProbe,
             cursor: liveCursor
@@ -116,7 +119,7 @@ public enum SelectionInspector {
                 }
             }
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
-                liveRun = await runLiveCascade(for: targetApp)
+                liveRun = await runLiveCascade(for: targetApp, rules: rules)
             }
         }
 
@@ -135,9 +138,9 @@ public enum SelectionInspector {
     // MARK: - Internal Probing
 
     @MainActor
-    private static func runLiveCascade(for runningApp: NSRunningApplication) async -> CascadeReport {
+    private static func runLiveCascade(for runningApp: NSRunningApplication, rules: AppRules) async -> CascadeReport {
         let trace = SelectionTrace.create(trigger: .programmatic)
-        let center = SelectionCenter()
+        let center = SelectionCenter(rules: rules)
         _ = await center.captureWithTrace(in: runningApp, passive: true, trace: trace)
         return trace.buildReport()
     }
@@ -170,12 +173,12 @@ public enum SelectionInspector {
         #endif
     }
 
-    internal static func frameworkFingerprint(for bundleID: String?) -> FrameworkFingerprint {
-        guard let bundleID else { return .unknown }
-        if AppCatalog.isBrowser(bundleID: bundleID) {
+    internal static func frameworkFingerprint(for bundleID: String?, isBrowser: Bool? = nil) -> FrameworkFingerprint {
+        if isBrowser ?? AppCatalog.isBrowser(bundleID: bundleID) {
             return AppCatalog.isWebKitBrowser(bundleID) ? .webkit : .chromium
         }
-        if AppCatalog.isMultiProcess(bundleID) {
+        guard let bundleID else { return .unknown }
+        if AppCatalog.isMultiProcess(bundleID, isBrowser: isBrowser) {
             return .electron
         }
         if AppCatalog.isMicrosoftOffice(bundleID) {
@@ -501,6 +504,7 @@ public enum SelectionInspector {
 
     private static func evaluatePreflights(
         bundleID: String?,
+        isBrowser: Bool? = nil,
         focusChain: [ElementSnapshot],
         menuProbe: MenuCopyProbe?,
         cursor: SelectionCursor
@@ -585,7 +589,7 @@ public enum SelectionInspector {
         }
 
         // 5. Keyboard Copy
-        let isBrowser = AppCatalog.isBrowser(bundleID: bundleID)
+        let isBrowser = isBrowser ?? AppCatalog.isBrowser(bundleID: bundleID)
         let hasTextEvidence = textControlRoles.contains(role)
             || (focusedElem?.selectedText == .presence(.nonEmpty))
             || (focusedElem?.selectedRange == .presence(.nonEmpty))

@@ -8,15 +8,19 @@ public struct AppRule: Sendable, Equatable, Codable {
     public var capture: CapturePolicy
     public var gate: SelectionGate
     public var isDisabled: Bool
+    /// Host-supplied browser classification override (`nil` defers to OpenSelection's static catalog).
+    public var isBrowser: Bool?
 
     public init(
         capture: CapturePolicy = .automatic,
         gate: SelectionGate = .default,
-        isDisabled: Bool = false
+        isDisabled: Bool = false,
+        isBrowser: Bool? = nil
     ) {
         self.capture = capture
         self.gate = gate
         self.isDisabled = isDisabled
+        self.isBrowser = isBrowser
     }
 
     public static let `default` = AppRule()

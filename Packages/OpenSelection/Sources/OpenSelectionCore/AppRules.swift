@@ -2,7 +2,7 @@
 // OpenSelectionCore
 //
 // Built-in macOS compatibility catalog, wildcard matching, and composable rule layering.
-internal import Foundation
+package import Foundation
 
 public struct AppRules: Sendable {
     private let resolver: @Sendable (TargetApp) -> AppRule
@@ -406,8 +406,76 @@ package enum AppCatalog: Sendable {
     private static let microsoftOfficeGroupIndex = PatternIndex(microsoftOfficeGroup)
     private static let nativeAppsIndex = PatternIndex(nativeApps)
 
+    package enum BrowserEngine: String, Sendable, Equatable {
+        case webKit
+        case chromium
+        case gecko
+        case other
+    }
+
+    private static let safariPatterns: [String] = [
+        "com.apple.Safari",
+        "com.apple.SafariTechnologyPreview",
+        "com.kagi.kagimacOS"
+    ]
+
+    private static let chromiumPatterns: [String] = [
+        "com.google.Chrome.*",
+        "org.chromium.*",
+        "com.brave.Browser.*",
+        "com.microsoft.edgemac.*",
+        "com.pushplaylabs.sidekick",
+        "com.vivaldi.Vivaldi.*",
+        "com.operasoftware.Opera",
+        "com.operasoftware.OperaNext",
+        "com.operasoftware.OperaDeveloper",
+        "com.operasoftware.OperaGX",
+        "com.sigmaos.sigmaos.macos",
+        "com.quark.desktop",
+        "net.imput.helium",
+        "ai.perplexity.comet",
+        "com.openai.atlas",
+        "org.ecosia.browser"
+    ]
+
+    private static let geckoPatterns: [String] = [
+        "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
+        "org.mozilla.nightly",
+        "net.waterfox.waterfox",
+        "org.waterfoxproject.waterfox",
+        "org.mozilla.librewolf",
+        "io.gitlab.librewolf-community.librewolf",
+        "app.zen-browser.zen",
+        "org.torproject.torbrowser",
+        "net.mullvad.mullvadbrowser",
+        "one.ablaze.floorp",
+        "com.ghostery.dawn"
+    ]
+
+    private static let arcPatterns: [String] = [
+        "company.thebrowser.*"
+    ]
+
+    private static let otherBrowserPatterns: [String] = [
+        "com.duckduckgo.macos.browser",
+        "net.imput.SigmaOS",
+        "dk.kildahl.cra.*"
+    ]
+
+    private static let allBrowserPatterns: [String] =
+        safariPatterns + chromiumPatterns + geckoPatterns + arcPatterns + otherBrowserPatterns
+
     package static func isBrowser(bundleID: String?) -> Bool {
-        BrowserClassifier.isBrowser(bundleIdentifier: bundleID)
+        guard let trimmed = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return false
+        }
+        return matchesAny(allBrowserPatterns, bundleID: trimmed)
+    }
+
+    package static func isBrowser(for app: TargetApp, rule: AppRule?) -> Bool {
+        rule?.isBrowser ?? isBrowser(bundleID: app.bundleID)
     }
 
     package static func allowsPaste(for app: TargetApp) -> Bool? {
@@ -415,12 +483,73 @@ package enum AppCatalog: Sendable {
     }
 
     package static func isWebKitBrowser(_ bundleID: String?) -> Bool {
-        BrowserClassifier.isWebKitBrowser(bundleIdentifier: bundleID)
+        guard let trimmed = bundleID?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return false
+        }
+        return matchesAny(safariPatterns, bundleID: trimmed)
     }
 
-    package static func isMultiProcess(_ bundleID: String?) -> Bool {
+    package static func engine(forBundleURL bundleURL: URL) -> BrowserEngine {
+        let contents = bundleURL.appendingPathComponent("Contents", isDirectory: true)
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: contents.appendingPathComponent("Resources/omni.ja").path)
+            || fileManager.fileExists(atPath: contents.appendingPathComponent("MacOS/XUL").path) {
+            return .gecko
+        }
+        if hasChromiumVersion(in: contents) {
+            return .chromium
+        }
+        if hasChromiumFrameworkLayout(in: contents, fileManager: fileManager) {
+            return .chromium
+        }
+        return .other
+    }
+
+    private static func hasChromiumVersion(in contents: URL) -> Bool {
+        let plistURL = contents.appendingPathComponent("Info.plist")
+        guard let data = try? Data(contentsOf: plistURL),
+              let info = try? PropertyListSerialization.propertyList(
+                  from: data,
+                  options: [],
+                  format: nil
+              ) as? [String: Any] else {
+            return false
+        }
+        return info["Chromium version"] is String
+    }
+
+    private static func hasChromiumFrameworkLayout(in contents: URL, fileManager: FileManager) -> Bool {
+        let frameworks = contents.appendingPathComponent("Frameworks", isDirectory: true)
+        guard let entries = try? fileManager.contentsOfDirectory(
+            at: frameworks,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return false
+        }
+        for framework in entries where framework.pathExtension == "framework" {
+            let versions = framework.appendingPathComponent("Versions", isDirectory: true)
+            guard let versionNames = try? fileManager.contentsOfDirectory(atPath: versions.path) else {
+                continue
+            }
+            if versionNames.contains(where: isFourPartVersion) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func isFourPartVersion(_ value: String) -> Bool {
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return false }
+        return parts.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
+    }
+
+    package static func isMultiProcess(_ bundleID: String?, isBrowser isBrowserOverride: Bool? = nil) -> Bool {
+        if isBrowserOverride == true { return true }
         guard let bundleID else { return false }
-        return isBrowser(bundleID: bundleID) || matchesAny(electronGroup, bundleID: bundleID)
+        return (isBrowserOverride ?? isBrowser(bundleID: bundleID)) || matchesAny(electronGroup, bundleID: bundleID)
     }
 
     package static func isMicrosoftOffice(_ bundleID: String?) -> Bool {

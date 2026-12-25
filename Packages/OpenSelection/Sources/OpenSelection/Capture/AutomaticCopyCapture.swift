@@ -11,7 +11,7 @@ internal enum CopyMenuState: Sendable, Equatable {
     case unknown(Reason)
     enum Reason: String, Sendable { case timeout, noMenuBar, noCopyItem, unreadable }
 
-    var fieldValue: MenuStateField {
+    var fieldValue: DiagnosticEvent.MenuState {
         switch self {
         case .enabled: .enabled
         case .disabled: .disabled
@@ -326,7 +326,7 @@ internal enum AutomaticCopyCapture {
         }
     }
 
-    private static func reasonToken(_ reason: CopyMenuState.Reason) -> StaticToken {
+    private static func reasonToken(_ reason: CopyMenuState.Reason) -> DiagnosticEvent.StaticToken {
         switch reason {
         case .timeout: "timeout"
         case .noMenuBar: "noMenuBar"

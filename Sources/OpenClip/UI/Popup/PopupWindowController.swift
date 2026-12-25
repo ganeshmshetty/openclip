@@ -117,7 +117,7 @@ public class PopupWindowController {
 
     /// Async active-target verifier for non-activating panels; injectable for tests.
     var targetActiveChecker: @MainActor (NSRunningApplication) async -> Bool = { targetApp in
-        await SelectionCenter.isApplicationActive(targetApp)
+        await ApplicationFocus.isApplicationActive(targetApp)
     }
 
     /// Resolves a live non-self `NSRunningApplication` from a recorded `TargetApp`, verifying its
@@ -210,8 +210,7 @@ public class PopupWindowController {
     public init(resultHandler: ActionResultHandler = DefaultActionResultHandler(),
                  pasteProbe: PasteAvailabilityProbing = PasteAvailabilityProbe(),
                  editabilityProbe: @escaping @MainActor () async -> Bool? = {
-                     guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
-                     return await FocusedEditabilityProbe.shared.probe(pid: app.processIdentifier)
+                     await AppSelectionCenter.shared.canEdit(in: NSWorkspace.shared.frontmostApplication)
                  },
                  toastController: ToastPanelController = ToastPanelController(),
                  subBarController: SubBarPanelController = SubBarPanelController(),
@@ -253,8 +252,9 @@ public class PopupWindowController {
         Task { [weak self] in
             guard let self, !self.ownOverlayCouldOwnAXFocus else { return }
             let editable: Bool?
-            if let sourcePID = self.currentContext?.sourceApp.pid, sourcePID > 0 {
-                editable = await FocusedEditabilityProbe.shared.probe(pid: sourcePID)
+            if let sourcePID = self.currentContext?.sourceApp.pid, sourcePID > 0,
+               let sourceApp = NSRunningApplication(processIdentifier: sourcePID) {
+                editable = await AppSelectionCenter.shared.canEdit(in: sourceApp)
             } else {
                 editable = await self.editabilityProbe()
             }

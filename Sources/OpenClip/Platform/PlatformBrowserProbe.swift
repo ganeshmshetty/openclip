@@ -3,8 +3,8 @@
 //
 // Single Launch Services adapter and cache shared by BrowserClassifier and BrowserCatalog.
 import AppKit
+import Core
 import Foundation
-import OpenSelectionCore
 import UniformTypeIdentifiers
 import os
 

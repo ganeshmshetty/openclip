@@ -24,10 +24,6 @@ let package = Package(
             name: "OpenSelectionDiagnostics",
             targets: ["OpenSelectionDiagnostics"]
         ),
-        .executable(
-            name: "openselection-diagnose",
-            targets: ["openselection-diagnose"]
-        ),
     ],
     dependencies: [],
     targets: [
@@ -44,11 +40,6 @@ let package = Package(
         .target(
             name: "OpenSelectionDiagnostics",
             dependencies: ["OpenSelection", "OpenSelectionCore"],
-            swiftSettings: swiftSettings
-        ),
-        .executableTarget(
-            name: "openselection-diagnose",
-            dependencies: ["OpenSelectionDiagnostics"],
             swiftSettings: swiftSettings
         ),
         .testTarget(
