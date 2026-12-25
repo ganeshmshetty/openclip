@@ -21,6 +21,12 @@ targets:
         ENABLE_HARDENED_RUNTIME: true
         SWIFT_VERSION: "6.0"
         SWIFT_STRICT_CONCURRENCY: complete
+      configs:
+        Release:
+          ENABLE_CODE_COVERAGE: NO
+          CLANG_COVERAGE_MAPPING: NO
+          DEAD_CODE_STRIPPING: YES
+          STRIP_STYLE: non-global
   OpenClip:
     type: application
     platform: macOS
@@ -102,6 +108,9 @@ targets:
         Release:
           PRODUCT_BUNDLE_IDENTIFIER: com.openclip.OpenClip
           INFOPLIST_KEY_CFBundleDisplayName: OpenClip
+          ENABLE_CODE_COVERAGE: NO
+          CLANG_COVERAGE_MAPPING: NO
+          DEAD_CODE_STRIPPING: YES
     dependencies:
       - target: Core
       - package: OpenSelection
