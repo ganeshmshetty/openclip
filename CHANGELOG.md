@@ -4,6 +4,21 @@ All notable user-facing changes to OpenClip.
 
 ---
 
+## v1.13.2 - 2026-12-25
+
+OpenClip 1.13.2 fixes transparent popups in Glass + Dark mode on macOS Tahoe 26.7.4 and includes reliability fixes.
+
+### Fixes
+- The popup bar and sub-bar render properly again in Glass + Dark mode on macOS Tahoe 26.7.4 (#414).
+- Browser and link-router detection matches app identifiers without case sensitivity (#407).
+- Selection capture fixes a missed active-app check (#412).
+- Command-line AI tools and screen region capture handle cancellation and non-UTF-8 output without failing (#406, #408).
+
+### Other
+- Internal cleanup covers browser detection, accessibility timeouts, AI streaming, and extension trust checks.
+
+---
+
 ## v1.13.1 - 2026-12-24
 
 OpenClip 1.13.1 brings performance improvements along with fixes for selection, permissions, onboarding, and browser detection.
