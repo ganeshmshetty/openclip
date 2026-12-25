@@ -45,7 +45,7 @@ echo "Building OpenClip (Release)..."
 # The build is left ad-hoc signed whatever the final identity is, and scripts/sign_artifact.sh
 # re-signs the finished bundle. That keeps one signing path for contributors and releases alike,
 # and it is the only way to get Sparkle's nested helpers off the ad-hoc signature they ship with.
-xcodebuild -project OpenClip.xcodeproj -scheme OpenClip -configuration Release -destination 'generic/platform=macOS' ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES CLANG_ENABLE_CODE_COVERAGE=NO build > /dev/null
+xcodebuild -project OpenClip.xcodeproj -scheme OpenClip -configuration Release -destination 'generic/platform=macOS' ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO DEPLOYMENT_POSTPROCESSING=YES STRIP_INSTALLED_PRODUCT=YES CLANG_ENABLE_CODE_COVERAGE=NO ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO DEAD_CODE_STRIPPING=YES build > /dev/null
 
 BUILT_APP="$(find ~/Library/Developer/Xcode/DerivedData/OpenClip-*/Build/Products/Release -name "OpenClip.app" | head -n 1)"
 
@@ -53,6 +53,16 @@ if [ -z "$BUILT_APP" ]; then
     echo "Error: Release build output not found."
     exit 1
 fi
+
+for fw in "$BUILT_APP/Contents/Frameworks/Core.framework/Versions/A/Core" \
+          "$BUILT_APP/Contents/Frameworks/OpenSelectionCore.framework/Versions/A/OpenSelectionCore"; do
+    if [ -f "$fw" ]; then
+        strip -x "$fw"
+    fi
+done
+# Strip compiler module metadata from OpenSelectionCore so runtime bundles stay lean without dangling symlinks.
+rm -rf "$BUILT_APP/Contents/Frameworks/OpenSelectionCore.framework/Versions/A/Modules" \
+       "$BUILT_APP/Contents/Frameworks/OpenSelectionCore.framework/Modules"
 
 "$PROJECT_DIR/scripts/sign_artifact.sh" "$BUILT_APP"
 
