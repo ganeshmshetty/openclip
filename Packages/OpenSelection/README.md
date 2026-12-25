@@ -1,36 +1,35 @@
-# OpenSelection
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg">
+    <img alt="OpenSelection: Read, monitor, copy, and replace text selections in macOS apps" src="assets/banner-dark.svg" width="100%">
+  </picture>
+</p>
 
-A standalone, zero-dependency Swift 6 SDK for reading, monitoring, copying, and replacing text selections across macOS applications (macOS 14+).
+OpenSelection extracts the active selection, its screen bounds, rich formats like HTML and RTF, and source app metadata from native Cocoa controls, WebKit, Chromium, Electron, terminal emulators, and Microsoft Office. It uses Accessibility first, falls back to AppleScript or copy commands when needed, and restores the clipboard after synthetic copies. It has no third-party dependencies.
 
-`OpenSelection` extracts selected text, screen bounds, rich representations (HTML, RTF, raw pasteboard flavors), and source application metadata using a deadline-bounded cascade over Accessibility, AppleScript (Microsoft Office), `Edit ▸ Copy` menu presses, and synthetic ⌘C with clipboard preservation.
+Used in production in [OpenClip](https://github.com/ganeshmshetty/openclip).
 
-It depends only on Apple system frameworks (`AppKit`, `ApplicationServices`, `CoreGraphics`, `Darwin`, `Foundation`, `os.log`, `os.lock`) and compiles in Swift 6 language mode with `InternalImportsByDefault` and complete strict concurrency checking.
+## Requirements
 
----
+- macOS 14.0 or later
+- Swift 6.0 or later
 
-## Products & Layout
+## Installation
 
-`Packages/OpenSelection` exposes four SwiftPM products:
+Add OpenSelection as a Swift Package Manager dependency in Xcode or in your `Package.swift`:
 
-| Product | Role |
-|---|---|
-| `OpenSelectionCore` | Pure domain models (`Selection`, `RichText`, `CaptureOutcome`, `CapturePolicy`, `AppRule`, `AppRules`, `TargetApp`, `PasteboardFlavor`). Zero AppKit imports. |
-| `OpenSelection` | Main macOS SDK (`OpenSelection`, `SelectionCenter`, `EventConfiguration`, `CopyOptions`, `ReplaceOptions`, `ApplicationFocus`, `Permissions`, `OpenSelectionError`, diagnostics vocabulary). Re-exports `OpenSelectionCore`. |
-| `OpenSelectionDiagnostics` | Reusable diagnostic sinks (`OSLogSink`, `RingBufferSink`, `SignpostSink`), `SelectionInspector`, and `CascadeReport`. |
-
-Run the package tests from the repository root:
-
-```bash
-swift test --package-path Packages/OpenSelection
+```swift
+dependencies: [
+    .package(path: "Packages/OpenSelection")
+]
 ```
 
----
+Then add `OpenSelection` to your target dependencies. Add `OpenSelectionDiagnostics` if you want built-in logging sinks or target inspection.
 
-## Quickstart
+## Usage
 
-### Zero-Config Entry Points (`OpenSelection`)
-
-For one-off calls using default configuration and `AppRules.builtIn`:
+### Read the current selection
 
 ```swift
 import OpenSelection
@@ -38,41 +37,18 @@ import OpenSelection
 if let selection = await OpenSelection.selection() {
     print(selection.text)
 }
-
-let outcome = await OpenSelection.capture(formats: .rich)
-try await OpenSelection.copy()
-try await OpenSelection.replace(with: .plain("Updated text"))
-let permissions = OpenSelection.permissions
-
-for await event in OpenSelection.events() {
-    if case .selected(let selection) = event.outcome {
-        print(selection.text)
-    }
-}
 ```
 
-### Stateful Client (`SelectionCenter`)
-
-Use `SelectionCenter` to customize timeouts, `AppRules`, pasteboard, max text length, exclusions, or a `DiagnosticSink`:
+Use `capture(formats:)` when you need rich content or failure reasons:
 
 ```swift
 import OpenSelection
 
-var configuration = SelectionCenter.Configuration.default
-configuration.timeout = 0.5
-configuration.maxTextLength = 10_485_760
-
-let center = SelectionCenter(
-    configuration: configuration,
-    rules: .builtIn
-)
-
-switch await center.capture(formats: .rich) {
+switch await OpenSelection.capture(formats: .rich) {
 case .selected(let selection):
-    print(selection.text, selection.source.rawValue)
-    if let html = selection.rich?.html {
-        print(html)
-    }
+    print(selection.text)
+    print(selection.rich?.html ?? "")
+    print(selection.source.rawValue)
 case .empty:
     break
 case .blocked(let reason):
@@ -82,121 +58,126 @@ case .failed(let reason):
 }
 ```
 
-`SelectionCenter` also exposes:
-
-- `current(in:policy:) -> Selection?` — convenience wrapper around `capture(in:formats:policy:passive:)` for plain text.
-- `withPasteboard(concealed:_:) async throws -> T` — acquires a serialized pasteboard lease; optionally attaches concealed/transient markers.
-
----
-
-## Passive Monitoring (`EventConfiguration`)
-
-`events(_:)` accepts a defaulted `EventConfiguration` value instead of positional closures:
+### Monitor selection events
 
 ```swift
 import OpenSelection
 
-let center = SelectionCenter()
-var config = EventConfiguration.default
-config.gestures = [.drag, .multiClick, .keyboard]
-config.ignoreOwnProcess = true
-config.shouldMonitor = { true }
-config.shouldCapture = { app in app.bundleID != "com.example.ignore" }
-config.rule = { _, _ in nil }
+var configuration = EventConfiguration.default
+configuration.gestures = [.drag, .multiClick, .keyboard]
+configuration.shouldCapture = { app in
+    app.bundleID != "com.example.ignored"
+}
 
-for await event in center.events(config) {
+for await event in OpenSelection.events(configuration) {
     if case .selected(let selection) = event.outcome {
         print(selection.text)
     }
 }
 ```
 
-The monitor rejects gestures whose initial window moved, resized, or closed before release, cancels pending reads on a new press or app activation, and requires an enabled Copy shortcut before passive copy fallback.
+Cancel the enclosing task to stop monitoring. The monitor ignores gestures when the target window moves, resizes, or closes before release.
 
----
-
-## Explicit Copy & Replace
+### Copy or replace the selection
 
 ```swift
-var copyOptions = CopyOptions.default
-copyOptions.preferMenuCopy = false
-copyOptions.activateIfNeeded = true
-copyOptions.timeout = nil // 0.4s default for browsers, 0.25s otherwise
-copyOptions.shouldProceed = { true }
+import OpenSelection
 
-try await center.copy(in: targetApp, options: copyOptions)
-try await center.replace(with: .plain("Replacement"), in: targetApp, options: .default)
+try await OpenSelection.copy()
+try await OpenSelection.replace(with: .plain("Updated text"))
 ```
 
-`CopyOptions` keeps overlay suppression internal (`CopyTriggerGate`) while letting hosts cancel or gate dispatch via `shouldProceed`.
+Customize copy behavior with `CopyOptions`:
 
-> **Intentionally omitted in v1:** `cut` and existing-clipboard `paste` are not part of the `OpenSelection` public API. Use `copy(in:options:)` for explicit copies and `replace(with:in:options:)` to replace the active selection.
+```swift
+var options = CopyOptions.default
+options.preferMenuCopy = false
+options.activateIfNeeded = true
+options.shouldProceed = { true }
 
----
+try await center.copy(in: targetApp, options: options)
+```
 
-## Probes, Focus & Permissions
+Throwing methods throw `OpenSelectionError`, which conforms to `LocalizedError`.
 
-### Editability & Paste Availability
+### Check editability and paste availability
 
 ```swift
 let editable = await center.canEdit(in: targetApp, at: cocoaScreenPoint)
 let canPaste = await center.canPaste(in: targetApp)
-let menuPasteEnabled = await center.canPaste(in: targetApp, respectingPolicy: false)
 ```
 
-- `canEdit(in:at:)` accepts **Cocoa screen coordinates** (`CGPoint`, bottom-left origin) and flips them internally to AX coordinates to match `SelectionEvent.anchor` and `SelectionEvent.origin`. It checks `kAXValueAttribute` / `kAXSelectedTextAttribute` settability and returns `nil` when untrusted or unavailable.
-- `canPaste(in:respectingPolicy:)` honors built-in deny-paste rules by default (`respectingPolicy: true`) and inspects `Edit ▸ Paste` availability via `AXMenuNavigator`. Pass `respectingPolicy: false` when the host manages its own resolved paste override.
-- `AppRule.isBrowser: Bool?` lets a host supply dynamic browser classification (for example, Launch Services-discovered browser forks) so monitor fallback, copy evidence, multi-process copy timeouts, and inspector preflights match host rules without adding Launch Services lookups to `OpenSelectionCore`.
+`canEdit(in:at:)` takes Cocoa screen coordinates with a bottom-left origin. Pass `respectingPolicy: false` to `canPaste(in:respectingPolicy:)` to check the Edit Paste menu item directly and skip the built-in deny list.
 
-### Application Focus (`ApplicationFocus`)
-
-Focus helpers live on the standalone `ApplicationFocus` enum rather than `SelectionCenter`:
+## Permissions
 
 ```swift
-let focused = await ApplicationFocus.focusedApplication()
-let active = await ApplicationFocus.isApplicationActive(targetApp)
-let preferred = ApplicationFocus.preferredActiveApplication(frontmost: frontmost, focused: focused)
-```
+import OpenSelection
 
-### Permissions (`Permissions` & `AccessibilityScope`)
+let status = OpenSelection.permissions
+print(status.accessibilityScope.rawValue, status.pasteboard.rawValue)
 
-`Permissions` reports Accessibility scope and pasteboard access without including Screen Recording or `tccutil` helpers:
-
-```swift
-let status = Permissions.current
-// status.accessibilityScope: .none | .scoped | .full
-// status.isAccessibilityGranted: Bool
-// status.pasteboard: .allowed | .ask | .denied | .unknown
-
-Permissions.promptAccessibility()
-await Permissions.openAccessibilitySettings()
-await Permissions.openPasteboardSettings()
+if !status.isAccessibilityGranted {
+    Permissions.promptAccessibility()
+    await Permissions.openAccessibilitySettings()
+}
 
 for await next in Permissions.changes() {
     print(next.accessibilityScope.rawValue, next.pasteboard.rawValue)
 }
 ```
 
-On macOS 27.3+, `currentAccessibilityScope()` distinguishes `.scoped` ("Choose Apps") from `.full` ("Override System Protections") via dynamic symbol resolution (`dlsym`) so builds on older SDKs continue to compile. `promptAccessibility()` is a no-op on macOS 27.3+.
+`accessibilityScope` reports `.none`, `.scoped`, or `.full`. On macOS 27.3 and later, `.scoped` represents per-app access and `.full` represents all-apps access, and `promptAccessibility()` does nothing. Use `Permissions.openPasteboardSettings()` to open the Pasteboard privacy pane.
 
----
+## Application focus
 
-## Errors (`OpenSelectionError`)
+```swift
+import OpenSelection
 
-Throwing APIs throw `OpenSelectionError: Error, LocalizedError, Sendable, Equatable` with concise English `errorDescription` messages:
+let focused = await ApplicationFocus.focusedApplication()
+let active = await ApplicationFocus.isApplicationActive(targetApp)
+let preferred = ApplicationFocus.preferredActiveApplication(
+    frontmost: frontmost,
+    focused: focused
+)
+```
 
-- `.targetUnavailable`
-- `.copyBlocked`
-- `.commandUnavailable`
-- `.timedOut`
-- `.pasteboardDenied`
-- `.cancelled`
+## Customization
 
----
+Create a `SelectionCenter` instance to configure timeouts, maximum text length, excluded bundle IDs, pasteboard, rules, or diagnostics:
+
+```swift
+import OpenSelection
+
+var configuration = SelectionCenter.Configuration.default
+configuration.timeout = 0.5
+configuration.maxTextLength = 10_485_760
+
+let rules = AppRules.builtIn.overriding { app in
+    guard app.bundleID == "com.example.browser" else { return nil }
+    return AppRule(
+        capture: CapturePolicy(allowed: [.accessibility, .keyboardCopy]),
+        isBrowser: true
+    )
+}
+
+let center = SelectionCenter(configuration: configuration, rules: rules)
+```
+
+Set `isBrowser` on `AppRule` when your app identifies browsers dynamically so copy fallbacks, timeouts, and diagnostics apply browser handling.
+
+To perform serialized clipboard work, use `withPasteboard(concealed:_:)`:
+
+```swift
+try await center.withPasteboard(concealed: true) { pasteboard in
+    pasteboard.clearContents()
+    pasteboard.setString("value", forType: .string)
+}
+```
 
 ## Diagnostics
 
-Attach any `DiagnosticSink` to `SelectionCenter(diagnostics:)`:
+Pass any `DiagnosticSink` to `SelectionCenter(diagnostics:)` to record structured events without selected text or clipboard contents:
 
 ```swift
 import OpenSelection
@@ -206,35 +187,16 @@ let sink = OSLogSink(subsystem: "com.example.app", minimumLevel: .info)
 let center = SelectionCenter(diagnostics: sink)
 ```
 
-`OpenSelectionDiagnostics` also provides `RingBufferSink`, `SignpostSink`, and `SelectionInspector`. Diagnostic events (`DiagnosticEvent`) carry structured, content-free `FieldValue` entries with nested leaf vocabulary types:
+## Development
 
-- `DiagnosticEvent.MenuState`
-- `DiagnosticEvent.EvidenceKind`
-- `DiagnosticEvent.FallbackReason`
-- `DiagnosticEvent.Cursor`
-- `DiagnosticEvent.Sentinel`
-- `DiagnosticEvent.StaticToken`
+Run the test suite from the repository root:
 
----
+```bash
+swift test --package-path Packages/OpenSelection
+```
 
-## Documentation
-
-A minimal DocC catalog lives at `Sources/OpenSelection/OpenSelection.docc/OpenSelection.md`. Because this package has zero third-party dependencies, `swift-docc-plugin` is not bundled; open the package in Xcode or inspect the symbol catalog directly in `Sources/OpenSelection/OpenSelection.docc/`.
-
----
-
-## Retrieval Cascade
-
-| Strategy | Description | Best For |
-|---|---|---|
-| `.axTextControl` | Direct AX query (`kAXSelectedTextAttribute` / `kAXValueAttribute`) | Native Cocoa controls (TextEdit, Notes, Pages) |
-| `.axWebArea` | WebKit text marker ranges (`AXSelectedTextMarkerRange`) with settle retries | Safari, Mail web bodies, WebKit webviews |
-| `.officeScript` | AppleScript Object Model document selection retrieval | Microsoft Word, Excel, PowerPoint |
-| `.menuCopy` | Locates and presses `Edit ▸ Copy` via AX menu hierarchy | Apps with disabled keystroke taps or custom menus |
-| `.keyboardCopy` | Archives pasteboard, posts ⌘C, reads result, restores pasteboard with transient markers | Chromium, Electron, terminal emulators |
-
----
+Open `Packages/OpenSelection` in Xcode to build the DocC reference from `Sources/OpenSelection/OpenSelection.docc/OpenSelection.md`.
 
 ## License
 
-Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for details.
+Licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
