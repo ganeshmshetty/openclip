@@ -1,14 +1,28 @@
 # ``OpenSelection``
 
-Read, monitor, copy, and replace text selections across macOS applications with zero third-party dependencies.
+Read, monitor, copy, and replace text selections in macOS apps.
 
 ## Overview
 
-`OpenSelection` is a Swift 6 macOS 14+ SDK built on Apple system frameworks. Use the static ``OpenSelection`` namespace for zero-config calls, or construct a ``SelectionCenter`` instance to customize rules, timeouts, pasteboards, and diagnostic sinks.
+`OpenSelection` is a Swift 6 macOS 14+ SDK built on Apple system frameworks with zero third-party dependencies. Use ``OpenSelection`` for one-off calls, or keep a ``SelectionCenter`` instance to customize timeouts, rules, pasteboards, and diagnostics.
+
+```swift
+import OpenSelection
+
+if let selection = await OpenSelection.selection() {
+    print(selection.text)
+}
+
+for await event in OpenSelection.events() {
+    if case .selected(let selection) = event.outcome {
+        print(selection.text)
+    }
+}
+```
 
 ## Topics
 
-### Zero-Config Entry Points
+### Zero-config entry points
 
 - ``OpenSelection``
 - ``OpenSelection/selection(in:policy:)``
@@ -18,7 +32,7 @@ Read, monitor, copy, and replace text selections across macOS applications with 
 - ``OpenSelection/copy(in:options:)``
 - ``OpenSelection/permissions``
 
-### Stateful Client
+### Stateful client
 
 - ``SelectionCenter``
 - ``SelectionCenter/Configuration``
@@ -31,14 +45,14 @@ Read, monitor, copy, and replace text selections across macOS applications with 
 - ``SelectionCenter/canPaste(in:respectingPolicy:)``
 - ``SelectionCenter/withPasteboard(concealed:_:)``
 
-### Configuration & Events
+### Configuration and events
 
 - ``EventConfiguration``
 - ``CopyOptions``
 - ``ReplaceOptions``
 - ``SelectionEvent``
 
-### Focus, Permissions & Errors
+### Focus, permissions, and errors
 
 - ``ApplicationFocus``
 - ``ApplicationFocus/focusedApplication()``
