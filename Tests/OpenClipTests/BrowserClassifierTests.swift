@@ -6,6 +6,13 @@ import XCTest
 final class BrowserClassifierTests: XCTestCase {
     private var temporaryRoots: [URL] = []
 
+    override func setUp() {
+        super.setUp()
+        MainActor.assumeIsolated {
+            TestIsolation.reset()
+        }
+    }
+
     override func tearDown() {
         for root in temporaryRoots {
             try? FileManager.default.removeItem(at: root)
@@ -178,6 +185,10 @@ final class BrowserClassifierTests: XCTestCase {
             RuleEngine.shared.selectionRules.rule(for: TargetApp(bundleID: bundleID)).capture,
             CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
         )
+        XCTAssertEqual(
+            RuleEngine.shared.selectionRules.rule(for: TargetApp(bundleID: bundleID)).isBrowser,
+            true
+        )
     }
 
     func testKnownNonBrowsersAreNeverClassifiedAsBrowsers() throws {
@@ -206,6 +217,10 @@ final class BrowserClassifierTests: XCTestCase {
         XCTAssertEqual(
             RuleEngine.shared.selectionRules.rule(for: TargetApp(bundleID: bundleID)).capture,
             CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+        )
+        XCTAssertEqual(
+            RuleEngine.shared.selectionRules.rule(for: TargetApp(bundleID: bundleID)).isBrowser,
+            true
         )
     }
 

@@ -495,10 +495,12 @@ public final class SelectionCenter {
             throw OpenSelectionError.targetUnavailable
         }
 
+        let targetApp = TargetApp(sourceApp)
+        let appRule = rules.rule(for: targetApp)
         let useMenuCopy = options.preferMenuCopy
-            || rules.rule(for: TargetApp(sourceApp)).capture.allowed == [.menuCopy]
+            || appRule.capture.allowed == [.menuCopy]
         let copyTimeout = options.timeout ?? (
-            AppCatalog.isBrowser(bundleID: sourceApp.bundleIdentifier)
+            AppCatalog.isBrowser(for: targetApp, rule: appRule)
                 ? internalConfig.multiProcessCopyTimeout
                 : internalConfig.pasteboardCopyTimeout
         )
@@ -584,15 +586,20 @@ public final class SelectionCenter {
         return await editabilityProbe.probe(pid: pid)
     }
 
-    /// Checks whether `app` can paste based on built-in deny-paste rules and Edit -> Paste menu availability.
-    public func canPaste(in app: NSRunningApplication? = nil) async -> Bool? {
+    /// Checks whether `app` can paste. When `respectingPolicy` is `true`, built-in deny-paste
+    /// rules (such as terminals) return `false` before probing the Edit -> Paste menu; pass `false`
+    /// when the host has already resolved its own paste policy override.
+    public func canPaste(
+        in app: NSRunningApplication? = nil,
+        respectingPolicy: Bool = true
+    ) async -> Bool? {
         guard !Task.isCancelled else { return nil }
         guard let targetApp = await resolveTargetApplication(in: app),
               !targetApp.isTerminated,
               targetApp.processIdentifier > 0 else {
             return nil
         }
-        let allowsPaste = AppCatalog.allowsPaste(for: TargetApp(targetApp))
+        let allowsPaste = respectingPolicy ? AppCatalog.allowsPaste(for: TargetApp(targetApp)) : nil
         return await pasteAvailabilityProbe.canPaste(in: targetApp, allowsPaste: allowsPaste)
     }
 

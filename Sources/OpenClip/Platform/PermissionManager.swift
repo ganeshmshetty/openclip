@@ -39,6 +39,7 @@ public final class PermissionManager: ObservableObject {
     internal var accessibilityPrompt: @MainActor () -> Void
     internal var screenRecordingRequest: @MainActor () async -> Void
     internal var openSettingsURL: @MainActor (URL) -> Void
+    internal var openAccessibilitySettings: @MainActor () -> Void
     internal var pollIntervalNanoseconds: UInt64
     internal var requestTimeout: TimeInterval
 
@@ -54,7 +55,8 @@ public final class PermissionManager: ObservableObject {
             await PermissionManager.resetScreenRecordingEntry()
             _ = CGRequestScreenCaptureAccess()
         },
-        openSettingsURL: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
+        openSettingsURL: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) },
+        openAccessibilitySettings: @escaping @MainActor () -> Void = { Permissions.openAccessibilitySettings() }
     ) {
         self.accessibilityProbe = accessibilityProbe
         self.accessibilityAllAppsProbe = accessibilityAllAppsProbe
@@ -63,6 +65,7 @@ public final class PermissionManager: ObservableObject {
         self.accessibilityPrompt = accessibilityPrompt
         self.screenRecordingRequest = screenRecordingRequest
         self.openSettingsURL = openSettingsURL
+        self.openAccessibilitySettings = openAccessibilitySettings
         self.pollIntervalNanoseconds = pollIntervalNanoseconds
         self.requestTimeout = requestTimeout
         let axGranted = accessibilityProbe()
@@ -173,7 +176,7 @@ public final class PermissionManager: ObservableObject {
 
     private func promptAndOpenAccessibilitySettings() {
         accessibilityPrompt()
-        Permissions.openAccessibilitySettings()
+        openAccessibilitySettings()
     }
 
     // MARK: - Polling

@@ -598,11 +598,13 @@ package struct SelectionRetrievalCoordinator: Sendable {
                     }
                 }
                 if requireCopyEvidence {
+                    let isBrowser = AppCatalog.isBrowser(for: app, rule: rule)
                     if let initial = Self.copyEvidence(
                         strategy,
                         target: target,
                         cursor: cursor,
                         bundleID: app.bundleID,
+                        isBrowser: isBrowser,
                         isFallbackFromAX: index > 0,
                         trigger: trace.trigger
                     ) {
@@ -611,6 +613,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
                             strategy: strategy,
                             cursor: cursor,
                             bundleID: app.bundleID,
+                            isBrowser: isBrowser,
                             isFallbackFromAX: index > 0,
                             trace: trace
                         )
@@ -1094,6 +1097,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         target: AXElementInspector.Target,
         cursor: SelectionCursor,
         bundleID: String? = nil,
+        isBrowser: Bool? = nil,
         isFallbackFromAX: Bool = false,
         trigger: TriggerSource? = nil
     ) -> CopyEvidence? {
@@ -1114,11 +1118,12 @@ package struct SelectionRetrievalCoordinator: Sendable {
             && target.subRole == "AXHostingView"
             && target.containedInRoles.isDisjoint(with: ["AXImage", "AXCollection", "AXGrid"])
             && trigger.map { selectionGestureTriggers.contains($0) } == true
+        let resolvedIsBrowser = isBrowser ?? (bundleID.map { AppCatalog.isBrowser(bundleID: $0) } ?? false)
         let isWebImageTextGesture = target.role == "AXImage"
             && target.containedInRoles.contains("AXWebArea")
             && cursor == .beam
             && trigger.map { selectionGestureTriggers.contains($0) } == true
-            && bundleID.map { AppCatalog.isBrowser(bundleID: $0) } == true
+            && resolvedIsBrowser
         if Self.isNonTextSelectionContext(target),
            !isStaticTextListGesture, !isHostingViewListGesture, !isWebImageTextGesture { return nil }
 
@@ -1133,8 +1138,8 @@ package struct SelectionRetrievalCoordinator: Sendable {
         let exposesWebContent = target.webArea != nil || target.role == "AXWebArea"
             || target.containedInRoles.contains("AXWebArea")
 
-        if let bundleID, AppCatalog.isBrowser(bundleID: bundleID) {
-            let isWebKitBrowser = AppCatalog.isWebKitBrowser(bundleID)
+        if resolvedIsBrowser {
+            let isWebKitBrowser = bundleID.map { AppCatalog.isWebKitBrowser($0) } ?? false
             if !(isWebKitBrowser && exposesWebContent) {
                 if isFallbackFromAX { return .init(.axEmptyBrowserFallback, .weak) }
                 if cursor == .unknown { return .init(.browserCursorUnknown, .weak) }
@@ -1159,6 +1164,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
         strategy: InternalStrategy,
         cursor: SelectionCursor,
         bundleID: String?,
+        isBrowser: Bool? = nil,
         isFallbackFromAX: Bool,
         trace: SelectionTrace
     ) async -> CopyEvidence {
@@ -1178,6 +1184,7 @@ package struct SelectionRetrievalCoordinator: Sendable {
                 target: fresh,
                 cursor: cursor,
                 bundleID: bundleID,
+                isBrowser: isBrowser,
                 isFallbackFromAX: isFallbackFromAX,
                 trigger: trace.trigger
             ), candidate.strength > evidence.strength

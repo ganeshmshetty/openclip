@@ -97,7 +97,7 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
                 return HoldTargetState(isEditable: nil, canPaste: nil)
             }
             async let editableTask: Bool? = center.canEdit(in: app, at: point)
-            async let pasteTask: Bool? = center.canPaste(in: app)
+            async let pasteTask: Bool? = center.canPaste(in: app, respectingPolicy: false)
             return await HoldTargetState(isEditable: editableTask, canPaste: pasteTask)
         }
     }

@@ -19,7 +19,7 @@ public struct PasteAvailabilityProbe: PasteAvailabilityProbing {
     public init(selectionCenter: SelectionCenter? = nil) {
         self.probe = { app in
             let center = selectionCenter ?? AppSelectionCenter.shared
-            return await center.canPaste(in: app)
+            return await center.canPaste(in: app, respectingPolicy: false)
         }
     }
 
