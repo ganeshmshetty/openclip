@@ -332,7 +332,8 @@ internal final class MacSelectionMonitor: SelectionMonitoring {
             return AppRule(
                 capture: CapturePolicy(allowed: nonIntrusive, preferCopy: false),
                 gate: appPolicy.gate.openSelectionGate,
-                isDisabled: false
+                isDisabled: false,
+                isBrowser: appPolicy.selectionRule.isBrowser
             )
         }
         return appPolicy.selectionRule
