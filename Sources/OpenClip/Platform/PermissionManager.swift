@@ -5,10 +5,9 @@
 import AppKit
 import ApplicationServices
 import Core
-import Darwin
 import OpenSelection
 
-/// Polls `AXIsProcessTrusted` with an async loop on the main actor rather than a Timer.
+/// Polls `Permissions.currentAccessibilityScope()` with an async loop on the main actor rather than a Timer.
 @MainActor
 public final class PermissionManager: ObservableObject {
     public enum PermissionKind: Sendable {
@@ -16,17 +15,11 @@ public final class PermissionManager: ObservableObject {
         case screenRecording
     }
 
-    public enum AccessibilityGrantScope: String, Sendable, Equatable {
-        case none
-        case scoped
-        case full
-    }
-
     public static let shared = PermissionManager()
 
     @Published public private(set) var isAccessibilityGranted: Bool = false
     /// Distinguishes no access, macOS 27.3+ per-app "Choose Apps" access, and full all-apps access.
-    @Published public private(set) var accessibilityGrantScope: AccessibilityGrantScope = .none
+    @Published public private(set) var accessibilityGrantScope: Permissions.AccessibilityScope = .none
     public var isAccessibilityScopedOnly: Bool { accessibilityGrantScope == .scoped }
     /// Screen Recording, needed only by Capture Text. Optional: the rest of the app works without it.
     @Published public private(set) var isScreenRecordingGranted: Bool = false
@@ -46,29 +39,24 @@ public final class PermissionManager: ObservableObject {
     internal var accessibilityPrompt: @MainActor () -> Void
     internal var screenRecordingRequest: @MainActor () async -> Void
     internal var openSettingsURL: @MainActor (URL) -> Void
+    internal var openAccessibilitySettings: @MainActor () -> Void
     internal var pollIntervalNanoseconds: UInt64
     internal var requestTimeout: TimeInterval
 
     init(
-        accessibilityProbe: @escaping @MainActor () -> Bool = { PermissionManager.queryAX() },
-        accessibilityAllAppsProbe: @escaping @MainActor () -> Bool = { PermissionManager.queryAXAllApplications() },
+        accessibilityProbe: @escaping @MainActor () -> Bool = { Permissions.currentAccessibilityScope() != .none },
+        accessibilityAllAppsProbe: @escaping @MainActor () -> Bool = { Permissions.currentAccessibilityScope() == .full },
         screenRecordingProbe: @escaping @MainActor () -> Bool = { PermissionManager.queryScreenRecording() },
-        pasteboardDeniedProbe: @escaping @MainActor () -> Bool = { PermissionManager.queryPasteboardAccessDenied() },
+        pasteboardDeniedProbe: @escaping @MainActor () -> Bool = { Permissions.current.pasteboard == .denied },
         pollIntervalNanoseconds: UInt64 = 500_000_000,
         requestTimeout: TimeInterval = 120,
-        accessibilityPrompt: @escaping @MainActor () -> Void = {
-            if #available(macOS 27.3, *) {
-                // macOS 27.3 no longer shows a prompt or auto-adds the app from this call.
-                return
-            }
-            let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
-            _ = AXIsProcessTrustedWithOptions(options)
-        },
+        accessibilityPrompt: @escaping @MainActor () -> Void = { Permissions.promptAccessibility() },
         screenRecordingRequest: @escaping @MainActor () async -> Void = {
             await PermissionManager.resetScreenRecordingEntry()
             _ = CGRequestScreenCaptureAccess()
         },
-        openSettingsURL: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) }
+        openSettingsURL: @escaping @MainActor (URL) -> Void = { _ = NSWorkspace.shared.open($0) },
+        openAccessibilitySettings: @escaping @MainActor () -> Void = { Permissions.openAccessibilitySettings() }
     ) {
         self.accessibilityProbe = accessibilityProbe
         self.accessibilityAllAppsProbe = accessibilityAllAppsProbe
@@ -77,6 +65,7 @@ public final class PermissionManager: ObservableObject {
         self.accessibilityPrompt = accessibilityPrompt
         self.screenRecordingRequest = screenRecordingRequest
         self.openSettingsURL = openSettingsURL
+        self.openAccessibilitySettings = openAccessibilitySettings
         self.pollIntervalNanoseconds = pollIntervalNanoseconds
         self.requestTimeout = requestTimeout
         let axGranted = accessibilityProbe()
@@ -164,12 +153,7 @@ public final class PermissionManager: ObservableObject {
     /// behavior is still `.default`, do a programmatic read first so macOS files OpenClip under the
     /// pane and shows its access prompt.
     public func requestPasteboardAccess() {
-        if Permissions.current.pasteboard == .ask {
-            _ = NSPasteboard.general.string(forType: .string)
-        }
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Pasteboard") {
-            NSWorkspace.shared.open(url)
-        }
+        Permissions.openPasteboardSettings()
     }
 
     private static func resetScreenRecordingEntry() async {
@@ -192,9 +176,7 @@ public final class PermissionManager: ObservableObject {
 
     private func promptAndOpenAccessibilitySettings() {
         accessibilityPrompt()
-        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            openSettingsURL(url)
-        }
+        openAccessibilitySettings()
     }
 
     // MARK: - Polling
@@ -257,47 +239,13 @@ public final class PermissionManager: ObservableObject {
 
     // MARK: - Internal
 
-    static func computeGrantScope(isTrusted: Bool, isAllAppsTrusted: Bool) -> AccessibilityGrantScope {
+    static func computeGrantScope(isTrusted: Bool, isAllAppsTrusted: Bool) -> Permissions.AccessibilityScope {
         guard isTrusted else { return .none }
         return isAllAppsTrusted ? .full : .scoped
     }
 
-    /// Direct TCC query — bypasses any in-process caching.
-    private static func queryAX() -> Bool {
-        AXIsProcessTrustedWithOptions(nil)
-    }
-
-    /// Resolves macOS 27.3 symbols dynamically so CI on older Xcode SDKs keeps compiling.
-    private static let allAppsAXSymbols: (key: String, value: String)? = {
-        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
-        guard let keyPtr = dlsym(rtldDefault, "kAXTrustedCheckOptionTargetBundleIdentifier"),
-              let valPtr = dlsym(rtldDefault, "kAXTrustedCheckTargetAllApplications"),
-              let key = keyPtr.assumingMemoryBound(to: CFString?.self).pointee,
-              let val = valPtr.assumingMemoryBound(to: CFString?.self).pointee else {
-            return nil
-        }
-        return (key as String, val as String)
-    }()
-
-    /// Distinguishes macOS 27.3+ "Choose Apps" (scoped) from "Override System Protections" (full).
-    private static func queryAXAllApplications() -> Bool {
-        guard #available(macOS 27.3, *) else {
-            return queryAX()
-        }
-        let hasPostEventAccess = CGPreflightPostEventAccess()
-        if let symbols = allAppsAXSymbols {
-            let options = [symbols.key: symbols.value] as CFDictionary
-            return AXIsProcessTrustedWithOptions(options) && hasPostEventAccess
-        }
-        return hasPostEventAccess
-    }
-
     private static func queryScreenRecording() -> Bool {
         CGPreflightScreenCaptureAccess()
-    }
-
-    private static func queryPasteboardAccessDenied() -> Bool {
-        Permissions.current.pasteboard == .denied
     }
 }
 

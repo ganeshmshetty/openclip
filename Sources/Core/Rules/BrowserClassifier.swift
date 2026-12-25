@@ -1,10 +1,11 @@
 // BrowserClassifier.swift
-// OpenSelectionCore
+// OpenClip
 //
 // Classifies installed applications as web browsers from Launch Services capabilities and
 // bundle structure, with a small allowlist of known engines as a fast path.
-public import Foundation
-internal import os
+import Foundation
+import OpenSelectionCore
+import os
 
 public enum BrowserEngine: String, Sendable, Codable, Equatable {
     case webKit
@@ -42,8 +43,6 @@ public struct BrowserProbeResult: Sendable, Equatable {
         self.capabilities = capabilities
     }
 }
-
-public typealias BrowserProbe = @Sendable (String) -> BrowserProbeResult?
 
 public enum BrowserClassifier {
     private struct BundleMetadata: Sendable, Equatable {
@@ -136,11 +135,11 @@ public enum BrowserClassifier {
     private static let lowercasedNonBrowserPatterns = nonBrowserPatterns.map { $0.lowercased() }
 
     private static let cache = OSAllocatedUnfairLock<[String: CachedEntry]>(initialState: [:])
-    private static let probeStorage = OSAllocatedUnfairLock<BrowserProbe?>(initialState: nil)
+    private static let probeStorage = OSAllocatedUnfairLock<(@Sendable (String) -> BrowserProbeResult?)?>(initialState: nil)
 
-    /// Installs the host's Launch Services probe. OpenSelectionCore stays AppKit-free; the
-    /// application supplies the platform capability check at startup.
-    public static func installProbe(_ probe: @escaping BrowserProbe) {
+    /// Installs the host's Launch Services probe. Core stays AppKit-free; the application supplies
+    /// the platform capability check at startup.
+    public static func installProbe(_ probe: @escaping @Sendable (String) -> BrowserProbeResult?) {
         probeStorage.withLock { $0 = probe }
         cache.withLock { $0.removeAll(keepingCapacity: true) }
     }
@@ -186,7 +185,7 @@ public enum BrowserClassifier {
 
     public static func isLinkRouter(bundleIdentifier: String?) -> Bool {
         guard let bundleIdentifier = normalized(bundleIdentifier)?.lowercased() else { return false }
-        return AppCatalog.matchesAny(lowercasedLinkRouterPatterns, bundleID: bundleIdentifier)
+        return matchesAny(lowercasedLinkRouterPatterns, bundleID: bundleIdentifier)
     }
 
     public static func supportsAppleScript(bundleIdentifier: String?) -> Bool {
@@ -242,7 +241,7 @@ public enum BrowserClassifier {
     /// Narrow WebKit-family check used to preserve Safari/Orion's AX-first selection behavior.
     public static func isWebKitBrowser(bundleIdentifier: String?) -> Bool {
         guard let bundleIdentifier = normalized(bundleIdentifier) else { return false }
-        return AppCatalog.matchesAny(safariPatterns, bundleID: bundleIdentifier)
+        return matchesAny(safariPatterns, bundleID: bundleIdentifier)
     }
 
     /// Detects the browser engine from bundle layout. Firefox-family bundles ship `omni.ja` or
@@ -279,7 +278,7 @@ public enum BrowserClassifier {
         metadata: BundleMetadata
     ) -> BrowserIdentity? {
         let normalizedID = bundleIdentifier.lowercased()
-        guard !AppCatalog.matchesAny(lowercasedNonBrowserPatterns, bundleID: normalizedID) else { return nil }
+        guard !matchesAny(lowercasedNonBrowserPatterns, bundleID: normalizedID) else { return nil }
         guard capabilities.httpsHandlerBundleIDs.contains(normalizedID) else { return nil }
         guard capabilities.htmlViewerBundleIDs.contains(normalizedID) || metadata.declaresBrowsingWeb else {
             return nil
@@ -288,6 +287,10 @@ public enum BrowserClassifier {
             bundleIdentifier: bundleIdentifier,
             engine: engine(forBundleURL: bundleURL, metadata: metadata)
         )
+    }
+
+    private static func matchesAny(_ patterns: [String], bundleID: String) -> Bool {
+        patterns.contains { AppRules.matches(pattern: $0, bundleID: bundleID) }
     }
 
     private static func engine(forBundleURL bundleURL: URL, metadata: BundleMetadata) -> BrowserEngine {
@@ -334,11 +337,11 @@ public enum BrowserClassifier {
     }
 
     private static func staticEngine(for bundleIdentifier: String) -> BrowserEngine? {
-        if AppCatalog.matchesAny(safariPatterns, bundleID: bundleIdentifier) { return .webKit }
-        if AppCatalog.matchesAny(chromiumPatterns, bundleID: bundleIdentifier) { return .chromium }
-        if AppCatalog.matchesAny(geckoPatterns, bundleID: bundleIdentifier) { return .gecko }
-        if AppCatalog.matchesAny(arcPatterns, bundleID: bundleIdentifier) { return .chromium }
-        if AppCatalog.matchesAny(otherBrowserPatterns, bundleID: bundleIdentifier) { return .other }
+        if matchesAny(safariPatterns, bundleID: bundleIdentifier) { return .webKit }
+        if matchesAny(chromiumPatterns, bundleID: bundleIdentifier) { return .chromium }
+        if matchesAny(geckoPatterns, bundleID: bundleIdentifier) { return .gecko }
+        if matchesAny(arcPatterns, bundleID: bundleIdentifier) { return .chromium }
+        if matchesAny(otherBrowserPatterns, bundleID: bundleIdentifier) { return .other }
         return nil
     }
 

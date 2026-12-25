@@ -94,7 +94,7 @@ internal final class ElectronAccessibilityEnabler {
             || fileManager.fileExists(atPath: resources.appendingPathComponent("app/package.json").path) {
             return true
         }
-        return BrowserClassifier.engine(forBundleURL: bundleURL) == .chromium
+        return AppCatalog.engine(forBundleURL: bundleURL) == .chromium
     }
 
     nonisolated static func setManualAccessibility(

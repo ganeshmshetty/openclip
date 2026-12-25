@@ -331,13 +331,20 @@ public final class RuleEngine: ObservableObject, Sendable {
             return cached
         }
         state.computationCount += 1
-        let builtIn = AppRules.builtIn.rule(for: app)
+        var builtIn = AppRules.builtIn.rule(for: app)
+        let isDynamicBrowser = BrowserClassifier.isBrowser(bundleIdentifier: app.bundleID)
+        if isDynamicBrowser {
+            builtIn.isBrowser = true
+            if !builtIn.isDisabled, builtIn.capture == .automatic {
+                builtIn.capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+            }
+        }
         let resolved = resolveOverride(for: app, userRules: state.rules, builtIn: builtIn)
         let resolution = CachedAppResolution(
             override: resolved,
             builtInRule: builtIn,
             denyPaste: resolved?.denyPaste ?? AppPolicyContext.isBuiltInPasteDenied(for: app),
-            explicitWebArea: resolved?.explicitWebArea ?? BrowserClassifier.isBrowser(bundleIdentifier: app.bundleID)
+            explicitWebArea: resolved?.explicitWebArea ?? isDynamicBrowser
         )
         state.resolutions[key] = resolution
         return resolution

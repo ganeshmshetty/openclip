@@ -290,7 +290,7 @@ package final class SelectionTrace: Sendable {
         let attempts = recordedAttempts.withLock { $0 }
         fields["attempts"] = .int(Int64(attempts.count))
         if let first = attempts.first, attempts.count > 1 {
-            let reason: FallbackReasonField
+            let reason: DiagnosticEvent.FallbackReason
             switch first.outcome {
             case .empty(let value):
                 switch value {
@@ -313,7 +313,7 @@ package final class SelectionTrace: Sendable {
         log(level, .cascade, "selection completed", fields: fields)
     }
 
-    internal static func statusToken(_ status: InternalReadStatus) -> StaticToken {
+    internal static func statusToken(_ status: InternalReadStatus) -> DiagnosticEvent.StaticToken {
         switch status {
         case .selection: "selection"
         case .noSelection: "noSelection"

@@ -108,12 +108,12 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     public static let defaultTargetActiveChecker: TargetActiveChecker = { targetApp in
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(300))
         while ContinuousClock.now < deadline, !Task.isCancelled, !targetApp.isTerminated {
-            if await SelectionCenter.isApplicationActive(targetApp) {
+            if await ApplicationFocus.isApplicationActive(targetApp) {
                 return true
             }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
-        return await SelectionCenter.isApplicationActive(targetApp)
+        return await ApplicationFocus.isApplicationActive(targetApp)
     }
 
     internal struct ScreenOverlayWindow: Sendable {
@@ -216,13 +216,6 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         return top.layer > 0 && coversDisplay
     }
 
-    private enum CopyFailure: Error {
-        case targetChanged
-        case commandUnavailable
-        case timedOut
-        case copyBlocked
-    }
-
     private let settingsStore: SettingsStore
     private let selectionCenter: SelectionCenter
     private let keyboardPoster: KeyboardEventPosting
@@ -236,6 +229,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
     private let targetActiveChecker: TargetActiveChecker
     private let frontmostPID: @MainActor () -> pid_t?
     private let copyOverlayPresent: @MainActor () -> Bool
+    private let copyExecutor: (@MainActor @Sendable (NSRunningApplication, CopyOptions) async throws -> Void)?
     private let replaceExecutor: ReplaceExecutor?
     var smartAXTimeout: TimeInterval = 0.15
     var smartEditProbe = SmartEditAXProbe.live
@@ -266,6 +260,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         self.copyOverlayPresent = {
             Self.isScreenshotOverlayPresent(at: NSEvent.mouseLocation)
         }
+        self.copyExecutor = nil
         self.replaceExecutor = nil
     }
 
@@ -286,6 +281,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                 copyOverlayPresent: @escaping @MainActor () -> Bool = {
                     DefaultActionResultHandler.isScreenshotOverlayPresent(at: NSEvent.mouseLocation)
                 },
+                copyExecutor: (@MainActor @Sendable (NSRunningApplication, CopyOptions) async throws -> Void)? = nil,
                 replaceExecutor: ReplaceExecutor? = nil) {
         self.settingsStore = settingsStore
         if let selectionCenter {
@@ -308,6 +304,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         self.targetActiveChecker = targetActiveChecker
         self.frontmostPID = frontmostPID
         self.copyOverlayPresent = copyOverlayPresent
+        self.copyExecutor = copyExecutor
         self.replaceExecutor = replaceExecutor
     }
 
@@ -360,13 +357,17 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
         case .copySelection(let selection):
             do {
                 try await copySelection(selection, targetApp: targetApp, isSelectionCurrent: isSelectionCurrent)
-            } catch let failure as CopyFailure {
+            } catch let failure as OpenSelectionError {
                 let message: String
                 switch failure {
-                case .targetChanged: message = String(localized: "The source selection is no longer available.")
-                case .commandUnavailable: message = String(localized: "The application's Copy command is unavailable.")
-                case .timedOut: message = String(localized: "The application did not confirm Copy in time.")
-                case .copyBlocked: message = String(localized: "Finish the screen capture before copying.")
+                case .targetUnavailable, .cancelled:
+                    message = String(localized: "The source selection is no longer available.")
+                case .commandUnavailable, .pasteboardDenied:
+                    message = String(localized: "The application's Copy command is unavailable.")
+                case .timedOut:
+                    message = String(localized: "The application did not confirm Copy in time.")
+                case .copyBlocked:
+                    message = String(localized: "Finish the screen capture before copying.")
                 }
                 throw NSError(domain: Constants.actionErrorDomain, code: Int(Constants.actionErrorCode),
                               userInfo: [NSLocalizedDescriptionKey: message])
@@ -400,7 +401,7 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
                     if targetApp.activationPolicy == .regular {
                         needsActivate = true
                     } else {
-                        needsActivate = !(await SelectionCenter.isApplicationActive(targetApp))
+                        needsActivate = !(await ApplicationFocus.isApplicationActive(targetApp))
                     }
                     if needsActivate {
                         appActivator(targetApp)
@@ -697,191 +698,35 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
               let pid = selection.sourceApp.pid, pid > 0,
               let sourceApp = targetApp ?? NSRunningApplication(processIdentifier: pid),
               sourceApp.processIdentifier == pid else {
-            throw CopyFailure.targetChanged
+            throw OpenSelectionError.targetUnavailable
         }
-        let isNonActivating = sourceApp.activationPolicy != .regular
-        let initialFrontmostPID = self.frontmostPID()
-        let sourceIsCurrent: @MainActor () -> Bool = {
-            let generationMatches = isSelectionCurrent(selection)
-            let frontmost = self.frontmostPID()
-            let matches = generationMatches && (
-                frontmost == pid
-                || frontmost == ProcessInfo.processInfo.processIdentifier
-                || (isNonActivating && frontmost == initialFrontmostPID)
-            )
-            if !matches {
-                Log.selection.debug("[Trace#\(selection.traceID ?? 0, privacy: .public)] native Copy refused: generationCurrent=\(generationMatches, privacy: .public) sourcePID=\(pid, privacy: .public) frontmostPID=\(frontmost ?? -1, privacy: .public)")
-            }
-            return matches
+        guard isSelectionCurrent(selection) else {
+            throw OpenSelectionError.targetUnavailable
         }
-        guard sourceIsCurrent() else { throw CopyFailure.targetChanged }
-        if isNonActivating, self.frontmostPID() != pid, !(await SelectionCenter.isApplicationActive(sourceApp)) {
-            throw CopyFailure.targetChanged
+        guard !self.copyOverlayPresent() else {
+            throw OpenSelectionError.copyBlocked
         }
         let useMenuCopy = selection.appPolicy.useMenuCopy || selection.appPolicy.capture.allowed == [.menuCopy]
-        let timeout: TimeInterval = BrowserClassifier.isBrowser(bundleIdentifier: selection.sourceApp.bundleID) ? 0.4 : 0.25
-
-        let postCopyFailure: CopyFailure? = try await selectionCenter.withPasteboard { board in
-            try Task.checkCancellation()
-            guard sourceIsCurrent() else { throw CopyFailure.targetChanged }
-            let initialCount = board.changeCount
-
-            let needsActivate: Bool
-            if !isNonActivating {
-                needsActivate = true
-            } else {
-                needsActivate = !(await SelectionCenter.isApplicationActive(sourceApp))
-            }
-            if needsActivate {
-                self.appActivator(sourceApp)
-            }
-            let active = await self.targetActiveChecker(sourceApp)
-            let frontMatches = self.frontmostPID() == pid
-            let nonActivatingStillStable = isNonActivating && self.frontmostPID() == initialFrontmostPID
-            guard active, isSelectionCurrent(selection), (frontMatches || nonActivatingStillStable) else {
-                throw CopyFailure.targetChanged
-            }
-            let canPost: @MainActor () -> Bool = {
+        let options = CopyOptions(
+            timeout: nil,
+            preferMenuCopy: useMenuCopy,
+            activateIfNeeded: true,
+            shouldProceed: {
                 isSelectionCurrent(selection)
-                    && (self.frontmostPID() == pid || (isNonActivating && self.frontmostPID() == initialFrontmostPID))
-                    && !Task.isCancelled
             }
-            guard canPost() else { throw CopyFailure.targetChanged }
-            guard !self.copyOverlayPresent() else {
-                throw CopyFailure.copyBlocked
-            }
-            if useMenuCopy {
-                let pressed = await Self.pressMenuCopy(pid: pid, timeout: 0.5, isAuthorized: canPost)
-                guard pressed else { throw CopyFailure.commandUnavailable }
-            } else {
-                self.postKey(keyCode: KeyboardEventPoster.copyVirtualKey, flags: .maskCommand)
-            }
-
-            let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
-            while board.changeCount == initialCount, ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(2))
-            }
-            if Task.isCancelled { return nil }
-            guard sourceIsCurrent() else { return .targetChanged }
-            guard board.changeCount != initialCount else { return .timedOut }
-            return nil
-        }
-        try Task.checkCancellation()
-        if let postCopyFailure {
-            throw postCopyFailure
+        )
+        if let copyExecutor {
+            try await copyExecutor(sourceApp, options)
+        } else {
+            try await selectionCenter.copy(in: sourceApp, options: options)
         }
     }
 
-    private struct MenuElementBox: @unchecked Sendable {
-        let element: AXUIElement
-    }
-
-    private actor MenuCopyWorkerGate {
-        private var inFlight = 0
-        func tryAcquire(limit: Int = 4) -> Bool {
-            guard inFlight < limit else { return false }
-            inFlight += 1
-            return true
-        }
-        func release() { inFlight -= 1 }
-    }
-
-    private nonisolated static let menuCopyQueue = DispatchQueue(
-        label: "com.openclip.ax-menu-copy",
-        qos: .userInitiated,
-        attributes: .concurrent
-    )
-    private static let menuCopyGate = MenuCopyWorkerGate()
     private nonisolated static let smartAXRunner = BoundedAXRunner(
         label: "com.openclip.ax-smart-edit",
         qos: .utility,
         maxConcurrent: 1
     )
-
-    private static func runBoundedMenuAX<T: Sendable>(
-        timeout: TimeInterval,
-        fallback: T,
-        work: @escaping @Sendable (ContinuousClock.Instant) -> T
-    ) async -> T {
-        guard timeout > 0, await menuCopyGate.tryAcquire() else { return fallback }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(timeout))
-        return await withTaskGroup(of: T?.self) { group in
-            group.addTask {
-                await withCheckedContinuation { continuation in
-                    menuCopyQueue.async {
-                        let result = work(deadline)
-                        Task { await menuCopyGate.release() }
-                        continuation.resume(returning: result)
-                    }
-                }
-            }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(timeout))
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first ?? fallback
-        }
-    }
-
-    private static func pressMenuCopy(
-        pid: pid_t,
-        timeout: TimeInterval,
-        isAuthorized: @MainActor () -> Bool
-    ) async -> Bool {
-        guard AXIsProcessTrusted(), timeout > 0 else { return false }
-        let start = ContinuousClock.now
-        let itemBox: MenuElementBox? = await runBoundedMenuAX(timeout: timeout, fallback: nil) { deadline in
-            let app = AXUIElementCreateApplication(pid)
-            AXUIElementSetMessagingTimeout(app, Float(timeout))
-            var menuBarRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
-                  let menuBarRef, CFGetTypeID(menuBarRef) == AXUIElementGetTypeID() else { return nil }
-            let menuBar = menuBarRef as! AXUIElement
-            return findEnabledCopyItem(in: menuBar, depth: 0, deadline: deadline).map(MenuElementBox.init)
-        }
-        guard !Task.isCancelled, isAuthorized(), let itemBox else { return false }
-        let elapsed = ContinuousClock.now - start
-        let elapsedSeconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
-        let remaining = timeout - elapsedSeconds
-        guard remaining > 0.001 else { return false }
-        return await runBoundedMenuAX(timeout: remaining, fallback: false) { deadline in
-            guard ContinuousClock.now < deadline else { return false }
-            AXUIElementSetMessagingTimeout(itemBox.element, Float(max(0.05, remaining)))
-            return AXUIElementPerformAction(itemBox.element, kAXPressAction as CFString) == .success
-        }
-    }
-
-    private nonisolated static func findEnabledCopyItem(
-        in element: AXUIElement,
-        depth: Int,
-        deadline: ContinuousClock.Instant
-    ) -> AXUIElement? {
-        guard depth < 4, ContinuousClock.now < deadline else { return nil }
-        var childrenRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenRef) == .success,
-              let children = childrenRef as? [AXUIElement] else { return nil }
-        for child in children {
-            var cmdCharRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(child, kAXMenuItemCmdCharAttribute as CFString, &cmdCharRef) == .success,
-               let cmdChar = cmdCharRef as? String, cmdChar.lowercased() == "c" {
-                var modRef: CFTypeRef?
-                let mods = (AXUIElementCopyAttributeValue(child, kAXMenuItemCmdModifiersAttribute as CFString, &modRef) == .success)
-                    ? (modRef as? NSNumber)?.uintValue ?? 0 : 0
-                if mods == 0 {
-                    var enabledRef: CFTypeRef?
-                    let enabled = (AXUIElementCopyAttributeValue(child, kAXEnabledAttribute as CFString, &enabledRef) == .success)
-                        ? (enabledRef as? Bool ?? false) : false
-                    if enabled { return child }
-                }
-            }
-            if let found = findEnabledCopyItem(in: child, depth: depth + 1, deadline: deadline) {
-                return found
-            }
-        }
-        return nil
-    }
 
     private func replaceSelection(
         text: String,

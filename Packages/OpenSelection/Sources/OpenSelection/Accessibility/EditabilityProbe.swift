@@ -17,6 +17,8 @@ internal struct EditabilityProbe: Sendable {
     private let lookup: Lookup
     private let pointLookup: PointLookup
     private let diagnostics: (any DiagnosticSink)?
+    private let requiresAXTrustForFocused: Bool
+    private let requiresAXTrustForPoint: Bool
     let timeout: TimeInterval
     let maxConcurrent: Int
 
@@ -30,6 +32,8 @@ internal struct EditabilityProbe: Sendable {
         self.lookup = Self.defaultFocusedLookup
         self.pointLookup = Self.lookupEditableText
         self.diagnostics = diagnostics
+        self.requiresAXTrustForFocused = true
+        self.requiresAXTrustForPoint = true
     }
 
     init(
@@ -44,6 +48,8 @@ internal struct EditabilityProbe: Sendable {
         self.lookup = Self.defaultFocusedLookup
         self.pointLookup = pointLookup ?? Self.lookupEditableText
         self.diagnostics = diagnostics
+        self.requiresAXTrustForFocused = true
+        self.requiresAXTrustForPoint = pointLookup == nil
     }
 
     init(
@@ -58,11 +64,14 @@ internal struct EditabilityProbe: Sendable {
         self.maxConcurrent = maxConcurrent
         self.runner = AXDeadlineRunner(label: "com.openselection.editability-probe", maxConcurrent: maxConcurrent)
         self.diagnostics = diagnostics
+        self.requiresAXTrustForFocused = false
+        self.requiresAXTrustForPoint = true
     }
 
     /// True when the focused element positively accepts text edits, false when it positively
     /// does not, nil when Accessibility could not answer before the deadline.
     func probe(pid: pid_t? = nil) async -> Bool? {
+        if requiresAXTrustForFocused && !AXIsProcessTrusted() { return nil }
         let timeoutSeconds = timeout
         let lookup = self.lookup
         let diagnostics = self.diagnostics
@@ -87,12 +96,26 @@ internal struct EditabilityProbe: Sendable {
     /// an editable text control.
     func isEditable(at axPoint: CGPoint, pid: pid_t) async -> Bool {
         guard pid > 0, !Task.isCancelled else { return false }
+        if requiresAXTrustForPoint && !AXIsProcessTrusted() { return false }
         let pointLookup = self.pointLookup
         return await runner.run(
             timeout: timeout,
             maxConcurrent: maxConcurrent,
             fallback: false,
             work: { deadline in pointLookup(pid, axPoint, deadline) }
+        )
+    }
+
+    /// Optional variant distinguishing AX unavailability (`nil`) from a definite non-editable result (`false`).
+    func isEditableResult(at axPoint: CGPoint, pid: pid_t) async -> Bool? {
+        guard pid > 0, !Task.isCancelled else { return nil }
+        if requiresAXTrustForPoint && !AXIsProcessTrusted() { return nil }
+        let pointLookup = self.pointLookup
+        return await runner.run(
+            timeout: timeout,
+            maxConcurrent: maxConcurrent,
+            fallback: nil,
+            work: { deadline in Optional(pointLookup(pid, axPoint, deadline)) }
         )
     }
 
@@ -172,10 +195,28 @@ internal struct EditabilityProbe: Sendable {
         return false
     }
 
-    private static func isEditableTextControl(_ element: AXUIElement, deadline: ContinuousClock.Instant) -> Bool {
-        guard let role = AXDeadlineRunner.attribute(kAXRoleAttribute, of: element, deadline: deadline) as? String else {
-            return false
+    static func isEditableControl(
+        role: String?,
+        isValueSettable: Bool?,
+        isSelectedTextSettable: Bool?
+    ) -> Bool {
+        if let role, editableTextRoles.contains(role) {
+            if isValueSettable == false && isSelectedTextSettable == false {
+                return false
+            }
+            return true
         }
-        return editableTextRoles.contains(role)
+        return isSelectedTextSettable == true
+    }
+
+    private static func isEditableTextControl(_ element: AXUIElement, deadline: ContinuousClock.Instant) -> Bool {
+        let role = AXDeadlineRunner.attribute(kAXRoleAttribute, of: element, deadline: deadline) as? String
+        if let role, editableTextRoles.contains(role) {
+            let isValueSettable = isAttributeSettable(kAXValueAttribute, on: element, deadline: deadline)
+            let isSelectedTextSettable = isAttributeSettable(kAXSelectedTextAttribute, on: element, deadline: deadline)
+            return isEditableControl(role: role, isValueSettable: isValueSettable, isSelectedTextSettable: isSelectedTextSettable)
+        }
+        let isSelectedTextSettable = isAttributeSettable(kAXSelectedTextAttribute, on: element, deadline: deadline)
+        return isEditableControl(role: role, isValueSettable: nil, isSelectedTextSettable: isSelectedTextSettable)
     }
 }

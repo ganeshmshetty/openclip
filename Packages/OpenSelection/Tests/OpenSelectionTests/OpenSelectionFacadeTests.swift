@@ -155,7 +155,7 @@ final class OpenSelectionFacadeTests: XCTestCase {
     func testEventsStreamStartsAndCancelsCleanlyOnTaskCancellation() async {
         let center = SelectionCenter(configuration: SelectionCenter.Configuration(excludedBundleIDs: []))
         let task = Task {
-            for await _ in center.events(on: [.drag], ignoreOwnProcess: true, shouldCapture: { _ in true }) {
+            for await _ in center.events(EventConfiguration(gestures: [.drag], ignoreOwnProcess: true, shouldCapture: { _ in true })) {
                 break
             }
         }
@@ -251,6 +251,136 @@ final class OpenSelectionFacadeTests: XCTestCase {
 
     func testConvenienceOpenSelectionEntryPointExecutesCleanly() async {
         _ = await OpenSelection.selection(in: .current, policy: .accessibilityOnly)
+        _ = await OpenSelection.capture(in: .current, policy: .accessibilityOnly)
+        _ = OpenSelection.permissions
+        let stream = OpenSelection.events(EventConfiguration(gestures: []))
+        let task = Task {
+            for await _ in stream { break }
+        }
+        task.cancel()
+        _ = await task.value
+    }
+
+    func testPermissionsScopeAndErrorDescriptions() {
+        let none = Permissions(accessibilityScope: .none, pasteboard: .denied)
+        XCTAssertFalse(none.isAccessibilityGranted)
+        let scoped = Permissions(accessibilityScope: .scoped, pasteboard: .ask)
+        XCTAssertTrue(scoped.isAccessibilityGranted)
+        let full = Permissions(accessibilityScope: .full, pasteboard: .allowed)
+        XCTAssertTrue(full.isAccessibilityGranted)
+
+        let allErrors: [OpenSelectionError] = [
+            .targetUnavailable,
+            .copyBlocked,
+            .commandUnavailable,
+            .timedOut,
+            .pasteboardDenied,
+            .cancelled
+        ]
+        for error in allErrors {
+            let description = error.errorDescription
+            XCTAssertNotNil(description)
+            XCTAssertFalse(description?.isEmpty ?? true)
+        }
+    }
+
+    func testSelectionCenterCopySucceedsAndRespectsOptionsAndGuards() async throws {
+        final class RegularApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 88887 }
+            override var bundleIdentifier: String? { "com.example.Editor" }
+            override var activationPolicy: NSApplication.ActivationPolicy { .regular }
+            override var isTerminated: Bool { false }
+        }
+
+        let targetApp = RegularApp()
+        let board = NSPasteboard(name: .init("com.openselection.tests.copy.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("before", forType: .string)
+
+        let center = SelectionCenter(
+            configuration: SelectionCenter.Configuration(timeout: 0.2, excludedBundleIDs: [], pasteboard: board),
+            rules: .none
+        )
+        var activated = false
+        var posted = false
+        center.frontmostAppProvider = { targetApp }
+        center.appActivator = { _ in activated = true }
+        center.targetActiveChecker = { _ in true }
+        center.overlayChecker = { _ in false }
+        center.postKeyProvider = { key, flags in
+            posted = true
+            XCTAssertEqual(key, 0x08)
+            XCTAssertEqual(flags, .maskCommand)
+            board.clearContents()
+            board.setString("copied", forType: .string)
+        }
+
+        try await center.copy(in: targetApp, options: CopyOptions(timeout: 0.2))
+        XCTAssertTrue(activated)
+        XCTAssertTrue(posted)
+        XCTAssertEqual(board.string(forType: .string), "copied")
+
+        // shouldProceed = false refuses without posting.
+        posted = false
+        activated = false
+        do {
+            try await center.copy(
+                in: targetApp,
+                options: CopyOptions(timeout: 0.1, activateIfNeeded: false, shouldProceed: { false })
+            )
+            XCTFail("Expected targetUnavailable")
+        } catch OpenSelectionError.targetUnavailable {
+        }
+        XCTAssertFalse(activated)
+        XCTAssertFalse(posted)
+
+        // Overlay blocks with copyBlocked.
+        center.overlayChecker = { _ in true }
+        do {
+            try await center.copy(in: targetApp, options: CopyOptions(timeout: 0.1, activateIfNeeded: false))
+            XCTFail("Expected copyBlocked")
+        } catch OpenSelectionError.copyBlocked {
+        }
+        XCTAssertFalse(posted)
+
+        // Unchanged pasteboard times out.
+        center.overlayChecker = { _ in false }
+        center.postKeyProvider = { _, _ in posted = true }
+        do {
+            try await center.copy(in: targetApp, options: CopyOptions(timeout: 0.03, activateIfNeeded: false))
+            XCTFail("Expected timedOut")
+        } catch OpenSelectionError.timedOut {
+        }
+        XCTAssertTrue(posted)
+    }
+
+    func testSelectionCenterCanEditFlipsCocoaPointAndCanPasteHonorsDenyRule() async {
+        final class TerminalApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 77777 }
+            override var bundleIdentifier: String? { "com.apple.Terminal" }
+            override var isTerminated: Bool { false }
+        }
+
+        let center = SelectionCenter(configuration: SelectionCenter.Configuration(excludedBundleIDs: []))
+        let capturedAXPoint = OSAllocatedUnfairLock<CGPoint?>(initialState: nil)
+        let currentPID = NSRunningApplication.current.processIdentifier
+        center.editabilityProbe = EditabilityProbe(timeout: 0.5) { pid, axPoint, _ in
+            XCTAssertEqual(pid, currentPID)
+            capturedAXPoint.withLock { $0 = axPoint }
+            return true
+        }
+        let cocoaPoint = CGPoint(x: 120, y: 200)
+        let primaryHeight = NSScreen.screens.first(where: { $0.frame.origin == .zero })?.frame.height
+            ?? NSScreen.screens.first?.frame.height ?? 0
+        let editable = await center.canEdit(in: .current, at: cocoaPoint)
+        XCTAssertEqual(editable, true)
+        XCTAssertEqual(capturedAXPoint.withLock { $0 }, CGPoint(x: 120, y: primaryHeight - 200))
+
+        center.pasteAvailabilityProbe = PasteAvailabilityProbe(lookup: { _ in true })
+        let terminalPaste = await center.canPaste(in: TerminalApp())
+        XCTAssertEqual(terminalPaste, false)
+        let currentPaste = await center.canPaste(in: .current)
+        XCTAssertEqual(currentPaste, true)
     }
 
     func testTriggerSourceDecodesLegacyV1ObjectAndV2String() throws {
@@ -372,5 +502,260 @@ final class OpenSelectionFacadeTests: XCTestCase {
         let overlayOutcome = await overlayCenter.capture(in: .current)
         XCTAssertFalse(posted)
         XCTAssertEqual(overlayOutcome, .blocked(.overlayActive))
+    }
+
+    func testCopyRejectsSelectionChangedDuringActivation() async {
+        final class SourceApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 99999 }
+            override var bundleIdentifier: String? { "com.example.Source" }
+            override var activationPolicy: NSApplication.ActivationPolicy { .regular }
+            override var isTerminated: Bool { false }
+        }
+
+        let board = NSPasteboard(name: .init("com.openselection.tests.copy-activate.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("Original", forType: .string)
+
+        let source = SourceApp()
+        var current = true
+        var posted = false
+        let center = SelectionCenter(configuration: SelectionCenter.Configuration(pasteboard: board))
+        center.frontmostAppProvider = { source }
+        center.appActivator = { _ in }
+        center.targetActiveChecker = { _ in
+            current = false
+            return true
+        }
+        center.overlayChecker = { _ in false }
+        center.postKeyProvider = { _, _ in posted = true }
+
+        do {
+            try await center.copy(
+                in: source,
+                options: CopyOptions(timeout: 0.1, shouldProceed: { current })
+            )
+            XCTFail("A stale selection must not trigger Copy")
+        } catch OpenSelectionError.targetUnavailable {
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+        XCTAssertFalse(posted)
+        XCTAssertEqual(board.string(forType: .string), "Original")
+    }
+
+    func testCopyRefusesDifferentForegroundApplicationWithoutActivatingSource() async {
+        final class SourceApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 99999 }
+            override var bundleIdentifier: String? { "com.example.Source" }
+            override var activationPolicy: NSApplication.ActivationPolicy { .regular }
+            override var isTerminated: Bool { false }
+        }
+        final class OtherApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 88888 }
+            override var bundleIdentifier: String? { "com.example.Other" }
+            override var activationPolicy: NSApplication.ActivationPolicy { .regular }
+            override var isTerminated: Bool { false }
+        }
+
+        let board = NSPasteboard(name: .init("com.openselection.tests.copy-other.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("Original", forType: .string)
+
+        let source = SourceApp()
+        let other = OtherApp()
+        var activated = false
+        var posted = false
+        let center = SelectionCenter(configuration: SelectionCenter.Configuration(pasteboard: board))
+        center.frontmostAppProvider = { other }
+        center.appActivator = { _ in activated = true }
+        center.targetActiveChecker = { _ in true }
+        center.overlayChecker = { _ in false }
+        center.postKeyProvider = { _, _ in posted = true }
+
+        do {
+            try await center.copy(in: source, options: CopyOptions(timeout: 0.1))
+            XCTFail("Copy must not switch back to an unrelated app")
+        } catch OpenSelectionError.targetUnavailable {
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+        XCTAssertFalse(activated)
+        XCTAssertFalse(posted)
+        XCTAssertEqual(board.string(forType: .string), "Original")
+    }
+
+    func testCopyPostWriteTargetChangedDoesNotRollBackClipboard() async {
+        final class SourceApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 99999 }
+            override var bundleIdentifier: String? { "com.example.Source" }
+            override var activationPolicy: NSApplication.ActivationPolicy { .regular }
+            override var isTerminated: Bool { false }
+        }
+        final class OtherApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 88888 }
+            override var bundleIdentifier: String? { "com.example.Other" }
+            override var activationPolicy: NSApplication.ActivationPolicy { .regular }
+            override var isTerminated: Bool { false }
+        }
+
+        let board = NSPasteboard(name: .init("com.openselection.tests.copy-postwrite.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        board.setString("Original", forType: .string)
+
+        let source = SourceApp()
+        let other = OtherApp()
+        var frontmost: NSRunningApplication = source
+        var posted = false
+        let center = SelectionCenter(configuration: SelectionCenter.Configuration(pasteboard: board))
+        center.frontmostAppProvider = { frontmost }
+        center.appActivator = { _ in }
+        center.targetActiveChecker = { _ in true }
+        center.overlayChecker = { _ in false }
+        center.postKeyProvider = { _, _ in
+            posted = true
+            board.clearContents()
+            board.setString("Copied from app", forType: .string)
+            frontmost = other
+        }
+
+        do {
+            try await center.copy(in: source, options: CopyOptions(timeout: 0.1))
+            XCTFail("Expected targetUnavailable when foreground app changed after Copy")
+        } catch OpenSelectionError.targetUnavailable {
+        } catch {
+            XCTFail("Unexpected error: \(error)")
+        }
+        XCTAssertTrue(posted)
+        XCTAssertEqual(board.string(forType: .string), "Copied from app")
+    }
+
+    func testCanPasteRespectsOrBypassesBuiltInDenyList() async {
+        final class TerminalApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 77777 }
+            override var bundleIdentifier: String? { "com.apple.Terminal" }
+            override var isTerminated: Bool { false }
+        }
+
+        let center = SelectionCenter()
+        center.pasteAvailabilityProbe = PasteAvailabilityProbe(lookup: { _ in true })
+
+        let respecting = await center.canPaste(in: TerminalApp(), respectingPolicy: true)
+        XCTAssertEqual(respecting, false)
+
+        let ignoring = await center.canPaste(in: TerminalApp(), respectingPolicy: false)
+        XCTAssertEqual(ignoring, true)
+    }
+
+    func testAppRuleIsBrowserOverridesStaticCatalogForCopyEvidence() {
+        let target = AXElementInspector.Target(role: "AXGroup")
+        let nonBrowserEvidence = SelectionRetrievalCoordinator.copyEvidence(
+            .keyboardCopy,
+            target: target,
+            cursor: .unknown,
+            bundleID: "com.example.custom-fork",
+            isBrowser: false
+        )
+        XCTAssertNil(nonBrowserEvidence)
+
+        let browserEvidence = SelectionRetrievalCoordinator.copyEvidence(
+            .keyboardCopy,
+            target: target,
+            cursor: .unknown,
+            bundleID: "com.example.custom-fork",
+            isBrowser: true
+        )
+        XCTAssertEqual(browserEvidence?.kind, .browserCursorUnknown)
+
+        var config = InternalConfiguration.default
+        config.pasteboardCopyTimeout = 0.25
+        config.multiProcessCopyTimeout = 0.4
+        XCTAssertEqual(
+            PasteboardCopyEngine.pollingTimeout(
+                for: "com.example.custom-fork",
+                isBrowser: true,
+                configuration: config
+            ),
+            0.4
+        )
+        XCTAssertEqual(
+            PasteboardCopyEngine.pollingTimeout(
+                for: "com.example.custom-fork",
+                isBrowser: false,
+                configuration: config
+            ),
+            0.25
+        )
+        XCTAssertEqual(
+            PasteboardCopyEngine.pollingTimeout(
+                for: "com.google.Chrome",
+                isBrowser: false,
+                configuration: config
+            ),
+            0.25
+        )
+    }
+
+    func testCapturePreservesAppRuleIsBrowserOverride() async {
+        final class CustomForkApp: NSRunningApplication, @unchecked Sendable {
+            override var processIdentifier: pid_t { 76543 }
+            override var bundleIdentifier: String? { "com.example.custom-fork" }
+            override var activationPolicy: NSApplication.ActivationPolicy { .regular }
+            override var isTerminated: Bool { false }
+        }
+
+        let board = NSPasteboard(name: .init("com.openselection.tests.isbrowser.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+
+        let rtfdItem = NSPasteboardItem()
+        rtfdItem.setData(Data([0x00]), forType: NSPasteboard.PasteboardType("public.rtfd"))
+        board.writeObjects([rtfdItem])
+
+        let fork = CustomForkApp()
+        let rules = AppRules.none.overriding { app in
+            guard app.bundleID == "com.example.custom-fork" else { return nil }
+            return AppRule(
+                capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true),
+                isBrowser: true
+            )
+        }
+        let center = SelectionCenter(
+            configuration: SelectionCenter.Configuration(timeout: 0.05, excludedBundleIDs: [], pasteboard: board),
+            rules: rules
+        )
+        center.frontmostAppProvider = { fork }
+        center.cursorProvider = { .unknown }
+        center.overlayChecker = { _ in false }
+        center.menuStateProvider = { _ in .disabled }
+        center.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXGroup", selectedText: "")
+        }
+
+        // With isBrowser preserved through SelectionCenter.captureInternal, the passive
+        // evidence gate accepts cursor == .unknown as .browserCursorUnknown (weak evidence)
+        // and proceeds to the injected menu gate (.copyBlocked) instead of rejecting
+        // with .copyEvidenceMissing.
+        let browserOutcome = await center.capture(in: fork, passive: true)
+        XCTAssertEqual(browserOutcome, .blocked(.copyBlocked))
+
+        let nonBrowserRules = AppRules.none.overriding { app in
+            guard app.bundleID == "com.example.custom-fork" else { return nil }
+            return AppRule(
+                capture: CapturePolicy(allowed: [.keyboardCopy], preferCopy: true),
+                isBrowser: false
+            )
+        }
+        let nonBrowserCenter = SelectionCenter(
+            configuration: SelectionCenter.Configuration(timeout: 0.05, excludedBundleIDs: [], pasteboard: board),
+            rules: nonBrowserRules
+        )
+        nonBrowserCenter.frontmostAppProvider = { fork }
+        nonBrowserCenter.cursorProvider = { .unknown }
+        nonBrowserCenter.overlayChecker = { _ in false }
+        nonBrowserCenter.menuStateProvider = { _ in .disabled }
+        nonBrowserCenter.inspectProvider = { _, _ in
+            AXElementInspector.Target(role: "AXGroup", selectedText: "")
+        }
+        let nonBrowserOutcome = await nonBrowserCenter.capture(in: fork, passive: true)
+        XCTAssertEqual(nonBrowserOutcome, .blocked(.copyEvidenceMissing))
     }
 }

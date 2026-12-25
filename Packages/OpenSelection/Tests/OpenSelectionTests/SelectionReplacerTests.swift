@@ -365,17 +365,17 @@ final class SelectionReplacerTests: XCTestCase {
     func testRTFOutOfRangeUnicodeEscapePreservesOriginalText() {
         let text = "Original text"
         let negative = Data("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Helvetica;}}\\f0 Original\\u-65537? text\\par More}".utf8)
-        XCTAssertNil(CapturedSelection.plainText(fromRTFData: negative))
+        XCTAssertNil(RichTextNormalizer.plainText(fromRTFData: negative))
         XCTAssertEqual(CapturedSelection(text: text, rtfData: negative).normalizedText(), text)
 
         let oversized = Data("{\\rtf1\\ansi Bad\\u70000?\\par More}".utf8)
-        XCTAssertNil(CapturedSelection.plainText(fromRTFData: oversized))
+        XCTAssertNil(RichTextNormalizer.plainText(fromRTFData: oversized))
         XCTAssertEqual(CapturedSelection(text: text, rtfData: oversized).normalizedText(), text)
     }
 
     func testRTFDecodesUTF16SurrogatePairs() {
         let rtf = Data("{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Helvetica;}}\\f0 \\u-10179?\\u-8704?\\par Next}".utf8)
-        XCTAssertEqual(CapturedSelection.plainText(fromRTFData: rtf), "😀\nNext")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromRTFData: rtf), "😀\nNext")
         XCTAssertEqual(CapturedSelection(text: "Face Next", rtfData: rtf).normalizedText(), "😀\nNext")
     }
 
@@ -383,17 +383,17 @@ final class SelectionReplacerTests: XCTestCase {
         func rtf(_ body: String) -> Data {
             Data("{\\rtf1\\ansi \(body)}".utf8)
         }
-        XCTAssertEqual(CapturedSelection.plainText(fromRTFData: rtf("\\u233\\'e9")), "é")
-        XCTAssertEqual(CapturedSelection.plainText(fromRTFData: rtf("\\uc0\\u233\\'e9")), "éé")
-        XCTAssertEqual(CapturedSelection.plainText(fromRTFData: rtf("\\uc2\\u233AB")), "é")
-        XCTAssertEqual(CapturedSelection.plainText(fromRTFData: rtf("{\\uc0\\u233}\\'e9")), "éé")
-        XCTAssertEqual(CapturedSelection.plainText(fromRTFData: rtf("{\\uc0}\\u233?")), "é")
-        XCTAssertEqual(CapturedSelection.plainText(fromRTFData: rtf("\\uc0\\u233?")), "é?")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromRTFData: rtf("\\u233\\'e9")), "é")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromRTFData: rtf("\\uc0\\u233\\'e9")), "éé")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromRTFData: rtf("\\uc2\\u233AB")), "é")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromRTFData: rtf("{\\uc0\\u233}\\'e9")), "éé")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromRTFData: rtf("{\\uc0}\\u233?")), "é")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromRTFData: rtf("\\uc0\\u233?")), "é?")
     }
 
     func testRTFHonorsANSICodePage() {
         let cyrillic = Data("{\\rtf1\\ansi\\ansicpg1251 \\'e8\\par Next}".utf8)
-        XCTAssertEqual(CapturedSelection.plainText(fromRTFData: cyrillic), "и\nNext")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromRTFData: cyrillic), "и\nNext")
         XCTAssertEqual(CapturedSelection(text: "Original Next", rtfData: cyrillic).normalizedText(), "и\nNext")
 
         let rawBytes = Data([
@@ -401,10 +401,10 @@ final class SelectionReplacerTests: XCTestCase {
             0x5C, 0x61, 0x6E, 0x73, 0x69, 0x63, 0x70, 0x67, 0x31, 0x32, 0x35, 0x31, 0x20,
             0xE8, 0x5C, 0x70, 0x61, 0x72, 0x20, 0x58, 0x7D
         ])
-        XCTAssertEqual(CapturedSelection.plainText(fromRTFData: rawBytes), "и\nX")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromRTFData: rawBytes), "и\nX")
 
         let unsupported = Data("{\\rtf1\\ansi\\ansicpg9999 \\'e8\\par Next}".utf8)
-        XCTAssertNil(CapturedSelection.plainText(fromRTFData: unsupported))
+        XCTAssertNil(RichTextNormalizer.plainText(fromRTFData: unsupported))
         XCTAssertEqual(CapturedSelection(text: "Original Next", rtfData: unsupported).normalizedText(), "Original Next")
     }
 
@@ -419,14 +419,14 @@ final class SelectionReplacerTests: XCTestCase {
             text: "Keep &bogus; text",
             html: "<p>Keep &bogus;</p><p>text</p>"
         )
-        XCTAssertNil(CapturedSelection.plainText(fromHTML: "<p>Keep &bogus;</p>"))
+        XCTAssertNil(RichTextNormalizer.plainText(fromHTML: "<p>Keep &bogus;</p>"))
         XCTAssertEqual(unresolvedNamed.normalizedText(), "Keep &bogus; text")
 
         let unresolvedNumeric = CapturedSelection(
             text: "Keep &#xZZ; text",
             html: "<p>Keep &#xZZ;</p><p>text</p>"
         )
-        XCTAssertNil(CapturedSelection.plainText(fromHTML: "<p>Keep &#xZZ;</p>"))
+        XCTAssertNil(RichTextNormalizer.plainText(fromHTML: "<p>Keep &#xZZ;</p>"))
         XCTAssertEqual(unresolvedNumeric.normalizedText(), "Keep &#xZZ; text")
 
         let literalAmpersand = CapturedSelection(
@@ -438,15 +438,15 @@ final class SelectionReplacerTests: XCTestCase {
 
     func testHTMLPreservesWhitespaceInsidePre() {
         let html = "<pre>a\n  b</pre><p>c</p>"
-        XCTAssertEqual(CapturedSelection.plainText(fromHTML: html), "a\n  b\nc")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromHTML: html), "a\n  b\nc")
         XCTAssertEqual(CapturedSelection(text: "a b c", html: html).normalizedText(), "a\n  b\nc")
     }
 
     func testHTMLSeparatesAdjacentTableCells() {
         let html = "<table><tr><td>A</td><td>B</td></tr><tr><td>C</td><th>D</th></tr></table>"
-        XCTAssertEqual(CapturedSelection.plainText(fromHTML: html), "A\tB\nC\tD")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromHTML: html), "A\tB\nC\tD")
         XCTAssertEqual(CapturedSelection(text: "A B C D", html: html).normalizedText(), "A\tB\nC\tD")
-        XCTAssertEqual(CapturedSelection.plainText(fromHTML: "<td>A</td><td>B</td>"), "A\tB")
+        XCTAssertEqual(RichTextNormalizer.plainText(fromHTML: "<td>A</td><td>B</td>"), "A\tB")
     }
 
     @MainActor
