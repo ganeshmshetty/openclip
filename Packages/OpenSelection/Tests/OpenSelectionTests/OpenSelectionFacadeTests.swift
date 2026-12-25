@@ -725,13 +725,14 @@ final class OpenSelectionFacadeTests: XCTestCase {
         center.frontmostAppProvider = { fork }
         center.cursorProvider = { .unknown }
         center.overlayChecker = { _ in false }
+        center.menuStateProvider = { _ in .disabled }
         center.inspectProvider = { _, _ in
             AXElementInspector.Target(role: "AXGroup", selectedText: "")
         }
 
         // With isBrowser preserved through SelectionCenter.captureInternal, the passive
         // evidence gate accepts cursor == .unknown as .browserCursorUnknown (weak evidence)
-        // and proceeds to the menu gate (.copyBlocked for fake PID) instead of rejecting
+        // and proceeds to the injected menu gate (.copyBlocked) instead of rejecting
         // with .copyEvidenceMissing.
         let browserOutcome = await center.capture(in: fork, passive: true)
         XCTAssertEqual(browserOutcome, .blocked(.copyBlocked))
@@ -750,6 +751,7 @@ final class OpenSelectionFacadeTests: XCTestCase {
         nonBrowserCenter.frontmostAppProvider = { fork }
         nonBrowserCenter.cursorProvider = { .unknown }
         nonBrowserCenter.overlayChecker = { _ in false }
+        nonBrowserCenter.menuStateProvider = { _ in .disabled }
         nonBrowserCenter.inspectProvider = { _, _ in
             AXElementInspector.Target(role: "AXGroup", selectedText: "")
         }

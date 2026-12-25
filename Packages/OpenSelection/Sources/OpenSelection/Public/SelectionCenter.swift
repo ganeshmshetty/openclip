@@ -63,6 +63,7 @@ public final class SelectionCenter {
     internal var inspectProvider: SelectionRetrievalCoordinator.TargetProvider?
     internal var scriptRunner: SelectionRetrievalCoordinator.ScriptRunner = SelectionRetrievalCoordinator.defaultScriptRunner
     internal var overlayChecker: (@MainActor (CopyTriggerGate.Intent) -> Bool)?
+    internal var menuStateProvider: (@MainActor @Sendable (pid_t) async -> CopyMenuState)?
     internal var waitForModifiersProvider: (@MainActor @Sendable () async -> Void)?
     internal var postKeyProvider: (@MainActor @Sendable (CGKeyCode, CGEventFlags) -> Void)?
     internal var appActivator: @MainActor @Sendable (NSRunningApplication) -> Void = { _ = $0.activate() }
@@ -244,6 +245,7 @@ public final class SelectionCenter {
         let config = internalConfig
         let sink = diagnostics
         let overlayCheck = overlayChecker
+        let menuStateOverride = menuStateProvider
         let frontmostProvider = frontmostAppProvider
         let coordinator = SelectionRetrievalCoordinator(
             configuration: config,
@@ -257,7 +259,12 @@ public final class SelectionCenter {
                     request: request,
                     pasteboard: config.pasteboard,
                     frontmostPID: { frontmostProvider()?.processIdentifier },
-                    menuState: { await probe.settledState(for: $0, timeout: min(0.15, config.axReadTimeout)) },
+                    menuState: { pid in
+                        if let menuStateOverride {
+                            return await menuStateOverride(pid)
+                        }
+                        return await probe.settledState(for: pid, timeout: min(0.15, config.axReadTimeout))
+                    },
                     overlayPresent: ActiveTargetGuard.overlayChecker(
                         intent: .automaticCapture,
                         override: overlayCheck,
