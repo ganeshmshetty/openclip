@@ -333,8 +333,11 @@ public final class RuleEngine: ObservableObject, Sendable {
         state.computationCount += 1
         var builtIn = AppRules.builtIn.rule(for: app)
         let isDynamicBrowser = BrowserClassifier.isBrowser(bundleIdentifier: app.bundleID)
-        if !builtIn.isDisabled, builtIn.capture == .automatic, isDynamicBrowser {
-            builtIn.capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+        if isDynamicBrowser {
+            builtIn.isBrowser = true
+            if !builtIn.isDisabled, builtIn.capture == .automatic {
+                builtIn.capture = CapturePolicy(allowed: [.accessibility, .keyboardCopy], preferCopy: false)
+            }
         }
         let resolved = resolveOverride(for: app, userRules: state.rules, builtIn: builtIn)
         let resolution = CachedAppResolution(

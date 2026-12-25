@@ -474,6 +474,10 @@ package enum AppCatalog: Sendable {
         return matchesAny(allBrowserPatterns, bundleID: trimmed)
     }
 
+    package static func isBrowser(for app: TargetApp, rule: AppRule?) -> Bool {
+        rule?.isBrowser ?? isBrowser(bundleID: app.bundleID)
+    }
+
     package static func allowsPaste(for app: TargetApp) -> Bool? {
         matchesAny(denyPasteApps, app: app) ? false : nil
     }

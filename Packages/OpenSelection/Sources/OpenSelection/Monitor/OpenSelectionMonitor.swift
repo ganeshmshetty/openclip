@@ -1004,7 +1004,7 @@ internal final class OpenSelectionMonitor {
             }
 
             let isCopyOnly = rule.capture.preferCopy && !rule.capture.allowed.contains(.accessibility)
-            let isBrowser = AppCatalog.isBrowser(bundleID: activeApp.bundleIdentifier)
+            let isBrowser = AppCatalog.isBrowser(for: activeTargetApp, rule: rule)
             let copyFallbackAllowed = !rule.capture.allowed.isDisjoint(with: [.keyboardCopy, .menuCopy])
             let copyGestureEligible = hasTextCue || isCopyOnly || isBrowser
             let copyFallbackEligible = copyFallbackAllowed && copyGestureEligible

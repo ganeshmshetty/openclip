@@ -312,4 +312,26 @@ final class PermissionManagerTests: XCTestCase {
         XCTAssertEqual(manager.accessibilityGrantScope, .full)
         XCTAssertFalse(manager.isAccessibilityScopedOnly)
     }
+
+    func testRequestAccessibilityPermissionUsesInjectedPromptAndSettingsOpener() {
+        var promptCalls = 0
+        var settingsCalls = 0
+        let manager = PermissionManager(
+            accessibilityProbe: { false },
+            accessibilityAllAppsProbe: { false },
+            screenRecordingProbe: { false },
+            pasteboardDeniedProbe: { false },
+            pollIntervalNanoseconds: 50_000_000,
+            requestTimeout: 0,
+            accessibilityPrompt: { promptCalls += 1 },
+            screenRecordingRequest: {},
+            openSettingsURL: { _ in XCTFail("Accessibility request must use openAccessibilitySettings") },
+            openAccessibilitySettings: { settingsCalls += 1 }
+        )
+
+        manager.requestAccessibilityPermission()
+        XCTAssertEqual(promptCalls, 1)
+        XCTAssertEqual(settingsCalls, 1)
+        XCTAssertNil(manager.pollingTask)
+    }
 }
