@@ -707,9 +707,8 @@ public final class DefaultActionResultHandler: ActionResultHandler, Sendable {
             throw OpenSelectionError.copyBlocked
         }
         let useMenuCopy = selection.appPolicy.useMenuCopy || selection.appPolicy.capture.allowed == [.menuCopy]
-        let timeout: TimeInterval = BrowserClassifier.isBrowser(bundleIdentifier: selection.sourceApp.bundleID) ? 0.4 : 0.25
         let options = CopyOptions(
-            timeout: timeout,
+            timeout: nil,
             preferMenuCopy: useMenuCopy,
             activateIfNeeded: true,
             shouldProceed: {

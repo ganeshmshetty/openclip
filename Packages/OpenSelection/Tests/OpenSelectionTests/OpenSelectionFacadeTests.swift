@@ -665,5 +665,33 @@ final class OpenSelectionFacadeTests: XCTestCase {
             isBrowser: true
         )
         XCTAssertEqual(browserEvidence?.kind, .browserCursorUnknown)
+
+        var config = InternalConfiguration.default
+        config.pasteboardCopyTimeout = 0.25
+        config.multiProcessCopyTimeout = 0.4
+        XCTAssertEqual(
+            PasteboardCopyEngine.pollingTimeout(
+                for: "com.example.custom-fork",
+                isBrowser: true,
+                configuration: config
+            ),
+            0.4
+        )
+        XCTAssertEqual(
+            PasteboardCopyEngine.pollingTimeout(
+                for: "com.example.custom-fork",
+                isBrowser: false,
+                configuration: config
+            ),
+            0.25
+        )
+        XCTAssertEqual(
+            PasteboardCopyEngine.pollingTimeout(
+                for: "com.google.Chrome",
+                isBrowser: false,
+                configuration: config
+            ),
+            0.25
+        )
     }
 }

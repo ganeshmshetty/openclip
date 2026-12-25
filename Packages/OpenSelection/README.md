@@ -142,10 +142,12 @@ try await center.replace(with: .plain("Replacement"), in: targetApp, options: .d
 ```swift
 let editable = await center.canEdit(in: targetApp, at: cocoaScreenPoint)
 let canPaste = await center.canPaste(in: targetApp)
+let menuPasteEnabled = await center.canPaste(in: targetApp, respectingPolicy: false)
 ```
 
 - `canEdit(in:at:)` accepts **Cocoa screen coordinates** (`CGPoint`, bottom-left origin) and flips them internally to AX coordinates to match `SelectionEvent.anchor` and `SelectionEvent.origin`. It checks `kAXValueAttribute` / `kAXSelectedTextAttribute` settability and returns `nil` when untrusted or unavailable.
-- `canPaste(in:)` honors built-in deny-paste rules and inspects `Edit ▸ Paste` availability via `AXMenuNavigator`.
+- `canPaste(in:respectingPolicy:)` honors built-in deny-paste rules by default (`respectingPolicy: true`) and inspects `Edit ▸ Paste` availability via `AXMenuNavigator`. Pass `respectingPolicy: false` when the host manages its own resolved paste override.
+- `AppRule.isBrowser: Bool?` lets a host supply dynamic browser classification (for example, Launch Services-discovered browser forks) so monitor fallback, copy evidence, multi-process copy timeouts, and inspector preflights match host rules without adding Launch Services lookups to `OpenSelectionCore`.
 
 ### Application Focus (`ApplicationFocus`)
 

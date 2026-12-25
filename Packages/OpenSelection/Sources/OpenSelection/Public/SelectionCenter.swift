@@ -99,7 +99,8 @@ public final class SelectionCenter {
         self.pasteAvailabilityProbe = PasteAvailabilityProbe(configuration: internalConfig, diagnostics: diagnostics)
     }
 
-    // 1. Pull (90% convenience)
+    // MARK: - Pull
+
     public func current(
         in app: NSRunningApplication? = nil,
         policy: CapturePolicy? = nil
@@ -110,7 +111,6 @@ public final class SelectionCenter {
         return nil
     }
 
-    // 2. Pull (detailed typed outcome + optional rich formats)
     public func capture(
         in app: NSRunningApplication? = nil,
         formats: ContentFormats = .text,
@@ -180,7 +180,7 @@ public final class SelectionCenter {
         } else if wantsRich, let targetNSApp {
             response = await captureExplicitRich(
                 targetNSApp: targetNSApp,
-                effectivePolicy: effectivePolicy
+                effectiveRule: effectiveRule
             )
         } else {
             response = await captureExplicit(
@@ -282,8 +282,9 @@ public final class SelectionCenter {
 
     private func captureExplicitRich(
         targetNSApp: NSRunningApplication,
-        effectivePolicy: CapturePolicy
+        effectiveRule: AppRule
     ) async -> InternalReadResponse {
+        let effectivePolicy = effectiveRule.capture
         electronEnabler.enableIfNeeded(for: targetNSApp)
         let sink = diagnostics
         let frontmostProvider = frontmostAppProvider
@@ -305,6 +306,7 @@ public final class SelectionCenter {
         return await operation.capture(
             sourcePID: targetNSApp.processIdentifier,
             bundleIdentifier: targetNSApp.bundleIdentifier,
+            isBrowser: effectiveRule.isBrowser,
             useMenuCopy: effectivePolicy.allowed.contains(.menuCopy),
             fallbackToKeyboardCopy: effectivePolicy.allowed.contains(.keyboardCopy)
         )
@@ -355,6 +357,11 @@ public final class SelectionCenter {
                     )
                 }.captureResponse(
                     pasteboard: config.pasteboard,
+                    timeout: PasteboardCopyEngine.pollingTimeout(
+                        for: targetApp.bundleID,
+                        isBrowser: effectiveRule.isBrowser,
+                        configuration: config
+                    ),
                     priority: .userAction,
                     asyncTrigger: { await request.perform(isAuthorized: { targetGuard.isAuthorized() }) }
                 )
@@ -419,7 +426,8 @@ public final class SelectionCenter {
         return .selected(selection)
     }
 
-    // 3. Push (auto-starts & tears down on Task cancellation)
+    // MARK: - Push
+
     public func events(_ configuration: EventConfiguration = .default) -> AsyncStream<SelectionEvent> {
         let monitor = OpenSelectionMonitor(
             configuration: internalConfig,
@@ -448,7 +456,8 @@ public final class SelectionCenter {
         }
     }
 
-    // 4. Write / Replace
+    // MARK: - Write / Replace
+
     public func replace(
         with replacement: Replacement,
         in app: NSRunningApplication? = nil,
@@ -457,7 +466,8 @@ public final class SelectionCenter {
         try await replacer.replace(with: replacement, in: app, options: options)
     }
 
-    // 5. Explicit Native Copy
+    // MARK: - Explicit Native Copy
+
     public func copy(
         in app: NSRunningApplication? = nil,
         options: CopyOptions = .default
@@ -472,14 +482,14 @@ public final class SelectionCenter {
         let ownPID = ProcessInfo.processInfo.processIdentifier
         let isNonActivating = sourceApp.activationPolicy != .regular
         let frontmostProvider = self.frontmostAppProvider
-        let focusedProvider = self.focusedAppProvider
         let initialFrontmostPID = frontmostProvider()?.processIdentifier
         let shouldProceed = options.shouldProceed
-
+        let nonActivatingChecker = makeNonActivatingFocusChecker(for: sourceApp)
         let isSourceActive: @MainActor () async -> Bool = {
-            if frontmostProvider()?.processIdentifier == pid { return true }
-            guard isNonActivating else { return false }
-            return (await focusedProvider())?.processIdentifier == pid
+            if let nonActivatingChecker {
+                return await nonActivatingChecker(pid)
+            }
+            return frontmostProvider()?.processIdentifier == pid
         }
 
         let sourceIsCurrent: @MainActor () -> Bool = {
@@ -566,7 +576,8 @@ public final class SelectionCenter {
         }
     }
 
-    // 6. Probes
+    // MARK: - Probes
+
     /// Checks whether `app` accepts text edits at the focused element, or at Cocoa screen `point` when provided.
     public func canEdit(
         in app: NSRunningApplication? = nil,
@@ -616,7 +627,8 @@ public final class SelectionCenter {
         return CGPoint(x: point.x, y: primaryHeight - point.y)
     }
 
-    // 7. Serialized Clipboard Lease
+    // MARK: - Serialized Clipboard Lease
+
     public func withPasteboard<T>(
         concealed: Bool = false,
         _ body: @MainActor (NSPasteboard) async throws -> T
