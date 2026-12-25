@@ -7,7 +7,6 @@ import SwiftUI
 import AppKit
 import CoreGraphics
 import Core
-import SDWebImageSwiftUI
 
 // MARK: - Popup View
 

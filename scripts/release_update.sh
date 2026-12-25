@@ -107,6 +107,9 @@ xcodebuild \
     DEPLOYMENT_POSTPROCESSING=YES \
     STRIP_INSTALLED_PRODUCT=YES \
     CLANG_ENABLE_CODE_COVERAGE=NO \
+    ENABLE_CODE_COVERAGE=NO \
+    CLANG_COVERAGE_MAPPING=NO \
+    DEAD_CODE_STRIPPING=YES \
     build 2>&1 | tail -5
 
 APP_PATH="$DERIVED_DATA/Build/Products/Release/OpenClip.app"
@@ -114,6 +117,16 @@ if [ ! -d "$APP_PATH" ]; then
     echo "error: Build did not produce OpenClip.app at $APP_PATH"
     exit 1
 fi
+
+for fw in "$APP_PATH/Contents/Frameworks/Core.framework/Versions/A/Core" \
+          "$APP_PATH/Contents/Frameworks/OpenSelectionCore.framework/Versions/A/OpenSelectionCore"; do
+    if [ -f "$fw" ]; then
+        strip -x "$fw"
+    fi
+done
+# Strip compiler module metadata from OpenSelectionCore so runtime bundles stay lean without dangling symlinks.
+rm -rf "$APP_PATH/Contents/Frameworks/OpenSelectionCore.framework/Versions/A/Modules" \
+       "$APP_PATH/Contents/Frameworks/OpenSelectionCore.framework/Modules"
 
 # The build above is deliberately left ad-hoc; this is where the real signature goes on. The old
 # `codesign --force --deep -s -` that used to live here is what kept every release ad-hoc and
