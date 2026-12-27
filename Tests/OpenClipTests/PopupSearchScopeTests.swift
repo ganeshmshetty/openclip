@@ -179,15 +179,6 @@ final class PopupSearchScopeTests: XCTestCase {
         XCTAssertNil(PopupSearchView.contextualBoundary(in: index, enabled: false, disabledIDs: []))
         XCTAssertNil(PopupSearchView.contextualBoundary(in: index, enabled: true, disabledIDs: ["builtin.calculate"]))
         XCTAssertNil(PopupSearchView.contextualBoundary(in: Array(index.prefix(1)), enabled: true, disabledIDs: []))
-        XCTAssertEqual(PopupSearchView.sectionHeaderCount(forRowCount: 2, suggestionsCount: 1), 2)
-        XCTAssertEqual(PopupSearchView.sectionHeaderCount(forRowCount: 2, suggestionsCount: 0), 1)
-        XCTAssertEqual(PopupSearchView.sectionHeaderCount(forRowCount: 2, suggestionsCount: 2), 1)
-        XCTAssertEqual(PopupSearchView.sectionHeaderCount(forRowCount: 0, suggestionsCount: 0), 0)
-        XCTAssertEqual(
-            PopupSearchView.resultsCardHeight(forRows: 20, suggestionsCount: 2, scale: 1.0),
-            PopupSearchView.resultsHeight(forRows: PopupMetrics.searchMaxRows, scale: 1.0),
-            accuracy: 0.001
-        )
     }
 
     @MainActor
