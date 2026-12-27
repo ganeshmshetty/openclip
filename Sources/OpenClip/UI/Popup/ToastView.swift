@@ -119,10 +119,19 @@ struct ToastView: View {
                #available(macOS 26.0, *),
                !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
                 content
+                    .clipShape(shape)
                     .background(
                         NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
                     )
+                    .overlay(
+                        NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
+                    )
+            } else if effectiveTheme == "frosted",
+                      #available(macOS 26.0, *),
+                      !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+                content
                     .clipShape(shape)
+                    .background(NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme))
                     .overlay(
                         NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
                     )
