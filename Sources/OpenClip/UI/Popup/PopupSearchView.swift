@@ -115,6 +115,7 @@ public struct PopupSearchView: View {
     private static let searchIslandGap: CGFloat = 6.0
     private static let rowSpacing: CGFloat = 2.0
     private static let contextualGroupSpacing: CGFloat = 8.0
+    static let sectionHeaderHeight: CGFloat = 20.0
     private static let listTopPadding: CGFloat = 5.0
     private static let listBottomPadding: CGFloat = 5.0
     private static let dragHandleCrossFadeDuration: Double = 0.12
@@ -124,7 +125,7 @@ public struct PopupSearchView: View {
     private var footerHeight: CGFloat { Self.footerHeight * windowScale }
     private var islandGap: CGFloat { Self.searchIslandGap * windowScale }
     private var rowHeight: CGFloat { PopupMetrics.searchResultRowHeight * windowScale }
-    private var contextualSpacing: CGFloat { Self.contextualGroupSpacing * windowScale }
+    private var sectionHeaderHeight: CGFloat { Self.sectionHeaderHeight * windowScale }
     private var topPadding: CGFloat { Self.listTopPadding * windowScale }
     private var cardCornerRadius: CGFloat { PopupMetrics.searchCornerRadius * windowScale }
     private var rowCornerRadius: CGFloat { PopupMetrics.searchRowCornerRadius * windowScale }
@@ -145,16 +146,20 @@ public struct PopupSearchView: View {
             + CGFloat(max(0, rows - 1)) * rowSpacing * wScale + footerHeight * wScale + listBottomPadding * wScale
     }
 
-    static func contextualBoundary(in results: [ActionSearchIndex], enabled: Bool, disabledIDs: Set<String>) -> Int? {
-        guard enabled else { return nil }
-        let firstRegular = results.firstIndex { !$0.action.isContextual || disabledIDs.contains($0.id) }
-        guard let firstRegular, firstRegular > 0 else { return nil }
-        return firstRegular
+    static func suggestionsCount(in results: [ActionSearchIndex], enabled: Bool, disabledIDs: Set<String>) -> Int {
+        guard enabled else { return 0 }
+        return results.prefix { $0.action.isContextual && !disabledIDs.contains($0.id) }.count
     }
 
-    private var contextualBoundary: Int? {
-        guard scope == nil, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return Self.contextualBoundary(in: results, enabled: contextualActionsEnabled, disabledIDs: disabledContextualIDs)
+    static func contextualBoundary(in results: [ActionSearchIndex], enabled: Bool, disabledIDs: Set<String>) -> Int? {
+        let count = suggestionsCount(in: results, enabled: enabled, disabledIDs: disabledIDs)
+        guard count > 0, count < results.count else { return nil }
+        return count
+    }
+
+    private var visibleSuggestionsCount: Int {
+        guard scope == nil, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return 0 }
+        return Self.suggestionsCount(in: results, enabled: contextualActionsEnabled, disabledIDs: disabledContextualIDs)
     }
 
     private static func resultsMinHeight(scale: CGFloat = 1.0) -> CGFloat {
@@ -677,11 +682,22 @@ public struct PopupSearchView: View {
                         .frame(maxWidth: .infinity, minHeight: max(0, resultsCardHeight - footerHeight - 16 * windowScale))
                         .padding(.vertical, 4 * windowScale)
                     } else {
+                        let suggestionsCount = visibleSuggestionsCount
                         LazyVStack(spacing: Self.rowSpacing * windowScale) {
-                            ForEach(Array(results.enumerated()), id: \.element.id) { index, item in
-                                resultRow(item: item, index: index)
-                                    .padding(.top, index == contextualBoundary ? contextualSpacing : 0)
-                                    .id(item.id)
+                            if suggestionsCount > 0 {
+                                ForEach(Array(results.prefix(suggestionsCount).enumerated()), id: \.element.id) { index, item in
+                                    resultRow(item: item, index: index)
+                                        .id(item.id)
+                                }
+                            }
+                            if suggestionsCount < results.count {
+                                if suggestionsCount > 0 {
+                                    sectionHeader("Actions")
+                                }
+                                ForEach(Array(results.dropFirst(suggestionsCount).enumerated()), id: \.element.id) { offset, item in
+                                    resultRow(item: item, index: suggestionsCount + offset)
+                                        .id(item.id)
+                                }
                             }
                             // AI rows follow the results (Ask + Save, or Save after recent-prompt matches).
                             ForEach(Array(promptRows.enumerated()), id: \.element) { offset, row in
@@ -708,6 +724,17 @@ public struct PopupSearchView: View {
                 proxy.scrollTo(results[newValue].id)
             }
         }
+    }
+
+    private func sectionHeader(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.system(size: 11 * textScale, weight: .semibold))
+            .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme).opacity(0.85))
+            .padding(.bottom, 2 * windowScale)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10 * windowScale)
+            .frame(height: sectionHeaderHeight, alignment: .bottomLeading)
+            .accessibilityAddTraits(.isHeader)
     }
 
     @ViewBuilder
