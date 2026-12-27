@@ -193,7 +193,7 @@ public struct GroupSubActionBarView: View {
     private func subActionButton(action: any Action, index: Int, isHovered: Bool, shortcutDigit: Int? = nil) -> some View {
         let restForeground = PopupThemeModel.restForeground(for: effectiveTheme)
         let foregroundColor: Color = (isHovered && !action.chrome.displayOnly) ? .white : restForeground
-        let backgroundColor: Color = (isHovered && !action.chrome.displayOnly) ? PopupThemeModel.barHoverFill : Color.clear
+        let backgroundColor: Color = (isHovered && !action.chrome.displayOnly) ? PopupThemeModel.barHoverFill(for: effectiveTheme) : Color.clear
         let outerInset = 3 - PopupMetrics.subBarEndInset
         let leadingEdge = index == 0
         let trailingEdge = index == pagedSubActions.count - 1 && !hasLeftChevron && !hasRightChevron
@@ -339,7 +339,7 @@ public struct GroupSubActionBarView: View {
                 .font(.system(size: 12.5 * scale, weight: .semibold))
                 .foregroundColor(isHovered ? .white : restForeground)
                 .frame(width: PopupPageLayout.chevronWidth * scale, height: barButtonHeight)
-                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, trailingEdge: systemImage == "chevron.right" || !hasRightChevron, outerInset: 3 - PopupMetrics.subBarEndInset, isHovered: isHovered, namespace: hoverHighlightNamespace)
+                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill(for: effectiveTheme) : .clear, scale: scale, trailingEdge: systemImage == "chevron.right" || !hasRightChevron, outerInset: 3 - PopupMetrics.subBarEndInset, isHovered: isHovered, namespace: hoverHighlightNamespace)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

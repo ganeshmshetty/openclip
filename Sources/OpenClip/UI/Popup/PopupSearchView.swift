@@ -337,10 +337,6 @@ public struct PopupSearchView: View {
         ))
     }
 
-    private var searchPaletteGlassTint: Color {
-        colorScheme == .dark ? Color.black.opacity(0.18) : Color.white.opacity(0.24)
-    }
-
     private var usesUnifiedSwiftUIGlass: Bool {
         if #available(macOS 26.0, *) {
             return effectiveTheme == "glass" && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
@@ -354,7 +350,7 @@ public struct PopupSearchView: View {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             card
                 .clipShape(shape)
-                .glassEffect(.regular.tint(searchPaletteGlassTint), in: shape)
+                .glassEffect(.regular, in: shape)
                 .overlay(
                     NativeGlassBorder(
                         cornerRadius: cornerRadius,

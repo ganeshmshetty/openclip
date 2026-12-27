@@ -919,7 +919,7 @@ public struct PopupView: View {
                         .font(.system(size: 15 * scale, weight: .regular))
                         .foregroundColor(affordanceForeground)
                         .frame(width: buttonWidth, height: barButtonHeight)
-                        .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, trailingEdge: true, isHovered: isHovered, namespace: hoverHighlightNamespace)
+                        .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill(for: effectiveTheme) : .clear, scale: scale, trailingEdge: true, isHovered: isHovered, namespace: hoverHighlightNamespace)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Search all actions")
@@ -975,7 +975,7 @@ public struct PopupView: View {
                 .padding(.horizontal, 12.5 * scale)
                 .offset(x: highlightInsets.contentOffset * scale)
                 .frame(minWidth: buttonWidth, minHeight: barButtonHeight)
-                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, isText: true, trailingEdge: index == cachedCompletions.count - 1, isHovered: isHovered, namespace: hoverHighlightNamespace)
+                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill(for: effectiveTheme) : .clear, scale: scale, isText: true, trailingEdge: index == cachedCompletions.count - 1, isHovered: isHovered, namespace: hoverHighlightNamespace)
                 .overlay(alignment: .topTrailing) {
                     if !isStatic,
                        modeStore.keyboardNavigation.isActive,
@@ -1011,7 +1011,7 @@ public struct PopupView: View {
                 return Color.clear
             }
             if isHovered {
-                return PopupThemeModel.barHoverFill
+                return PopupThemeModel.barHoverFill(for: effectiveTheme)
             } else if isActiveParent {
                 return effectiveColorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
             } else {
@@ -1218,7 +1218,7 @@ public struct PopupView: View {
                 .font(.system(size: 14 * scale, weight: .medium))
                 .foregroundColor(isHovered ? .white : PopupThemeModel.restForeground(for: effectiveTheme))
                 .frame(width: chevronWidth, height: barButtonHeight)
-                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, leadingEdge: systemImage == "chevron.up" || systemImage == "chevron.down", trailingEdge: !showSearchAllActions && (systemImage == "chevron.right" || (systemImage == "chevron.left" && !hasRightChevron)), isHovered: isHovered, namespace: hoverHighlightNamespace)
+                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill(for: effectiveTheme) : .clear, scale: scale, leadingEdge: systemImage == "chevron.up" || systemImage == "chevron.down", trailingEdge: !showSearchAllActions && (systemImage == "chevron.right" || (systemImage == "chevron.left" && !hasRightChevron)), isHovered: isHovered, namespace: hoverHighlightNamespace)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

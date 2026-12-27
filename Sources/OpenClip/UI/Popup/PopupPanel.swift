@@ -4,13 +4,21 @@
 // Non-activating floating NSPanel for the popup bar. It stays non-key unless `allowsKey` is set
 // (search palette or AI card), and re-anchors content-driven resizes so the popup stays under the cursor.
 import AppKit
+import ObjectiveC
+import os
 import SwiftUI
 import Core
 
 @MainActor
 public class PopupPanel: NSPanel {
     /// Lets the panel become key/main (search palette and AI card modes).
-    public var allowsKey: Bool = false
+    public var allowsKey: Bool = false {
+        didSet {
+            let value = allowsKey
+            keyCapable.withLock { $0 = value }
+        }
+    }
+    private nonisolated let keyCapable = OSAllocatedUnfairLock(initialState: false)
     /// Search mode with results above the field: keep the bottom edge fixed and grow upward.
     public var pinBottomEdgeOnResize: Bool = false
     /// One-shot: releases the bottom pin after the palette's first growth, so later shrinking keeps the search field's top edge fixed.
@@ -70,6 +78,28 @@ public class PopupPanel: NSPanel {
 
     override public var canBecomeKey: Bool { allowsKey }
     override public var canBecomeMain: Bool { allowsKey }
+
+    /// A non-key panel normally renders macOS 26 Liquid Glass in its inactive state. The bar has
+    /// no text input, so report active appearance for the Glass theme; once the panel may become
+    /// key for search or result content, defer to AppKit so text editing behaves normally.
+    @objc nonisolated public var hasKeyAppearance: Bool {
+        guard keyCapable.withLock({ $0 }) else {
+            return PopupThemeModel.glassThemeForcesKeyAppearance
+        }
+        guard let inheritedKeyAppearance = Self.inheritedKeyAppearance else { return false }
+        return inheritedKeyAppearance(self, Self.keyAppearanceSelector).boolValue
+    }
+
+    private nonisolated static let keyAppearanceSelector = #selector(getter: PopupPanel.hasKeyAppearance)
+
+    private nonisolated static let inheritedKeyAppearance: (@convention(c) (AnyObject, Selector) -> ObjCBool)? = {
+        guard let method = class_getInstanceMethod(NSWindow.self, keyAppearanceSelector) else { return nil }
+        let implementation = method_getImplementation(method)
+        return unsafeBitCast(
+            implementation,
+            to: (@convention(c) (AnyObject, Selector) -> ObjCBool).self
+        )
+    }()
 
     /// Root view. The transparent shadow ring is excluded from hit-testing so clicks there reach the window beneath.
     public final class ContentView: NSHostingView<PopupView> {

@@ -8,6 +8,7 @@
 //   "popupTheme": category. Legacy "system"/"light"/"dark" values mean classic.
 //   "popupThemeColor": appearance, shared by all categories.
 import SwiftUI
+import Core
 
 enum PopupThemeModel {
     enum Category: String {
@@ -31,6 +32,11 @@ enum PopupThemeModel {
     static var supportsLiquidGlass: Bool {
         if #available(macOS 26.0, *) { return true }
         return false
+    }
+
+    /// Whether non-key panels should report the active glass appearance.
+    nonisolated static var glassThemeForcesKeyAppearance: Bool {
+        category(fromStored: DefaultSettingsStore.shared.get(SettingKey.popupTheme)) == .glass
     }
 
     static func effectiveTheme(
@@ -74,9 +80,10 @@ enum PopupThemeModel {
         }
     }
 
-    /// Slightly softened accent for the popup action bars.
-    static var barHoverFill: Color {
-        Color(nsColor: NSColor.controlAccentColor.blended(withFraction: 0.08, of: .white) ?? .controlAccentColor)
+    /// Softened accent hover fill: solid on classic themes, translucent over frosted/glass glass.
+    static func barHoverFill(for effectiveTheme: String) -> Color {
+        let accent = Color(nsColor: NSColor.controlAccentColor.blended(withFraction: 0.08, of: .white) ?? .controlAccentColor)
+        return isTranslucent(effectiveTheme) ? accent.opacity(0.55) : accent
     }
 
     /// The secondary foreground color (hints, badges) for the given effective theme token.
@@ -346,8 +353,22 @@ public struct PopupCardChromeModifier: ViewModifier {
                     .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
             } else {
                 content
-                    .background(NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
                     .clipShape(shape)
+                    .background(NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
+                    .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
+            }
+        } else if effectiveTheme == "frosted",
+                  #available(macOS 26.0, *),
+                  !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+            if inWindowGlass {
+                content
+                    .clipShape(shape)
+                    .glassEffect(.regular, in: shape)
+                    .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
+            } else {
+                content
+                    .clipShape(shape)
+                    .background(NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
                     .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
             }
         } else if PopupThemeModel.isTranslucent(effectiveTheme) && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
