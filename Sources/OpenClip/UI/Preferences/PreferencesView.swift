@@ -117,7 +117,7 @@ public struct PreferencesView: View {
 
             detail
         }
-        .frame(minWidth: 760, minHeight: 560)
+        .frame(minWidth: 760, minHeight: 640)
         .background {
             ZStack {
                 VisualEffectView(

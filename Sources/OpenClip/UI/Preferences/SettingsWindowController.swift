@@ -131,8 +131,8 @@ public final class SettingsWindowController: NSWindowController, NSWindowDelegat
     }
 
     private func makeWindow() -> NSWindow {
-        let initialSize = NSSize(width: 860, height: 640)
-        let minimumContent = NSSize(width: 760, height: 560)
+        let initialSize = NSSize(width: 860, height: 760)
+        let minimumContent = NSSize(width: 760, height: 640)
 
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: initialSize),
