@@ -114,7 +114,7 @@ public struct PopupSearchView: View {
     static let footerHeight: CGFloat = 34.0
     private static let searchIslandGap: CGFloat = 6.0
     private static let rowSpacing: CGFloat = 2.0
-    static let sectionHeaderHeight: CGFloat = 24.0
+    static let sectionHeaderHeight: CGFloat = 20.0
     private static let listTopPadding: CGFloat = 5.0
     private static let listBottomPadding: CGFloat = 5.0
     private static let dragHandleCrossFadeDuration: Double = 0.12
@@ -163,6 +163,16 @@ public struct PopupSearchView: View {
     static func sectionHeaderCount(forRowCount rows: Int, suggestionsCount: Int) -> Int {
         guard rows > 0 else { return 0 }
         return suggestionsCount > 0 && suggestionsCount < rows ? 2 : 1
+    }
+
+    static func resultsCardHeight(forRows rows: Int, suggestionsCount: Int, scale: CGFloat = 1.0) -> CGFloat {
+        let headers = sectionHeaderCount(forRowCount: rows, suggestionsCount: suggestionsCount)
+        return bounded(
+            resultsHeight(forRows: rows, scale: scale, sectionHeaders: headers),
+            min: resultsMinHeight(scale: scale),
+            // Section headers share the original six-row height budget instead of growing the palette.
+            max: resultsHeight(forRows: PopupMetrics.searchMaxRows, scale: scale)
+        )
     }
 
     private var visibleSuggestionsCount: Int {
@@ -344,11 +354,10 @@ public struct PopupSearchView: View {
                 disabledIDs: DefaultSettingsStore.shared.get(.disabledContextualActionIDs)
             )
             : 0
-        let initialHeaderCount = Self.sectionHeaderCount(forRowCount: initialIndex.count, suggestionsCount: initialSuggestions)
-        _resultsCardHeight = State(initialValue: Self.bounded(
-            Self.resultsHeight(forRows: initialIndex.count, scale: scale, sectionHeaders: initialHeaderCount),
-            min: Self.resultsMinHeight(scale: scale),
-            max: Self.resultsHeight(forRows: PopupMetrics.searchMaxRows, scale: scale, sectionHeaders: initialHeaderCount)
+        _resultsCardHeight = State(initialValue: Self.resultsCardHeight(
+            forRows: initialIndex.count,
+            suggestionsCount: initialSuggestions,
+            scale: scale
         ))
     }
 
