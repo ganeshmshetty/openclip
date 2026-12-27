@@ -63,15 +63,10 @@ public struct PopupSearchView: View {
     private let presenter: any ActionPresenting
     @State private var hoverFrames: [SearchHoverTarget: CGRect] = [:]
     @State private var hoveredTarget: SearchHoverTarget?
-    @State private var hoveredFooterButton: FooterButton?
+    @State private var isFooterButtonHovered = false
     @State private var isDraggingSearch = false
     @State private var lastClickedRowIndex: Int?
     @State private var lastClickTimestamp: TimeInterval = 0
-
-    private enum FooterButton: Hashable {
-        case paste
-        case run
-    }
 
     private var effectiveTheme: String {
         if !environmentEffectiveTheme.isEmpty {
@@ -962,28 +957,13 @@ public struct PopupSearchView: View {
             if selectedIsDisplayOnly {
                 informationalFooter
             } else {
-                HStack(spacing: 4) {
-                    footerButton(
-                        title: isSelectedAI
-                            ? PaletteAIPrompt.secondaryActionTitle(canPaste: modeStore.canPaste)
-                            : "",
-                        shortcut: "⇧⏎",
-                        id: .paste,
-                        isAccent: false
-                    ) {
-                        runSelected(replace: true)
-                    }
-
-                    footerButton(
-                        title: isSelectedAI
-                            ? PaletteAIPrompt.primaryActionTitle()
-                            : (selectedIsColor ? String(localized: "Show") : String(localized: "Run")),
-                        shortcut: "⏎",
-                        id: .run,
-                        isAccent: true
-                    ) {
-                        runSelected(replace: false)
-                    }
+                footerButton(
+                    title: isSelectedAI
+                        ? PaletteAIPrompt.primaryActionTitle()
+                        : (selectedIsColor ? String(localized: "Show") : String(localized: "Run")),
+                    shortcut: "⏎"
+                ) {
+                    runSelected(replace: false)
                 }
                 .animation(.easeInOut(duration: 0.15), value: isSelectedAI)
             }
@@ -1013,38 +993,33 @@ public struct PopupSearchView: View {
         }
     }
 
-    @ViewBuilder
     private func footerButton(
         title: String,
         shortcut: String,
-        id: FooterButton,
-        isAccent: Bool,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 4 * windowScale) {
-                if !title.isEmpty {
-                    Text(title)
-                        .font(.system(size: 11.5 * textScale, weight: isAccent ? .semibold : .medium))
-                        .foregroundColor(isAccent ? .white : PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.85))
-                }
+                Text(title)
+                    .font(.system(size: 11.5 * textScale, weight: .semibold))
+                    .foregroundColor(.white)
                 Text(shortcut)
                     .font(.system(size: 11 * textScale, weight: .semibold, design: .rounded))
-                    .foregroundColor(isAccent ? .white.opacity(0.95) : PopupThemeModel.restSecondary(for: effectiveTheme))
+                    .foregroundColor(.white.opacity(0.95))
             }
-            .padding(.horizontal, (title.isEmpty ? 8 : 12) * windowScale)
+            .padding(.horizontal, 12 * windowScale)
             .padding(.vertical, 5 * windowScale)
             .popupFooterButtonChrome(
                 effectiveTheme: effectiveTheme,
                 colorScheme: colorScheme,
-                isHovered: hoveredFooterButton == id,
-                tint: isAccent ? .accentColor : nil
+                isHovered: isFooterButtonHovered,
+                tint: .accentColor
             )
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .onHover { isHovering in
-            hoveredFooterButton = isHovering ? id : nil
+            isFooterButtonHovered = isHovering
         }
     }
 
