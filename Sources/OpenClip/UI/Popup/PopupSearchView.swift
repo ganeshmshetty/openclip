@@ -685,14 +685,15 @@ public struct PopupSearchView: View {
                         let suggestionsCount = visibleSuggestionsCount
                         LazyVStack(spacing: Self.rowSpacing * windowScale) {
                             if suggestionsCount > 0 {
-                                sectionHeader("Suggestions")
                                 ForEach(Array(results.prefix(suggestionsCount).enumerated()), id: \.element.id) { index, item in
                                     resultRow(item: item, index: index)
                                         .id(item.id)
                                 }
                             }
                             if suggestionsCount < results.count {
-                                sectionHeader("Actions")
+                                if suggestionsCount > 0 {
+                                    sectionHeader("Actions")
+                                }
                                 ForEach(Array(results.dropFirst(suggestionsCount).enumerated()), id: \.element.id) { offset, item in
                                     resultRow(item: item, index: suggestionsCount + offset)
                                         .id(item.id)
