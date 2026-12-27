@@ -171,10 +171,18 @@ final class PopupSearchScopeTests: XCTestCase {
         XCTAssertEqual(ActionSearch.search("copy", in: index).map(\.id), ["builtin.copy"])
         XCTAssertEqual(ActionSearch.search("calc", in: index).map(\.id), ["builtin.copy", "builtin.calculate"])
         XCTAssertEqual(ActionSearch.search("  ", in: index).map(\.id), ["builtin.calculate", "builtin.copy"])
+        XCTAssertEqual(PopupSearchView.suggestionsCount(in: index, enabled: true, disabledIDs: []), 1)
+        XCTAssertEqual(PopupSearchView.suggestionsCount(in: index, enabled: false, disabledIDs: []), 0)
+        XCTAssertEqual(PopupSearchView.suggestionsCount(in: index, enabled: true, disabledIDs: ["builtin.calculate"]), 0)
+        XCTAssertEqual(PopupSearchView.suggestionsCount(in: Array(index.prefix(1)), enabled: true, disabledIDs: []), 1)
         XCTAssertEqual(PopupSearchView.contextualBoundary(in: index, enabled: true, disabledIDs: []), 1)
         XCTAssertNil(PopupSearchView.contextualBoundary(in: index, enabled: false, disabledIDs: []))
         XCTAssertNil(PopupSearchView.contextualBoundary(in: index, enabled: true, disabledIDs: ["builtin.calculate"]))
         XCTAssertNil(PopupSearchView.contextualBoundary(in: Array(index.prefix(1)), enabled: true, disabledIDs: []))
+        XCTAssertEqual(PopupSearchView.sectionHeaderCount(forRowCount: 2, suggestionsCount: 1), 2)
+        XCTAssertEqual(PopupSearchView.sectionHeaderCount(forRowCount: 2, suggestionsCount: 0), 1)
+        XCTAssertEqual(PopupSearchView.sectionHeaderCount(forRowCount: 2, suggestionsCount: 2), 1)
+        XCTAssertEqual(PopupSearchView.sectionHeaderCount(forRowCount: 0, suggestionsCount: 0), 0)
     }
 
     @MainActor
