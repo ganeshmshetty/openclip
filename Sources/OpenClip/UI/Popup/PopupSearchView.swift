@@ -114,6 +114,7 @@ public struct PopupSearchView: View {
     static let footerHeight: CGFloat = 34.0
     private static let searchIslandGap: CGFloat = 6.0
     private static let rowSpacing: CGFloat = 2.0
+    private static let contextualGroupSpacing: CGFloat = 8.0
     static let sectionHeaderHeight: CGFloat = 20.0
     private static let listTopPadding: CGFloat = 5.0
     private static let listBottomPadding: CGFloat = 5.0
@@ -139,14 +140,10 @@ public struct PopupSearchView: View {
         results.count + promptRows.count
     }
 
-    static func resultsHeight(forRows rows: Int, scale: CGFloat = 1.0, sectionHeaders: Int = 0) -> CGFloat {
+    static func resultsHeight(forRows rows: Int, scale: CGFloat = 1.0) -> CGFloat {
         let wScale = PopupMetrics.paletteWindowScale(for: scale)
-        let itemCount = rows + sectionHeaders
-        return listTopPadding * wScale
-            + CGFloat(rows) * PopupMetrics.searchResultRowHeight * wScale
-            + CGFloat(sectionHeaders) * sectionHeaderHeight * wScale
-            + CGFloat(max(0, itemCount - 1)) * rowSpacing * wScale
-            + footerHeight * wScale + listBottomPadding * wScale
+        return listTopPadding * wScale + CGFloat(rows) * PopupMetrics.searchResultRowHeight * wScale
+            + CGFloat(max(0, rows - 1)) * rowSpacing * wScale + footerHeight * wScale + listBottomPadding * wScale
     }
 
     static func suggestionsCount(in results: [ActionSearchIndex], enabled: Bool, disabledIDs: Set<String>) -> Int {
@@ -158,21 +155,6 @@ public struct PopupSearchView: View {
         let count = suggestionsCount(in: results, enabled: enabled, disabledIDs: disabledIDs)
         guard count > 0, count < results.count else { return nil }
         return count
-    }
-
-    static func sectionHeaderCount(forRowCount rows: Int, suggestionsCount: Int) -> Int {
-        guard rows > 0 else { return 0 }
-        return suggestionsCount > 0 && suggestionsCount < rows ? 2 : 1
-    }
-
-    static func resultsCardHeight(forRows rows: Int, suggestionsCount: Int, scale: CGFloat = 1.0) -> CGFloat {
-        let headers = sectionHeaderCount(forRowCount: rows, suggestionsCount: suggestionsCount)
-        return bounded(
-            resultsHeight(forRows: rows, scale: scale, sectionHeaders: headers),
-            min: resultsMinHeight(scale: scale),
-            // Section headers share the original six-row height budget instead of growing the palette.
-            max: resultsHeight(forRows: PopupMetrics.searchMaxRows, scale: scale)
-        )
     }
 
     private var visibleSuggestionsCount: Int {
@@ -347,17 +329,16 @@ public struct PopupSearchView: View {
         _searchIndex = State(initialValue: initialIndex)
         _results = State(initialValue: initialIndex)
         _naturalRowWidth = State(initialValue: Self.measuredRowWidth(for: initialIndex, scale: scale))
-        let initialSuggestions = scope == nil
-            ? Self.suggestionsCount(
-                in: initialIndex,
-                enabled: DefaultSettingsStore.shared.get(.contextualActionsEnabled),
-                disabledIDs: DefaultSettingsStore.shared.get(.disabledContextualActionIDs)
-            )
-            : 0
-        _resultsCardHeight = State(initialValue: Self.resultsCardHeight(
-            forRows: initialIndex.count,
-            suggestionsCount: initialSuggestions,
-            scale: scale
+        let initialBoundary = scope == nil && Self.contextualBoundary(
+            in: initialIndex,
+            enabled: DefaultSettingsStore.shared.get(.contextualActionsEnabled),
+            disabledIDs: DefaultSettingsStore.shared.get(.disabledContextualActionIDs)
+        ) != nil
+        let contextualExtra = initialBoundary ? Self.contextualGroupSpacing * PopupMetrics.paletteWindowScale(for: scale) : 0
+        _resultsCardHeight = State(initialValue: Self.bounded(
+            Self.resultsHeight(forRows: initialIndex.count, scale: scale) + contextualExtra,
+            min: Self.resultsMinHeight(scale: scale),
+            max: Self.resultsHeight(forRows: PopupMetrics.searchMaxRows, scale: scale) + contextualExtra
         ))
     }
 
@@ -748,6 +729,7 @@ public struct PopupSearchView: View {
         Text(title)
             .font(.system(size: 11 * textScale, weight: .semibold))
             .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme).opacity(0.85))
+            .padding(.bottom, 2 * windowScale)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10 * windowScale)
             .frame(height: sectionHeaderHeight, alignment: .bottomLeading)
