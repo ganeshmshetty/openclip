@@ -358,26 +358,18 @@ public struct PopupCardChromeModifier: ViewModifier {
             if inWindowGlass {
                 content
                     .clipShape(shape)
-                    .glassEffect(.regular, in: shape)
+                    .glassEffect(.clear, in: shape)
                     .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
             } else {
                 content
                     .clipShape(shape)
-                    .background(NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
-                    .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
-            }
-        } else if effectiveTheme == "frosted",
-                  #available(macOS 26.0, *),
-                  !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            if inWindowGlass {
-                content
-                    .clipShape(shape)
-                    .glassEffect(.regular, in: shape)
-                    .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
-            } else {
-                content
-                    .clipShape(shape)
-                    .background(NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
+                    .background(
+                        NativeGlassBackground(
+                            cornerRadius: cornerRadius,
+                            colorScheme: colorScheme,
+                            style: .clear
+                        )
+                    )
                     .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
             }
         } else if PopupThemeModel.isTranslucent(effectiveTheme) && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {

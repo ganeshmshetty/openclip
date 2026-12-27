@@ -40,27 +40,32 @@ public struct LayeredGlassBackground: View {
     }
 }
 
-/// Native AppKit Liquid Glass surface (`NSGlassEffectView`, `.regular` style) for macOS 26+.
+/// Native AppKit Liquid Glass surface (`NSGlassEffectView`) for macOS 26+.
 @available(macOS 26.0, *)
 @MainActor
 public struct NativeGlassBackground: NSViewRepresentable {
     public let cornerRadius: CGFloat
     public let colorScheme: ColorScheme
+    public let style: NSGlassEffectView.Style
 
-    public init(cornerRadius: CGFloat = 14, colorScheme: ColorScheme) {
+    public init(cornerRadius: CGFloat = 14, colorScheme: ColorScheme, style: NSGlassEffectView.Style = .regular) {
         self.cornerRadius = cornerRadius
         self.colorScheme = colorScheme
+        self.style = style
     }
 
     public func makeNSView(context: Context) -> NSGlassEffectView {
         let view = NSGlassEffectView()
-        view.style = .regular
+        view.style = style
         view.cornerRadius = cornerRadius
         view.appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
         return view
     }
 
     public func updateNSView(_ nsView: NSGlassEffectView, context: Context) {
+        if nsView.style != style {
+            nsView.style = style
+        }
         if nsView.cornerRadius != cornerRadius {
             nsView.cornerRadius = cornerRadius
         }
