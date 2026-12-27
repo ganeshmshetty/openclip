@@ -1,4 +1,6 @@
 import XCTest
+import AppKit
+import ObjectiveC
 import Core
 @testable import OpenClip
 
@@ -51,5 +53,69 @@ final class PopupThemeModelTests: XCTestCase {
         XCTAssertTrue(PopupThemeModel.isTranslucent("frosted"))
         XCTAssertFalse(PopupThemeModel.isTranslucent("light"))
         XCTAssertFalse(PopupThemeModel.isTranslucent("dark"))
+    }
+}
+
+@MainActor
+final class PopupPanelAppearanceTests: XCTestCase {
+    private var originalTheme = ""
+
+    override func setUp() async throws {
+        try await super.setUp()
+        originalTheme = DefaultSettingsStore.shared.get(SettingKey.popupTheme)
+    }
+
+    override func tearDown() async throws {
+        DefaultSettingsStore.shared.set(SettingKey.popupTheme, value: originalTheme)
+        TestIsolation.reset()
+        try await super.tearDown()
+    }
+
+    private func setTheme(_ theme: String) {
+        DefaultSettingsStore.shared.set(SettingKey.popupTheme, value: theme)
+    }
+
+    private func appKitKeyAppearance(for window: NSWindow) -> Bool {
+        let selector = NSSelectorFromString("hasKeyAppearance")
+        guard let method = class_getInstanceMethod(NSWindow.self, selector) else { return false }
+        typealias Implementation = @convention(c) (AnyObject, Selector) -> ObjCBool
+        let implementation = unsafeBitCast(method_getImplementation(method), to: Implementation.self)
+        return implementation(window, selector).boolValue
+    }
+
+    func testBarPanelForcesActiveAppearanceOnlyForGlassTheme() {
+        let panel = PopupPanel()
+
+        setTheme("glass")
+        panel.allowsKey = false
+        XCTAssertTrue(panel.hasKeyAppearance)
+
+        setTheme("frosted")
+        XCTAssertFalse(panel.hasKeyAppearance)
+
+        setTheme("classic")
+        XCTAssertFalse(panel.hasKeyAppearance)
+    }
+
+    func testKeyCapablePanelMatchesAppKitAppearanceForEveryTheme() {
+        let panel = PopupPanel()
+        panel.allowsKey = true
+
+        for theme in ["glass", "frosted", "classic"] {
+            setTheme(theme)
+            XCTAssertEqual(panel.hasKeyAppearance, appKitKeyAppearance(for: panel), "theme: \(theme)")
+        }
+    }
+
+    func testAuxiliaryPanelsFollowGlassThemeAppearanceRule() {
+        setTheme("glass")
+        XCTAssertTrue(SubBarPanel().hasKeyAppearance)
+        XCTAssertTrue(ToastPanel().hasKeyAppearance)
+        XCTAssertTrue(TooltipPanel().hasKeyAppearance)
+
+        setTheme("frosted")
+        XCTAssertFalse(SubBarPanel().hasKeyAppearance)
+        XCTAssertFalse(ToastPanel().hasKeyAppearance)
+        XCTAssertFalse(TooltipPanel().hasKeyAppearance)
     }
 }

@@ -32,6 +32,5 @@ public class ToastPanel: NSPanel {
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
-    /// Glass theme windows use active glass appearance; other themes leave it to AppKit.
     @objc nonisolated public var hasKeyAppearance: Bool { PopupThemeModel.glassThemeForcesKeyAppearance }
 }
