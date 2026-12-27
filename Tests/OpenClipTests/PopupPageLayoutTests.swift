@@ -43,6 +43,13 @@ final class PopupPageLayoutTests: XCTestCase {
         XCTAssertEqual(expectedWindowScale, 1.1575, accuracy: 0.001)
         XCTAssertEqual(scaledHeight, baseHeight * expectedWindowScale, accuracy: 0.001)
 
+        let withHeaders = PopupSearchView.resultsHeight(forRows: 4, scale: 1.0, sectionHeaders: 2)
+        XCTAssertEqual(
+            withHeaders - baseHeight,
+            2 * PopupSearchView.sectionHeaderHeight + 2 * 2.0,
+            accuracy: 0.001
+        )
+
         let baseCardWidth = ResultCardView.cardWidth(
             naturalTextWidth: 0,
             showsFollowUp: false,
