@@ -34,7 +34,8 @@ enum PopupThemeModel {
         return false
     }
 
-    /// Whether non-key panels should report the active glass appearance.
+    /// Non-key floating panels only force active glass appearance for the Glass theme;
+    /// other themes leave their window appearance to AppKit.
     nonisolated static var glassThemeForcesKeyAppearance: Bool {
         category(fromStored: DefaultSettingsStore.shared.get(SettingKey.popupTheme)) == .glass
     }
@@ -84,6 +85,14 @@ enum PopupThemeModel {
     static func barHoverFill(for effectiveTheme: String) -> Color {
         let accent = Color(nsColor: NSColor.controlAccentColor.blended(withFraction: 0.08, of: .white) ?? .controlAccentColor)
         return isTranslucent(effectiveTheme) ? accent.opacity(0.55) : accent
+    }
+
+    /// Hovered bar content: white over the solid accent or dark glass; dark over light translucent pills.
+    static func barHoverForeground(for effectiveTheme: String, colorScheme: ColorScheme) -> Color {
+        if isTranslucent(effectiveTheme), colorScheme == .light {
+            return Color.black.opacity(0.88)
+        }
+        return .white
     }
 
     /// The secondary foreground color (hints, badges) for the given effective theme token.
