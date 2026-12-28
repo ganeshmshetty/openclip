@@ -318,7 +318,8 @@ final class ActionsOutlineTableView: NSOutlineView {
     private var pressedRow = -1
     private var pressMayRename = false
     private var pressShouldCollapseSelection = false
-    private var selectionAnchorRow = -1
+    private var selectionAnchorNodeID: String?
+    private var isMouseSelecting = false
     var hapticPerformer: HapticFeedbackPerforming = SystemHapticFeedback.shared
 
     private struct DragCandidate {
@@ -343,6 +344,33 @@ final class ActionsOutlineTableView: NSOutlineView {
     private func refreshAvailableRowHighlights() {
         enumerateAvailableRowViews { rowView, _ in
             rowView.needsDisplay = true
+        }
+    }
+
+    private func nodeID(at row: Int) -> String? {
+        guard row >= 0, row < numberOfRows, let node = item(atRow: row) as? OutlineNode else { return nil }
+        return node.id
+    }
+
+    private func rowIndex(forNodeID id: String) -> Int? {
+        for row in 0..<numberOfRows {
+            if nodeID(at: row) == id { return row }
+        }
+        return nil
+    }
+
+    private func selectRows(_ indexes: IndexSet) {
+        isMouseSelecting = true
+        selectRowIndexes(indexes, byExtendingSelection: false)
+        isMouseSelecting = false
+    }
+
+    func noteSelectionDidChange() {
+        guard !isMouseSelecting else { return }
+        if selectedRow >= 0, let id = nodeID(at: selectedRow) {
+            selectionAnchorNodeID = id
+        } else if selectedRowIndexes.isEmpty {
+            selectionAnchorNodeID = nil
         }
     }
 
@@ -458,8 +486,8 @@ final class ActionsOutlineTableView: NSOutlineView {
 
         guard clicked >= 0 else {
             if plainClick {
-                selectRowIndexes(IndexSet(), byExtendingSelection: false)
-                selectionAnchorRow = -1
+                selectRows(IndexSet())
+                selectionAnchorNodeID = nil
             }
             window?.makeFirstResponder(self)
             return
@@ -479,9 +507,12 @@ final class ActionsOutlineTableView: NSOutlineView {
             return
         }
         if event.modifierFlags.contains(.shift) {
-            let anchor = selectionAnchorRow >= 0 ? selectionAnchorRow : clicked
+            let anchor = selectionAnchorNodeID.flatMap { rowIndex(forNodeID: $0) } ?? clicked
             let range = min(anchor, clicked)...max(anchor, clicked)
-            selectRowIndexes(IndexSet(integersIn: range), byExtendingSelection: false)
+            selectRows(IndexSet(integersIn: range))
+            if selectionAnchorNodeID.flatMap({ rowIndex(forNodeID: $0) }) == nil {
+                selectionAnchorNodeID = nodeID(at: clicked)
+            }
         } else if event.modifierFlags.contains(.command) {
             var selection = selectedRowIndexes
             if selection.contains(clicked) {
@@ -489,16 +520,16 @@ final class ActionsOutlineTableView: NSOutlineView {
             } else {
                 selection.insert(clicked)
             }
-            selectRowIndexes(selection, byExtendingSelection: false)
-            selectionAnchorRow = clicked
+            selectRows(selection)
+            selectionAnchorNodeID = nodeID(at: clicked)
         } else {
             if selectedRowIndexes.contains(clicked) {
                 if selectedRowIndexes.count > 1 {
                     pressShouldCollapseSelection = true
                 }
             } else {
-                selectRowIndexes(IndexSet(integer: clicked), byExtendingSelection: false)
-                selectionAnchorRow = clicked
+                selectRows(IndexSet(integer: clicked))
+                selectionAnchorNodeID = nodeID(at: clicked)
             }
         }
 
@@ -532,8 +563,8 @@ final class ActionsOutlineTableView: NSOutlineView {
             (delegate as? ActionsOutlineCoordinator)?.syncWithParent()
         } else if !didBeginDrag {
             if pressShouldCollapseSelection, pressedRow >= 0 {
-                selectRowIndexes(IndexSet(integer: pressedRow), byExtendingSelection: false)
-                selectionAnchorRow = pressedRow
+                selectRows(IndexSet(integer: pressedRow))
+                selectionAnchorNodeID = nodeID(at: pressedRow)
             }
             if pressMayRename, pressedRow >= 0,
                row(at: convert(event.locationInWindow, from: nil)) == pressedRow {
@@ -1189,6 +1220,9 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
         }
         parent.selectedRowIDs = selectedIDs
         isSyncingSelection = false
+        if let table = outlineView as? ActionsOutlineTableView {
+            table.noteSelectionDidChange()
+        }
     }
 
     // MARK: - Drag and Drop
