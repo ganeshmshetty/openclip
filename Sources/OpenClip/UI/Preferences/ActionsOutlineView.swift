@@ -201,6 +201,14 @@ final class OutlineTableRowView: NSTableRowView {
 
     /// Rounded chip corners, matching the sidebar selection.
     private static let cornerRadius: CGFloat = 10
+    /// Snapshot capture suppresses chrome (selection, hover, separators) so the floating card stays clean.
+    var isSnapshotRendering = false
+
+    private var isDragSourceSuppressed: Bool {
+        guard let outline = enclosingScrollView?.documentView as? ActionsOutlineTableView else { return false }
+        let row = outline.row(for: self)
+        return row >= 0 && outline.suppressedHighlightRowIndexes.contains(row)
+    }
 
     override func prepareForReuse() {
         super.prepareForReuse()
@@ -209,12 +217,12 @@ final class OutlineTableRowView: NSTableRowView {
 
     /// Hover wash, and a slightly stronger chip for the selection.
     override func drawBackground(in dirtyRect: NSRect) {
-        guard isHovered, !isSelected else { return }
+        guard isHovered, !isSelected, !isSnapshotRendering, !isDragSourceSuppressed else { return }
         fillRounded(NSColor.labelColor.withAlphaComponent(isDark ? 0.06 : 0.05))
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
-        guard isSelected else { return }
+        guard isSelected, !isSnapshotRendering, !isDragSourceSuppressed else { return }
         fillRounded(NSColor.labelColor.withAlphaComponent(isDark ? 0.11 : 0.08))
     }
 
@@ -224,7 +232,7 @@ final class OutlineTableRowView: NSTableRowView {
 
     /// Inset hairline between rows, as in a system list.
     override func drawSeparator(in dirtyRect: NSRect) {
-        guard !isHovered, !isSelected else { return }
+        guard !isSnapshotRendering, !isHovered, !isSelected else { return }
         if let outline = enclosingScrollView?.documentView as? ActionsOutlineTableView {
             let row = outline.row(for: self)
             guard row < 0 || (outline.hoveredRowIndex != row + 1 && !outline.selectedRowIndexes.contains(row + 1)) else { return }
@@ -302,6 +310,69 @@ final class ActionsOutlineTableView: NSOutlineView {
     private var groupDropHighlight: GroupDropHighlight?
     private var dropGroup: OutlineNode?
     private(set) var highlightedDropGroupID: String?
+    private var dwellRowHighlight: GroupDropHighlight?
+    private var dwellHighlightedRow = -1
+    private(set) var suppressedHighlightRowIndexes: Set<Int> = []
+    private var dragCandidate: DragCandidate?
+    private var liveDragSession: ActionDragSession?
+    private var pressedRow = -1
+    private var pressMayRename = false
+    private var pressShouldCollapseSelection = false
+    private var selectionAnchorNodeID: String?
+    private var isMouseSelecting = false
+    var hapticPerformer: HapticFeedbackPerforming = SystemHapticFeedback.shared
+
+    private struct DragCandidate {
+        let clickedRow: Int
+        let initialPoint: NSPoint
+    }
+
+    var isLiveDragging: Bool { liveDragSession != nil }
+
+    func beginSuppressingRowHighlights(_ rows: Set<Int>) {
+        suppressedHighlightRowIndexes = rows
+        setHoveredRow(nil)
+        refreshAvailableRowHighlights()
+    }
+
+    func endSuppressingRowHighlights() {
+        guard !suppressedHighlightRowIndexes.isEmpty else { return }
+        suppressedHighlightRowIndexes = []
+        refreshAvailableRowHighlights()
+    }
+
+    private func refreshAvailableRowHighlights() {
+        enumerateAvailableRowViews { rowView, _ in
+            rowView.needsDisplay = true
+        }
+    }
+
+    private func nodeID(at row: Int) -> String? {
+        guard row >= 0, row < numberOfRows, let node = item(atRow: row) as? OutlineNode else { return nil }
+        return node.id
+    }
+
+    private func rowIndex(forNodeID id: String) -> Int? {
+        for row in 0..<numberOfRows {
+            if nodeID(at: row) == id { return row }
+        }
+        return nil
+    }
+
+    private func selectRows(_ indexes: IndexSet) {
+        isMouseSelecting = true
+        selectRowIndexes(indexes, byExtendingSelection: false)
+        isMouseSelecting = false
+    }
+
+    func noteSelectionDidChange() {
+        guard !isMouseSelecting else { return }
+        if selectedRow >= 0, let id = nodeID(at: selectedRow) {
+            selectionAnchorNodeID = id
+        } else if selectedRowIndexes.isEmpty {
+            selectionAnchorNodeID = nil
+        }
+    }
 
     func cancelPendingRename() {
         pendingRename?.cancel()
@@ -330,13 +401,33 @@ final class ActionsOutlineTableView: NSOutlineView {
         groupDropHighlight = highlight
     }
 
+    func showDwellRowHighlight(_ row: Int?) {
+        dwellHighlightedRow = row ?? -1
+        updateDwellRowHighlight()
+    }
+
+    private func updateDwellRowHighlight() {
+        guard dwellHighlightedRow >= 0, dwellHighlightedRow < numberOfRows else {
+            dwellRowHighlight?.removeFromSuperview()
+            dwellRowHighlight = nil
+            return
+        }
+        let highlight = dwellRowHighlight ?? GroupDropHighlight()
+        highlight.frame = rect(ofRow: dwellHighlightedRow).insetBy(dx: 4, dy: 0)
+        highlight.needsDisplay = true
+        if dwellRowHighlight == nil { addSubview(highlight) }
+        dwellRowHighlight = highlight
+    }
+
     override func draggingExited(_ sender: (any NSDraggingInfo)?) {
         showGroupDropHighlight(nil)
+        showDwellRowHighlight(nil)
         super.draggingExited(sender)
     }
 
     override func draggingEnded(_ sender: any NSDraggingInfo) {
         showGroupDropHighlight(nil)
+        showDwellRowHighlight(nil)
         super.draggingEnded(sender)
     }
 
@@ -358,6 +449,7 @@ final class ActionsOutlineTableView: NSOutlineView {
         autoresizesOutlineColumn = false
         sizeLastColumnToFit()
         updateGroupDropHighlight()
+        updateDwellRowHighlight()
     }
 
     override func updateTrackingAreas() {
@@ -378,29 +470,148 @@ final class ActionsOutlineTableView: NSOutlineView {
         didBeginDrag = false
         let point = convert(event.locationInWindow, from: nil)
         let clicked = row(at: point)
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let plainClick = modifiers.isEmpty
         let wasSelected = selectedRowIndexes.count == 1 && selectedRow == clicked
         let isSlowClick = event.timestamp - lastClickTime > NSEvent.doubleClickInterval
         lastClickTime = event.timestamp
-        let plainClick = event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
         let cell = clicked >= 0 ? view(atColumn: 0, row: clicked, makeIfNecessary: false) : nil
         let local = cell.map { $0.convert(event.locationInWindow, from: nil) }
         let onName = local.map { $0.x >= 30 && $0.x < (cell?.bounds.width ?? 0) - 90 } ?? false
-        super.mouseDown(with: event)
-        guard !didBeginDrag, wasSelected, isSlowClick, plainClick, onName, event.clickCount == 1 else { return }
-        pendingRename = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
-            guard !Task.isCancelled, let self, self.selectedRow == clicked else { return }
-            _ = (self.delegate as? ActionsOutlineCoordinator)?.renameSelectedAction()
+
+        pressedRow = clicked
+        pressMayRename = false
+        pressShouldCollapseSelection = false
+        dragCandidate = nil
+
+        guard clicked >= 0 else {
+            if plainClick {
+                selectRows(IndexSet())
+                selectionAnchorNodeID = nil
+            }
+            window?.makeFirstResponder(self)
+            return
         }
+        if event.clickCount >= 2, plainClick {
+            if let node = item(atRow: clicked) as? OutlineNode {
+                (delegate as? ActionsOutlineCoordinator)?.parent.onOpenNode(node)
+            }
+            return
+        }
+
+        window?.makeFirstResponder(self)
+        if event.modifierFlags.contains(.control) {
+            if let menu = menu(for: event) {
+                NSMenu.popUpContextMenu(menu, with: event, for: self)
+            }
+            return
+        }
+        if event.modifierFlags.contains(.shift) {
+            let anchor = selectionAnchorNodeID.flatMap { rowIndex(forNodeID: $0) } ?? clicked
+            let range = min(anchor, clicked)...max(anchor, clicked)
+            selectRows(IndexSet(integersIn: range))
+            if selectionAnchorNodeID.flatMap({ rowIndex(forNodeID: $0) }) == nil {
+                selectionAnchorNodeID = nodeID(at: clicked)
+            }
+        } else if event.modifierFlags.contains(.command) {
+            var selection = selectedRowIndexes
+            if selection.contains(clicked) {
+                selection.remove(clicked)
+            } else {
+                selection.insert(clicked)
+            }
+            selectRows(selection)
+            selectionAnchorNodeID = nodeID(at: clicked)
+        } else {
+            if selectedRowIndexes.contains(clicked) {
+                if selectedRowIndexes.count > 1 {
+                    pressShouldCollapseSelection = true
+                }
+            } else {
+                selectRows(IndexSet(integer: clicked))
+                selectionAnchorNodeID = nodeID(at: clicked)
+            }
+        }
+
+        let coordinator = delegate as? ActionsOutlineCoordinator
+        if coordinator?.canBeginLiveDrag(fromRow: clicked) == true {
+            dragCandidate = DragCandidate(clickedRow: clicked, initialPoint: point)
+        }
+        pressMayRename = wasSelected && isSlowClick && plainClick && onName && event.clickCount == 1
     }
 
     override func mouseDragged(with event: NSEvent) {
         pendingRename?.cancel()
-        super.mouseDragged(with: event)
+        if let session = liveDragSession {
+            session.update(windowPoint: event.locationInWindow)
+            return
+        }
+        guard !didBeginDrag, let candidate = dragCandidate else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        let dx = point.x - candidate.initialPoint.x
+        let dy = point.y - candidate.initialPoint.y
+        if dx * dx + dy * dy >= 9 {
+            startLiveDrag(candidate: candidate, windowPoint: event.locationInWindow)
+        }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if let session = liveDragSession {
+            liveDragSession = nil
+            didBeginDrag = true
+            session.finish()
+            (delegate as? ActionsOutlineCoordinator)?.syncWithParent()
+        } else if !didBeginDrag {
+            if pressShouldCollapseSelection, pressedRow >= 0 {
+                selectRows(IndexSet(integer: pressedRow))
+                selectionAnchorNodeID = nodeID(at: pressedRow)
+            }
+            if pressMayRename, pressedRow >= 0,
+               row(at: convert(event.locationInWindow, from: nil)) == pressedRow {
+                scheduleRenameTask(for: pressedRow)
+            }
+        }
+        pressedRow = -1
+        pressMayRename = false
+        pressShouldCollapseSelection = false
+        dragCandidate = nil
+    }
+
+    private func scheduleRenameTask(for row: Int) {
+        pendingRename?.cancel()
+        pendingRename = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(NSEvent.doubleClickInterval))
+            guard !Task.isCancelled, let self, self.selectedRow == row else { return }
+            _ = (self.delegate as? ActionsOutlineCoordinator)?.renameSelectedAction()
+        }
+    }
+
+    private func startLiveDrag(candidate: DragCandidate, windowPoint: NSPoint) {
+        dragCandidate = nil
+        didBeginDrag = true
+        pendingRename?.cancel()
+        guard let coordinator = delegate as? ActionsOutlineCoordinator,
+              let payload = coordinator.makeDragPayload(pressedRow: candidate.clickedRow),
+              let session = ActionDragSession(
+                outlineView: self,
+                coordinator: coordinator,
+                payload: payload,
+                initialPoint: candidate.initialPoint,
+                haptics: hapticPerformer
+              ) else { return }
+        liveDragSession = session
+        session.begin(windowPoint: windowPoint)
     }
 
     override func keyDown(with event: NSEvent) {
         pendingRename?.cancel()
+        if event.keyCode == 53, let session = liveDragSession {
+            liveDragSession = nil
+            session.cancel()
+            (delegate as? ActionsOutlineCoordinator)?.syncWithParent()
+            pressedRow = -1
+            return
+        }
         if (event.keyCode == 36 || event.keyCode == 76),
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
            (delegate as? ActionsOutlineCoordinator)?.renameSelectedAction() == true {
@@ -536,6 +747,7 @@ struct ActionsOutlineView: NSViewRepresentable {
         outlineView.rowHeight = 40
         outlineView.intercellSpacing = NSSize(width: 0, height: 0)
         outlineView.backgroundColor = .clear
+        outlineView.wantsLayer = true
         outlineView.focusRingType = .none
         outlineView.allowsMultipleSelection = true
         outlineView.indentationPerLevel = 18
@@ -854,6 +1066,7 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
 
     func syncWithParent() {
         guard let outlineView else { return }
+        if outlineView.isLiveDragging { return }
         let snapshot = InputSnapshot(
             searchQuery: parent.searchQuery,
             disabledActionIDs: parent.disabledActionIDs,
@@ -1007,6 +1220,9 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
         }
         parent.selectedRowIDs = selectedIDs
         isSyncingSelection = false
+        if let table = outlineView as? ActionsOutlineTableView {
+            table.noteSelectionDidChange()
+        }
     }
 
     // MARK: - Drag and Drop
@@ -1022,25 +1238,8 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
     }
 
     func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> (any NSPasteboardWriting)? {
-        guard parent.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        guard let node = item as? OutlineNode else { return nil }
-        switch node.kind {
-        case .packageHeader:
-            return nil
-        case .extensionSubAction(let action, _):
-            // Draggable to reorder within its package; `validateDrop` stops it leaving.
-            let pbItem = NSPasteboardItem()
-            pbItem.setString(action.id, forType: actionPasteboardType)
-            return pbItem
-        case .standaloneAction(let action), .groupMember(let action, _):
-            let pbItem = NSPasteboardItem()
-            pbItem.setString(action.id, forType: actionPasteboardType)
-            return pbItem
-        case .customGroup, .extensionGroup:
-            let pbItem = NSPasteboardItem()
-            pbItem.setString(node.id, forType: actionPasteboardType)
-            return pbItem
-        }
+        // Native drag sessions are replaced by ActionDragSession so the list can stay static during a drag.
+        nil
     }
 
     func outlineView(
@@ -1195,13 +1394,24 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
     ) -> Bool {
         (outlineView as? ActionsOutlineTableView)?.showGroupDropHighlight(nil)
         guard parent.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
-        guard let draggedID = info.draggingPasteboard.string(forType: actionPasteboardType) else {
-            return false
-        }
+        let draggedIDs = draggedActionIDs(from: info)
+        guard !draggedIDs.isEmpty else { return false }
+        return performDrop(in: outlineView, item: item, childIndex: index, draggedIDs: draggedIDs)
+    }
+
+    func commitGroupDrop(_ outcome: DropOntoOutcome, draggedID: String) -> Bool {
+        guard let outlineView else { return false }
+        return perform(outcome, draggedID: draggedID, in: outlineView)
+    }
+
+    @discardableResult
+    func performDrop(in outlineView: NSOutlineView?, item: Any?, childIndex index: Int, draggedIDs: [String]) -> Bool {
+        guard let outlineView else { return false }
+        guard let draggedID = draggedIDs.first else { return false }
 
         if let targetNode = item as? OutlineNode, targetNode.action?.chrome.launchesAI == true,
            index == NSOutlineViewDropOnItemIndex || index >= 0 {
-            let ids = draggedActionIDs(from: info)
+            let ids = draggedIDs
             guard !ids.isEmpty, ids.allSatisfy({ id in
                 parent.coordinator.actions.contains { $0.id == id && ActionIdentity.isAIPreset($0) }
             }) else { return false }
@@ -1226,7 +1436,7 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
            groupAction.id == owningGroupID,
            index >= 0 {
             let members = parent.coordinator.memberActionIDs(for: owningGroupID)
-            let ids = draggedActionIDs(from: info)
+            let ids = draggedIDs
             guard ids.allSatisfy({ extensionGroupID(ofSubActionWithID: $0) == owningGroupID }) else { return false }
             let reordered = Self.inserting(members, moving: ids, toChildIndex: index)
             guard reordered != members else { return false }
@@ -1243,7 +1453,7 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
         // The gap index counts selected members, so they are removed before inserting.
         if let targetNode = item as? OutlineNode, case .customGroup(let def, _) = targetNode.kind,
            index == NSOutlineViewDropOnItemIndex || index >= 0 {
-            let ids = draggedActionIDs(from: info).filter {
+            let ids = draggedIDs.filter {
                 def.memberActionIDs.contains($0) || couldJoinGroup($0, def: def)
             }
             guard !ids.isEmpty else { return false }
@@ -1264,20 +1474,20 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
         // Drop ON an action: group the two, or join the target's group.
         if let targetNode = item as? OutlineNode,
            index == NSOutlineViewDropOnItemIndex,
-           draggedActionIDs(from: info).count == 1,
+           draggedIDs.count == 1,
            let outcome = dropOntoOutcome(draggedID: draggedID, target: targetNode) {
             return perform(outcome, draggedID: draggedID, in: outlineView)
         }
 
         // Root drop: eject each dragged action from its group and move the run together. Extension commands are filtered out.
         if item == nil && index >= 0 {
-            let rawIDs = draggedActionIDs(from: info)
+            let rawIDs = draggedIDs
             let selectedParents = rootNodes.filter { rawIDs.contains($0.id) && $0.isGroup }
             let carriedChildren = Set(selectedParents.flatMap { $0.children.map(\.id) })
-            let draggedIDs = rawIDs.filter {
+            let filteredIDs = rawIDs.filter {
                 extensionGroupID(ofSubActionWithID: $0) == nil && !carriedChildren.contains($0)
             }
-            guard !draggedIDs.isEmpty else { return false }
+            guard !filteredIDs.isEmpty else { return false }
             let rootActionIDs = Set(rootNodes.compactMap { $0.action?.id })
             let destinationCandidates = rootNodes.dropFirst(min(index, rootNodes.count)).compactMap { node -> String? in
                 if let action = node.action { return action.id }
@@ -1289,9 +1499,9 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
                 return nil
             }
 
-            parent.coordinator.setAIActionPlacement(actionIDs: draggedIDs, standalone: true)
+            parent.coordinator.setAIActionPlacement(actionIDs: filteredIDs, standalone: true)
 
-            for id in draggedIDs {
+            for id in filteredIDs {
                 if let sourceGroupID = parent.coordinator.actionGroupDefs.first(where: { $0.memberActionIDs.contains(id) })?.id {
                     parent.coordinator.removeFromGroup(actionID: id, groupID: sourceGroupID)
                 }
@@ -1304,7 +1514,7 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
             // A group moves together with its members.
             var movingIDs: [String] = []
             var seen = Set<String>()
-            for id in draggedIDs {
+            for id in filteredIDs {
                 for movingID in [id] + parent.coordinator.memberActionIDs(for: id) {
                     if seen.insert(movingID).inserted {
                         movingIDs.append(movingID)
@@ -1333,7 +1543,7 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
     // MARK: - Reordering inside an extension's group
 
     /// The extension group a dragged id is a command of, or nil when it is not one.
-    private func extensionGroupID(ofSubActionWithID id: String) -> String? {
+    func extensionGroupID(ofSubActionWithID id: String) -> String? {
         for root in rootNodes {
             for child in root.children {
                 if case .extensionSubAction(let action, let parentGroupID) = child.kind, action.id == id {
@@ -1375,7 +1585,7 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
     }
 
     /// Whether a dragged id may join `def`: a groupable top-level action, not a group or extension group.
-    private func couldJoinGroup(_ id: String, def: ActionGroupDef) -> Bool {
+    func couldJoinGroup(_ id: String, def: ActionGroupDef) -> Bool {
         guard id != def.id else { return false }
         guard !parent.coordinator.actionGroupDefs.contains(where: { $0.id == id }) else { return false }
         guard parent.coordinator.isEligibleForGrouping(actionID: id) else { return false }
@@ -1385,6 +1595,58 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
             return false
         }
         return true
+    }
+
+    // MARK: - Live drag support
+
+    func rootNode(withID id: String) -> OutlineNode? {
+        rootNodes.first { $0.id == id }
+    }
+
+    func canBeginLiveDrag(fromRow row: Int) -> Bool {
+        guard parent.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        guard let outlineView, row >= 0, row < outlineView.numberOfRows,
+              let node = outlineView.item(atRow: row) as? OutlineNode else { return false }
+        if case .packageHeader = node.kind { return false }
+        return true
+    }
+
+    func makeDragPayload(pressedRow: Int) -> ActionDragPayload? {
+        guard canBeginLiveDrag(fromRow: pressedRow), let outlineView,
+              let pressedNode = outlineView.item(atRow: pressedRow) as? OutlineNode else { return nil }
+        let selected = outlineView.selectedRowIndexes
+        let nodes: [OutlineNode]
+        if selected.contains(pressedRow) {
+            nodes = selected.compactMap { outlineView.item(atRow: $0) as? OutlineNode }
+        } else {
+            nodes = [pressedNode]
+        }
+        let ids = nodes.compactMap { node -> String? in
+            if case .packageHeader = node.kind { return nil }
+            return node.id
+        }
+        guard !ids.isEmpty else { return nil }
+        return ActionDragPayload(ids: ids)
+    }
+
+    @discardableResult
+    func commitDragTarget(_ target: ActionDragTarget, draggedIDs: [String]) -> Bool {
+        guard !draggedIDs.isEmpty else { return false }
+        guard let outlineView else { return false }
+        switch target {
+        case .rootGap(let index):
+            return performDrop(in: outlineView, item: nil, childIndex: index, draggedIDs: draggedIDs)
+        case .childGap(let parentID, let index):
+            guard let node = rootNode(withID: parentID) else { return false }
+            return performDrop(in: outlineView, item: node, childIndex: index, draggedIDs: draggedIDs)
+        case .intoGroup(let groupID, let childIndex):
+            guard let node = rootNode(withID: groupID) else { return false }
+            let index = childIndex < 0 ? NSOutlineViewDropOnItemIndex : childIndex
+            return performDrop(in: outlineView, item: node, childIndex: index, draggedIDs: draggedIDs)
+        case .makeGroup(let targetID):
+            guard draggedIDs.count == 1, let draggedID = draggedIDs.first else { return false }
+            return commitGroupDrop(.makeGroup(withTargetID: targetID), draggedID: draggedID)
+        }
     }
 
     // MARK: - Grouping by drop
