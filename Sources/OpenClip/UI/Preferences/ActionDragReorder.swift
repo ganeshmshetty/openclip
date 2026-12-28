@@ -40,7 +40,7 @@ final class SystemHapticFeedback: HapticFeedbackPerforming {
 // MARK: - Targets and payload
 
 struct ActionDragPayload: Equatable {
-    /// Action (or group) ids in row order, matching what the outline pasteboard used to carry.
+    /// IDs must follow the outline's row order.
     let ids: [String]
 }
 
@@ -573,32 +573,69 @@ final class ActionDragSession: NSObject {
         return rootNodes.count
     }
 
+    private func isPointInVisibleDropArea(_ point: NSPoint) -> Bool {
+        guard let outlineView else { return false }
+        guard let scrollView = outlineView.enclosingScrollView else {
+            return outlineView.visibleRect.contains(point)
+        }
+        let clipView = scrollView.contentView
+        let visibleRect = outlineView.convert(clipView.bounds, from: clipView)
+        let minX = max(visibleRect.minX, outlineView.bounds.minX)
+        let maxX = min(visibleRect.maxX, outlineView.bounds.maxX)
+        return point.x >= minX && point.x <= maxX
+            && point.y >= visibleRect.minY && point.y <= visibleRect.maxY
+    }
+
     private func resolve(at point: NSPoint) -> DwellResolution {
+        let empty = DwellResolution(liveTarget: nil, dwellCandidate: nil)
+        guard let outlineView, isPointInVisibleDropArea(point) else { return empty }
         switch extensionScope {
         case .invalid:
-            return DwellResolution(liveTarget: nil, dwellCandidate: nil)
+            return empty
         case .confined(let owner):
             guard let header = rowByID[owner], let last = rows.last(where: { $0.rootID == owner }) else {
-                return DwellResolution(liveTarget: nil, dwellCandidate: nil)
+                return empty
             }
             guard point.y >= header.frame.minY, point.y <= last.frame.maxY else {
-                return DwellResolution(liveTarget: nil, dwellCandidate: nil)
+                return empty
             }
             let childRows = rows.filter { $0.parentID == owner }
-            guard !childRows.isEmpty else { return DwellResolution(liveTarget: nil, dwellCandidate: nil) }
+            guard !childRows.isEmpty else { return empty }
             let gap = childRows.filter { point.y > $0.frame.midY }.count
             return DwellResolution(liveTarget: .childGap(parentID: owner, index: gap), dwellCandidate: nil)
         case .none:
             break
         }
 
-        guard !movableIDs.isEmpty else { return DwellResolution(liveTarget: nil, dwellCandidate: nil) }
+        guard !movableIDs.isEmpty else { return empty }
 
         if let parentID = uniformChildParentID, let header = rowByID[parentID] {
             let blockRows = rows.filter { $0.rootID == parentID }
+            let childRows = rows.filter { $0.parentID == parentID }
+            if let hoveredIndex = rowIndex(at: point), rows[hoveredIndex].nodeID == parentID {
+                let dwell = dwellCandidate(for: rows[hoveredIndex], point: point)
+                return DwellResolution(
+                    liveTarget: .childGap(parentID: parentID, index: childRows.count),
+                    dwellCandidate: dwell
+                )
+            }
             if let last = blockRows.last, point.y >= header.frame.minY, point.y <= last.frame.maxY {
-                let childRows = rows.filter { $0.parentID == parentID }
-                guard !childRows.isEmpty else { return DwellResolution(liveTarget: nil, dwellCandidate: nil) }
+                guard !childRows.isEmpty else { return empty }
+                if let lastChild = childRows.last,
+                   let rootIndex = rootNodes.firstIndex(where: { $0.id == parentID }),
+                   point.y >= lastChild.frame.maxY - 4, point.y <= lastChild.frame.maxY + 8 {
+                    let lastRowIndex = rows.firstIndex { $0.nodeID == lastChild.nodeID }
+                    let childContentMinX = lastRowIndex.map {
+                        outlineView.frameOfCell(atColumn: 0, row: $0).minX + 30
+                    } ?? lastChild.frame.minX
+                    if ActionsOutlineCoordinator.isRootGapAfterGroup(
+                        point: point,
+                        lastRow: lastChild.frame,
+                        childContentMinX: childContentMinX
+                    ) {
+                        return DwellResolution(liveTarget: .rootGap(rootIndex + 1), dwellCandidate: nil)
+                    }
+                }
                 let gap = childRows.filter { point.y > $0.frame.midY }.count
                 return DwellResolution(liveTarget: .childGap(parentID: parentID, index: gap), dwellCandidate: nil)
             }
