@@ -90,13 +90,16 @@ struct InlineResultLabel: View {
     var body: some View {
         switch value {
         case .text:
+            let direction = ResultTextDirection.layoutDirection(for: value.displayText)
             Text(value.displayText)
                 .font(.system(size: surface.textFontSize * scale, weight: .regular))
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .multilineTextAlignment(.leading)
                 .foregroundColor(foreground)
                 .frame(maxWidth: InlineResultLayout.width(for: value, surface: surface, scale: scale),
                        alignment: .leading)
+                .environment(\.layoutDirection, direction)
         case .color(let color):
             InlineColorSwatch(color: color, size: surface.swatchSize * scale)
                 .frame(width: InlineResultLayout.width(for: value, surface: surface, scale: scale))
