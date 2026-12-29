@@ -20,6 +20,7 @@ struct ResultMarkdownBody: View {
                 FontSize(13.5)
             }
             .textSelection(.enabled)
+            .environment(\.layoutDirection, ResultTextDirection.layoutDirection(for: text))
     }
 
     /// Model output is untrusted: a result must never fetch a remote image.

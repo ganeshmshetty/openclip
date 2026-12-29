@@ -1152,7 +1152,18 @@ public struct ResultCardView: View {
                     .padding(.horizontal, horizontalTextInset)
                     .padding(.vertical, 8 * scale)
                     .draggable(payload.text)
+                    .environment(\.layoutDirection, bodyTextDirection)
             }
+        }
+    }
+
+    private var bodyTextDirection: LayoutDirection {
+        if showsDiff, hasDiff { return .leftToRight }
+        switch payload.presentation {
+        case .code, .diff:
+            return .leftToRight
+        default:
+            return ResultTextDirection.layoutDirection(for: payload.text)
         }
     }
 
@@ -1661,12 +1672,15 @@ public struct ResultCardView: View {
     @ViewBuilder
     private func textFileBody(_ file: FileOutputPayload) -> some View {
         if let text = previewFileText {
+            let direction = ResultTextDirection.layoutDirection(for: text)
             VStack(alignment: .leading, spacing: 6 * scale) {
                 Text(text)
                     .font(.system(size: 12 * scale, weight: .regular, design: .monospaced))
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme))
+                    .multilineTextAlignment(.leading)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .environment(\.layoutDirection, direction)
 
                 if previewFileTruncated {
                     Text(String(localized: "Preview truncated"))
