@@ -4,11 +4,30 @@
 // Choose a base layout direction for result-card text from its first strong character, like
 // HTML's dir="auto". The card chrome stays left-to-right because the app UI is not localized RTL.
 
+import Darwin
+import Foundation
 import SwiftUI
 
 enum ResultTextDirection {
+    private typealias CharDirectionFunction = @convention(c) (UInt32) -> Int32
+
+    // ICU's UCharDirection: strong left-to-right (L) is 0, strong right-to-left (R) is 1, and strong
+    // Arabic letter (AL) is 13. All other classes (numbers, punctuation, neutrals, marks) are skipped.
+    private static let icuCharDirection: CharDirectionFunction? = {
+        guard let handle = dlopen("/usr/lib/libicucore.dylib", RTLD_NOW | RTLD_LOCAL),
+              let symbol = dlsym(handle, "u_charDirection") else { return nil }
+        return unsafeBitCast(symbol, to: CharDirectionFunction.self)
+    }()
+
     static func layoutDirection(for text: String) -> LayoutDirection {
         firstStrongDirection(in: text) == .rightToLeft ? .rightToLeft : .leftToRight
+    }
+
+    static func layoutDirection(forMarkdown text: String) -> LayoutDirection {
+        if let visible = try? AttributedString(markdown: text) {
+            return layoutDirection(for: String(visible.characters))
+        }
+        return layoutDirection(for: text)
     }
 
     private enum StrongDirection {
@@ -18,57 +37,43 @@ enum ResultTextDirection {
 
     private static func firstStrongDirection(in text: String) -> StrongDirection {
         for scalar in text.unicodeScalars {
-            switch scalar.properties.generalCategory {
-            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
-                return isRightToLeftScript(scalar) ? .rightToLeft : .leftToRight
-            default:
-                continue
+            if let icuCharDirection {
+                switch icuCharDirection(scalar.value) {
+                case 0:
+                    return .leftToRight
+                case 1, 13:
+                    return .rightToLeft
+                default:
+                    continue
+                }
+            } else if let direction = fallbackDirection(for: scalar) {
+                return direction
             }
         }
         return .leftToRight
     }
 
-    private static func isRightToLeftScript(_ scalar: Unicode.Scalar) -> Bool {
+    private static func fallbackDirection(for scalar: Unicode.Scalar) -> StrongDirection? {
         switch scalar.value {
-        case 0x0590...0x05FF, // Hebrew
-             0x0600...0x06FF, // Arabic
-             0x0700...0x074F, // Syriac
-             0x0750...0x077F, // Arabic Supplement
-             0x0780...0x07BF, // Thaana
-             0x07C0...0x07FF, // NKo
-             0x0800...0x083F, // Samaritan
-             0x0840...0x085F, // Mandaic
-             0x0860...0x086F, // Syriac Supplement
-             0x0870...0x089F, // Arabic Extended-B
-             0x08A0...0x08FF, // Arabic Extended-A
-             0xFB1D...0xFB4F, // Hebrew presentation forms
-             0xFB50...0xFDFF, // Arabic presentation forms A
-             0xFE70...0xFEFF, // Arabic presentation forms B
-             0x10840...0x1085F, // Imperial Aramaic
-             0x10860...0x1087F, // Palmyrene
-             0x10880...0x108AF, // Nabataean
-             0x108E0...0x108FF, // Hatran
-             0x10900...0x1091F, // Phoenician
-             0x10920...0x1093F, // Lydian
-             0x10980...0x1099F, // Meroitic Hieroglyphs
-             0x109A0...0x109FF, // Meroitic Cursive
-             0x10A60...0x10A7F, // Old South Arabian
-             0x10A80...0x10A9F, // Old North Arabian
-             0x10AC0...0x10AFF, // Manichaean
-             0x10B00...0x10B3F, // Avestan
-             0x10B40...0x10B5F, // Inscriptional Parthian
-             0x10B60...0x10B7F, // Inscriptional Pahlavi
-             0x10B80...0x10BAF, // Psalter Pahlavi
-             0x10D00...0x10D3F, // Hanifi Rohingya
-             0x10E80...0x10EBF, // Yezidi
-             0x10F00...0x10F2F, // Old Sogdian
-             0x10F30...0x10F6F, // Sogdian
-             0x1E800...0x1E8DF, // Mende Kikakui
-             0x1E900...0x1E95F, // Adlam
-             0x1EE00...0x1EEFF: // Arabic Mathematical Alphabetic Symbols
-            return true
+        case 0x200E:
+            return .leftToRight
+        case 0x061C, 0x200F:
+            return .rightToLeft
         default:
-            return false
+            break
+        }
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter, .letterNumber:
+            switch scalar.value {
+            case 0x0590...0x08FF, 0xFB1D...0xFB4F, 0xFB50...0xFDFF, 0xFE70...0xFEFF,
+                 0x10840...0x10BAF, 0x10D00...0x10D3F, 0x10E80...0x10EBF, 0x10F00...0x10F6F,
+                 0x1E800...0x1E8DF, 0x1E900...0x1E95F, 0x1EE00...0x1EEFF:
+                return .rightToLeft
+            default:
+                return .leftToRight
+            }
+        default:
+            return nil
         }
     }
 }

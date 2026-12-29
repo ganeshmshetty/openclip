@@ -1162,7 +1162,14 @@ public struct ResultCardView: View {
         switch payload.presentation {
         case .code, .diff:
             return .leftToRight
-        default:
+        case .markdown:
+            return ResultTextDirection.layoutDirection(forMarkdown: payload.text)
+        case .plain:
+            return ResultTextDirection.layoutDirection(for: payload.text)
+        case nil:
+            if rendersMarkdown {
+                return ResultTextDirection.layoutDirection(forMarkdown: payload.text)
+            }
             return ResultTextDirection.layoutDirection(for: payload.text)
         }
     }
