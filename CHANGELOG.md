@@ -4,6 +4,16 @@ All notable user-facing changes to OpenClip.
 
 ---
 
+## v1.13.3 - 2026-12-29
+
+- Result previews now support RTL direction; code and diff blocks stay LTR (#422).
+- Actions drag reordering has a floating snapshot, insertion line, hover-dwell grouping, and trackpad haptics (#421).
+- The command palette labels Suggestions and Actions sections and uses a single primary footer action (#418, #419).
+- The settings window is taller (#417).
+- Release app bundles are smaller (#416).
+
+---
+
 ## v1.13.2 - 2026-12-25
 
 OpenClip 1.13.2 fixes transparent popups in Glass + Dark mode on macOS Tahoe 26.7.4 and includes reliability fixes.
