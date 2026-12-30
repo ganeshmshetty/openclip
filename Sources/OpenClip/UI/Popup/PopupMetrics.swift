@@ -78,13 +78,19 @@ public enum PopupMetrics {
         cardShadowAmbientRadius,
         cardShadowAmbientYOffset + cardShadowTailFactor * cardShadowAmbientRadius
     )
-    /// Cursor distance (pt) beyond which the popup auto-dismisses (suspended in search/content mode).
-    public static let popupDismissalDistance: CGFloat = 160.0
-    /// Scales with screen width, between 180 and 280 pt.
-    public static func dismissalDistance(for screenFrame: CGRect) -> CGFloat {
-        max(180.0, min(screenFrame.width * 0.12, 280.0))
+    /// Cursor distance (pt) outside the visible card beyond which the popup auto-dismisses (suspended in search/content mode).
+    public static let popupDismissalDistance: CGFloat = 80.0
+    /// Visible card inside a floating panel frame, excluding the transparent shadow ring.
+    public static func visibleCardFrame(for panelFrame: CGRect) -> CGRect {
+        panelFrame.insetBy(dx: popupShadowInset, dy: popupShadowInset)
     }
-    /// Screen-bottom threshold below which the card renders above the action bar (equals `popupDismissalDistance`).
+    /// Shortest distance from a point to the outside of a card frame; zero inside.
+    public static func distance(from point: CGPoint, to cardFrame: CGRect) -> CGFloat {
+        let dx = max(0, max(cardFrame.minX - point.x, point.x - cardFrame.maxX))
+        let dy = max(0, max(cardFrame.minY - point.y, point.y - cardFrame.maxY))
+        return hypot(dx, dy)
+    }
+    /// Screen-bottom threshold below which the card renders above the action bar.
     public static let cardAboveThreshold: CGFloat = 280.0
     /// Action-search palette sizing: content width, total panel width, visible result rows and result row height.
     public static let searchPanelContentWidth: CGFloat = 300.0
