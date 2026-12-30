@@ -1650,7 +1650,7 @@ public class PopupWindowController {
         
         switch event.type {
         case .mouseMoved:
-            let cursorLoc = NSEvent.mouseLocation
+            let cursorLoc = pointerLocationProvider()
             if !shouldIgnoreStationaryPointerDuringKeyboardNav(cursorLoc) {
                 updatePopupHover(at: cursorLoc)
                 updateSubBarHover(at: cursorLoc)
@@ -1666,16 +1666,13 @@ public class PopupWindowController {
                 && !modeStore.isProcessingAI && !isOnboardingVisible && !inArrivalGrace
             if distanceDismissActive, let panel = panel {
                 let frame = panel.frame
-                let screenBounds = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? panel.frame
-                let dismissalLimit = PopupMetrics.dismissalDistance(for: screenBounds)
-
-                let dxMain = max(0, max(frame.minX - cursorLoc.x, cursorLoc.x - frame.maxX))
-                let dyMain = max(0, max(frame.minY - cursorLoc.y, cursorLoc.y - frame.maxY))
-                let distMain = hypot(dxMain, dyMain)
+                let mainCard = PopupMetrics.visibleCardFrame(for: frame)
+                let distMain = PopupMetrics.distance(from: cursorLoc, to: mainCard)
 
                 let dist: CGFloat
                 if subBarController.isShowing {
                     let subFrame = subBarController.panelFrame
+                    let subCard = PopupMetrics.visibleCardFrame(for: subFrame)
                     // Safe hover pathway / corridor between main panel and sub-bar
                     let corridorMinX = min(frame.minX, subFrame.minX) - 16.0
                     let corridorMaxX = max(frame.maxX, subFrame.maxX) + 16.0
@@ -1686,15 +1683,14 @@ public class PopupWindowController {
                     if corridorRect.contains(cursorLoc) {
                         dist = 0.0
                     } else {
-                        let dxSub = max(0, max(subFrame.minX - cursorLoc.x, cursorLoc.x - subFrame.maxX))
-                        let dySub = max(0, max(subFrame.minY - cursorLoc.y, cursorLoc.y - subFrame.maxY))
-                        dist = min(distMain, hypot(dxSub, dySub))
+                        let distSub = PopupMetrics.distance(from: cursorLoc, to: subCard)
+                        dist = min(distMain, distSub)
                     }
                 } else {
                     dist = distMain
                 }
 
-                if dist > dismissalLimit {
+                if dist > PopupMetrics.popupDismissalDistance {
                     hide(reason: "cursor-distance")
                 }
             }
