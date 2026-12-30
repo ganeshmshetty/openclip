@@ -289,25 +289,6 @@ public struct ActionEditorPage: View {
         )
     }
 
-    private var iconButtonHelp: String {
-        switch previewIcon {
-        case .symbol(let name):
-            return name.isEmpty ? String(localized: "Choose icon") : String(localized: "Icon: \(name) — click to change")
-        case .text(let text):
-            if displayMode == 1 {
-                return String(localized: "Popup bar shows “\(text)” — click to choose the icon for icon mode")
-            }
-            return String(localized: "Text glyph “\(text)” — click to replace with an icon")
-        case .url:
-            return String(localized: "Remote image — click to replace with an icon")
-        case .local(let url):
-            if url.path.hasPrefix(Constants.customIconsDirectory.path) {
-                return String(localized: "Custom icon “\(url.lastPathComponent)” — click to change")
-            }
-            return String(localized: "Package image “\(url.lastPathComponent)” — click to replace with an icon")
-        }
-    }
-
     private var actionEnabledBinding: Binding<Bool> {
         ActionEnablement.binding(
             for: action,
@@ -1220,30 +1201,9 @@ public struct ActionEditorPage: View {
         isDeleting = true
         isLoaded = false
         let id = action.id
-        KeyboardShortcuts.reset(.actionHotkey(id))
-        if let preset = aiPreset {
-            ActionBindingStore.shared.setAlias(nil, for: id)
-            ActionCustomizationManager.shared.resetOverride(for: id)
-            coordinator.setAIActionPlacement(actionIDs: [id], standalone: false)
-            AIServiceManager.shared.presets.removeAll(where: { $0.id == preset.id })
-            router.pop()
-            return
-        }
-        ActionCoordinator.shared.deleteCustomAction(actionID: id)
-        ActionCustomizationManager.shared.resetOverride(for: id)
-        router.clearConfigurationRequest(for: id)
         router.pop()
-
         Task {
-            do {
-                try await ExtensionManager.shared.uninstallExtension(actionID: id)
-                NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
-            } catch {
-                let nsError = error as NSError
-                if !(nsError.domain == "ExtensionManager" && nsError.code == 404) {
-                    Log.extensions.error("Failed to remove custom action on disk '\(id, privacy: .public)': \(error.localizedDescription)")
-                }
-            }
+            await ActionDeletion.delete(actionID: id)
         }
     }
 

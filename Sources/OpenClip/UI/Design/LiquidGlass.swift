@@ -12,6 +12,7 @@ import AppKit
 
 @MainActor
 public struct LayeredGlassBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     public let cornerRadius: CGFloat
     public let colorScheme: ColorScheme
 
@@ -29,7 +30,7 @@ public struct LayeredGlassBackground: View {
     }
 
     public var body: some View {
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+        if reduceTransparency {
             shape.fill(Color(nsColor: .windowBackgroundColor))
         } else {
             ZStack {
@@ -117,9 +118,10 @@ public struct NativeGlassBorder: View {
     }
 }
 
-/// Wraps `NSVisualEffectView` for behind-window frosted glass; solid background under Reduce Transparency.
+/// Wraps `NSVisualEffectView` for behind-window frosted glass; reacts live to Reduce Transparency.
 @MainActor
-public struct VisualEffectView: NSViewRepresentable {
+public struct VisualEffectView: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     public var material: NSVisualEffectView.Material
     public var blendingMode: NSVisualEffectView.BlendingMode
     public var state: NSVisualEffectView.State
@@ -137,13 +139,28 @@ public struct VisualEffectView: NSViewRepresentable {
         self.colorScheme = colorScheme
     }
 
-    public func makeNSView(context: Context) -> NSView {
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            let solidView = NSView()
-            solidView.wantsLayer = true
-            solidView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
-            return solidView
+    public var body: some View {
+        if reduceTransparency {
+            Color(nsColor: .windowBackgroundColor)
+        } else {
+            VisualEffectNSView(
+                material: material,
+                blendingMode: blendingMode,
+                state: state,
+                colorScheme: colorScheme
+            )
         }
+    }
+}
+
+@MainActor
+private struct VisualEffectNSView: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    var blendingMode: NSVisualEffectView.BlendingMode
+    var state: NSVisualEffectView.State
+    var colorScheme: ColorScheme?
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = material
         view.blendingMode = blendingMode
@@ -154,22 +171,57 @@ public struct VisualEffectView: NSViewRepresentable {
         return view
     }
 
-    public func updateNSView(_ nsView: NSView, context: Context) {
-        if let ve = nsView as? NSVisualEffectView {
-            ve.material = material
-            ve.blendingMode = blendingMode
-            ve.state = state
-            if let colorScheme {
-                let targetName: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
-                if ve.appearance?.name != targetName {
-                    ve.appearance = NSAppearance(named: targetName)
-                }
-            } else if ve.appearance != nil {
-                ve.appearance = nil
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.material = material
+        nsView.blendingMode = blendingMode
+        nsView.state = state
+        if let colorScheme {
+            let targetName: NSAppearance.Name = colorScheme == .dark ? .darkAqua : .aqua
+            if nsView.appearance?.name != targetName {
+                nsView.appearance = NSAppearance(named: targetName)
             }
-        } else {
-            nsView.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        } else if nsView.appearance != nil {
+            nsView.appearance = nil
         }
+    }
+}
+
+/// Behind-window frosted surface with an appearance-aware scrim; solid background under Reduce Transparency.
+@MainActor
+public struct FrostedWindowBackground: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    public var material: NSVisualEffectView.Material
+    public var blendingMode: NSVisualEffectView.BlendingMode
+    public var state: NSVisualEffectView.State
+    public var scrim: Color
+
+    public static let defaultScrim = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+            return NSColor(white: 0.0, alpha: 0.36)
+        }
+        return NSColor(white: 1.0, alpha: 0.28)
+    }))
+
+    public init(
+        material: NSVisualEffectView.Material = .sidebar,
+        blendingMode: NSVisualEffectView.BlendingMode = .behindWindow,
+        state: NSVisualEffectView.State = .active,
+        scrim: Color = FrostedWindowBackground.defaultScrim
+    ) {
+        self.material = material
+        self.blendingMode = blendingMode
+        self.state = state
+        self.scrim = scrim
+    }
+
+    public var body: some View {
+        ZStack {
+            VisualEffectView(material: material, blendingMode: blendingMode, state: state)
+            if !reduceTransparency {
+                scrim
+            }
+        }
+        .ignoresSafeArea()
     }
 }
 

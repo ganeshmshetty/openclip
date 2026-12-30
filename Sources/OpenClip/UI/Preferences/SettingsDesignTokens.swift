@@ -24,16 +24,6 @@ public enum SettingsDesignTokens {
         }))
     }
 
-    public static var windowBackground: Color {
-        Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
-            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
-                return NSColor(red: 0.051, green: 0.051, blue: 0.059, alpha: 1.0) // #0D0D0F
-            } else {
-                return NSColor(red: 0.93, green: 0.93, blue: 0.94, alpha: 1.0)
-            }
-        }))
-    }
-
     public static var primaryText: Color {
         Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
             if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
@@ -117,26 +107,6 @@ public enum SettingsDesignTokens {
     }
 
     public static var sectionCardBorder: Color {
-        Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
-            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
-                return NSColor(white: 1.0, alpha: 0.06)
-            } else {
-                return NSColor(white: 0.0, alpha: 0.08)
-            }
-        }))
-    }
-
-    public static var sidebarSearchBackground: Color {
-        Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
-            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
-                return NSColor(white: 1.0, alpha: 0.08)
-            } else {
-                return NSColor(white: 0.0, alpha: 0.06)
-            }
-        }))
-    }
-
-    public static var sidebarSearchBorder: Color {
         Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
             if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
                 return NSColor(white: 1.0, alpha: 0.06)
@@ -249,7 +219,6 @@ public enum SettingsDesignTokens {
 
     // MARK: - Radii
 
-    public static let windowCornerRadius: CGFloat = 26
     public static let detailCardRadius: CGFloat = 22
     public static let sectionCardRadius: CGFloat = 16
     public static let iconTileRadius: CGFloat = 5
@@ -257,15 +226,12 @@ public enum SettingsDesignTokens {
     public static func iconTileRadius(for size: CGFloat) -> CGFloat {
         max(5, round(size * 0.225))
     }
-    public static let navPillRadius: CGFloat = 14
     public static let sidebarSelectionRadius: CGFloat = 8
-    public static let searchCapsuleRadius: CGFloat = 14
 
     // MARK: - Spacing & Dimensions
 
     public static let sidebarWidth: CGFloat = 216
     public static let sidebarRowPitch: CGFloat = 28
-    public static let sidebarGroupSpacing: CGFloat = 14
     public static let detailCardInset: CGFloat = 8
     public static let iconTileSize: CGFloat = 20
     public static let sectionCardPaddingH: CGFloat = 14
@@ -414,61 +380,173 @@ public enum SettingsDesignTokens {
     }
 }
 
+// MARK: - Icon Tints & Tiles
+
+/// Stable palette and hash-based tints for extensions.
+enum SettingsTint {
+    static let general = Color(nsColor: .systemGray)
+    static let appearance = Color(red: 0.95, green: 0.35, blue: 0.60)
+    static let customize = Color(red: 0.65, green: 0.35, blue: 0.95)
+    static let shortcuts = Color(red: 0.68, green: 0.35, blue: 0.98)
+    static let appRules = Color(red: 0.98, green: 0.52, blue: 0.12)
+    static let ai = Color(red: 0.10, green: 0.72, blue: 0.84)
+    static let store = Color(red: 0.05, green: 0.52, blue: 0.98)
+    static let about = Color(red: 0.20, green: 0.78, blue: 0.42)
+    static let neutral = Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+        if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
+            return NSColor(red: 0.22, green: 0.22, blue: 0.25, alpha: 1.0)
+        } else {
+            return NSColor(red: 0.55, green: 0.55, blue: 0.58, alpha: 1.0)
+        }
+    }))
+
+    static var openClip: Color {
+        Color.accentColor
+    }
+
+    static let reservedBlueHues: Range<Int> = 190..<270
+
+    static func extensionTint(for packageID: String) -> Color {
+        Color(hue: Double(hue(for: packageID)) / 360.0, saturation: 0.74, brightness: 0.88)
+    }
+
+    static func hue(for packageID: String) -> Int {
+        var hash = 0
+        for byte in packageID.utf8 {
+            hash = (hash &* 31 &+ Int(byte)) % 360
+        }
+        let available = 360 - reservedBlueHues.count
+        var value = ((hash % available) + available) % available
+        if value >= reservedBlueHues.lowerBound {
+            value += reservedBlueHues.count
+        }
+        return value
+    }
+}
+
+/// The ~20pt coloured rounded square with a white glyph on front of every sidebar row.
+struct SettingsIconTile: View {
+    let systemImage: String
+    let tint: Color
+    var size: CGFloat = SettingsDesignTokens.iconTileSize
+
+    var body: some View {
+        SettingsTileBackground(tint: tint, size: size)
+            .overlay {
+                Image(systemName: systemImage)
+                    .font(.system(size: size * 0.56, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.2), radius: 0.5, y: 0.5)
+            }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The same tile for an extension, drawing whatever icon the package ships.
+struct ExtensionIconTile: View {
+    let icon: ActionIcon
+    let tint: Color
+    var size: CGFloat = SettingsDesignTokens.iconTileSize
+
+    var body: some View {
+        SettingsTileBackground(tint: tint, size: size)
+            .overlay {
+                switch icon {
+                case .text(let text):
+                    Text(String(text.trimmingCharacters(in: .whitespaces).prefix(2)))
+                        .font(.system(size: size * 0.48, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                default:
+                    ActionIconView(icon: icon, size: size * 0.58)
+                        .foregroundStyle(.white)
+                        .frame(width: size * 0.72, height: size * 0.72)
+                        .clipped()
+                }
+            }
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct SettingsTileBackground: View {
+    let tint: Color
+    let size: CGFloat
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: SettingsDesignTokens.iconTileRadius(for: size), style: .continuous)
+    }
+
+    var body: some View {
+        shape
+            .fill(
+                LinearGradient(
+                    colors: [tint.opacity(0.96), tint],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .overlay {
+                shape.fill(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.18), Color.white.opacity(0.0)],
+                        startPoint: .top,
+                        endPoint: .center
+                    )
+                )
+            }
+    }
+}
+
 // MARK: - Liquid Glass Modifiers
 
-public extension View {
-    /// Liquid Glass capsule on macOS 26+; nav pill background before that.
-    @ViewBuilder
-    func settingsGlassCapsule(tint: Color? = nil, interactive: Bool = true) -> some View {
-        if #available(macOS 26.0, *) {
-            self
-                .background(
-                    Capsule()
-                        .fill(tint ?? SettingsDesignTokens.navPillBackground)
-                )
-                .background(.ultraThinMaterial, in: .capsule)
-                .glassEffect(
-                    tint != nil
-                        ? (interactive ? .regular.tint(tint!.opacity(0.4)).interactive() : .regular.tint(tint!.opacity(0.4)))
-                        : (interactive ? .regular.interactive() : .regular),
-                    in: .capsule
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(tint != nil ? tint!.opacity(0.3) : SettingsDesignTokens.navPillBorder, lineWidth: 0.5)
-                )
+private struct SettingsGlassShapeModifier<S: InsettableShape>: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let shape: S
+    let tint: Color?
+    let interactive: Bool
+
+    func body(content: Content) -> some View {
+        let fill = tint ?? SettingsDesignTokens.navPillBackground
+        let border = tint.map { $0.opacity(0.3) } ?? SettingsDesignTokens.navPillBorder
+        if reduceTransparency {
+            content
+                .background {
+                    shape.fill(Color(nsColor: .controlBackgroundColor))
+                        .overlay {
+                            if let tint {
+                                shape.fill(tint)
+                            }
+                        }
+                }
+                .overlay(shape.strokeBorder(border, lineWidth: 0.5))
+        } else if #available(macOS 26.0, *) {
+            let base: Glass = tint.map { .regular.tint($0.opacity(0.4)) } ?? .regular
+            let glass: Glass = interactive ? base.interactive() : base
+            content
+                .background(shape.fill(fill))
+                .background(.ultraThinMaterial, in: shape)
+                .glassEffect(glass, in: shape)
+                .overlay(shape.strokeBorder(border, lineWidth: 0.5))
         } else {
-            self
-                .background(Capsule().fill(tint ?? SettingsDesignTokens.navPillBackground))
-                .overlay(Capsule().strokeBorder(tint != nil ? tint!.opacity(0.3) : SettingsDesignTokens.navPillBorder, lineWidth: 0.5))
+            content
+                .background(shape.fill(fill))
+                .overlay(shape.strokeBorder(border, lineWidth: 0.5))
         }
+    }
+}
+
+public extension View {
+    /// Liquid Glass capsule on macOS 26+; nav pill background before that; opaque under Reduce Transparency.
+    func settingsGlassCapsule(tint: Color? = nil, interactive: Bool = true) -> some View {
+        modifier(SettingsGlassShapeModifier(shape: Capsule(), tint: tint, interactive: interactive))
     }
 
     /// Circle variant of `settingsGlassCapsule`.
-    @ViewBuilder
     func settingsGlassCircle(tint: Color? = nil, interactive: Bool = true) -> some View {
-        if #available(macOS 26.0, *) {
-            self
-                .background(
-                    Circle()
-                        .fill(tint ?? SettingsDesignTokens.navPillBackground)
-                )
-                .background(.ultraThinMaterial, in: .circle)
-                .glassEffect(
-                    tint != nil
-                        ? (interactive ? .regular.tint(tint!.opacity(0.4)).interactive() : .regular.tint(tint!.opacity(0.4)))
-                        : (interactive ? .regular.interactive() : .regular),
-                    in: .circle
-                )
-                .overlay(
-                    Circle()
-                        .strokeBorder(tint != nil ? tint!.opacity(0.3) : SettingsDesignTokens.navPillBorder, lineWidth: 0.5)
-                )
-        } else {
-            self
-                .background(Circle().fill(tint ?? SettingsDesignTokens.navPillBackground))
-                .overlay(Circle().strokeBorder(tint != nil ? tint!.opacity(0.3) : SettingsDesignTokens.navPillBorder, lineWidth: 0.5))
-        }
+        modifier(SettingsGlassShapeModifier(shape: Circle(), tint: tint, interactive: interactive))
     }
 }
 

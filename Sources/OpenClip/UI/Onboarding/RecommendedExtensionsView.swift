@@ -13,10 +13,6 @@ public struct RecommendedExtensionsView: View {
         ExtensionsStoreViewModel.curatedFeaturedIDs
     }
 
-    private static var fallbackItems: [ExtensionItem] {
-        ExtensionsStoreViewModel.fallbackFeaturedItems
-    }
-
     @StateObject private var viewModel = ExtensionsStoreViewModel()
     @ObservedObject private var coordinator = ActionCoordinator.shared
 
@@ -94,7 +90,13 @@ private struct RecommendedExtensionRow: View {
     private var bareSymbolName: String {
         var icon = item.icon
         if icon.hasPrefix("symbol:") { icon = String(icon.dropFirst("symbol:".count)) }
-        return icon.isEmpty ? "puzzlepiece.extension" : icon
+        let lowered = icon.lowercased()
+        guard !icon.isEmpty
+            && !lowered.hasSuffix(".svg")
+            && !lowered.hasSuffix(".png")
+            && !icon.contains("/")
+            && !icon.contains(":") else { return "puzzlepiece.extension" }
+        return icon
     }
 
     var body: some View {
@@ -176,6 +178,9 @@ private struct RecommendedExtensionRow: View {
     private func installExtension() {
         guard let url = URL(string: item.downloadURL) else {
             installError = String(localized: "Invalid download URL.")
+            return
+        }
+        guard RemoteExtensionInstaller.shared.confirmInstall(name: item.name, packageID: item.id, downloadURL: url) else {
             return
         }
         isInstalling = true

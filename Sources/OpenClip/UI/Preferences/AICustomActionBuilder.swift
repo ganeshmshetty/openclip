@@ -371,13 +371,16 @@ public enum AICustomActionService {
     public static func validateJavaScriptSyntax(_ script: String) -> String? {
         let trimmed = script.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let context = JSContext()
-        let checkScript = "(function() {\n\(trimmed)\n})();"
-        _ = context?.evaluateScript(checkScript)
-        if let exception = context?.exception, !exception.isUndefined {
+        guard let context = JSContext() else { return nil }
+        context.setObject(trimmed, forKeyedSubscript: "__src" as NSString)
+        let result = context.evaluateScript(
+            "(function() { try { new Function(__src); return null; } catch (e) { return String(e); } })()"
+        )
+        if let exception = context.exception, !exception.isUndefined {
             return exception.toString()
         }
-        return nil
+        guard let result, !result.isNull, !result.isUndefined else { return nil }
+        return result.toString()
     }
 
     private static func defaultIcon(for kind: String) -> String {
@@ -937,8 +940,18 @@ public struct AICustomActionBuilderCard: View {
             type: actionType
         )
 
+        do {
+            try CustomActionManifestWriter.write(action: newAction)
+        } catch {
+            Log.extensions.error("Failed to write custom action manifest '\(id, privacy: .public)': \(error.localizedDescription)")
+            router.notifyError(
+                title: String(localized: "Unable to Save Changes"),
+                message: error.localizedDescription
+            )
+            return
+        }
+
         ActionCoordinator.shared.saveCustomAction(newAction)
-        _ = try? CustomActionManifestWriter.write(action: newAction)
 
         // Persist the Behavior per action id: Copy and Show share a manifest (only `replaceSelection`), so the choice would be lost.
         let deliveryPreference: ResultDeliveryPreference?
