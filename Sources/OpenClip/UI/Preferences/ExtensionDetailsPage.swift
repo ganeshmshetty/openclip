@@ -306,14 +306,6 @@ struct ExtensionDetailsPage: View {
                 .padding(.bottom, 6)
             }
 
-            if let requirements = details.requirements, hasContent(requirements) {
-                cardSection(String(localized: "Requirements")) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        requirementsRows(requirements)
-                    }
-                }
-            }
-
             if !details.subActions.isEmpty {
                 cardSection(String(localized: "Sub-actions")) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -424,53 +416,6 @@ struct ExtensionDetailsPage: View {
         .padding(.top, 12)
     }
 
-    private func metadataRow(_ label: String, value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(verbatim: label)
-                .font(.caption)
-                .foregroundStyle(SettingsDesignTokens.secondaryText)
-                .frame(width: 118, alignment: .leading)
-            Text(verbatim: value)
-                .font(.callout)
-                .foregroundStyle(SettingsDesignTokens.primaryText)
-                .textSelection(.enabled)
-            Spacer(minLength: 0)
-        }
-    }
-
-    @ViewBuilder
-    private func requirementsRows(_ requirements: ExtensionRequirements) -> some View {
-        if requirements.requiresSelection == true {
-            metadataRow(String(localized: "Input"), value: String(localized: "Requires selection"))
-        }
-        if requirements.requiresPasteTarget == true {
-            metadataRow(String(localized: "Input"), value: String(localized: "Requires paste target"))
-        }
-        if let input = requirements.input, !input.isEmpty {
-            metadataRow(String(localized: "Input"), value: input)
-        }
-        if let regex = requirements.regex, !regex.isEmpty {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(String(localized: "Regular Expression"))
-                    .font(.caption)
-                    .foregroundStyle(SettingsDesignTokens.secondaryText)
-                    .frame(width: 118, alignment: .leading)
-                Text(verbatim: regex)
-                    .font(.system(size: 11, design: .monospaced))
-                    .foregroundStyle(SettingsDesignTokens.primaryText)
-                    .textSelection(.enabled)
-                Spacer(minLength: 0)
-            }
-        }
-        if let apps = requirements.apps, !apps.isEmpty {
-            let suffix = requirements.appsMode.map { " (\($0))" } ?? ""
-            metadataRow(String(localized: "Apps"), value: apps.joined(separator: ", ") + suffix)
-        }
-        if let requiredOptions = requirements.requiredOptions, !requiredOptions.isEmpty {
-            metadataRow(String(localized: "Required Options"), value: requiredOptions.joined(separator: ", "))
-        }
-    }
-
     private func subActionRow(_ subAction: ExtensionSubAction) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
@@ -486,15 +431,6 @@ struct ExtensionDetailsPage: View {
                     .foregroundStyle(SettingsDesignTokens.tertiaryText)
             }
         }
-    }
-
-    private func hasContent(_ requirements: ExtensionRequirements) -> Bool {
-        requirements.requiresSelection == true
-            || requirements.requiresPasteTarget == true
-            || requirements.input?.isEmpty == false
-            || requirements.regex?.isEmpty == false
-            || requirements.apps?.isEmpty == false
-            || requirements.requiredOptions?.isEmpty == false
     }
 
     private func formattedDownloadCount(_ count: Int) -> String {
@@ -747,16 +683,10 @@ private struct RelatedExtensionCard: View {
         .padding(12)
         .frame(width: 200, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(SettingsDesignTokens.sectionCardBackground)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isHovering ? SettingsDesignTokens.hoveredRowBackground : Color.clear)
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(
-                    isHovering ? Color.accentColor.opacity(0.4) : SettingsDesignTokens.sectionCardBorder,
-                    lineWidth: 1
-                )
-        )
+        .contentShape(Rectangle())
         .onHover { isHovering = $0 }
         .animation(.easeInOut(duration: 0.12), value: isHovering)
     }
