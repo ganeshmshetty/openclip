@@ -29,6 +29,25 @@ public struct StoreFetchResult<Value: Sendable>: Sendable {
 
 extension StoreFetchResult: Equatable where Value: Equatable {}
 
+/// Seam for store catalog consumers (Store UI, onboarding, updates, details) so tests can
+/// inject catalogs and failures without touching the network or disk.
+public protocol ExtensionCatalogFetching: Sendable {
+    func fetchCatalog() async throws -> StoreFetchResult<StoreCatalog>
+    func cachedCatalog() async -> StoreCatalog?
+    func fetchDetails(for item: ExtensionItem, catalogBaseURL: URL?) async throws -> StoreFetchResult<ExtensionDetails>
+    func cachedDetails(forID id: String) async -> ExtensionDetails?
+}
+
+extension ExtensionCatalogFetching {
+    public func fetchDetails(for item: ExtensionItem) async throws -> StoreFetchResult<ExtensionDetails> {
+        try await fetchDetails(for: item, catalogBaseURL: nil)
+    }
+
+    public func cachedDetails(for item: ExtensionItem) async -> ExtensionDetails? {
+        await cachedDetails(forID: item.id)
+    }
+}
+
 public actor ExtensionCatalogClient {
     public static let defaultCatalogURL = URL(string: "https://ganeshmshetty.github.io/openclip-extensions/catalog.json")!
     public static let shared = ExtensionCatalogClient()
@@ -319,3 +338,5 @@ public actor ExtensionCatalogClient {
         return String(decoding: bytes, as: UTF8.self)
     }
 }
+
+extension ExtensionCatalogClient: ExtensionCatalogFetching {}

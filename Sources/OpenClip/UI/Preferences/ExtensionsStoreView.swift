@@ -49,6 +49,8 @@ public final class ExtensionsStoreViewModel: ObservableObject {
     @Published public var currentPage: Int = 1
     @Published public var totalPages: Int = 1
     @Published public var networkError: String? = nil
+    /// True when the visible catalogue came from a stale cache or an earlier load because the refresh failed.
+    @Published public var isShowingStaleData: Bool = false
 
     /// Curated featured extensions in priority order (shared with onboarding).
     public static let curatedFeaturedIDs: [String] = [
@@ -166,6 +168,24 @@ public final class ExtensionsStoreViewModel: ObservableObject {
         return windowed + remaining.prefix(minimum - windowed.count)
     }
 
+    /// The website's New showcase: the four most recently added non-featured extensions.
+    public static func newShowcase(in items: [ExtensionItem], featuredIDs: Set<String>) -> [ExtensionItem] {
+        let nonFeatured = items.enumerated().filter { !featuredIDs.contains($0.element.id.lowercased()) }
+        let sorted = nonFeatured.sorted { left, right in
+            let leftTime = left.element.addedDate?.timeIntervalSince1970 ?? 0
+            let rightTime = right.element.addedDate?.timeIntervalSince1970 ?? 0
+            if leftTime != rightTime { return leftTime > rightTime }
+            let versionOrder = (left.element.version ?? "").compare(
+                right.element.version ?? "",
+                options: [.numeric, .caseInsensitive],
+                locale: Locale(identifier: "en_US_POSIX")
+            )
+            if versionOrder != .orderedSame { return versionOrder == .orderedDescending }
+            return left.offset < right.offset
+        }
+        return Array(sorted.prefix(4).map(\.element))
+    }
+
     private struct DerivedCache {
         var featuredSection: [ExtensionItem]?
         var newDisplay: [ExtensionItem]?
@@ -208,14 +228,18 @@ public final class ExtensionsStoreViewModel: ObservableObject {
         return value
     }
 
-    /// Four showcase items: new releases first, then updates.
+    /// Four showcase items: the website's four newest non-featured additions.
     public var newSectionItems: [ExtensionItem] {
         if let cached = derived.newSection { return cached }
-        // A featured extension may also be new; keep it here so the New list stays complete.
-        var seen = Set<String>()
-        let pool = (newItems + extensions).filter { seen.insert($0.id.lowercased()).inserted }
-        let recent = Self.sorted(pool, by: .recentlyAdded, apiNewItems: newItems)
-        let value = Array(recent.prefix(4))
+        let value: [ExtensionItem]
+        if !newItems.isEmpty {
+            value = Array(newItems.prefix(4))
+        } else {
+            let featured = featuredItems.isEmpty
+                ? extensions.filter { Self.isFeatured($0) }
+                : featuredItems
+            value = Self.newShowcase(in: extensions, featuredIDs: Set(featured.map { $0.id.lowercased() }))
+        }
         derived.newSection = value
         return value
     }
@@ -308,136 +332,109 @@ public final class ExtensionsStoreViewModel: ObservableObject {
         }
     }
 
-    /// Result-set generation; responses from a superseded generation are discarded.
+    /// Requests carry a generation; results from a superseded load are discarded.
     private var generation = 0
-    /// In-flight debounced search; cancelled when the query changes again.
-    private var searchTask: Task<Void, Never>?
-    private let api: any ExtensionStoreFetching
-    /// Keystroke quiet period before a search actually fires.
-    private let debounceNanos: UInt64
-    /// Page size; onboarding raises it so one request covers the whole catalog.
-    private var pageLimit: Int = Constants.storePageLimit
+    private let catalog: any ExtensionCatalogFetching
 
-    public init(api: any ExtensionStoreFetching = ExtensionsAPIClient.shared,
-                debounceNanos: UInt64 = 250_000_000) {
-        self.api = api
-        self.debounceNanos = debounceNanos
+    public init(catalog: any ExtensionCatalogFetching = ExtensionCatalogClient.shared) {
+        self.catalog = catalog
     }
-
-    deinit { searchTask?.cancel() }
 
     public var displayedExtensions: [ExtensionItem] {
         if let cached = derived.displayed { return cached }
-        let value = Self.sorted(extensions, by: selectedSort, apiNewItems: newItems)
+        let sort: ExtensionCatalogSort?
+        switch selectedSort {
+        case .featured: sort = nil
+        case .name: sort = .name
+        case .downloads: sort = .popularity
+        case .recentlyAdded: sort = .recentlyAdded
+        }
+        let value = ExtensionCatalogQuery.search(extensions, query: searchQuery, sort: sort)
         derived.displayed = value
         return value
     }
 
-    /// Rows for the flat store list. New uses the New selection to match the website; searches use only API results.
+    /// Rows for the flat store list. New uses the New selection to match the website; searches filter locally.
     public var flatDisplayedExtensions: [ExtensionItem] {
         if let cached = derived.flatDisplayed { return cached }
-        let ordered = displayedExtensions
         let value: [ExtensionItem]
         if selectedSort == .recentlyAdded,
            searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             value = newDisplayItems
         } else {
-            value = ordered
+            value = displayedExtensions
         }
         derived.flatDisplayed = value
         return value
     }
 
-    /// Debounced, cancellable search for per-keystroke changes; called from `onChange(of: searchQuery)`.
-    public func queryDidChange() {
-        // Sorting is not a filter, so search results keep the chosen order.
-        searchTask?.cancel()
-        searchTask = Task { [weak self] in
-            guard let self else { return }
-            try? await Task.sleep(nanoseconds: self.debounceNanos)
-            guard !Task.isCancelled else { return }
-            await self.resetAndFetch(limit: self.pageLimit, keepPrevious: true)
-        }
+    /// Local search only; typing never performs network work.
+    public func queryDidChange() {}
+
+    /// The whole catalogue is fetched at once, so pagination is a no-op kept for call sites.
+    public func fetchNextPage(isReset: Bool = false, ignoreCache: Bool = false) async {
+        guard isReset else { return }
+        await loadCatalog(keepPrevious: true)
     }
 
-    public func fetchNextPage(isReset: Bool = false, ignoreCache: Bool = false) async {
-        let gen = generation
-        guard !isLoading || isReset, currentPage <= totalPages else { return }
-        isLoading = true
+    public func resetAndFetch(limit: Int = Constants.storePageLimit, keepPrevious: Bool = false, ignoreCache: Bool = false) async {
+        await loadCatalog(keepPrevious: keepPrevious)
+    }
 
-        do {
-            let response = try await api.fetchExtensions(query: searchQuery, page: currentPage, limit: pageLimit, ignoreCache: ignoreCache)
-            // Superseded mid-flight: touch nothing, not even `isLoading`, which belongs to the newer generation.
+    /// Loads the full catalogue from the catalog client (cached copy first, then conditional GET).
+    public func loadAll(limit: Int = Constants.storeFullCatalogLimit, keepPrevious: Bool = false, ignoreCache: Bool = false) async {
+        await loadCatalog(keepPrevious: keepPrevious)
+    }
+
+    /// Manual refresh: bypasses the in-memory shortcut and performs a conditional GET.
+    public func refreshCatalog() async {
+        await loadCatalog(keepPrevious: true)
+    }
+
+    private func loadCatalog(keepPrevious: Bool) async {
+        guard !isLoading else { return }
+        generation += 1
+        let gen = generation
+        currentPage = 1
+        totalPages = 1
+        isLoading = true
+        if extensions.isEmpty, let cached = await catalog.cachedCatalog() {
             guard gen == generation else { return }
+            apply(cached)
+        }
+        do {
+            let result = try await catalog.fetchCatalog()
+            guard gen == generation else { return }
+            apply(result.value)
             networkError = nil
-            if let featured = response.featured, !featured.isEmpty {
-                featuredItems = featured
-            }
-            if let new = response.new, !new.isEmpty {
-                newItems = new
-            }
-            if isReset {
-                extensions = response.extensions
-            } else {
-                extensions.append(contentsOf: response.extensions)
-            }
-            totalPages = response.totalPages
-            currentPage += 1
+            isShowingStaleData = result.source == .staleCache
             isLoading = false
         } catch is CancellationError {
             guard gen == generation else { return }
             isLoading = false
         } catch {
             guard gen == generation else { return }
-            Log.extensions.warning("Failed to fetch extension store page \(self.currentPage) for query '\(self.searchQuery)'")
-            if isReset && extensions.isEmpty {
-                networkError = error.localizedDescription
-                extensions = []
+            Log.extensions.warning("Failed to load extension catalog: \(error.localizedDescription, privacy: .public)")
+            networkError = error.localizedDescription
+            if !extensions.isEmpty {
+                isShowingStaleData = true
             }
             isLoading = false
         }
     }
 
-    public func resetAndFetch(limit: Int = Constants.storePageLimit, keepPrevious: Bool = false, ignoreCache: Bool = false) async {
-        // Bump first so in-flight requests from the previous generation can't append rows or hold the loading flag.
-        generation += 1
-        pageLimit = limit
-        currentPage = 1
-        totalPages = 1
-        if !keepPrevious {
-            extensions = []
-            networkError = nil
+    private func apply(_ catalog: StoreCatalog) {
+        let byID = Dictionary(catalog.extensions.map { ($0.id.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<String>()
+        let featured = catalog.featured.compactMap { id -> ExtensionItem? in
+            let key = id.lowercased()
+            guard seen.insert(key).inserted else { return nil }
+            return byID[key]
         }
-        isLoading = true
-        await fetchNextPage(isReset: true, ignoreCache: ignoreCache)
-    }
-
-    /// Loads the whole catalogue, paging until no pages remain, so sorting and counts cover the full set.
-    public func loadAll(limit: Int = Constants.storeFullCatalogLimit, keepPrevious: Bool = false, ignoreCache: Bool = false) async {
-        generation += 1
-        let gen = generation
-        pageLimit = limit
-        currentPage = 1
-        totalPages = 1
-        if !keepPrevious {
-            extensions = []
-            networkError = nil
-        }
-        isLoading = true
-        await fetchNextPage(isReset: true, ignoreCache: ignoreCache)
-        // Keep requesting until past the last page; bail if a newer search or reset superseded this load.
-        while gen == generation, currentPage <= totalPages, !Task.isCancelled {
-            let before = currentPage
-            await fetchNextPage(ignoreCache: ignoreCache)
-            if currentPage == before { break } // no progress (error / superseded): stop
-        }
-        if gen == generation { isLoading = false }
-    }
-
-    /// Manual refresh: clears cached responses and reloads from the network.
-    public func refreshCatalog() async {
-        await api.invalidateCache()
-        await loadAll(limit: max(pageLimit, Constants.storeFullCatalogLimit), keepPrevious: false, ignoreCache: true)
+        let featuredIDs = Set(catalog.featured.map { $0.lowercased() })
+        featuredItems = featured
+        newItems = Self.newShowcase(in: catalog.extensions, featuredIDs: featuredIDs)
+        extensions = catalog.extensions
     }
 }
 
@@ -506,6 +503,9 @@ public struct ExtensionStoreView: View {
 
     private var storeContent: some View {
         VStack(spacing: 0) {
+            if !viewModel.extensions.isEmpty && (viewModel.isShowingStaleData || viewModel.networkError != nil) {
+                staleBanner
+            }
             if viewModel.extensions.isEmpty && viewModel.isLoading {
                 skeletonList
             } else if viewModel.extensions.isEmpty && viewModel.networkError != nil {
@@ -528,6 +528,27 @@ public struct ExtensionStoreView: View {
                 flatStoreContent
             }
         }
+    }
+
+    private var staleBanner: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.orange)
+            Text(String(localized: "Unable to Connect to Store"))
+                .font(.caption)
+                .foregroundStyle(SettingsDesignTokens.secondaryText)
+            Spacer(minLength: 8)
+            Button(String(localized: "Try Again")) {
+                Task { await viewModel.refreshCatalog() }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .disabled(viewModel.isLoading)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 7)
+        .background(Color.orange.opacity(0.10))
     }
 
     private var offlineStateView: some View {

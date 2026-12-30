@@ -580,7 +580,8 @@ final class ExtensionManagerTrustTests: XCTestCase {
                 icon: "",
                 downloadCount: 0,
                 downloadURL: "https://getopenclip.app/packages/one.zip",
-                version: "2.0.0"
+                version: "2.0.0",
+                sha256: "hash-one"
             ),
             ExtensionItem(
                 id: "com.t.two",
@@ -590,29 +591,25 @@ final class ExtensionManagerTrustTests: XCTestCase {
                 icon: "",
                 downloadCount: 0,
                 downloadURL: "https://getopenclip.app/packages/two.zip",
-                version: "2.1.0"
+                version: "2.1.0",
+                sha256: "hash-two"
             )
         ]
+        let catalog = StoreCatalog(generatedAt: "2026-01-01T00:00:00Z", extensions: storeItems)
         var fetchCalls = 0
-        var fetchLimits: [Int] = []
         var installedPackages: [String] = []
+        var installedHashes: [String?] = []
         let manager = ExtensionUpdateManager(
             settings: MemorySettingsStore(),
             appVersionProvider: { "9.0.0" },
             extensionsDirectory: { self.tempDir },
-            fetchPage: { page, limit in
+            fetchCatalog: {
                 fetchCalls += 1
-                fetchLimits.append(limit)
-                guard page == 1 else { return nil }
-                return ExtensionsPageResponse(
-                    extensions: storeItems,
-                    page: 1,
-                    totalPages: 1,
-                    totalCount: storeItems.count
-                )
+                return catalog
             },
-            installRemote: { _, packageID in
+            installRemote: { _, packageID, expectedSHA256 in
                 installedPackages.append(packageID)
+                installedHashes.append(expectedSHA256)
                 return []
             }
         )
@@ -625,9 +622,9 @@ final class ExtensionManagerTrustTests: XCTestCase {
         let result = await manager.updateAll()
         XCTAssertEqual(result.succeeded, ["com.t.one", "com.t.two"])
         XCTAssertEqual(installedPackages, ["com.t.one", "com.t.two"])
-        // Two per-package store lookups plus one final checkForUpdates refresh — not one refresh per package.
+        XCTAssertEqual(installedHashes, ["hash-one", "hash-two"])
+        // Two per-package catalog lookups plus one final checkForUpdates refresh — not one refresh per package.
         XCTAssertEqual(fetchCalls - afterInitialCheck, 3)
-        XCTAssertEqual(fetchLimits, Array(repeating: Constants.storeFullCatalogLimit, count: fetchCalls))
     }
 
     @MainActor
@@ -656,11 +653,10 @@ final class ExtensionManagerTrustTests: XCTestCase {
             settings: MemorySettingsStore(),
             appVersionProvider: { "9.0.0" },
             extensionsDirectory: { self.tempDir },
-            fetchPage: { page, _ in
-                guard page == 1 else { return nil }
-                return ExtensionsPageResponse(extensions: [item], page: 1, totalPages: 1, totalCount: 1)
+            fetchCatalog: {
+                StoreCatalog(generatedAt: "2026-01-01T00:00:00Z", extensions: [item])
             },
-            installRemote: { _, _ in [] }
+            installRemote: { _, _, _ in [] }
         )
 
         await manager.checkForUpdates()

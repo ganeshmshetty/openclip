@@ -109,6 +109,42 @@ final class RemoteExtensionInstallerTests: XCTestCase {
         wait(for: [hop2Expectation], timeout: 1.0)
     }
 
+
+    func testSHA256MatchesKnownDigestAndChecksumVerification() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openclip-checksum-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("package.zip")
+        try Data("hello".utf8).write(to: file)
+
+        let expected = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        XCTAssertEqual(try RemoteExtensionInstaller.sha256Hex(fileAt: file), expected)
+        XCTAssertNoThrow(try RemoteExtensionInstaller.verifyChecksum(fileAt: file, expectedSHA256: expected))
+        XCTAssertNoThrow(try RemoteExtensionInstaller.verifyChecksum(fileAt: file, expectedSHA256: "  " + expected.uppercased() + "\n"))
+        XCTAssertNoThrow(try RemoteExtensionInstaller.verifyChecksum(fileAt: file, expectedSHA256: nil))
+        XCTAssertNoThrow(try RemoteExtensionInstaller.verifyChecksum(fileAt: file, expectedSHA256: ""))
+    }
+
+    func testChecksumMismatchIsRejectedWithClearError() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("openclip-checksum-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("package.zip")
+        try Data("tampered".utf8).write(to: file)
+
+        XCTAssertThrowsError(try RemoteExtensionInstaller.verifyChecksum(
+            fileAt: file,
+            expectedSHA256: "0000000000000000000000000000000000000000000000000000000000000000"
+        )) { error in
+            let nsError = error as NSError
+            XCTAssertEqual(nsError.domain, "RemoteExtensionInstaller")
+            XCTAssertEqual(nsError.code, 422)
+            XCTAssertEqual(nsError.localizedDescription, String(localized: "The downloaded extension failed checksum verification and was not installed."))
+        }
+    }
+
     @MainActor
     func testConfirmInstallUsesPromptHandlerAndFormatsAlert() {
         var capturedTitle: String?

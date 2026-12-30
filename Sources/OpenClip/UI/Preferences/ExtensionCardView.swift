@@ -22,6 +22,7 @@ struct ExtensionCardView: View {
     @State private var isUninstalling = false
     @State private var isUpdating = false
     @State private var installError: String? = nil
+    @State private var isShowingDetails = false
 
     /// SF Symbol name when the icon is one (bare or `symbol:`-prefixed); nil for file or remote references.
     private var bareSymbolName: String? {
@@ -144,6 +145,18 @@ struct ExtensionCardView: View {
             Spacer(minLength: 12)
 
             HStack(spacing: 8) {
+                Button {
+                    isShowingDetails = true
+                } label: {
+                    Label(String(localized: "Details"), systemImage: "info.circle")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(SettingsDesignTokens.secondaryText)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(String(localized: "Details"))
+                .accessibilityLabel(String(localized: "Details"))
+
                 if hasUpdate {
                     if #available(macOS 26.0, *) {
                         Button(action: {
@@ -209,6 +222,9 @@ struct ExtensionCardView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .contentShape(Rectangle())
+        .sheet(isPresented: $isShowingDetails) {
+            ExtensionDetailsSheet(item: item)
+        }
     }
 
     private func performInstall() {
@@ -227,7 +243,11 @@ struct ExtensionCardView: View {
             let startTime = Date()
             do {
                 ExtensionManager.shared.prepareInstall(source: "store", packageID: item.id)
-                _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(url, extensionID: item.id)
+                _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(
+                    url,
+                    extensionID: item.id,
+                    expectedSHA256: item.sha256
+                )
                 await ExtensionUpdateManager.shared.checkForUpdates()
             } catch {
                 installError = error.localizedDescription

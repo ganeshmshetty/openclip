@@ -183,7 +183,11 @@ private struct RecommendedExtensionRow: View {
         Task {
             do {
                 ExtensionManager.shared.prepareInstall(source: "store", packageID: item.id)
-                _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(url, extensionID: item.id)
+                _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(
+                    url,
+                    extensionID: item.id,
+                    expectedSHA256: item.sha256
+                )
                 await ExtensionUpdateManager.shared.checkForUpdates()
                 NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
             } catch {

@@ -154,6 +154,7 @@
 		48DD52F46D1DAB24AEA564DD /* CaptureTextController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 209F66003D90058DCFD74DF9 /* CaptureTextController.swift */; };
 		48E13E6683E70A84BFFD52D4 /* RelevanceProviding.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4EE0D2C6FF196DA2CFCF327 /* RelevanceProviding.swift */; };
 		49C06EBA5B3FD035E51BA83A /* PasteAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 301F027F5438EEDF87A6645B /* PasteAction.swift */; };
+		4A9254796D255F1FF3399E94 /* ExtensionDetailsViewModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8651F647BF7F4A5FBF64F96E /* ExtensionDetailsViewModelTests.swift */; };
 		4AB80D47D3E30B72061B9910 /* CutAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56934780251D06C70C9D3172 /* CutAction.swift */; };
 		4B02DF82BA5A3B961C1BE2C5 /* GeneralTabView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7F63399A1C7D78E9E1667DF /* GeneralTabView.swift */; };
 		4C093E8147C7BB9AB7BEA56A /* BrowserDetector.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD5BFC0CF295E615C2535C32 /* BrowserDetector.swift */; };
@@ -320,6 +321,7 @@
 		9582FE0FF3EC9B0A9756B790 /* DefaultActionFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = E74EC58C6E636CC1388565D9 /* DefaultActionFactory.swift */; };
 		96B4BA42F7457E3C0712C65C /* StoreCatalogModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C249F7B81C7757136A2238C /* StoreCatalogModelsTests.swift */; };
 		97D3FA3863ADD2F4448AED27 /* PopupModeStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8EDDA09802E7A5003EB62A0 /* PopupModeStoreTests.swift */; };
+		98896AFA99DC30FA6FB5BFA7 /* ExtensionDetailsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB8DF88B5E34076631DE0079 /* ExtensionDetailsSheet.swift */; };
 		9917D2C8CCBC034E3C98BFF4 /* JSNativeFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7726769286BF1C3870E0A003 /* JSNativeFetch.swift */; };
 		998433DC4517993AD4624ECF /* ActionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00D644F2046169A3D911104F /* ActionCoordinator.swift */; };
 		998C035B69CC6C290A1403CE /* CalendarAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D770B00EA584CD6DC259086 /* CalendarAction.swift */; };
@@ -850,6 +852,7 @@
 		842374852607342FFC468020 /* PopupGesturePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupGesturePolicy.swift; sourceTree = "<group>"; };
 		843B284D25AD62298BFCBCD8 /* AddApplicationPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddApplicationPage.swift; sourceTree = "<group>"; };
 		85CB0D7F545A74562723950E /* RevealInFinderAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RevealInFinderAction.swift; sourceTree = "<group>"; };
+		8651F647BF7F4A5FBF64F96E /* ExtensionDetailsViewModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionDetailsViewModelTests.swift; sourceTree = "<group>"; };
 		867F5FE32483EEF1ED7B18D1 /* DebugLogEntryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugLogEntryTests.swift; sourceTree = "<group>"; };
 		86C9A6B8F1602DED59E0237E /* InstalledAppsScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstalledAppsScanner.swift; sourceTree = "<group>"; };
 		871B6048B7968E61FCB53537 /* OpenClipApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenClipApp.swift; sourceTree = "<group>"; };
@@ -1087,6 +1090,7 @@
 		FA835B908357A21817A654BF /* ExtensionLocalizationJSHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionLocalizationJSHostTests.swift; sourceTree = "<group>"; };
 		FADAC40972B146605441712F /* ExtensionUpdatePlannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionUpdatePlannerTests.swift; sourceTree = "<group>"; };
 		FB18BA145C0EA58C73A85B8A /* ResultMarkdownBody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResultMarkdownBody.swift; sourceTree = "<group>"; };
+		FB8DF88B5E34076631DE0079 /* ExtensionDetailsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionDetailsSheet.swift; sourceTree = "<group>"; };
 		FB8E693598E421C204E409DD /* WordCompletionProviding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordCompletionProviding.swift; sourceTree = "<group>"; };
 		FD745BEE3016BC493B5D9B8F /* ExtensionTrustGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionTrustGate.swift; sourceTree = "<group>"; };
 		FD8C171B895C0045AA47F94B /* ContextualPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextualPolicyTests.swift; sourceTree = "<group>"; };
@@ -1692,6 +1696,7 @@
 				5632DBA8086544C5074C0309 /* CustomizePage.swift */,
 				80A25D958607B4FB8785FB48 /* DynamicOptionRowView.swift */,
 				8ADB336B80C0380A45B5042F /* ExtensionCardView.swift */,
+				FB8DF88B5E34076631DE0079 /* ExtensionDetailsSheet.swift */,
 				B089BADD4537CE2BF5489A37 /* ExtensionInstallPanel.swift */,
 				EB0FCD0F9D893D036736EA4C /* ExtensionPackagePage.swift */,
 				171CC0405F553E737A32C250 /* ExtensionsStoreView.swift */,
@@ -1911,6 +1916,7 @@
 				DF6149D3EFD0E46A9BCECFB4 /* DoubleTapModifierStateMachineTests.swift */,
 				30E604CD3EB01E0A75FBA59C /* ExtensionCatalogClientTests.swift */,
 				CE4A39D207F037CF249A2E45 /* ExtensionCatalogQueryTests.swift */,
+				8651F647BF7F4A5FBF64F96E /* ExtensionDetailsViewModelTests.swift */,
 				FA835B908357A21817A654BF /* ExtensionLocalizationJSHostTests.swift */,
 				0696743CCF8DA5C9A3E9A5CC /* ExtensionLocalizationTests.swift */,
 				D33B3004A90DD3BE1E64DD30 /* ExtensionManagerTests.swift */,
@@ -2277,6 +2283,7 @@
 				3BB98B6DD026131EF4FF5F64 /* DoubleTapModifierStateMachineTests.swift in Sources */,
 				BAE97F46F7ADE341D4B5CD1F /* ExtensionCatalogClientTests.swift in Sources */,
 				540301DD72EE04FDDDBD2A63 /* ExtensionCatalogQueryTests.swift in Sources */,
+				4A9254796D255F1FF3399E94 /* ExtensionDetailsViewModelTests.swift in Sources */,
 				6F4B00535DBCFD8F2F50A7F6 /* ExtensionLocalizationJSHostTests.swift in Sources */,
 				ABB55D6E170A9F4706C28F3B /* ExtensionLocalizationTests.swift in Sources */,
 				B4F498590B58B62BA693B72C /* ExtensionManagerTests.swift in Sources */,
@@ -2589,6 +2596,7 @@
 				4EC0F0372E7C89C83244FC45 /* DynamicOptionRowView.swift in Sources */,
 				A66B18217019AD923D439C3E /* ExplicitSelectionTrigger.swift in Sources */,
 				CD5229C8D915490717880715 /* ExtensionCardView.swift in Sources */,
+				98896AFA99DC30FA6FB5BFA7 /* ExtensionDetailsSheet.swift in Sources */,
 				8338B9836EE4705E1F77FABF /* ExtensionInstallPanel.swift in Sources */,
 				3856A40C6EF48A440A8AF884 /* ExtensionPackagePage.swift in Sources */,
 				C0E71AC2BEA935E486797943 /* ExtensionUpdateManager.swift in Sources */,
