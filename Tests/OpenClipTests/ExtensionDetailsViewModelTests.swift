@@ -1,8 +1,8 @@
 // ExtensionDetailsViewModelTests.swift
 // OpenClipTests
 //
-// Covers the in-app extension details sheet model: cached-first loading, success, error and retry,
-// plus localization coverage for the details/sheet strings.
+// Covers the in-app extension details page model: cached-first loading, success, error and retry,
+// plus localization coverage for the details page strings.
 import XCTest
 @testable import Core
 @testable import OpenClip

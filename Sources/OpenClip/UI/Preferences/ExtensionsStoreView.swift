@@ -452,6 +452,7 @@ public struct ExtensionStoreView: View {
     @ObservedObject var viewModel: ExtensionsStoreViewModel
     @ObservedObject private var coordinator = ActionCoordinator.shared
     @ObservedObject private var updateManager = ExtensionUpdateManager.shared
+    @ObservedObject private var router = SettingsRouter.shared
 
     public init(viewModel: ExtensionsStoreViewModel) {
         self.viewModel = viewModel
@@ -697,7 +698,8 @@ public struct ExtensionStoreView: View {
             item: ext,
             isFeatured: viewModel.isFeatured(ext),
             isInstalled: isInstalled(ext, in: installedIDs),
-            hasUpdate: hasUpdate(ext, installedIDs: installedIDs, updatableIDs: updatableIDs)
+            hasUpdate: hasUpdate(ext, installedIDs: installedIDs, updatableIDs: updatableIDs),
+            onOpenDetails: { router.push(.storeExtension(id: ext.id)) }
         )
         .onAppear {
             if viewModel.shouldTriggerSectionedPagination(for: ext.id) {
@@ -740,7 +742,8 @@ public struct ExtensionStoreView: View {
                         item: ext,
                         isFeatured: viewModel.isFeatured(ext),
                         isInstalled: isInstalled(ext, in: installedIDs),
-                        hasUpdate: hasUpdate(ext, installedIDs: installedIDs, updatableIDs: updatableIDs)
+                        hasUpdate: hasUpdate(ext, installedIDs: installedIDs, updatableIDs: updatableIDs),
+                        onOpenDetails: { router.push(.storeExtension(id: ext.id)) }
                     )
                     .onAppear {
                         if viewModel.shouldTriggerFlatPagination(for: ext.id) {
