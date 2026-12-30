@@ -450,6 +450,7 @@ struct KeyboardShortcutHintBadge: View {
     let digit: Int
     let scale: CGFloat
     let isHovered: Bool
+    let hoverForeground: Color
     let colorScheme: ColorScheme
 
     var body: some View {
@@ -457,7 +458,7 @@ struct KeyboardShortcutHintBadge: View {
             .font(.system(size: 8.5 * scale, weight: .semibold, design: .rounded).monospacedDigit())
             .foregroundColor(
                 isHovered
-                    ? Color.white.opacity(0.92)
+                    ? hoverForeground.opacity(0.92)
                     : (colorScheme == .dark ? Color.white.opacity(0.68) : Color.black.opacity(0.58))
             )
             .padding(.top, 2.5 * scale)

@@ -119,10 +119,14 @@ struct ToastView: View {
                #available(macOS 26.0, *),
                !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
                 content
-                    .background(
-                        NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
-                    )
                     .clipShape(shape)
+                    .background(
+                        NativeGlassBackground(
+                            cornerRadius: cornerRadius,
+                            colorScheme: effectiveColorScheme,
+                            style: .clear
+                        )
+                    )
                     .overlay(
                         NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
                     )

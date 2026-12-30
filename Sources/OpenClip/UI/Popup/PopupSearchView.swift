@@ -337,56 +337,15 @@ public struct PopupSearchView: View {
         ))
     }
 
-    private var searchPaletteGlassTint: Color {
-        colorScheme == .dark ? Color.black.opacity(0.18) : Color.white.opacity(0.24)
-    }
-
-    private var usesUnifiedSwiftUIGlass: Bool {
-        if #available(macOS 26.0, *) {
-            return effectiveTheme == "glass" && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        }
-        return false
-    }
-
-    @ViewBuilder
-    private func paletteCardChrome<Content: View>(_ card: Content, cornerRadius: CGFloat) -> some View {
-        if #available(macOS 26.0, *), usesUnifiedSwiftUIGlass {
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            card
-                .clipShape(shape)
-                .glassEffect(.regular.tint(searchPaletteGlassTint), in: shape)
-                .overlay(
-                    NativeGlassBorder(
-                        cornerRadius: cornerRadius,
-                        colorScheme: colorScheme,
-                        sideHighlightOpacity: colorScheme == .dark ? 0.58 : 0.82
-                    )
-                )
-        } else {
-            card.popupCardChrome(cornerRadius: cornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
-        }
-    }
-
-    @ViewBuilder
     private var paletteStack: some View {
-        let cards = VStack(spacing: islandGap) {
-            paletteCardChrome(
-                searchFieldRow.frame(width: cardWidth, height: headerHeight),
-                cornerRadius: headerCornerRadius
-            )
+        VStack(spacing: islandGap) {
+            searchFieldRow
+                .frame(width: cardWidth, height: headerHeight)
+                .popupCardChrome(cornerRadius: headerCornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
 
-            paletteCardChrome(
-                resultsList.frame(width: cardWidth, height: resultsCardHeight),
-                cornerRadius: cardCornerRadius
-            )
-        }
-
-        if #available(macOS 26.0, *), usesUnifiedSwiftUIGlass {
-            GlassEffectContainer(spacing: 0) {
-                cards
-            }
-        } else {
-            cards
+            resultsList
+                .frame(width: cardWidth, height: resultsCardHeight)
+                .popupCardChrome(cornerRadius: cardCornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
         }
     }
 
@@ -573,14 +532,6 @@ public struct PopupSearchView: View {
         }
         .padding(.horizontal, 15 * windowScale)
         .frame(height: headerHeight)
-        .shadow(
-            color: effectiveTheme == "glass"
-                ? (colorScheme == .dark ? Color.black : Color.white).opacity(0.25)
-                : .clear,
-            radius: 1.5,
-            x: 0,
-            y: 0.5
-        )
         .overlay {
             VStack(spacing: 0) {
                 searchHeaderDragStrip

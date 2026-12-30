@@ -8,6 +8,7 @@
 //   "popupTheme": category. Legacy "system"/"light"/"dark" values mean classic.
 //   "popupThemeColor": appearance, shared by all categories.
 import SwiftUI
+import Core
 
 enum PopupThemeModel {
     enum Category: String {
@@ -31,6 +32,12 @@ enum PopupThemeModel {
     static var supportsLiquidGlass: Bool {
         if #available(macOS 26.0, *) { return true }
         return false
+    }
+
+    /// Non-key floating panels only force active glass appearance for the Glass theme;
+    /// other themes leave their window appearance to AppKit.
+    nonisolated static var glassThemeForcesKeyAppearance: Bool {
+        category(fromStored: DefaultSettingsStore.shared.get(SettingKey.popupTheme)) == .glass
     }
 
     static func effectiveTheme(
@@ -74,9 +81,18 @@ enum PopupThemeModel {
         }
     }
 
-    /// Slightly softened accent for the popup action bars.
-    static var barHoverFill: Color {
-        Color(nsColor: NSColor.controlAccentColor.blended(withFraction: 0.08, of: .white) ?? .controlAccentColor)
+    /// Softened accent hover fill: solid on classic themes, translucent over frosted/glass glass.
+    static func barHoverFill(for effectiveTheme: String) -> Color {
+        let accent = Color(nsColor: NSColor.controlAccentColor.blended(withFraction: 0.08, of: .white) ?? .controlAccentColor)
+        return isTranslucent(effectiveTheme) ? accent.opacity(0.55) : accent
+    }
+
+    /// Hovered bar content: white over the solid accent or dark glass; dark over light translucent pills.
+    static func barHoverForeground(for effectiveTheme: String, colorScheme: ColorScheme) -> Color {
+        if isTranslucent(effectiveTheme), colorScheme == .light {
+            return Color.black.opacity(0.88)
+        }
+        return .white
     }
 
     /// The secondary foreground color (hints, badges) for the given effective theme token.
@@ -342,12 +358,18 @@ public struct PopupCardChromeModifier: ViewModifier {
             if inWindowGlass {
                 content
                     .clipShape(shape)
-                    .glassEffect(.regular, in: shape)
+                    .glassEffect(.clear, in: shape)
                     .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
             } else {
                 content
-                    .background(NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
                     .clipShape(shape)
+                    .background(
+                        NativeGlassBackground(
+                            cornerRadius: cornerRadius,
+                            colorScheme: colorScheme,
+                            style: .clear
+                        )
+                    )
                     .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
             }
         } else if PopupThemeModel.isTranslucent(effectiveTheme) && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {

@@ -910,7 +910,7 @@ public struct PopupView: View {
             // Command glyph sits outside the paged actions, so it stays at the far right on every page.
             if showSearchAllActions {
                 let isHovered = hoveredTarget == .search
-                let affordanceForeground: Color = isHovered ? .white : PopupThemeModel.restForeground(for: effectiveTheme)
+                let affordanceForeground: Color = isHovered ? PopupThemeModel.barHoverForeground(for: effectiveTheme, colorScheme: effectiveColorScheme) : PopupThemeModel.restForeground(for: effectiveTheme)
                 Button {
                     let frame = hoverFrames[.search]
                     onEnterSearch(frame)
@@ -919,7 +919,7 @@ public struct PopupView: View {
                         .font(.system(size: 15 * scale, weight: .regular))
                         .foregroundColor(affordanceForeground)
                         .frame(width: buttonWidth, height: barButtonHeight)
-                        .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, trailingEdge: true, isHovered: isHovered, namespace: hoverHighlightNamespace)
+                        .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill(for: effectiveTheme) : .clear, scale: scale, trailingEdge: true, isHovered: isHovered, namespace: hoverHighlightNamespace)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Search all actions")
@@ -970,12 +970,12 @@ public struct PopupView: View {
                 .font(.system(size: 15 * scale, weight: .regular))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .foregroundColor(isHovered ? .white : restForeground)
+                .foregroundColor(isHovered ? PopupThemeModel.barHoverForeground(for: effectiveTheme, colorScheme: effectiveColorScheme) : restForeground)
                 .frame(maxWidth: 177 * scale)
                 .padding(.horizontal, 12.5 * scale)
                 .offset(x: highlightInsets.contentOffset * scale)
                 .frame(minWidth: buttonWidth, minHeight: barButtonHeight)
-                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, isText: true, trailingEdge: index == cachedCompletions.count - 1, isHovered: isHovered, namespace: hoverHighlightNamespace)
+                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill(for: effectiveTheme) : .clear, scale: scale, isText: true, trailingEdge: index == cachedCompletions.count - 1, isHovered: isHovered, namespace: hoverHighlightNamespace)
                 .overlay(alignment: .topTrailing) {
                     if !isStatic,
                        modeStore.keyboardNavigation.isActive,
@@ -986,6 +986,7 @@ public struct PopupView: View {
                             digit: index + 1,
                             scale: scale,
                             isHovered: isHovered,
+                            hoverForeground: PopupThemeModel.barHoverForeground(for: effectiveTheme, colorScheme: effectiveColorScheme),
                             colorScheme: effectiveColorScheme
                         )
                     }
@@ -1011,7 +1012,7 @@ public struct PopupView: View {
                 return Color.clear
             }
             if isHovered {
-                return PopupThemeModel.barHoverFill
+                return PopupThemeModel.barHoverFill(for: effectiveTheme)
             } else if isActiveParent {
                 return effectiveColorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
             } else {
@@ -1019,7 +1020,9 @@ public struct PopupView: View {
             }
         }()
 
-        let foregroundColor: Color = (isHovered && !action.chrome.displayOnly) ? .white : restForeground
+        let foregroundColor: Color = (isHovered && !action.chrome.displayOnly)
+            ? PopupThemeModel.barHoverForeground(for: effectiveTheme, colorScheme: effectiveColorScheme)
+            : restForeground
 
         let isGroup = action.gesturePolicy.singleClick == .openSubActions || action.chrome.launchesAI
         let subBarAbove = modeStore.subBarAbove
@@ -1081,6 +1084,7 @@ public struct PopupView: View {
                     digit: shortcutDigit,
                     scale: scale,
                     isHovered: isHovered,
+                    hoverForeground: PopupThemeModel.barHoverForeground(for: effectiveTheme, colorScheme: effectiveColorScheme),
                     colorScheme: effectiveColorScheme
                 )
             }
@@ -1216,9 +1220,9 @@ public struct PopupView: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 14 * scale, weight: .medium))
-                .foregroundColor(isHovered ? .white : PopupThemeModel.restForeground(for: effectiveTheme))
+                .foregroundColor(isHovered ? PopupThemeModel.barHoverForeground(for: effectiveTheme, colorScheme: effectiveColorScheme) : PopupThemeModel.restForeground(for: effectiveTheme))
                 .frame(width: chevronWidth, height: barButtonHeight)
-                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, leadingEdge: systemImage == "chevron.up" || systemImage == "chevron.down", trailingEdge: !showSearchAllActions && (systemImage == "chevron.right" || (systemImage == "chevron.left" && !hasRightChevron)), isHovered: isHovered, namespace: hoverHighlightNamespace)
+                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill(for: effectiveTheme) : .clear, scale: scale, leadingEdge: systemImage == "chevron.up" || systemImage == "chevron.down", trailingEdge: !showSearchAllActions && (systemImage == "chevron.right" || (systemImage == "chevron.left" && !hasRightChevron)), isHovered: isHovered, namespace: hoverHighlightNamespace)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

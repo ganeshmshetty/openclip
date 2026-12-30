@@ -31,4 +31,6 @@ public class ToastPanel: NSPanel {
 
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
+
+    @objc nonisolated public var hasKeyAppearance: Bool { PopupThemeModel.glassThemeForcesKeyAppearance }
 }
