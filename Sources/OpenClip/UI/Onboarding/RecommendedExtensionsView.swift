@@ -67,7 +67,7 @@ public struct RecommendedExtensionsView: View {
             }
         }
         .task {
-            await viewModel.loadAll(limit: Constants.storeFullCatalogLimit)
+            await viewModel.loadAll()
         }
     }
 }
@@ -186,7 +186,8 @@ private struct RecommendedExtensionRow: View {
                 _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(
                     url,
                     extensionID: item.id,
-                    expectedSHA256: item.sha256
+                    expectedSHA256: item.sha256,
+                    requireChecksum: true
                 )
                 await ExtensionUpdateManager.shared.checkForUpdates()
                 NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)

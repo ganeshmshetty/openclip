@@ -19,29 +19,29 @@ public enum ExtensionCatalogError: Error, LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .unsupportedSchemaVersion(let found, let supported):
-            return "Unsupported extension store schema version \(found) (supported: \(supported))."
+            return String(localized: "Unsupported extension store schema version \(found) (supported: \(supported)).")
         case .emptyCatalog:
-            return "The extension catalog is empty."
+            return String(localized: "The extension catalog is empty.")
         case .missingDetailsPath(let id):
-            return "Extension \(id) has no details path in the catalog."
+            return String(localized: "Extension \(id) has no details path in the catalog.")
         case .invalidDetailsPath(let id, let path):
-            return "Extension \(id) has an invalid details path: \(path)."
+            return String(localized: "Extension \(id) has an invalid details path: \(path).")
         case .httpStatus(let code, let url):
             if let url {
-                return "Extension store request failed with HTTP \(code) for \(url.absoluteString)."
+                return String(localized: "Extension store request failed with HTTP \(code) for \(url.absoluteString).")
             }
-            return "Extension store request failed with HTTP \(code)."
+            return String(localized: "Extension store request failed with HTTP \(code).")
         case .invalidCatalog(let reason):
-            return "The extension catalog could not be decoded: \(reason)"
+            return String(localized: "The extension catalog could not be decoded: \(reason)")
         case .invalidDetails(let id, let reason):
-            return "Details for extension \(id) could not be decoded: \(reason)"
+            return String(localized: "Details for extension \(id) could not be decoded: \(reason)")
         case .cacheUnavailable(let reason):
-            return "Cached extension store data is unavailable: \(reason)"
+            return String(localized: "Cached extension store data is unavailable: \(reason)")
         case .networkFailure(let url, let reason):
             if let url {
-                return "Extension store request failed for \(url.absoluteString): \(reason)"
+                return String(localized: "Extension store request failed for \(url.absoluteString): \(reason)")
             }
-            return "Extension store request failed: \(reason)"
+            return String(localized: "Extension store request failed: \(reason)")
         }
     }
 }

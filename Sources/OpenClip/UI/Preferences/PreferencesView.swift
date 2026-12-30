@@ -138,7 +138,7 @@ public struct PreferencesView: View {
             syncToolbar()
             Task {
                 if initialPage == .store && storeViewModel.extensions.isEmpty {
-                    await storeViewModel.loadAll(limit: Constants.storeFullCatalogLimit)
+                    await storeViewModel.loadAll()
                 }
                 await ExtensionUpdateManager.shared.checkForUpdates()
             }
@@ -156,7 +156,7 @@ public struct PreferencesView: View {
             syncToolbar()
             if newPath.last == .store && storeViewModel.extensions.isEmpty {
                 Task {
-                    await storeViewModel.loadAll(limit: Constants.storeFullCatalogLimit)
+                    await storeViewModel.loadAll()
                 }
             }
         }
@@ -185,7 +185,6 @@ public struct PreferencesView: View {
             case .store:
                 guard storeViewModel.searchQuery != query else { return }
                 storeViewModel.searchQuery = query
-                storeViewModel.queryDidChange()
             case .customize, .shortcuts:
                 if customizeQuery != query { customizeQuery = query }
             default:
@@ -197,7 +196,6 @@ public struct PreferencesView: View {
             if toolbarModel.searchQuery != query {
                 toolbarModel.searchQuery = query
             }
-            storeViewModel.queryDidChange()
         }
         .onChange(of: customizeQuery) { _, query in
             guard toolbarModel.page == .customize || toolbarModel.page == .shortcuts else { return }
@@ -401,11 +399,19 @@ public struct PreferencesView: View {
             guard let keywords = other.keywords, !keywords.isEmpty else { return false }
             return !Set(keywords.map { $0.lowercased() }).isDisjoint(with: itemKeywords)
         }
+        let sortedByDownloads: ([ExtensionItem]) -> [ExtensionItem] = { group in
+            group.sorted {
+                $0.downloadCount != $1.downloadCount
+                    ? $0.downloadCount > $1.downloadCount
+                    : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+        }
         var picked: [ExtensionItem] = []
-        let ranked = (sameAuthor + sameKeywords + others).sorted { $0.downloadCount > $1.downloadCount }
-        for candidate in ranked where !picked.contains(where: { $0.id == candidate.id }) {
-            picked.append(candidate)
-            if picked.count == 3 { break }
+        for group in [sameAuthor, sameKeywords, others] {
+            for candidate in sortedByDownloads(group) where !picked.contains(where: { $0.id == candidate.id }) {
+                picked.append(candidate)
+                if picked.count == 3 { return picked }
+            }
         }
         return picked
     }
@@ -624,7 +630,6 @@ public struct PreferencesView: View {
             onSearchStore: { query in
                 storeViewModel.searchQuery = query
                 router.select(.store)
-                storeViewModel.queryDidChange()
             }
         )
         .id(systemColorsToken)

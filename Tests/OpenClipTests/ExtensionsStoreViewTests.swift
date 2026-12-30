@@ -176,23 +176,18 @@ final class ExtensionsStoreViewTests: XCTestCase {
         XCTAssertEqual(loadedFetchCount, 1)
 
         viewModel.searchQuery = "alpha"
-        viewModel.queryDidChange()
         XCTAssertEqual(viewModel.flatDisplayedExtensions.map(\.id), ["com.a.one"])
 
         viewModel.searchQuery = "HELPER"
-        viewModel.queryDidChange()
         XCTAssertEqual(viewModel.flatDisplayedExtensions.map(\.id), ["com.b.two"])
 
         viewModel.searchQuery = "carol"
-        viewModel.queryDidChange()
         XCTAssertEqual(viewModel.flatDisplayedExtensions.map(\.id), ["com.c.three"])
 
         viewModel.searchQuery = "spectrum"
-        viewModel.queryDidChange()
         XCTAssertEqual(viewModel.flatDisplayedExtensions.map(\.id), ["com.a.one"])
 
         viewModel.searchQuery = "nothing-matches"
-        viewModel.queryDidChange()
         XCTAssertTrue(viewModel.flatDisplayedExtensions.isEmpty)
         let finalFetchCount = await catalog.fetchCount()
         XCTAssertEqual(finalFetchCount, 1, "local typing must never trigger catalog network calls")

@@ -253,7 +253,7 @@ public final class ExtensionsStoreViewModel: ObservableObject {
         return value
     }
 
-    /// ID of the last rendered item; triggers pagination. Falls back through empty sections.
+    /// ID of the last rendered item. Falls back through empty sections.
     public var lastRenderedSectionedItemID: String? {
         if derived.lastRenderedComputed { return derived.lastRenderedID }
         let value = remainingAllSectionItems.last?.id
@@ -262,16 +262,6 @@ public final class ExtensionsStoreViewModel: ObservableObject {
         derived.lastRenderedID = value
         derived.lastRenderedComputed = true
         return value
-    }
-
-    /// True when the given item is the final rendered item in the sectioned storefront.
-    public func shouldTriggerSectionedPagination(for itemID: String) -> Bool {
-        itemID == lastRenderedSectionedItemID
-    }
-
-    /// True when the given item is the final rendered item in the flat store list.
-    public func shouldTriggerFlatPagination(for itemID: String) -> Bool {
-        itemID == flatDisplayedExtensions.last?.id
     }
 
     /// Orders `items` without dropping any. Pure. `newest` is a rank: the API's "new" list, then
@@ -368,25 +358,12 @@ public final class ExtensionsStoreViewModel: ObservableObject {
         return value
     }
 
-    /// Local search only; typing never performs network work.
-    public func queryDidChange() {}
-
-    /// The whole catalogue is fetched at once, so pagination is a no-op kept for call sites.
-    public func fetchNextPage(isReset: Bool = false, ignoreCache: Bool = false) async {
-        guard isReset else { return }
-        await loadCatalog(keepPrevious: true)
-    }
-
-    public func resetAndFetch(limit: Int = Constants.storePageLimit, keepPrevious: Bool = false, ignoreCache: Bool = false) async {
-        await loadCatalog(keepPrevious: keepPrevious)
-    }
-
     /// Loads the full catalogue from the catalog client (cached copy first, then conditional GET).
-    public func loadAll(limit: Int = Constants.storeFullCatalogLimit, keepPrevious: Bool = false, ignoreCache: Bool = false) async {
+    public func loadAll(keepPrevious: Bool = false) async {
         await loadCatalog(keepPrevious: keepPrevious)
     }
 
-    /// Manual refresh: bypasses the in-memory shortcut and performs a conditional GET.
+    /// Refreshes the catalog while keeping any visible extensions.
     public func refreshCatalog() async {
         await loadCatalog(keepPrevious: true)
     }
@@ -497,7 +474,7 @@ public struct ExtensionStoreView: View {
         storeContent
         .task {
             if viewModel.extensions.isEmpty {
-                await viewModel.loadAll(limit: Constants.storeFullCatalogLimit)
+                await viewModel.loadAll()
             }
         }
     }
@@ -701,11 +678,6 @@ public struct ExtensionStoreView: View {
             hasUpdate: hasUpdate(ext, installedIDs: installedIDs, updatableIDs: updatableIDs),
             onOpenDetails: { router.push(.storeExtension(id: ext.id)) }
         )
-        .onAppear {
-            if viewModel.shouldTriggerSectionedPagination(for: ext.id) {
-                Task { await viewModel.fetchNextPage() }
-            }
-        }
     }
 
     private var flatSectionTitle: String {
@@ -745,11 +717,6 @@ public struct ExtensionStoreView: View {
                         hasUpdate: hasUpdate(ext, installedIDs: installedIDs, updatableIDs: updatableIDs),
                         onOpenDetails: { router.push(.storeExtension(id: ext.id)) }
                     )
-                    .onAppear {
-                        if viewModel.shouldTriggerFlatPagination(for: ext.id) {
-                            Task { await viewModel.fetchNextPage() }
-                        }
-                    }
                 }
             }
             .padding(.horizontal, 12)

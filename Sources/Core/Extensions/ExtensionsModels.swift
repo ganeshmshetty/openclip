@@ -85,20 +85,3 @@ public struct ExtensionItem: Sendable, Codable, Equatable, Identifiable {
     }
 }
 
-public struct ExtensionsPageResponse: Sendable, Codable {
-    public let extensions: [ExtensionItem]
-    public let featured: [ExtensionItem]?
-    public let new: [ExtensionItem]?
-    public let page: Int
-    public let totalPages: Int
-    public let totalCount: Int
-    
-    public init(extensions: [ExtensionItem], featured: [ExtensionItem]? = nil, new: [ExtensionItem]? = nil, page: Int, totalPages: Int, totalCount: Int) {
-        self.extensions = extensions
-        self.featured = featured
-        self.new = new
-        self.page = page
-        self.totalPages = totalPages
-        self.totalCount = totalCount
-    }
-}

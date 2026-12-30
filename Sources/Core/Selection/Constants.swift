@@ -32,9 +32,6 @@ public enum Constants {
     public static let customIconPrefix: String = "custom:"
     public static let manifestFileName: String = "openclip.json"
     public static let legacyManifestFileName: String = "manifest.json"
-    public static let storePageLimit: Int = 12
-    /// Page size for fetching the whole catalogue; `loadAll` keeps paging until the server is done.
-    public static let storeFullCatalogLimit: Int = 500
     public static let extKeyIdentifier: String = "Identifier"
     public static let extKeyName: String = "Name"
     public static let extKeyActions: String = "Actions"

@@ -455,7 +455,8 @@ struct ExtensionDetailsPage: View {
                 _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(
                     url,
                     extensionID: item.id,
-                    expectedSHA256: item.sha256
+                    expectedSHA256: item.sha256,
+                    requireChecksum: true
                 )
                 await ExtensionUpdateManager.shared.checkForUpdates()
             } catch {
