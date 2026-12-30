@@ -10,19 +10,27 @@ struct ExtensionCardView: View {
     let isFeaturedExplicit: Bool?
     let isInstalled: Bool
     let hasUpdate: Bool
+    let onOpenDetails: (() -> Void)?
 
-    init(item: ExtensionItem, isFeatured: Bool? = nil, isInstalled: Bool = false, hasUpdate: Bool = false) {
+    init(
+        item: ExtensionItem,
+        isFeatured: Bool? = nil,
+        isInstalled: Bool = false,
+        hasUpdate: Bool = false,
+        onOpenDetails: (() -> Void)? = nil
+    ) {
         self.item = item
         self.isFeaturedExplicit = isFeatured
         self.isInstalled = isInstalled
         self.hasUpdate = hasUpdate
+        self.onOpenDetails = onOpenDetails
     }
 
     @State private var isInstalling = false
     @State private var isUninstalling = false
     @State private var isUpdating = false
     @State private var installError: String? = nil
-    @State private var isShowingDetails = false
+    @State private var isHovering = false
 
     /// SF Symbol name when the icon is one (bare or `symbol:`-prefixed); nil for file or remote references.
     private var bareSymbolName: String? {
@@ -89,74 +97,71 @@ struct ExtensionCardView: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
-            // Remote template icon, else a bare SF Symbol, else a letter tile.
-            ZStack {
-                if let urlString = item.iconURL, let url = URL(string: urlString) {
-                    RemoteTemplateIcon(url: url)
-                        .frame(width: 20, height: 20)
-                        .foregroundColor(.primary)
-                } else if let symbolName = bareSymbolName {
-                    ActionIconView(icon: .symbol(symbolName), size: 18)
-                        .foregroundColor(.accentColor)
-                } else {
-                    letterTile
-                }
-            }
-            .frame(width: 32, height: 32)
-            .background(Color.primary.opacity(0.06))
-            .cornerRadius(7)
-
-            // Three levels: name (scanned), description (read), byline and downloads (secondary).
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(item.name)
-                        .font(.body.weight(.semibold))
-                        .lineLimit(1)
-
-                    if isFeatured {
-                        Image(systemName: "rosette")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundColor(.accentColor)
-                            .help(String(localized: "Featured"))
-                            .accessibilityLabel(String(localized: "Featured"))
+            Button {
+                onOpenDetails?()
+            } label: {
+                HStack(alignment: .center, spacing: 14) {
+                    // Remote template icon, else a bare SF Symbol, else a letter tile.
+                    ZStack {
+                        if let urlString = item.iconURL, let url = URL(string: urlString) {
+                            RemoteTemplateIcon(url: url)
+                                .frame(width: 20, height: 20)
+                                .foregroundColor(.primary)
+                        } else if let symbolName = bareSymbolName {
+                            ActionIconView(icon: .symbol(symbolName), size: 18)
+                                .foregroundColor(.accentColor)
+                        } else {
+                            letterTile
+                        }
                     }
-                }
+                    .frame(width: 32, height: 32)
+                    .background(Color.primary.opacity(0.06))
+                    .cornerRadius(7)
 
-                if let err = installError {
-                    Text("⚠︎ \(err)")
-                        .font(.callout)
-                        .foregroundStyle(.red)
-                        .lineLimit(1)
-                } else {
-                    Text(item.description)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                    // Three levels: name (scanned), description (read), byline and downloads (secondary).
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(item.name)
+                                .font(.body.weight(.semibold))
+                                .lineLimit(1)
 
-                if !metadataLine.isEmpty {
-                    Text(metadataLine)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
+                            if isFeatured {
+                                Image(systemName: "rosette")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundColor(.accentColor)
+                                    .help(String(localized: "Featured"))
+                                    .accessibilityLabel(String(localized: "Featured"))
+                            }
+                        }
+
+                        if let err = installError {
+                            Text("⚠︎ \(err)")
+                                .font(.callout)
+                                .foregroundStyle(.red)
+                                .lineLimit(1)
+                        } else {
+                            Text(item.description)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+
+                        if !metadataLine.isEmpty {
+                            Text(metadataLine)
+                                .font(.caption)
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                        }
+                    }
+
+                    Spacer(minLength: 12)
                 }
+                .contentShape(Rectangle())
             }
-
-            Spacer(minLength: 12)
+            .buttonStyle(.plain)
+            .disabled(onOpenDetails == nil)
 
             HStack(spacing: 8) {
-                Button {
-                    isShowingDetails = true
-                } label: {
-                    Label(String(localized: "Details"), systemImage: "info.circle")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(SettingsDesignTokens.secondaryText)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .help(String(localized: "Details"))
-                .accessibilityLabel(String(localized: "Details"))
-
                 if hasUpdate {
                     if #available(macOS 26.0, *) {
                         Button(action: {
@@ -221,10 +226,16 @@ struct ExtensionCardView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isHovering && onOpenDetails != nil ? SettingsDesignTokens.hoveredRowBackground : Color.clear)
+        )
         .contentShape(Rectangle())
-        .sheet(isPresented: $isShowingDetails) {
-            ExtensionDetailsSheet(item: item)
+        .onHover { hovering in
+            guard onOpenDetails != nil else { return }
+            isHovering = hovering
         }
+        .animation(.easeInOut(duration: 0.12), value: isHovering)
     }
 
     private func performInstall() {

@@ -1,8 +1,8 @@
-// ExtensionDetailsSheet.swift
+// ExtensionDetailsPage.swift
 // OpenClip
 //
-// In-app details sheet for a store extension: renders the static details/<id>.json artifact
-// (README, metadata, options, requirements, sub-actions, files) with cached-first loading.
+// Store extension details page: renders the static details/<id>.json artifact
+// (README, metadata, requirements, sub-actions) with cached-first loading.
 import SwiftUI
 import Core
 import MarkdownUI
@@ -54,10 +54,9 @@ final class ExtensionDetailsViewModel: ObservableObject {
     }
 }
 
-struct ExtensionDetailsSheet: View {
+struct ExtensionDetailsPage: View {
     let item: ExtensionItem
     @StateObject private var viewModel: ExtensionDetailsViewModel
-    @Environment(\.dismiss) private var dismiss
 
     init(item: ExtensionItem, catalog: any ExtensionCatalogFetching = ExtensionCatalogClient.shared) {
         self.item = item
@@ -69,14 +68,10 @@ struct ExtensionDetailsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, 22)
-                .padding(.top, 20)
-                .padding(.bottom, 14)
             Divider()
             content
         }
-        .frame(width: 620, height: 660)
-        .background(SettingsDesignTokens.windowBackground)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { await viewModel.load() }
     }
 
@@ -112,11 +107,10 @@ struct ExtensionDetailsSheet: View {
             }
 
             Spacer(minLength: 8)
-
-            Button(String(localized: "Close")) { dismiss() }
-                .controlSize(.small)
-                .keyboardShortcut(.cancelAction)
         }
+        .padding(.horizontal, 20)
+        .padding(.top, 18)
+        .padding(.bottom, 14)
     }
 
     private func metaChip(_ text: String) -> some View {
@@ -150,16 +144,6 @@ struct ExtensionDetailsSheet: View {
 
                     metadataSection(details)
 
-                    if !details.options.isEmpty {
-                        section(String(localized: "Options")) {
-                            VStack(alignment: .leading, spacing: 12) {
-                                ForEach(Array(details.options.enumerated()), id: \.offset) { _, option in
-                                    optionRow(option)
-                                }
-                            }
-                        }
-                    }
-
                     if let requirements = details.requirements, hasContent(requirements) {
                         section(String(localized: "Requirements")) {
                             VStack(alignment: .leading, spacing: 8) {
@@ -177,21 +161,8 @@ struct ExtensionDetailsSheet: View {
                             }
                         }
                     }
-
-                    if !details.files.isEmpty {
-                        section(String(localized: "Files")) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                ForEach(details.files, id: \.self) { file in
-                                    Text(verbatim: file)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .foregroundStyle(SettingsDesignTokens.secondaryText)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                        }
-                    }
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 20)
                 .padding(.vertical, 18)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -296,54 +267,6 @@ struct ExtensionDetailsSheet: View {
         }
     }
 
-    private func optionRow(_ option: ExtensionDetailOption) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(verbatim: option.label ?? option.identifier)
-                    .font(.callout.weight(.medium))
-                if option.label != nil {
-                    Text(verbatim: option.identifier)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(SettingsDesignTokens.tertiaryText)
-                }
-                if let type = option.type, !type.isEmpty {
-                    Text(verbatim: type)
-                        .font(.caption2)
-                        .foregroundStyle(SettingsDesignTokens.secondaryText)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule().fill(Color.primary.opacity(0.07)))
-                }
-            }
-            if let defaultValue = option.defaultValue {
-                HStack(spacing: 5) {
-                    Text(String(localized: "Default"))
-                        .font(.caption)
-                        .foregroundStyle(SettingsDesignTokens.secondaryText)
-                    Text(verbatim: Self.displayString(defaultValue))
-                        .font(.caption.monospaced())
-                        .foregroundStyle(SettingsDesignTokens.primaryText)
-                }
-            }
-            if let values = option.values, !values.isEmpty {
-                HStack(alignment: .firstTextBaseline, spacing: 5) {
-                    Text(String(localized: "Allowed Values"))
-                        .font(.caption)
-                        .foregroundStyle(SettingsDesignTokens.secondaryText)
-                    Text(verbatim: values.joined(separator: ", "))
-                        .font(.caption)
-                        .foregroundStyle(SettingsDesignTokens.primaryText)
-                }
-            }
-            if let description = option.description, !description.isEmpty {
-                Text(verbatim: description)
-                    .font(.caption)
-                    .foregroundStyle(SettingsDesignTokens.secondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
     @ViewBuilder
     private func requirementsRows(_ requirements: ExtensionRequirements) -> some View {
         if requirements.requiresSelection == true {
@@ -413,18 +336,6 @@ struct ExtensionDetailsSheet: View {
         return "\(count)"
     }
 
-    private static func displayString(_ value: JSONValue) -> String {
-        switch value {
-        case .string(let string): return string
-        case .integer(let int): return String(int)
-        case .number(let double): return String(double)
-        case .bool(let bool): return bool ? "true" : "false"
-        case .null: return "null"
-        case .array(let values): return values.map(displayString).joined(separator: ", ")
-        case .object(let object):
-            return object.keys.sorted().map { "\($0): \(displayString(object[$0] ?? .null))" }.joined(separator: ", ")
-        }
-    }
 }
 
 private struct ExtensionDetailsIcon: View {

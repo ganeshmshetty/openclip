@@ -321,7 +321,6 @@
 		9582FE0FF3EC9B0A9756B790 /* DefaultActionFactory.swift in Sources */ = {isa = PBXBuildFile; fileRef = E74EC58C6E636CC1388565D9 /* DefaultActionFactory.swift */; };
 		96B4BA42F7457E3C0712C65C /* StoreCatalogModelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C249F7B81C7757136A2238C /* StoreCatalogModelsTests.swift */; };
 		97D3FA3863ADD2F4448AED27 /* PopupModeStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8EDDA09802E7A5003EB62A0 /* PopupModeStoreTests.swift */; };
-		98896AFA99DC30FA6FB5BFA7 /* ExtensionDetailsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB8DF88B5E34076631DE0079 /* ExtensionDetailsSheet.swift */; };
 		9917D2C8CCBC034E3C98BFF4 /* JSNativeFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7726769286BF1C3870E0A003 /* JSNativeFetch.swift */; };
 		998433DC4517993AD4624ECF /* ActionCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00D644F2046169A3D911104F /* ActionCoordinator.swift */; };
 		998C035B69CC6C290A1403CE /* CalendarAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D770B00EA584CD6DC259086 /* CalendarAction.swift */; };
@@ -437,6 +436,7 @@
 		CE759FD419A671CB23C175B8 /* DefaultActionFactoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 301144A424F615703BABA2D0 /* DefaultActionFactoryTests.swift */; };
 		CEB0CBD90C4E2440C883E060 /* CloudServiceProviderPresetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD8AAC8B8C0962FA6D0F5846 /* CloudServiceProviderPresetTests.swift */; };
 		CEC0A74CD58A1B995AFEF646 /* PopupPageLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF42F1F38524FF53F4FF61B2 /* PopupPageLayoutTests.swift */; };
+		CF809E388B605BF2714C3E36 /* ExtensionDetailsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA3A7BE8CFA1B995E5E192BA /* ExtensionDetailsPage.swift */; };
 		D0D36E658373B46A93874A28 /* AIPresetModelSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 066C3492A0A8E6A24CD32A98 /* AIPresetModelSection.swift */; };
 		D23A87BBDBBFB5CC70C2E219 /* DebugLogFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F04245B4F0896E4AFD3B9BC /* DebugLogFilter.swift */; };
 		D299AD87C90AB6894F1212B7 /* SubBarState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5056C8C6C08BF8DC3FFAAC3C /* SubBarState.swift */; };
@@ -1023,6 +1023,7 @@
 		D78ECD0EE9D85A99ADC32BF3 /* SettingsCatalog+App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsCatalog+App.swift"; sourceTree = "<group>"; };
 		D9FE4B50AD5CCA0A39301667 /* Log.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Log.swift; sourceTree = "<group>"; };
 		DA2E5E713FFF659BDC452D55 /* PopupThemeModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PopupThemeModelTests.swift; sourceTree = "<group>"; };
+		DA3A7BE8CFA1B995E5E192BA /* ExtensionDetailsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionDetailsPage.swift; sourceTree = "<group>"; };
 		DA91464B467DBA5B4CEDA955 /* ExtensionCatalogClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionCatalogClient.swift; sourceTree = "<group>"; };
 		DAD285A6E160A8CFE29AB959 /* SearchEnginePreset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchEnginePreset.swift; sourceTree = "<group>"; };
 		DB02C8F39926FFDCB6BBF5D1 /* ActionDelivery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionDelivery.swift; sourceTree = "<group>"; };
@@ -1090,7 +1091,6 @@
 		FA835B908357A21817A654BF /* ExtensionLocalizationJSHostTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionLocalizationJSHostTests.swift; sourceTree = "<group>"; };
 		FADAC40972B146605441712F /* ExtensionUpdatePlannerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionUpdatePlannerTests.swift; sourceTree = "<group>"; };
 		FB18BA145C0EA58C73A85B8A /* ResultMarkdownBody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResultMarkdownBody.swift; sourceTree = "<group>"; };
-		FB8DF88B5E34076631DE0079 /* ExtensionDetailsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionDetailsSheet.swift; sourceTree = "<group>"; };
 		FB8E693598E421C204E409DD /* WordCompletionProviding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordCompletionProviding.swift; sourceTree = "<group>"; };
 		FD745BEE3016BC493B5D9B8F /* ExtensionTrustGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionTrustGate.swift; sourceTree = "<group>"; };
 		FD8C171B895C0045AA47F94B /* ContextualPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContextualPolicyTests.swift; sourceTree = "<group>"; };
@@ -1696,7 +1696,7 @@
 				5632DBA8086544C5074C0309 /* CustomizePage.swift */,
 				80A25D958607B4FB8785FB48 /* DynamicOptionRowView.swift */,
 				8ADB336B80C0380A45B5042F /* ExtensionCardView.swift */,
-				FB8DF88B5E34076631DE0079 /* ExtensionDetailsSheet.swift */,
+				DA3A7BE8CFA1B995E5E192BA /* ExtensionDetailsPage.swift */,
 				B089BADD4537CE2BF5489A37 /* ExtensionInstallPanel.swift */,
 				EB0FCD0F9D893D036736EA4C /* ExtensionPackagePage.swift */,
 				171CC0405F553E737A32C250 /* ExtensionsStoreView.swift */,
@@ -2596,7 +2596,7 @@
 				4EC0F0372E7C89C83244FC45 /* DynamicOptionRowView.swift in Sources */,
 				A66B18217019AD923D439C3E /* ExplicitSelectionTrigger.swift in Sources */,
 				CD5229C8D915490717880715 /* ExtensionCardView.swift in Sources */,
-				98896AFA99DC30FA6FB5BFA7 /* ExtensionDetailsSheet.swift in Sources */,
+				CF809E388B605BF2714C3E36 /* ExtensionDetailsPage.swift in Sources */,
 				8338B9836EE4705E1F77FABF /* ExtensionInstallPanel.swift in Sources */,
 				3856A40C6EF48A440A8AF884 /* ExtensionPackagePage.swift in Sources */,
 				C0E71AC2BEA935E486797943 /* ExtensionUpdateManager.swift in Sources */,

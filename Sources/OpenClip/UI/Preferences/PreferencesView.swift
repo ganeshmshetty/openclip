@@ -396,6 +396,10 @@ public struct PreferencesView: View {
         switch page {
         case .extensionPackage(let id):
             return InstalledExtensionInfo.info(for: id, in: coordinator.actions)?.name ?? id
+        case .storeExtension(let id):
+            return storeViewModel.extensions.first {
+                $0.id.caseInsensitiveCompare(id) == .orderedSame
+            }?.name ?? id
         case .action(let id), .builtinAction(let id):
             guard let action = coordinator.actions.first(where: { $0.id == id }) else {
                 return String(localized: "Configure Action")
@@ -580,7 +584,7 @@ public struct PreferencesView: View {
                     return .ai
                 case .appRules, .addApplication:
                     return .appRules
-                case .store:
+                case .store, .storeExtension:
                     return .store
                 case .about:
                     return .about
@@ -1010,6 +1014,15 @@ public struct PreferencesView: View {
         case .store:
             ExtensionStoreView(viewModel: storeViewModel)
                 .settingsPaneWidth(SettingsLayout.storeMaxWidth)
+        case .storeExtension(let id):
+            if let item = storeViewModel.extensions.first(where: {
+                $0.id.caseInsensitiveCompare(id) == .orderedSame
+            }) {
+                ExtensionDetailsPage(item: item)
+                    .settingsPaneWidth(SettingsLayout.storeMaxWidth)
+            } else {
+                Color.clear.onAppear { router.select(.store) }
+            }
         case .about:
             AboutTab()
                 .settingsPaneWidth()
