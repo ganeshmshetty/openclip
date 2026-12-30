@@ -785,11 +785,7 @@ public struct PreferencesView: View {
                     isLoading: storeViewModel.isLoading,
                     placeholder: String(localized: "Search extensions..."),
                     help: String(localized: "Search Extensions"),
-                    onSubmit: {
-                        Task {
-                            await storeViewModel.loadAll(limit: Constants.storeFullCatalogLimit, keepPrevious: true)
-                        }
-                    }
+                    onSubmit: {}
                 )
 
                 Button {

@@ -3,6 +3,7 @@
 //
 // Downloads and unpacks remote extension packages from the extension store into the local Application Support directory.
 import AppKit
+import CryptoKit
 import Foundation
 import os
 import Core
@@ -57,7 +58,8 @@ public final class RemoteExtensionInstaller: Sendable {
     public func installFromRemoteURL(
         _ downloadURL: URL,
         extensionID: String,
-        requireCompatibleAppVersion: Bool = false
+        requireCompatibleAppVersion: Bool = false,
+        expectedSHA256: String? = nil
     ) async throws -> [any Action] {
         Log.extensions.notice("Starting installation for extension '\(extensionID, privacy: .public)'. Initial API URL: \(downloadURL, privacy: .public)")
 
@@ -91,7 +93,14 @@ public final class RemoteExtensionInstaller: Sendable {
         guard Self.isAllowedResponse(response, allowsGitHubAssets: redirectDelegate.currentAllowsGitHubAssets) else {
             throw NSError(domain: "RemoteExtensionInstaller", code: 403, userInfo: [NSLocalizedDescriptionKey: "Download redirected to an untrusted host"])
         }
-        
+
+        do {
+            try Self.verifyChecksum(fileAt: tempLocalURL, expectedSHA256: expectedSHA256)
+        } catch {
+            try? FileManager.default.removeItem(at: tempLocalURL)
+            throw error
+        }
+
         // Move the .tmp download to a .zip path so installExtension recognizes the archive.
         let zipTempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("openclip_ext_\(extensionID)_\(UUID().uuidString).zip")
@@ -109,6 +118,31 @@ public final class RemoteExtensionInstaller: Sendable {
         return installedActions
     }
     
+    nonisolated static func sha256Hex(fileAt url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let chunk = try handle.read(upToCount: 64 * 1024) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    nonisolated static func verifyChecksum(fileAt url: URL, expectedSHA256: String?) throws {
+        guard let expected = expectedSHA256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !expected.isEmpty else { return }
+        let actual = try sha256Hex(fileAt: url)
+        guard actual == expected else {
+            throw NSError(
+                domain: "RemoteExtensionInstaller",
+                code: 422,
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "The downloaded extension failed checksum verification and was not installed.")]
+            )
+        }
+    }
+
     nonisolated static func isAllowedSource(_ url: URL) -> Bool {
         guard isHTTPS(url), let host = url.host?.lowercased() else { return false }
         if storeDownloadHosts.contains(host) { return true }
