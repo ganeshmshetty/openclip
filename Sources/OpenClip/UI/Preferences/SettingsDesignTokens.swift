@@ -301,6 +301,8 @@ public enum SettingsDesignTokens {
             return SettingsTint.openClip
         case .extensionPackage(let id):
             return SettingsTint.extensionTint(for: id)
+        case .storeExtension(let id):
+            return SettingsTint.extensionTint(for: id)
         case .action(let id):
             return SettingsTint.openClip
         }

@@ -138,7 +138,7 @@ public struct PreferencesView: View {
             syncToolbar()
             Task {
                 if initialPage == .store && storeViewModel.extensions.isEmpty {
-                    await storeViewModel.loadAll(limit: Constants.storeFullCatalogLimit)
+                    await storeViewModel.loadAll()
                 }
                 await ExtensionUpdateManager.shared.checkForUpdates()
             }
@@ -156,7 +156,7 @@ public struct PreferencesView: View {
             syncToolbar()
             if newPath.last == .store && storeViewModel.extensions.isEmpty {
                 Task {
-                    await storeViewModel.loadAll(limit: Constants.storeFullCatalogLimit)
+                    await storeViewModel.loadAll()
                 }
             }
         }
@@ -185,7 +185,6 @@ public struct PreferencesView: View {
             case .store:
                 guard storeViewModel.searchQuery != query else { return }
                 storeViewModel.searchQuery = query
-                storeViewModel.queryDidChange()
             case .customize, .shortcuts:
                 if customizeQuery != query { customizeQuery = query }
             default:
@@ -197,7 +196,6 @@ public struct PreferencesView: View {
             if toolbarModel.searchQuery != query {
                 toolbarModel.searchQuery = query
             }
-            storeViewModel.queryDidChange()
         }
         .onChange(of: customizeQuery) { _, query in
             guard toolbarModel.page == .customize || toolbarModel.page == .shortcuts else { return }
@@ -391,11 +389,42 @@ public struct PreferencesView: View {
         packageDetails = await ExtensionPackageDetails.load(packageID: id)
     }
 
+    private func relatedStoreItems(for item: ExtensionItem) -> [ExtensionItem] {
+        let others = storeViewModel.extensions.filter {
+            $0.id.caseInsensitiveCompare(item.id) != .orderedSame
+        }
+        let itemKeywords = Set((item.keywords ?? []).map { $0.lowercased() })
+        let sameAuthor = others.filter { $0.author.caseInsensitiveCompare(item.author) == .orderedSame }
+        let sameKeywords = itemKeywords.isEmpty ? [] : others.filter { other in
+            guard let keywords = other.keywords, !keywords.isEmpty else { return false }
+            return !Set(keywords.map { $0.lowercased() }).isDisjoint(with: itemKeywords)
+        }
+        let sortedByDownloads: ([ExtensionItem]) -> [ExtensionItem] = { group in
+            group.sorted {
+                $0.downloadCount != $1.downloadCount
+                    ? $0.downloadCount > $1.downloadCount
+                    : $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+        }
+        var picked: [ExtensionItem] = []
+        for group in [sameAuthor, sameKeywords, others] {
+            for candidate in sortedByDownloads(group) where !picked.contains(where: { $0.id == candidate.id }) {
+                picked.append(candidate)
+                if picked.count == 3 { return picked }
+            }
+        }
+        return picked
+    }
+
     private func title(for page: SettingsPage) -> String {
         if let title = page.staticTitle { return title }
         switch page {
         case .extensionPackage(let id):
             return InstalledExtensionInfo.info(for: id, in: coordinator.actions)?.name ?? id
+        case .storeExtension(let id):
+            return storeViewModel.extensions.first {
+                $0.id.caseInsensitiveCompare(id) == .orderedSame
+            }?.name ?? id
         case .action(let id), .builtinAction(let id):
             guard let action = coordinator.actions.first(where: { $0.id == id }) else {
                 return String(localized: "Configure Action")
@@ -580,7 +609,7 @@ public struct PreferencesView: View {
                     return .ai
                 case .appRules, .addApplication:
                     return .appRules
-                case .store:
+                case .store, .storeExtension:
                     return .store
                 case .about:
                     return .about
@@ -601,7 +630,6 @@ public struct PreferencesView: View {
             onSearchStore: { query in
                 storeViewModel.searchQuery = query
                 router.select(.store)
-                storeViewModel.queryDidChange()
             }
         )
         .id(systemColorsToken)
@@ -785,11 +813,7 @@ public struct PreferencesView: View {
                     isLoading: storeViewModel.isLoading,
                     placeholder: String(localized: "Search extensions..."),
                     help: String(localized: "Search Extensions"),
-                    onSubmit: {
-                        Task {
-                            await storeViewModel.loadAll(limit: Constants.storeFullCatalogLimit, keepPrevious: true)
-                        }
-                    }
+                    onSubmit: {}
                 )
 
                 Button {
@@ -1014,6 +1038,21 @@ public struct PreferencesView: View {
         case .store:
             ExtensionStoreView(viewModel: storeViewModel)
                 .settingsPaneWidth(SettingsLayout.storeMaxWidth)
+        case .storeExtension(let id):
+            if let item = storeViewModel.extensions.first(where: {
+                $0.id.caseInsensitiveCompare(id) == .orderedSame
+            }) {
+                ExtensionDetailsPage(
+                    item: item,
+                    relatedItems: relatedStoreItems(for: item),
+                    onOpenRelated: { related in
+                        router.push(.storeExtension(id: related.id))
+                    }
+                )
+                .settingsPaneWidth(SettingsLayout.storeMaxWidth)
+            } else {
+                Color.clear.onAppear { router.select(.store) }
+            }
         case .about:
             AboutTab()
                 .settingsPaneWidth()

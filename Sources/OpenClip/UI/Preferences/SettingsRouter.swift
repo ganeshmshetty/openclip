@@ -42,6 +42,7 @@ public enum SettingsPage: Hashable, Identifiable, Sendable {
     case aiPreset(id: String)
     case aiNewPreset
     case addApplication
+    case storeExtension(id: String)
 
     public var id: String {
         switch self {
@@ -63,6 +64,7 @@ public enum SettingsPage: Hashable, Identifiable, Sendable {
         case .aiPreset(let id): return "aiPreset:\(id)"
         case .aiNewPreset: return "aiNewPreset"
         case .addApplication: return "addApplication"
+        case .storeExtension(let id): return "storeExtension:\(id)"
         }
     }
 
@@ -77,7 +79,8 @@ public enum SettingsPage: Hashable, Identifiable, Sendable {
         case .general, .appearance, .customize, .shortcuts, .ai, .appRules, .store, .about:
             return true
         case .extensionPackage, .builtinAction, .customActions,
-             .action, .newCustomAction, .newGroup, .iconPicker, .aiPreset, .aiNewPreset, .addApplication:
+             .action, .newCustomAction, .newGroup, .iconPicker, .aiPreset, .aiNewPreset, .addApplication,
+             .storeExtension:
             return false
         }
     }
@@ -100,7 +103,7 @@ public enum SettingsPage: Hashable, Identifiable, Sendable {
         case .aiNewPreset: return String(localized: "New AI Action")
         case .addApplication: return String(localized: "Add Application")
         case .customActions: return String(localized: "Custom Actions")
-        case .extensionPackage, .builtinAction, .action, .aiPreset: return nil
+        case .extensionPackage, .builtinAction, .action, .aiPreset, .storeExtension: return nil
         }
     }
 
@@ -123,6 +126,7 @@ public enum SettingsPage: Hashable, Identifiable, Sendable {
         case .iconPicker: return "photo.on.rectangle"
         case .aiPreset, .aiNewPreset: return "text.bubble.fill"
         case .addApplication: return "app.badge.checkmark"
+        case .storeExtension: return "puzzlepiece.extension"
         }
     }
 
@@ -151,7 +155,7 @@ public enum SettingsPage: Hashable, Identifiable, Sendable {
             }
             return keywords
         case .customActions: return ["custom", "snippet", "script", "shell", "url", "open url", "text snippet", "my actions"]
-        case .extensionPackage, .builtinAction, .action, .newCustomAction, .newGroup, .iconPicker, .aiPreset, .aiNewPreset, .addApplication:
+        case .extensionPackage, .builtinAction, .action, .newCustomAction, .newGroup, .iconPicker, .aiPreset, .aiNewPreset, .addApplication, .storeExtension:
             return []
         }
     }
