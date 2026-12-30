@@ -54,7 +54,7 @@ struct ExtensionCardView: View {
         }()
         return ZStack {
             RoundedRectangle(cornerRadius: 6)
-                .fill(Color(hue: Double(hue), saturation: 0.55, brightness: 0.75))
+                .fill(Color(hue: Double(hue) / 360.0, saturation: 0.55, brightness: 0.75))
             Text(String(item.name.trimmingCharacters(in: .whitespaces).first.map(String.init) ?? "?"))
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundColor(.white)

@@ -102,24 +102,30 @@ struct SettingsNoticeBanner: View {
     }
 }
 
-extension View {
-    /// Liquid Glass where the system provides it, a frosted material where it does not. Reserved
-    /// for the one surface here that floats over content — the notice — because glass belongs to
-    /// the layer above content, not to content itself.
-    @ViewBuilder
-    func settingsGlassCard(cornerRadius: CGFloat) -> some View {
-        if #available(macOS 26.0, *) {
-            self.glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
+private struct SettingsGlassCardModifier: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if reduceTransparency {
+            content
+                .background(shape.fill(Color(nsColor: .windowBackgroundColor)))
+                .overlay(shape.strokeBorder(Color.primary.opacity(0.16), lineWidth: 1))
+        } else if #available(macOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
         } else {
-            self
-                .background(
-                    .regularMaterial,
-                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                        .stroke(Color.primary.opacity(0.12), lineWidth: 1)
-                )
+            content
+                .background(.regularMaterial, in: shape)
+                .overlay(shape.stroke(Color.primary.opacity(0.12), lineWidth: 1))
         }
+    }
+}
+
+extension View {
+    /// Liquid Glass where the system provides it, a frosted material where it does not, and an
+    /// opaque surface under Reduce Transparency.
+    func settingsGlassCard(cornerRadius: CGFloat) -> some View {
+        modifier(SettingsGlassCardModifier(cornerRadius: cornerRadius))
     }
 }

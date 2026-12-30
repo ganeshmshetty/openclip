@@ -23,77 +23,6 @@ public enum OnboardingStep: Int, CaseIterable, Identifiable, Sendable {
     }
 }
 
-// MARK: - Tactile Button Styles
-
-public struct MacPrimaryButtonStyle: ButtonStyle {
-    public init() {}
-
-    public func makeBody(configuration: Configuration) -> some View {
-        let label = configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundColor(.white)
-            .padding(.horizontal, 22)
-            .padding(.vertical, 5.5)
-            .contentShape(Capsule())
-
-        Group {
-            if #available(macOS 26.0, *) {
-                label
-                    .glassEffect(.regular.tint(Color.accentColor).interactive(), in: .capsule)
-            } else {
-                label
-                    .background(Capsule().fill(Color.accentColor))
-                    .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.5))
-            }
-        }
-        .opacity(configuration.isPressed ? 0.88 : 1.0)
-        .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-        .animation(.spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
-    }
-}
-
-public struct MacSecondaryButtonStyle: ButtonStyle {
-    public init() {}
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .medium))
-            .foregroundColor(.primary.opacity(0.85))
-            .padding(.horizontal, 18)
-            .padding(.vertical, 7)
-            .settingsGlassCapsule()
-            .contentShape(Capsule())
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.spring(response: 0.2, dampingFraction: 0.7), value: configuration.isPressed)
-    }
-}
-
-extension View {
-    @ViewBuilder
-    func macCapsulePrimaryButton(controlSize: ControlSize = .large) -> some View {
-        if #available(macOS 26.0, *) {
-            self
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.capsule)
-                .controlSize(controlSize)
-        } else {
-            self.buttonStyle(MacPrimaryButtonStyle())
-        }
-    }
-
-    @ViewBuilder
-    func macCapsuleSecondaryButton(controlSize: ControlSize = .large) -> some View {
-        if #available(macOS 26.0, *) {
-            self
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
-                .controlSize(controlSize)
-        } else {
-            self.buttonStyle(MacSecondaryButtonStyle())
-        }
-    }
-}
-
 // MARK: - Onboarding View
 
 @MainActor
@@ -180,11 +109,7 @@ public struct OnboardingView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .background {
-            ZStack {
-                VisualEffectView(material: .sidebar, blendingMode: .behindWindow, state: .active)
-                Self.onboardingScrim
-            }
-            .ignoresSafeArea()
+            FrostedWindowBackground()
         }
         .onAppear { permissionManager.startMonitoring() }
         .onDisappear {
@@ -238,7 +163,7 @@ public struct OnboardingView: View {
                 Text("Back")
                     .padding(.horizontal, 8)
             }
-            .macCapsuleSecondaryButton()
+            .settingsCapsuleButton(prominent: false)
 
             Spacer()
 
@@ -264,18 +189,9 @@ public struct OnboardingView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .padding(.horizontal, 10)
             }
-            .macCapsulePrimaryButton()
+            .settingsCapsuleButton(prominent: true)
             .keyboardShortcut(.defaultAction)
         }
-    }
-
-    static var onboardingScrim: Color {
-        Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
-            if appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua {
-                return NSColor(white: 0.0, alpha: 0.36)
-            }
-            return NSColor(white: 1.0, alpha: 0.28)
-        }))
     }
 
     private var continueTitle: String {
@@ -439,7 +355,7 @@ public struct OnboardingView: View {
                     .padding(.horizontal, 26)
                     .padding(.vertical, 3)
                 }
-                .macCapsulePrimaryButton()
+                .settingsCapsuleButton(prominent: true)
                 .keyboardShortcut(.defaultAction)
             }
 
@@ -558,30 +474,8 @@ public struct OnboardingView: View {
                             .foregroundStyle(.orange)
                             .accessibilityLabel(String(localized: "Limited Access"))
                     }
-                    if #available(macOS 26.0, *) {
-                        if isProminent {
-                            Button(buttonTitle, action: action)
-                                .buttonStyle(.glassProminent)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.regular)
-                        } else {
-                            Button(buttonTitle, action: action)
-                                .buttonStyle(.glass)
-                                .buttonBorderShape(.capsule)
-                                .controlSize(.regular)
-                        }
-                    } else {
-                        Button(action: action) {
-                            Text(buttonTitle)
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.primary)
-                                .padding(.horizontal, 14)
-                                .frame(height: 26)
-                                .settingsGlassCapsule(tint: isProminent ? Color.accentColor : nil)
-                                .contentShape(Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
+                    Button(buttonTitle, action: action)
+                        .settingsCapsuleButton(prominent: isProminent, compact: true)
                 }
             }
         }

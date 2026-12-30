@@ -71,16 +71,3 @@ struct SettingsHeroHeader: View {
         }
     }
 }
-
-extension SettingsHeroHeader {
-    /// Copy, Cut and Paste are text in the popup bar, which a tile cannot show, so they use their symbol.
-    @MainActor
-    static func glyph(for action: any Action, presented: ActionPresentationModel) -> ActionIcon {
-        if case .text = presented.icon,
-           let symbol = (action as? any ConfigurableAction)?.preferenceIconName,
-           !symbol.isEmpty {
-            return .symbol(symbol)
-        }
-        return presented.icon
-    }
-}

@@ -7,13 +7,16 @@ import AppKit
 import SwiftUI
 
 @MainActor
-public final class OnboardingWindowController: NSWindowController {
+public final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     /// Borderless / full-size content windows need to be key so text views and controls work.
     private final class KeyableWindow: NSWindow {
         override var canBecomeKey: Bool { true }
         override var canBecomeMain: Bool { true }
     }
+
+    private var onCompleteHandler: (@MainActor () -> Void)?
+    private var hasCompleted = false
 
     public convenience init(onComplete: @escaping @MainActor () -> Void) {
         let window = KeyableWindow(
@@ -30,14 +33,16 @@ public final class OnboardingWindowController: NSWindowController {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
+        window.isRestorable = false
         window.center()
 
         self.init(window: window)
+        window.delegate = self
+        self.onCompleteHandler = onComplete
 
         let view = OnboardingView(
-            onComplete: {
-                window.close()
-                onComplete()
+            onComplete: { [weak self] in
+                self?.completeOnboarding()
             }
         )
 
@@ -46,6 +51,25 @@ public final class OnboardingWindowController: NSWindowController {
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         window.contentView = hosting
+    }
+
+    private func completeOnboarding() {
+        guard !hasCompleted else { return }
+        hasCompleted = true
+        window?.close()
+        let handler = onCompleteHandler
+        onCompleteHandler = nil
+        handler?()
+    }
+
+    // MARK: - NSWindowDelegate
+
+    public func windowWillClose(_ notification: Notification) {
+        guard !hasCompleted else { return }
+        hasCompleted = true
+        let handler = onCompleteHandler
+        onCompleteHandler = nil
+        handler?()
     }
 
     public override func showWindow(_ sender: Any?) {

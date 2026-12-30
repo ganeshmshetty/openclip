@@ -639,29 +639,51 @@ public struct AIConfigureForm: View {
         }
     }
 
+    nonisolated private static func posixSingleQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
     private func runInTerminal(_ command: String) {
-        let scriptURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("openclip-cli-\(UUID().uuidString).command")
-        let script = """
-        #!/bin/zsh
-        \(command)
-        status=$?
-        echo
-        if [ $status -eq 0 ]; then
-            echo "Done."
-        else
-            echo "Command failed with exit code $status."
-        fi
-        echo "Press Return to close this window."
-        read -r
-        """
-        do {
-            try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
+        let isCatalogCommand = CLITool.catalog.contains {
+            $0.signInCommand == command || $0.installCommand == command
+        }
+        guard isCatalogCommand else {
+            Log.presentation.error("Refused to run unrecognized CLI setup command in Terminal")
+            return
+        }
+        Task { @MainActor in
+            let scriptURL: URL? = await Task.detached(priority: .userInitiated) {
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("openclip-cli-\(UUID().uuidString).command")
+                let quotedPath = Self.posixSingleQuote(url.path)
+                let script = """
+                #!/bin/zsh
+                __openclip_script=\(quotedPath)
+                trap 'rm -f -- "$__openclip_script"' EXIT
+                \(command)
+                status=$?
+                echo
+                if [ $status -eq 0 ]; then
+                    echo "Done."
+                else
+                    echo "Command failed with exit code $status."
+                fi
+                echo "Press Return to close this window."
+                read -r
+                """
+                do {
+                    try script.write(to: url, atomically: true, encoding: .utf8)
+                    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+                    return url
+                } catch {
+                    try? FileManager.default.removeItem(at: url)
+                    Log.presentation.error("Failed to run CLI setup command: \(error.localizedDescription)")
+                    return nil
+                }
+            }.value
+            guard let scriptURL else { return }
             pendingSetupRefresh = true
             NSWorkspace.shared.open(scriptURL)
-        } catch {
-            Log.presentation.error("Failed to run CLI setup command: \(error.localizedDescription)")
         }
     }
 
