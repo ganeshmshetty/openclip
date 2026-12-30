@@ -1,0 +1,60 @@
+{
+  "schemaVersion": 1,
+  "id": "com.openclip.qrcode",
+  "name": "QR Code",
+  "description": "Generate a QR code from text or URL with live preview, save, copy, and drag support.",
+  "author": "OpenClip Team",
+  "version": "1.0.1",
+  "minOpenClipVersion": "1.13.0",
+  "actionType": "JavaScript",
+  "sourceURL": "https://github.com/ganeshmshetty/openclip-extensions/tree/main/raw/QRCode.openclipext",
+  "hasAuthoredReadme": true,
+  "readmeMarkdown": "# QR Code\n\nGenerate QR codes instantly from any selected text, link, address, or Wi-Fi configuration string on your screen.\n\n## Features\n\n- **Instant Generation**: Creates a high-resolution QR code directly from your selected text with zero latency.\n- **Interactive Result Card**: Live preview right on your screen without opening a browser or third-party app.\n- **Save & Copy**: Copy the generated QR code image (⌘C), save it directly to your configured default folder (⏎ / ⌘S), or drag and drop it into other apps.\n- **Dual Formats**: Choose between high-resolution PNG or vector SVG in options.\n- **Adjustable Error Correction**: Select between L, M, Q, or H error correction levels.\n\n## Options\n\n- **Format**: `png` (default) or `svg`.\n- **Error Correction**: `M` (standard default), `L` (low), `Q` (medium-high), or `H` (maximum recovery).\n\n## Usage\n\n1. Select any text, link, or phone number.\n2. Click the **QR Code** action in OpenClip.\n3. Preview the code, press ⏎ to save, ⌘C to copy the image, or drag it straight into Notes, Slack, Finder, or any messaging app.",
+  "options": [
+    {
+      "identifier": "format",
+      "label": "Format",
+      "type": "multiple",
+      "default": "png",
+      "values": [
+        "png",
+        "svg"
+      ],
+      "description": ""
+    },
+    {
+      "identifier": "errorCorrection",
+      "label": "Error Correction",
+      "type": "multiple",
+      "default": "M",
+      "values": [
+        "M",
+        "L",
+        "Q",
+        "H"
+      ],
+      "description": ""
+    }
+  ],
+  "requirements": {
+    "requiresSelection": true
+  },
+  "subActions": [],
+  "files": [
+    "README.md",
+    "icon.svg",
+    "locales/de.json",
+    "locales/en.json",
+    "locales/es.json",
+    "locales/fr.json",
+    "locales/it.json",
+    "locales/ja.json",
+    "locales/ko.json",
+    "locales/nl.json",
+    "locales/pt-BR.json",
+    "locales/zh-Hans.json",
+    "locales/zh-Hant.json",
+    "main.js",
+    "openclip.json"
+  ]
+}
