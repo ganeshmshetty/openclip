@@ -27,7 +27,7 @@ public struct NewGroupPage: View {
     public var body: some View {
         SettingsEditorPage {
             VStack(alignment: .leading, spacing: 14) {
-                InsetGroupCard {
+                SettingsCard {
                     HStack(alignment: .center, spacing: 14) {
                         Button {
                             isIconPickerPresented = true
@@ -41,7 +41,7 @@ public struct NewGroupPage: View {
                                     )
                                     .frame(width: 48, height: 48)
 
-                                AnyIconView(iconId: iconName.isEmpty ? "folder" : iconName)
+                                ActionIconView(icon: ActionIcon.resolve(from: iconName.isEmpty ? "folder" : iconName), size: 16)
                                     .frame(width: 48, height: 48)
 
                                 Image(systemName: "pencil.circle.fill")
@@ -69,6 +69,7 @@ public struct NewGroupPage: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
                 }
 
@@ -78,7 +79,7 @@ public struct NewGroupPage: View {
                         .foregroundStyle(.secondary)
                         .padding(.leading, 4)
 
-                    InsetGroupCard {
+                    SettingsCard {
                         if members.isEmpty {
                             Text("Empty group. Drag actions into this group in the actions list.")
                                 .font(.caption)

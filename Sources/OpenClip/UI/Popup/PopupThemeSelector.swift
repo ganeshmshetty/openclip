@@ -355,36 +355,3 @@ struct PopupThemeSelector: View {
     }
 
 }
-
-/// A small info glyph that reveals an explanation in a popover, and shows the title as a native
-/// hover tooltip. Owns its own presentation state so a row does not have to.
-@MainActor
-struct SettingsInfoButton: View {
-    let title: LocalizedStringKey
-    let info: LocalizedStringKey
-
-    @State private var isShowingInfo = false
-
-    var body: some View {
-        Button {
-            isShowingInfo.toggle()
-        } label: {
-            Image(systemName: "info.circle.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(Color.secondary.opacity(0.7))
-                .frame(width: 20, height: 20)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .help(info)
-        .accessibilityLabel(Text(title))
-        .accessibilityHint(Text(info))
-        .popover(isPresented: $isShowingInfo, arrowEdge: .bottom) {
-            Text(info)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: 240, alignment: .leading)
-                .padding(14)
-        }
-    }
-}

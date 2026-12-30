@@ -60,7 +60,7 @@ public struct NewCustomActionPage: View {
         SettingsEditorPage {
             VStack(alignment: .leading, spacing: 14) {
                 // Hero Header Card (Icon, Name & Display Mode)
-                InsetGroupCard {
+                SettingsCard {
                     ActionAppearanceFields(
                         title: $customTitle,
                         displayTextFallback: String(localized: "Custom Action"),
@@ -69,6 +69,7 @@ public struct NewCustomActionPage: View {
                         baseIcon: nil,
                         displayMode: $displayMode
                     )
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
                 // Execution Logic Card
@@ -78,7 +79,7 @@ public struct NewCustomActionPage: View {
                         .foregroundStyle(.secondary)
                         .padding(.leading, 4)
 
-                    InsetGroupCard {
+                    SettingsCard {
                         VStack(spacing: 0) {
                             if !locksKind {
                                 HStack {
@@ -189,6 +190,7 @@ public struct NewCustomActionPage: View {
                                     }
                                 }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
                         }

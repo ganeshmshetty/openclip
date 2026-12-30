@@ -76,7 +76,7 @@ private struct SupportPromptView: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(spacing: 12) {
-                Image(nsImage: NSApp.applicationIconImage)
+                Image(nsImage: AppIcon.image)
                     .resizable()
                     .frame(width: 64, height: 64)
                     .accessibilityHidden(true)
