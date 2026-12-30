@@ -126,7 +126,8 @@ struct ExtensionDetailsPage: View {
 
     private var heroSection: some View {
         HStack(alignment: .top, spacing: 16) {
-            ExtensionHeroIcon(item: item, size: 76)
+            ExtensionHeroIcon(item: item, size: 44, frameSize: 76)
+                .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(verbatim: details?.name ?? item.name)
@@ -558,6 +559,7 @@ private func storeFormattedDownloadCount(_ count: Int) -> String {
 private struct ExtensionHeroIcon: View {
     let item: ExtensionItem
     var size: CGFloat = 44
+    var frameSize: CGFloat?
 
     private var bareSymbolName: String? {
         var icon = item.icon
@@ -578,10 +580,8 @@ private struct ExtensionHeroIcon: View {
     }
 
     var body: some View {
-        let glyphSize = size * 0.42
-        let radius = size * 0.22
-        let hasIcon = item.iconURL.flatMap(URL.init(string:)) != nil || bareSymbolName != nil
-
+        let glyphSize = size
+        let container = frameSize ?? size
         ZStack {
             if let urlString = item.iconURL, let url = URL(string: urlString) {
                 RemoteTemplateIcon(url: url)
@@ -592,19 +592,11 @@ private struct ExtensionHeroIcon: View {
                     .foregroundColor(.accentColor)
             } else {
                 Text(verbatim: String(item.name.trimmingCharacters(in: .whitespaces).first.map(String.init) ?? "?"))
-                    .font(.system(size: glyphSize, weight: .semibold))
-                    .foregroundColor(.white)
+                    .font(.system(size: glyphSize * 0.85, weight: .semibold))
+                    .foregroundColor(Color(hue: fallbackHue, saturation: 0.62, brightness: 0.78))
             }
         }
-        .frame(width: size, height: size)
-        .background(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(
-                    hasIcon
-                        ? Color.primary.opacity(0.06)
-                        : Color(hue: fallbackHue, saturation: 0.55, brightness: 0.75)
-                )
-        )
+        .frame(width: container, height: container)
     }
 }
 
@@ -691,7 +683,7 @@ private struct RelatedExtensionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                ExtensionHeroIcon(item: item, size: 34)
+                ExtensionHeroIcon(item: item, size: 24, frameSize: 36)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: item.name)
                         .font(.callout.weight(.semibold))
