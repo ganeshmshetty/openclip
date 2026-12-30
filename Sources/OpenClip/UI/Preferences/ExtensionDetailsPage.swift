@@ -683,8 +683,12 @@ private struct RelatedExtensionCard: View {
         .padding(12)
         .frame(width: 200, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(isHovering ? SettingsDesignTokens.hoveredRowBackground : Color.clear)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(isHovering ? SettingsDesignTokens.hoveredRowBackground : SettingsDesignTokens.sectionCardBackground)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(SettingsDesignTokens.sectionCardBorder, lineWidth: 1)
         )
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
