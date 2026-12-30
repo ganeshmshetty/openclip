@@ -16,7 +16,6 @@ class StatusBarController: NSObject, NSMenuDelegate, NSMenuItemValidation {
     private let notificationCenter: NotificationCenter
     private var statusItem: NSStatusItem?
     private var preferencesWindow: NSWindow?
-    private var preferencesToolbarController: PreferencesToolbarController?
     internal var rootMenu: NSMenu?
     internal var captureTextMenuItem: NSMenuItem?
     internal var settingsMenuItem: NSMenuItem?

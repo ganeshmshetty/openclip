@@ -65,7 +65,7 @@ public struct PermissionRecoveryView: View {
                     Text("Later")
                         .padding(.horizontal, 8)
                 }
-                .macCapsuleSecondaryButton()
+                .settingsCapsuleButton(prominent: false)
 
                 Spacer()
 
@@ -77,7 +77,7 @@ public struct PermissionRecoveryView: View {
                             .font(.system(size: 13.5, weight: .semibold))
                             .padding(.horizontal, 8)
                     }
-                    .macCapsulePrimaryButton()
+                    .settingsCapsuleButton(prominent: true)
                     .keyboardShortcut(.defaultAction)
                 }
             }
@@ -88,11 +88,7 @@ public struct PermissionRecoveryView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea(.container, edges: .top)
         .background {
-            ZStack {
-                VisualEffectView(material: .sidebar, blendingMode: .behindWindow, state: .active)
-                OnboardingView.onboardingScrim
-            }
-            .ignoresSafeArea()
+            FrostedWindowBackground()
         }
         .onAppear {
             permissionManager.startMonitoring()

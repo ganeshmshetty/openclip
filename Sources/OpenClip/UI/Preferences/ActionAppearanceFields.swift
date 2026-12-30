@@ -156,43 +156,6 @@ struct ActionAppearanceFields: View {
     }
 }
 
-// MARK: - Inset Group Card Container
-
-struct InsetGroupCard<Content: View>: View {
-    @Environment(\.colorScheme) private var colorScheme
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            content()
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(cardFill)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(cardStroke, lineWidth: 1)
-        )
-    }
-
-    private var cardFill: Color {
-        if colorScheme == .dark {
-            return Color.white.opacity(0.065)
-        } else {
-            return Color.primary.opacity(0.04)
-        }
-    }
-
-    private var cardStroke: Color {
-        if colorScheme == .dark {
-            return Color.white.opacity(0.12)
-        } else {
-            return Color.primary.opacity(0.06)
-        }
-    }
-}
-
 // MARK: - Icon Picker Page
 
 /// Icon chooser page. Writes to the binding the router was handed; picking an icon leaves the page.

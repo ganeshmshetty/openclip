@@ -151,7 +151,7 @@ public struct AddApplicationPage: View {
     private var customEntry: some View {
         SettingsEditorPage {
             VStack(alignment: .leading, spacing: 14) {
-                InsetGroupCard {
+                SettingsCard {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Bundle Identifier")
                             .font(.subheadline)
@@ -162,6 +162,7 @@ public struct AddApplicationPage: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(14)
                 }
             }

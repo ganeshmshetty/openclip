@@ -960,13 +960,13 @@ public class PopupWindowController {
             if isStreaming {
                 // Lock dimensions on the first chunk so streaming doesn't resize the panel.
                 let scale = currentPopupScale
-                modeStore.resultCardSize = rememberedSize(for: .card) ?? CGSize(
+                modeStore.resultCardSize = rememberedCardSize() ?? CGSize(
                     width: PopupMetrics.aiCardIdealWidth * scale,
                     height: PopupMetrics.aiCardMinHeight * scale
                 )
                 modeStore.isSurfaceUserSized = true
             } else {
-                modeStore.resultCardSize = rememberedSize(for: .card)
+                modeStore.resultCardSize = rememberedCardSize()
                 modeStore.isSurfaceUserSized = false
             }
             modeStore.mode = .content
@@ -1005,9 +1005,9 @@ public class PopupWindowController {
         keepPanelOnScreen()
     }
 
-    /// Minimally moves an auto-placed resizable surface back on screen. User-dragged cards are left alone.
+    /// Minimally moves an auto-placed result card back on screen. User-dragged cards are left alone.
     private func keepPanelOnScreen() {
-        guard let panel, panel.isVisible, resizableSurface != nil, !hasUserMovedCard else { return }
+        guard let panel, panel.isVisible, modeStore.mode == .content, !hasUserMovedCard else { return }
         let bounds = screenBounds(for: panel).insetBy(dx: PopupMetrics.popupPadding, dy: PopupMetrics.popupPadding)
         var origin = panel.frame.origin
         origin.x = max(min(origin.x, bounds.maxX - panel.frame.width), bounds.minX)
@@ -1020,48 +1020,19 @@ public class PopupWindowController {
         }
     }
 
-    // MARK: - Resizable Surfaces
+    // MARK: - Result Card Sizing
 
-    /// The resizable popup surface (the result card). The search palette is content-sized and not resizable.
-    private enum ResizableSurface {
-        case card
-
-        func minSize(scale: CGFloat) -> CGSize {
-            CGSize(width: PopupMetrics.aiCardMinWidth * scale, height: PopupMetrics.aiCardMinHeight * scale)
-        }
-
-        var widthKey: SettingKey<Double> { SettingKey.resultCardWidth }
-
-        var heightKey: SettingKey<Double> { SettingKey.resultCardHeight }
+    private func cardMinSize(scale: CGFloat) -> CGSize {
+        CGSize(width: PopupMetrics.aiCardMinWidth * scale, height: PopupMetrics.aiCardMinHeight * scale)
     }
 
-    /// The resizable surface on screen, if any (only the result card).
-    private var resizableSurface: ResizableSurface? {
-        switch modeStore.mode {
-        case .content: return .card
-        case .search, .actions: return nil
-        }
-    }
-
-    private func liveSize(for surface: ResizableSurface) -> CGSize? {
-        switch surface {
-        case .card: return modeStore.resultCardSize
-        }
-    }
-
-    private func setLiveSize(_ size: CGSize?, for surface: ResizableSurface) {
-        switch surface {
-        case .card: modeStore.resultCardSize = size
-        }
-    }
-
-    /// Last user size for `surface`, fitted to `screenBounds`; nil until resized, so default sizing applies.
-    private func rememberedSize(for surface: ResizableSurface, in screenBounds: CGRect? = nil) -> CGSize? {
-        let width = settingsStore.get(surface.widthKey)
-        let height = settingsStore.get(surface.heightKey)
+    /// Last user size for the result card, fitted to `screenBounds`; nil until resized, so default sizing applies.
+    private func rememberedCardSize(in screenBounds: CGRect? = nil) -> CGSize? {
+        let width = settingsStore.get(SettingKey.resultCardWidth)
+        let height = settingsStore.get(SettingKey.resultCardHeight)
         guard width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
         let bounds = screenBounds ?? panel.map { self.screenBounds(for: $0) } ?? Self.fallbackScreenBounds
-        return PopupResizeGeometry.fit(CGSize(width: width, height: height), minSize: surface.minSize(scale: currentPopupScale), in: bounds)
+        return PopupResizeGeometry.fit(CGSize(width: width, height: height), minSize: cardMinSize(scale: currentPopupScale), in: bounds)
     }
 
     private static let fallbackScreenBounds = NSRect(x: 0, y: 0, width: 800, height: 600)
@@ -1118,13 +1089,13 @@ public class PopupWindowController {
 
     // MARK: - Resize
 
-    /// Cursor, size, and surface captured at resize start; nil when no resize is in flight.
-    private var resizeAnchor: (mouse: CGPoint, size: CGSize, surface: ResizableSurface)?
+    /// Cursor and size captured at resize start; nil when no resize is in flight.
+    private var resizeAnchor: (mouse: CGPoint, size: CGSize)?
 
     /// Resizes the card from its handle, like `handleCardDrag`: absolute cursor position against the `.began` anchor, top-left fixed,
-    /// clamped to the surface minimum and the screen. `.ended` remembers the size.
+    /// clamped to the card minimum and the screen. `.ended` remembers the size.
     func handleResize(_ edge: PopupResizeEdge, phase: ResultCardDragPhase, mouseLocation: CGPoint? = nil) {
-        guard let panel, let surface = resizableSurface else { return }
+        guard let panel, modeStore.mode == .content else { return }
         let mouse = mouseLocation ?? NSEvent.mouseLocation
         switch phase {
         case .began:
@@ -1134,25 +1105,25 @@ public class PopupWindowController {
             panel.releasesBottomPinAfterGrowth = false
             // Start from the on-screen size so the handle stays under the pointer; the dragged size is then used verbatim.
             modeStore.isSurfaceUserSized = true
-            resizeAnchor = (mouse: mouse, size: currentSurfaceSize(in: panel), surface: surface)
+            resizeAnchor = (mouse: mouse, size: currentSurfaceSize(in: panel))
         case .changed:
-            guard let anchor = resizeAnchor, anchor.surface == surface else { return }
+            guard let anchor = resizeAnchor else { return }
             let proposed = PopupResizeGeometry.size(
                 from: anchor.size, edge: edge, anchorMouse: anchor.mouse, mouse: mouse)
             let size = PopupResizeGeometry.clamp(
                 proposed,
-                minSize: surface.minSize(scale: currentPopupScale),
+                minSize: cardMinSize(scale: currentPopupScale),
                 panelTopLeft: CGPoint(x: panel.frame.minX, y: panel.frame.maxY),
                 screenBounds: screenBounds(for: panel))
-            applySize(size, for: surface, to: panel)
+            applyCardSize(size, to: panel)
         case .ended:
-            guard let anchor = resizeAnchor, anchor.surface == surface else { return }
+            guard resizeAnchor != nil else { return }
             resizeAnchor = nil
             panel.endUserDrag()
             // The dragged size persists until the surface closes (`isSurfaceUserSized`).
-            if let size = liveSize(for: surface) {
-                settingsStore.set(surface.widthKey, value: Double(size.width))
-                settingsStore.set(surface.heightKey, value: Double(size.height))
+            if let size = modeStore.resultCardSize {
+                settingsStore.set(SettingKey.resultCardWidth, value: Double(size.width))
+                settingsStore.set(SettingKey.resultCardHeight, value: Double(size.height))
             }
         }
     }
@@ -1164,8 +1135,8 @@ public class PopupWindowController {
     }
 
     /// Applies a size: the panel is the surface plus its shadow ring, with the top-left corner fixed.
-    private func applySize(_ size: CGSize, for surface: ResizableSurface, to panel: PopupPanel) {
-        setLiveSize(size, for: surface)
+    private func applyCardSize(_ size: CGSize, to panel: PopupPanel) {
+        modeStore.resultCardSize = size
         let ring = 2 * PopupMetrics.popupShadowInset
         let panelSize = CGSize(width: size.width + ring, height: size.height + ring)
         panel.setFrame(CGRect(x: panel.frame.minX, y: panel.frame.maxY - panelSize.height,
