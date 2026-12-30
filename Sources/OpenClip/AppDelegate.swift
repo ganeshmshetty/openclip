@@ -254,9 +254,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 doubleTapMonitor?.start()
             }
             showPostOnboardingCoachMark()
-            Task {
-                _ = try? await ExtensionsAPIClient.shared.fetchExtensions(limit: Constants.storeFullCatalogLimit)
-            }
         }
 
         // One-time support ask: eligibility comes from onboarding completion, so an established

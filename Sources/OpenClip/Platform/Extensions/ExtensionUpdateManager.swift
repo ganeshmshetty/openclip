@@ -24,8 +24,8 @@ public final class ExtensionUpdateManager: ObservableObject {
     private let settings: any SettingsStore
     private let appVersionProvider: @MainActor () -> String
     private let extensionsDirectory: @MainActor () -> URL
-    private let fetchStorePage: @MainActor (_ page: Int, _ limit: Int) async -> ExtensionsPageResponse?
-    private let installRemote: @MainActor (_ url: URL, _ packageID: String) async throws -> [any Action]
+    private let fetchStoreCatalog: @MainActor () async -> StoreCatalog?
+    private let installRemote: @MainActor (_ url: URL, _ packageID: String, _ expectedSHA256: String?) async throws -> [any Action]
     private var automaticUpdateTask: Task<Void, Never>?
 
     @Published public var automaticallyUpdatesExtensions: Bool {
@@ -38,20 +38,22 @@ public final class ExtensionUpdateManager: ObservableObject {
         settings: any SettingsStore = DefaultSettingsStore.shared,
         appVersionProvider: @escaping @MainActor () -> String = { ExtensionManager.shared.appVersionProvider() },
         extensionsDirectory: @escaping @MainActor () -> URL = { Constants.extensionsDirectory },
-        fetchPage: (@MainActor (_ page: Int, _ limit: Int) async -> ExtensionsPageResponse?)? = nil,
-        installRemote: (@MainActor (_ url: URL, _ packageID: String) async throws -> [any Action])? = nil
+        fetchCatalog: (@MainActor () async -> StoreCatalog?)? = nil,
+        installRemote: (@MainActor (_ url: URL, _ packageID: String, _ expectedSHA256: String?) async throws -> [any Action])? = nil
     ) {
         self.settings = settings
         self.appVersionProvider = appVersionProvider
         self.extensionsDirectory = extensionsDirectory
-        self.fetchStorePage = fetchPage ?? { page, limit in
-            try? await ExtensionsAPIClient.shared.fetchExtensions(page: page, limit: limit)
+        self.fetchStoreCatalog = fetchCatalog ?? {
+            try? await ExtensionCatalogClient.shared.fetchCatalog().value
         }
-        self.installRemote = installRemote ?? { url, packageID in
+        self.installRemote = installRemote ?? { url, packageID, expectedSHA256 in
             try await RemoteExtensionInstaller.shared.installFromRemoteURL(
                 url,
                 extensionID: packageID,
-                requireCompatibleAppVersion: true
+                requireCompatibleAppVersion: true,
+                expectedSHA256: expectedSHA256,
+                requireChecksum: true
             )
         }
         automaticallyUpdatesExtensions = settings.get(.automaticallyUpdatesExtensions)
@@ -94,8 +96,10 @@ public final class ExtensionUpdateManager: ObservableObject {
     }
 
     /// Idempotent; safe to call from the Reload button and Store tab.
-    public func checkForUpdates() async {
-        guard !isChecking else { return }
+    /// Returns false when a check was already running or the store catalog could not be loaded.
+    @discardableResult
+    public func checkForUpdates() async -> Bool {
+        guard !isChecking else { return false }
         isChecking = true
         defer { isChecking = false }
 
@@ -141,25 +145,13 @@ public final class ExtensionUpdateManager: ObservableObject {
             ))
         }
 
-        var allItems: [ExtensionItem] = []
-        let maxPages = 100
-        var page = 1
-        var totalPages = 1
-        while page <= totalPages {
-            // Bounds the loop against a pathological server-reported totalPages.
-            guard page <= maxPages,
-                  let response = await fetchStorePage(page, Constants.storeFullCatalogLimit) else { break }
-            allItems.append(contentsOf: response.extensions)
-            totalPages = response.totalPages
-            page += 1
-        }
-        // Keep the previous updatable set rather than computing from partial data.
-        guard page > totalPages else { return }
+        guard let catalog = await fetchStoreCatalog() else { return false }
         updatableExtensions = ExtensionUpdatePlanner.updatableExtensions(
-            storeItems: allItems,
+            storeItems: catalog.extensions,
             installed: installed,
             appVersion: appVersionProvider()
         )
+        return true
     }
 
     /// Re-installs from the store URL and re-trusts the package, except a revoked package stays revoked.
@@ -180,7 +172,7 @@ public final class ExtensionUpdateManager: ObservableObject {
                           userInfo: [NSLocalizedDescriptionKey: String(localized: "This extension requires OpenClip \(required) or newer.")])
         }
         ExtensionManager.shared.prepareInstall(source: "store", packageID: packageID)
-        _ = try await installRemote(url, packageID)
+        _ = try await installRemote(url, packageID, item.sha256)
         if refreshAfter {
             await checkForUpdates()
         }
@@ -212,14 +204,7 @@ public final class ExtensionUpdateManager: ObservableObject {
     }
 
     private func storeItem(for packageID: String) async -> ExtensionItem? {
-        var page = 1
-        var totalPages = 1
-        while page <= totalPages {
-            guard let response = await fetchStorePage(page, Constants.storeFullCatalogLimit) else { break }
-            if let match = response.extensions.first(where: { $0.id == packageID }) { return match }
-            totalPages = response.totalPages
-            page += 1
-        }
-        return nil
+        guard let catalog = await fetchStoreCatalog() else { return nil }
+        return catalog.extensions.first { $0.id.caseInsensitiveCompare(packageID) == .orderedSame }
     }
 }

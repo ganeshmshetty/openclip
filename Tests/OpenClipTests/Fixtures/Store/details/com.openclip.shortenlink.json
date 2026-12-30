@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "id": "com.openclip.shortenlink",
+  "name": "Shorten Link",
+  "description": "Shorten the selected URL using is.gd or v.gd, with optional automatic fallback.",
+  "author": "OpenClip Team",
+  "version": "1.2.4",
+  "minOpenClipVersion": "1.13.0",
+  "actionType": "JavaScript",
+  "sourceURL": "https://github.com/ganeshmshetty/openclip-extensions/tree/main/raw/ShortenLink.openclipext",
+  "hasAuthoredReadme": true,
+  "readmeMarkdown": "# Shorten Link\n\nShorten a selected URL using **is.gd** or **v.gd**. Both services work without an account or API key.\n\nSelect an HTTP or HTTPS URL anywhere on your Mac and choose **Shorten Link** in OpenClip. The shortened URL is returned using your normal OpenClip action preference.\n\n## Features\n\n- Choose is.gd or v.gd as the preferred service.\n- Optionally try the other service after a temporary network or service failure.\n- No account or API key required.\n\nis.gd and v.gd are related services and may fail together. Temporary server failures, including HTTP 502 rate-limit responses, trigger fallback to the other service. Invalid-request errors stop fallback and remain visible.\n\n## Options\n\n- **Preferred service** (`domain`): is.gd is selected by default; v.gd is also available.\n- **Try other service automatically** (`automaticFallback`): when enabled, OpenClip tries the other service after a retryable failure.\n\n## Requirements\n\n- OpenClip 1.3.0 or later.\n- An internet connection.\n\n## Usage\n\n1. Select a URL, such as `https://example.com/very/long/path` or `www.youtube.com` (treated as HTTPS).\n2. Choose **Shorten Link** in the OpenClip menu.\n3. The shortened URL is returned according to your OpenClip action preference.",
+  "options": [
+    {
+      "identifier": "domain",
+      "label": "Preferred service",
+      "type": "multiple",
+      "default": "is.gd",
+      "values": [
+        "is.gd",
+        "v.gd"
+      ],
+      "description": ""
+    },
+    {
+      "identifier": "automaticFallback",
+      "label": "Try other service automatically",
+      "type": "boolean",
+      "default": "true",
+      "description": ""
+    }
+  ],
+  "requirements": {
+    "regex": "(?i)^\\s*(?:https?://\\S+|[^@.\\s/?#]+(?:\\.[^@.\\s/?#]+)+(?::\\d+)?(?:[/?#]\\S*)?)\\s*$"
+  },
+  "subActions": [],
+  "files": [
+    "README.md",
+    "icon.svg",
+    "locales/de.json",
+    "locales/en.json",
+    "locales/es.json",
+    "locales/fr.json",
+    "locales/it.json",
+    "locales/ja.json",
+    "locales/ko.json",
+    "locales/nl.json",
+    "locales/pt-BR.json",
+    "locales/zh-Hans.json",
+    "locales/zh-Hant.json",
+    "main.js",
+    "openclip.json"
+  ]
+}
