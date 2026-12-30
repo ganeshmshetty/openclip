@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Core
 @testable import OpenClip
@@ -88,7 +89,7 @@ final class PopupPositionerTests: XCTestCase {
 
         XCTAssertEqual(frame.midX, releasePoint.x)
         XCTAssertEqual(card(frame).minY - releasePoint.y, PopupPositioner.visibleGap)
-        XCTAssertLessThan(card(frame).minY - releasePoint.y, PopupMetrics.dismissalDistance(for: screen))
+        XCTAssertLessThan(card(frame).minY - releasePoint.y, PopupMetrics.popupDismissalDistance)
     }
 
     func testOCRPopupUsesCurrentPointerAndNormalGapAfterRecognitionDelay() {
@@ -122,7 +123,7 @@ final class PopupPositionerTests: XCTestCase {
         let dx = max(0, max(cardFrame.minX - currentPointer.x, currentPointer.x - cardFrame.maxX))
         let dy = max(0, max(cardFrame.minY - currentPointer.y, currentPointer.y - cardFrame.maxY))
         XCTAssertEqual(hypot(dx, dy), PopupPositioner.visibleGap)
-        XCTAssertLessThan(hypot(dx, dy), PopupMetrics.dismissalDistance(for: screen))
+        XCTAssertLessThan(hypot(dx, dy), PopupMetrics.popupDismissalDistance)
     }
 
     func testOCRArrivalGraceExpiresAndDoesNotBecomePermanent() {
@@ -317,5 +318,89 @@ final class PopupPositionerTests: XCTestCase {
         )
         // Screen padding takes precedence so it never renders off-screen
         XCTAssertEqual(leftMidX, screenBounds.minX + padding + searchWidth / 2)
+    }
+}
+
+@MainActor
+private final class DismissTestPanel: PopupPanel {
+    var reportedVisible = true
+    override var isVisible: Bool { reportedVisible }
+    override func orderOut(_ sender: Any?) { reportedVisible = false }
+}
+
+@MainActor
+final class PopupMouseDismissalTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        TestIsolation.reset()
+    }
+
+    private func fixture() -> (PopupWindowController, DismissTestPanel, CGRect) {
+        let controller = PopupWindowController(settingsStore: MemorySettingsStore())
+        let panel = DismissTestPanel()
+        controller.panel = panel
+        panel.setFrame(CGRect(x: 400, y: 400, width: 300, height: 100), display: false)
+        controller.startTestSession(for: SelectionContext(
+            text: "selected text",
+            sourceApp: TargetApp(bundleID: "com.test.source", name: "Source", pid: 99999)
+        ))
+        let card = PopupMetrics.visibleCardFrame(for: panel.frame)
+        return (controller, panel, card)
+    }
+
+    private func mouseMovedEvent() -> NSEvent {
+        NSEvent.mouseEvent(
+            with: .mouseMoved,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            eventNumber: 0,
+            clickCount: 0,
+            pressure: 0
+        )!
+    }
+
+    func testMouseMovedBeyondCardDismissalBandHidesPopup() {
+        let (controller, _, card) = fixture()
+        controller.pointerLocationProvider = {
+            CGPoint(x: card.minX - PopupMetrics.popupDismissalDistance - 1, y: card.midY)
+        }
+
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(mouseMovedEvent(), isLocal: false))
+        XCTAssertFalse(controller.isVisible)
+    }
+
+    func testMouseMovedWithinCardDismissalBandKeepsPopup() {
+        let (controller, _, card) = fixture()
+        controller.pointerLocationProvider = {
+            CGPoint(x: card.minX - PopupMetrics.popupDismissalDistance, y: card.midY)
+        }
+
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(mouseMovedEvent(), isLocal: false))
+        XCTAssertTrue(controller.isVisible)
+        controller.hide()
+    }
+
+    func testDismissalMeasuresFromVisibleCardRatherThanPanelFrame() {
+        let (controller, panel, _) = fixture()
+        // 60 pt outside the panel frame is inside an 80 pt frame-based band, but 88 pt
+        // outside the visible card once the transparent shadow ring is excluded.
+        controller.pointerLocationProvider = {
+            CGPoint(x: panel.frame.minX - 60, y: panel.frame.midY)
+        }
+
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(mouseMovedEvent(), isLocal: false))
+        XCTAssertFalse(controller.isVisible)
+    }
+
+    func testDistanceToCardIsZeroInsideAndStraightLineOutside() {
+        let card = CGRect(x: 100, y: 100, width: 200, height: 50)
+        XCTAssertEqual(PopupMetrics.distance(from: CGPoint(x: 150, y: 125), to: card), 0)
+        XCTAssertEqual(PopupMetrics.distance(from: CGPoint(x: 100, y: 150), to: card), 0)
+        XCTAssertEqual(PopupMetrics.distance(from: CGPoint(x: 20, y: 125), to: card), 80, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.distance(from: CGPoint(x: 340, y: 125), to: card), 40, accuracy: 0.001)
+        XCTAssertEqual(PopupMetrics.distance(from: CGPoint(x: 97, y: 97), to: card), 3 * 2.0.squareRoot(), accuracy: 0.001)
     }
 }
