@@ -391,6 +391,25 @@ public struct PreferencesView: View {
         packageDetails = await ExtensionPackageDetails.load(packageID: id)
     }
 
+    private func relatedStoreItems(for item: ExtensionItem) -> [ExtensionItem] {
+        let others = storeViewModel.extensions.filter {
+            $0.id.caseInsensitiveCompare(item.id) != .orderedSame
+        }
+        let itemKeywords = Set((item.keywords ?? []).map { $0.lowercased() })
+        let sameAuthor = others.filter { $0.author.caseInsensitiveCompare(item.author) == .orderedSame }
+        let sameKeywords = itemKeywords.isEmpty ? [] : others.filter { other in
+            guard let keywords = other.keywords, !keywords.isEmpty else { return false }
+            return !Set(keywords.map { $0.lowercased() }).isDisjoint(with: itemKeywords)
+        }
+        var picked: [ExtensionItem] = []
+        let ranked = (sameAuthor + sameKeywords + others).sorted { $0.downloadCount > $1.downloadCount }
+        for candidate in ranked where !picked.contains(where: { $0.id == candidate.id }) {
+            picked.append(candidate)
+            if picked.count == 3 { break }
+        }
+        return picked
+    }
+
     private func title(for page: SettingsPage) -> String {
         if let title = page.staticTitle { return title }
         switch page {
@@ -1018,8 +1037,14 @@ public struct PreferencesView: View {
             if let item = storeViewModel.extensions.first(where: {
                 $0.id.caseInsensitiveCompare(id) == .orderedSame
             }) {
-                ExtensionDetailsPage(item: item)
-                    .settingsPaneWidth(SettingsLayout.storeMaxWidth)
+                ExtensionDetailsPage(
+                    item: item,
+                    relatedItems: relatedStoreItems(for: item),
+                    onOpenRelated: { related in
+                        router.push(.storeExtension(id: related.id))
+                    }
+                )
+                .settingsPaneWidth(SettingsLayout.storeMaxWidth)
             } else {
                 Color.clear.onAppear { router.select(.store) }
             }
