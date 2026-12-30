@@ -35,15 +35,14 @@ enum ActionDeletion {
 
         switch action.chrome.source {
         case .custom:
-            KeyboardShortcuts.reset(.actionHotkey(id))
-            ActionCoordinator.shared.deleteCustomAction(actionID: id)
-            ActionCustomizationManager.shared.resetOverride(for: id)
-            SettingsRouter.shared.clearConfigurationRequest(for: id)
-            // Remove the manifest package so it does not reload on the next scan; a legacy store-only action has none (404 is fine).
-            await removeManifest(actionID: id)
-        case .extensionPkg:
-            // Uninstall by package identifier: a command id need not carry the package prefix.
-            await uninstall(actionID: ActionIdentity.extensionPackageID(of: action) ?? id)
+            await deleteCustomAction(actionID: id, packageID: id)
+        case .extensionPkg(let packageID):
+            if InstalledExtensionInfo.isCustomPackage(packageID) {
+                await deleteCustomAction(actionID: id, packageID: packageID)
+            } else {
+                // Uninstall by package identifier: a command id need not carry the package prefix.
+                await uninstall(actionID: ActionIdentity.extensionPackageID(of: action) ?? id)
+            }
         case .ai:
             guard let preset = AIServiceManager.shared.preset(forActionID: id) else { return }
             KeyboardShortcuts.reset(.actionHotkey(id))
@@ -56,6 +55,16 @@ enum ActionDeletion {
         case .builtin:
             break
         }
+    }
+
+    @MainActor
+    private static func deleteCustomAction(actionID id: String, packageID: String) async {
+        KeyboardShortcuts.reset(.actionHotkey(id))
+        ActionCoordinator.shared.deleteCustomAction(actionID: id)
+        ActionCustomizationManager.shared.resetOverride(for: id)
+        SettingsRouter.shared.clearConfigurationRequest(for: id)
+        // Remove the manifest package so it does not reload on the next scan; a legacy store-only action has none (404 is fine).
+        await removeManifest(actionID: packageID)
     }
 
     @MainActor
