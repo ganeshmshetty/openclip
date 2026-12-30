@@ -66,6 +66,14 @@ struct ExtensionDetailsPage: View {
     @State private var isUninstalling = false
     @State private var isUpdating = false
     @State private var actionError: String?
+    @State private var checkFeedback: UpdateCheckFeedback = .idle
+    @State private var checkFeedbackGeneration = 0
+
+    private enum UpdateCheckFeedback: Equatable {
+        case idle
+        case upToDate
+        case failed
+    }
 
     init(
         item: ExtensionItem,
@@ -195,15 +203,15 @@ struct ExtensionDetailsPage: View {
                     .accessibilityLabel(String(localized: "Update \(item.name)"))
                 } else {
                     DetailsActionButton(
-                        title: updateManager.isChecking ? String(localized: "Checking…") : String(localized: "Check for Updates"),
-                        systemImage: "arrow.triangle.2.circlepath",
+                        title: checkButtonTitle,
+                        systemImage: checkButtonSymbol,
                         showsProgress: updateManager.isChecking,
                         style: .secondary,
                         isDisabled: isBusy || updateManager.isChecking,
                         action: performCheckForUpdates
                     )
-                    .help(String(localized: "Check for Updates"))
-                    .accessibilityLabel(String(localized: "Check for Updates"))
+                    .help(checkButtonTitle)
+                    .accessibilityLabel(checkButtonTitle)
                 }
 
                 DetailsActionButton(
@@ -228,6 +236,24 @@ struct ExtensionDetailsPage: View {
                 .help(String(localized: "Install \(item.name)"))
                 .accessibilityLabel(String(localized: "Install \(item.name)"))
             }
+        }
+    }
+
+    private var checkButtonTitle: String {
+        if updateManager.isChecking { return String(localized: "Checking…") }
+        switch checkFeedback {
+        case .idle: return String(localized: "Check for Updates")
+        case .upToDate: return String(localized: "Up to date")
+        case .failed: return String(localized: "Update Failed")
+        }
+    }
+
+    private var checkButtonSymbol: String {
+        if updateManager.isChecking { return "arrow.triangle.2.circlepath" }
+        switch checkFeedback {
+        case .idle: return "arrow.triangle.2.circlepath"
+        case .upToDate: return "checkmark"
+        case .failed: return "exclamationmark.triangle"
         }
     }
 
@@ -483,8 +509,24 @@ struct ExtensionDetailsPage: View {
     }
 
     private func performCheckForUpdates() {
+        checkFeedbackGeneration += 1
+        let generation = checkFeedbackGeneration
+        checkFeedback = .idle
         Task {
-            await ExtensionUpdateManager.shared.checkForUpdates()
+            let succeeded = await ExtensionUpdateManager.shared.checkForUpdates()
+            guard generation == checkFeedbackGeneration else { return }
+            if !succeeded {
+                checkFeedback = .failed
+            } else if !hasUpdate {
+                checkFeedback = .upToDate
+            } else {
+                checkFeedback = .idle
+                return
+            }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            if generation == checkFeedbackGeneration {
+                checkFeedback = .idle
+            }
         }
     }
 

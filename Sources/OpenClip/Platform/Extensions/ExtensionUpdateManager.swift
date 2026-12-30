@@ -96,8 +96,10 @@ public final class ExtensionUpdateManager: ObservableObject {
     }
 
     /// Idempotent; safe to call from the Reload button and Store tab.
-    public func checkForUpdates() async {
-        guard !isChecking else { return }
+    /// Returns false when a check was already running or the store catalog could not be loaded.
+    @discardableResult
+    public func checkForUpdates() async -> Bool {
+        guard !isChecking else { return false }
         isChecking = true
         defer { isChecking = false }
 
@@ -143,12 +145,13 @@ public final class ExtensionUpdateManager: ObservableObject {
             ))
         }
 
-        guard let catalog = await fetchStoreCatalog() else { return }
+        guard let catalog = await fetchStoreCatalog() else { return false }
         updatableExtensions = ExtensionUpdatePlanner.updatableExtensions(
             storeItems: catalog.extensions,
             installed: installed,
             appVersion: appVersionProvider()
         )
+        return true
     }
 
     /// Re-installs from the store URL and re-trusts the package, except a revoked package stays revoked.
