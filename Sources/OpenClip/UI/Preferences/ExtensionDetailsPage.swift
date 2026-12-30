@@ -180,79 +180,66 @@ struct ExtensionDetailsPage: View {
 
     @ViewBuilder
     private var primaryActions: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if isInstalled {
                 if hasUpdate {
                     Button(action: performUpdate) {
-                        actionLabel(
-                            title: String(localized: "Update"),
-                            symbol: "arrow.down.circle",
-                            showsProgress: isUpdating
-                        )
+                        HStack(spacing: 6) {
+                            if isUpdating {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            }
+                            Text(isUpdating ? String(localized: "Updating…") : String(localized: "Update"))
+                        }
                     }
-                    .buttonStyle(StorePrimaryButtonStyle())
+                    .buttonStyle(.borderedProminent)
                     .disabled(isBusy)
                     .help(String(localized: "Update \(item.name)"))
                     .accessibilityLabel(String(localized: "Update \(item.name)"))
                 } else {
-                    HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                        Text(String(localized: "Installed"))
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(SettingsDesignTokens.primaryText)
+                    Button(action: performCheckForUpdates) {
+                        HStack(spacing: 6) {
+                            if updateManager.isChecking {
+                                ProgressView()
+                                    .controlSize(.mini)
+                            }
+                            Text(updateManager.isChecking ? String(localized: "Checking…") : String(localized: "Check for Updates"))
+                        }
                     }
-                    .padding(.horizontal, 12)
-                    .frame(height: 34)
-                    .background(Capsule().fill(Color.primary.opacity(0.07)))
+                    .buttonStyle(.bordered)
+                    .disabled(isBusy || updateManager.isChecking)
+                    .help(String(localized: "Check for Updates"))
+                    .accessibilityLabel(String(localized: "Check for Updates"))
                 }
 
-                Button(action: performUninstall) {
-                    ZStack {
+                Button(role: .destructive, action: performUninstall) {
+                    HStack(spacing: 6) {
                         if isUninstalling {
                             ProgressView()
                                 .controlSize(.mini)
-                        } else {
-                            Image(systemName: "trash")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(SettingsDesignTokens.glassButtonRed)
                         }
+                        Text(String(localized: "Uninstall"))
                     }
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(SettingsDesignTokens.glassButtonRed.opacity(0.12)))
-                    .overlay(Circle().strokeBorder(SettingsDesignTokens.glassButtonRed.opacity(0.24), lineWidth: 1))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.bordered)
                 .disabled(isBusy)
-                .help(String(localized: "Remove \(item.name)"))
-                .accessibilityLabel(String(localized: "Remove \(item.name)"))
+                .help(String(localized: "Uninstall \(item.name)"))
+                .accessibilityLabel(String(localized: "Uninstall \(item.name)"))
             } else {
                 Button(action: performInstall) {
-                    actionLabel(
-                        title: String(localized: "Install"),
-                        symbol: "arrow.down.to.line",
-                        showsProgress: isInstalling
-                    )
+                    HStack(spacing: 6) {
+                        if isInstalling {
+                            ProgressView()
+                                .controlSize(.mini)
+                        }
+                        Text(String(localized: "Install"))
+                    }
                 }
-                .buttonStyle(StorePrimaryButtonStyle())
+                .buttonStyle(.borderedProminent)
                 .disabled(isBusy)
                 .help(String(localized: "Install \(item.name)"))
                 .accessibilityLabel(String(localized: "Install \(item.name)"))
             }
-        }
-    }
-
-    private func actionLabel(title: String, symbol: String, showsProgress: Bool) -> some View {
-        HStack(spacing: 6) {
-            if showsProgress {
-                ProgressView()
-                    .controlSize(.mini)
-                    .tint(.white)
-            } else {
-                Image(systemName: symbol)
-                    .font(.system(size: 11.5, weight: .bold))
-            }
-            Text(verbatim: title)
         }
     }
 
@@ -320,7 +307,7 @@ struct ExtensionDetailsPage: View {
             let readme = cleanedReadme(details.readmeMarkdown)
             if !readme.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(String(localized: "About"))
+                    Text(String(localized: "README"))
                         .font(.headline)
                         .foregroundStyle(SettingsDesignTokens.primaryText)
                     ExtensionReadmeMarkdown(text: readme)
@@ -570,6 +557,12 @@ struct ExtensionDetailsPage: View {
         }
     }
 
+    private func performCheckForUpdates() {
+        Task {
+            await ExtensionUpdateManager.shared.checkForUpdates()
+        }
+    }
+
     private func performUpdate() {
         isUpdating = true
         actionError = nil
@@ -595,12 +588,6 @@ private func storeFormattedDownloadCount(_ count: Int) -> String {
     return "\(count)"
 }
 
-private func storeTint(for id: String) -> Color {
-    var h = 0
-    for b in id.utf8 { h = (h &* 31 &+ Int(b)) % 360 }
-    return Color(hue: Double(max(h, 0)) / 360, saturation: 0.52, brightness: 0.78)
-}
-
 private struct ExtensionHeroIcon: View {
     let item: ExtensionItem
     var size: CGFloat = 44
@@ -618,7 +605,6 @@ private struct ExtensionHeroIcon: View {
     }
 
     var body: some View {
-        let tint = storeTint(for: item.id)
         let glyphSize = size * 0.42
         let radius = size * 0.235
 
@@ -626,44 +612,25 @@ private struct ExtensionHeroIcon: View {
             if let urlString = item.iconURL, let url = URL(string: urlString) {
                 RemoteTemplateIcon(url: url)
                     .frame(width: glyphSize, height: glyphSize)
-                    .foregroundColor(tint)
+                    .foregroundColor(.accentColor)
             } else if let symbolName = bareSymbolName {
                 ActionIconView(icon: .symbol(symbolName), size: glyphSize)
-                    .foregroundColor(tint)
+                    .foregroundColor(.accentColor)
             } else {
                 Text(verbatim: String(item.name.trimmingCharacters(in: .whitespaces).first.map(String.init) ?? "?"))
                     .font(.system(size: glyphSize, weight: .semibold))
-                    .foregroundColor(.white)
+                    .foregroundColor(.accentColor)
             }
         }
         .frame(width: size, height: size)
         .background(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [tint.opacity(0.26), tint.opacity(0.12)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
+                .fill(Color.accentColor.opacity(0.12))
         )
         .overlay(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(tint.opacity(0.28), lineWidth: 1)
+                .strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 1)
         )
-        .shadow(color: tint.opacity(size > 40 ? 0.16 : 0), radius: size > 40 ? 8 : 0, y: size > 40 ? 3 : 0)
-    }
-}
-
-private struct StorePrimaryButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 13, weight: .semibold))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .frame(height: 34)
-            .background(Capsule().fill(Color.accentColor.opacity(configuration.isPressed ? 0.78 : 0.95)))
-            .contentShape(Capsule())
     }
 }
 
