@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "com.openclip.base64",
+  "name": "Base64",
+  "description": "Encode or decode the selected text as Base64.",
+  "author": "OpenClip Team",
+  "version": "1.0.1",
+  "minOpenClipVersion": "1.13.0",
+  "actionType": "Action Group",
+  "sourceURL": "https://github.com/ganeshmshetty/openclip-extensions/tree/main/raw/Base64.openclipext",
+  "hasAuthoredReadme": true,
+  "readmeMarkdown": "# Base64\n\nEncode text to Base64 or decode Base64 strings back to plain text.\n\n## Features\n\n- **Base64 Encode**: Converts highlighted UTF-8 text into standard Base64 representation.\n- **Base64 Decode**: Decodes Base64 data back to plain text. The decode action activates when the selection matches Base64 character patterns. It accepts both standard (`+/`) and URL-safe (`-_`) Base64, with or without `=` padding; the decoded bytes must be valid UTF-8 text, so binary data (e.g. images) reports an error instead of producing garbled output.\n- **Pure Local Execution**: Operates instantly and offline using OpenClip's native JavaScriptCore runtime without transmitting data.\n\n## Usage\n\n1. Select any plain text or Base64 encoded string.\n2. Trigger **Base64** from the OpenClip popup bar or action palette.\n3. Choose **Base64 Encode** or **Base64 Decode** to transform your selection.",
+  "options": [],
+  "subActions": [
+    {
+      "id": "encode",
+      "title": "Base64 Encode",
+      "type": "javascript",
+      "icon": "icon.svg"
+    },
+    {
+      "id": "decode",
+      "title": "Base64 Decode",
+      "type": "javascript",
+      "icon": "icon.svg"
+    }
+  ],
+  "files": [
+    "README.md",
+    "decode.js",
+    "encode.js",
+    "icon.svg",
+    "locales/de.json",
+    "locales/en.json",
+    "locales/es.json",
+    "locales/fr.json",
+    "locales/it.json",
+    "locales/ja.json",
+    "locales/ko.json",
+    "locales/nl.json",
+    "locales/pt-BR.json",
+    "locales/zh-Hans.json",
+    "locales/zh-Hant.json",
+    "openclip.json"
+  ]
+}

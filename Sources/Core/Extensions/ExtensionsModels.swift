@@ -4,7 +4,7 @@
 // Defines data transfer objects and models for extension store listings, categories, and download responses.
 import Foundation
 
-public struct ExtensionItem: Sendable, Codable, Identifiable {
+public struct ExtensionItem: Sendable, Codable, Equatable, Identifiable {
     public let id: String
     public let name: String
     public let description: String
@@ -21,6 +21,14 @@ public struct ExtensionItem: Sendable, Codable, Identifiable {
     public let addedAt: String?
     /// Minimum OpenClip version declared by the store catalog entry; nil if unrestricted or omitted.
     public let minOpenClipVersion: String?
+    /// Search keywords declared by the store catalog entry; nil when omitted by older snapshots.
+    public let keywords: [String]?
+    /// SHA-256 digest of the downloadable package archive; nil when omitted by older snapshots.
+    public let sha256: String?
+    /// Package archive size in bytes; nil when omitted by older snapshots.
+    public let sizeBytes: Int?
+    /// Relative path to the extension's details JSON, resolved against the catalog URL.
+    public let details: String?
 
     public init(
         id: String,
@@ -34,7 +42,11 @@ public struct ExtensionItem: Sendable, Codable, Identifiable {
         iconURL: String? = nil,
         publishedAt: String? = nil,
         addedAt: String? = nil,
-        minOpenClipVersion: String? = nil
+        minOpenClipVersion: String? = nil,
+        keywords: [String]? = nil,
+        sha256: String? = nil,
+        sizeBytes: Int? = nil,
+        details: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -48,6 +60,10 @@ public struct ExtensionItem: Sendable, Codable, Identifiable {
         self.publishedAt = publishedAt
         self.addedAt = addedAt
         self.minOpenClipVersion = minOpenClipVersion
+        self.keywords = keywords
+        self.sha256 = sha256
+        self.sizeBytes = sizeBytes
+        self.details = details
     }
 
     public var publishedDate: Date? {
