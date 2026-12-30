@@ -59,7 +59,8 @@ public final class RemoteExtensionInstaller: Sendable {
         _ downloadURL: URL,
         extensionID: String,
         requireCompatibleAppVersion: Bool = false,
-        expectedSHA256: String? = nil
+        expectedSHA256: String? = nil,
+        requireChecksum: Bool = false
     ) async throws -> [any Action] {
         Log.extensions.notice("Starting installation for extension '\(extensionID, privacy: .public)'. Initial API URL: \(downloadURL, privacy: .public)")
 
@@ -95,7 +96,11 @@ public final class RemoteExtensionInstaller: Sendable {
         }
 
         do {
-            try Self.verifyChecksum(fileAt: tempLocalURL, expectedSHA256: expectedSHA256)
+            try await Self.verifyChecksumInBackground(
+                fileAt: tempLocalURL,
+                expectedSHA256: expectedSHA256,
+                requireChecksum: requireChecksum
+            )
         } catch {
             try? FileManager.default.removeItem(at: tempLocalURL)
             throw error
@@ -130,10 +135,41 @@ public final class RemoteExtensionInstaller: Sendable {
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
+    private nonisolated static func expectedChecksum(_ expectedSHA256: String?, requireChecksum: Bool) throws -> String? {
+        let normalized = expectedSHA256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if requireChecksum && (normalized?.isEmpty ?? true) {
+            throw NSError(
+                domain: "RemoteExtensionInstaller",
+                code: 422,
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "The extension is missing its checksum and was not installed.")]
+            )
+        }
+        guard let normalized, !normalized.isEmpty else { return nil }
+        return normalized
+    }
+
     nonisolated static func verifyChecksum(fileAt url: URL, expectedSHA256: String?) throws {
-        guard let expected = expectedSHA256?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !expected.isEmpty else { return }
+        guard let expected = try expectedChecksum(expectedSHA256, requireChecksum: false) else { return }
         let actual = try sha256Hex(fileAt: url)
+        guard actual == expected else {
+            throw NSError(
+                domain: "RemoteExtensionInstaller",
+                code: 422,
+                userInfo: [NSLocalizedDescriptionKey: String(localized: "The downloaded extension failed checksum verification and was not installed.")]
+            )
+        }
+    }
+
+    nonisolated static func verifyChecksumInBackground(
+        fileAt url: URL,
+        expectedSHA256: String?,
+        requireChecksum: Bool
+    ) async throws {
+        let expected = try expectedChecksum(expectedSHA256, requireChecksum: requireChecksum)
+        guard let expected else { return }
+        let actual = try await Task.detached(priority: .utility) {
+            try sha256Hex(fileAt: url)
+        }.value
         guard actual == expected else {
             throw NSError(
                 domain: "RemoteExtensionInstaller",

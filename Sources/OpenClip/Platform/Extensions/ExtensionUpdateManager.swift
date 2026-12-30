@@ -52,7 +52,8 @@ public final class ExtensionUpdateManager: ObservableObject {
                 url,
                 extensionID: packageID,
                 requireCompatibleAppVersion: true,
-                expectedSHA256: expectedSHA256
+                expectedSHA256: expectedSHA256,
+                requireChecksum: true
             )
         }
         automaticallyUpdatesExtensions = settings.get(.automaticallyUpdatesExtensions)

@@ -42,7 +42,6 @@ public enum SettingsPage: Hashable, Identifiable, Sendable {
     case aiPreset(id: String)
     case aiNewPreset
     case addApplication
-    /// A store catalog extension's details page, reached from the Store list.
     case storeExtension(id: String)
 
     public var id: String {
