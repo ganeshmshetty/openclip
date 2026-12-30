@@ -183,60 +183,48 @@ struct ExtensionDetailsPage: View {
         HStack(spacing: 8) {
             if isInstalled {
                 if hasUpdate {
-                    Button(action: performUpdate) {
-                        HStack(spacing: 6) {
-                            if isUpdating {
-                                ProgressView()
-                                    .controlSize(.mini)
-                            }
-                            Text(isUpdating ? String(localized: "Updating…") : String(localized: "Update"))
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(isBusy)
+                    DetailsActionButton(
+                        title: isUpdating ? String(localized: "Updating…") : String(localized: "Update"),
+                        systemImage: "arrow.down.circle.fill",
+                        showsProgress: isUpdating,
+                        style: .primary,
+                        isDisabled: isBusy,
+                        action: performUpdate
+                    )
                     .help(String(localized: "Update \(item.name)"))
                     .accessibilityLabel(String(localized: "Update \(item.name)"))
                 } else {
-                    Button(action: performCheckForUpdates) {
-                        HStack(spacing: 6) {
-                            if updateManager.isChecking {
-                                ProgressView()
-                                    .controlSize(.mini)
-                            }
-                            Text(updateManager.isChecking ? String(localized: "Checking…") : String(localized: "Check for Updates"))
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(isBusy || updateManager.isChecking)
+                    DetailsActionButton(
+                        title: updateManager.isChecking ? String(localized: "Checking…") : String(localized: "Check for Updates"),
+                        systemImage: "arrow.triangle.2.circlepath",
+                        showsProgress: updateManager.isChecking,
+                        style: .secondary,
+                        isDisabled: isBusy || updateManager.isChecking,
+                        action: performCheckForUpdates
+                    )
                     .help(String(localized: "Check for Updates"))
                     .accessibilityLabel(String(localized: "Check for Updates"))
                 }
 
-                Button(role: .destructive, action: performUninstall) {
-                    HStack(spacing: 6) {
-                        if isUninstalling {
-                            ProgressView()
-                                .controlSize(.mini)
-                        }
-                        Text(String(localized: "Uninstall"))
-                    }
-                }
-                .buttonStyle(.bordered)
-                .disabled(isBusy)
+                DetailsActionButton(
+                    title: String(localized: "Uninstall"),
+                    systemImage: "trash",
+                    showsProgress: isUninstalling,
+                    style: .destructive,
+                    isDisabled: isBusy,
+                    action: performUninstall
+                )
                 .help(String(localized: "Uninstall \(item.name)"))
                 .accessibilityLabel(String(localized: "Uninstall \(item.name)"))
             } else {
-                Button(action: performInstall) {
-                    HStack(spacing: 6) {
-                        if isInstalling {
-                            ProgressView()
-                                .controlSize(.mini)
-                        }
-                        Text(String(localized: "Install"))
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(isBusy)
+                DetailsActionButton(
+                    title: String(localized: "Install"),
+                    systemImage: "arrow.down.to.line",
+                    showsProgress: isInstalling,
+                    style: .primary,
+                    isDisabled: isBusy,
+                    action: performInstall
+                )
                 .help(String(localized: "Install \(item.name)"))
                 .accessibilityLabel(String(localized: "Install \(item.name)"))
             }
@@ -604,33 +592,116 @@ private struct ExtensionHeroIcon: View {
         return icon
     }
 
+    private var fallbackHue: Double {
+        var h = 0
+        for b in item.id.utf8 { h = (h &* 31 &+ Int(b)) % 360 }
+        return Double(max(h, 0)) / 360
+    }
+
     var body: some View {
         let glyphSize = size * 0.42
-        let radius = size * 0.235
+        let radius = size * 0.22
+        let hasIcon = item.iconURL.flatMap(URL.init(string:)) != nil || bareSymbolName != nil
 
         ZStack {
             if let urlString = item.iconURL, let url = URL(string: urlString) {
                 RemoteTemplateIcon(url: url)
                     .frame(width: glyphSize, height: glyphSize)
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(.primary)
             } else if let symbolName = bareSymbolName {
                 ActionIconView(icon: .symbol(symbolName), size: glyphSize)
                     .foregroundColor(.accentColor)
             } else {
                 Text(verbatim: String(item.name.trimmingCharacters(in: .whitespaces).first.map(String.init) ?? "?"))
                     .font(.system(size: glyphSize, weight: .semibold))
-                    .foregroundColor(.accentColor)
+                    .foregroundColor(.white)
             }
         }
         .frame(width: size, height: size)
         .background(
             RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(Color.accentColor.opacity(0.12))
+                .fill(
+                    hasIcon
+                        ? Color.primary.opacity(0.06)
+                        : Color(hue: fallbackHue, saturation: 0.55, brightness: 0.75)
+                )
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(0.22), lineWidth: 1)
-        )
+    }
+}
+
+private struct DetailsActionButton: View {
+    enum Style: Equatable {
+        case primary
+        case secondary
+        case destructive
+    }
+
+    let title: String
+    let systemImage: String
+    let showsProgress: Bool
+    let style: Style
+    var isDisabled: Bool = false
+    let action: () -> Void
+
+    private var tint: Color? {
+        switch style {
+        case .primary: return SettingsDesignTokens.glassButtonBlue.opacity(0.16)
+        case .secondary: return nil
+        case .destructive: return SettingsDesignTokens.glassButtonRed.opacity(0.14)
+        }
+    }
+
+    private var foreground: Color {
+        switch style {
+        case .primary: return SettingsDesignTokens.glassButtonBlue
+        case .secondary: return SettingsDesignTokens.navPillForeground
+        case .destructive: return SettingsDesignTokens.glassButtonRed
+        }
+    }
+
+    private var label: some View {
+        HStack(spacing: 5) {
+            if showsProgress {
+                ProgressView()
+                    .controlSize(.mini)
+            } else {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            Text(verbatim: title)
+                .font(.system(size: 11.5, weight: .medium))
+        }
+    }
+
+    var body: some View {
+        if #available(macOS 26.0, *) {
+            Button(action: action) {
+                label
+                    .foregroundStyle(foreground)
+                    .padding(.horizontal, 10)
+                    .frame(height: 24)
+            }
+            .buttonStyle(.plain)
+            .settingsGlassCapsule(tint: tint, interactive: true)
+            .contentShape(Capsule())
+            .disabled(isDisabled)
+        } else if style == .primary {
+            Button(action: action) {
+                label
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .disabled(isDisabled)
+        } else {
+            Button(role: style == .destructive ? .destructive : nil, action: action) {
+                label
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
+            .disabled(isDisabled)
+        }
     }
 }
 
