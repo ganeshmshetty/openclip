@@ -139,6 +139,20 @@ final class PasteLastResultHotkeyTests: XCTestCase {
         XCTAssertEqual(toasts.first?.style, .error)
     }
 
+    func testCancellationErrorDoesNotShowErrorToast() async {
+        let manager = HotkeyManager.shared
+        manager.actionResultHandler = StubCancellingHandler()
+        var toasts: [StatusFeedback] = []
+        manager.toastPresenter = { feedback, _ in toasts.append(feedback) }
+        LastActionResultStore.shared.record(.plain("cancelled"))
+
+        let app = MockTargetApp(bundleID: "com.apple.TextEdit")
+        manager.handlePasteLastResult(frontmostApp: app, settingsStore: MemorySettingsStore())
+        await manager.pasteLastResultTask?.value
+
+        XCTAssertTrue(toasts.isEmpty)
+    }
+
     func testPausedOrDisabledAppIsBlocked() async {
         let manager = HotkeyManager.shared
         let handler = StubResultHandler()
@@ -379,6 +393,14 @@ private final class StubFailingHandler: ActionResultHandler, Sendable {
     }
     func handle(_ result: ActionResult, in view: NSView?) async throws {
         throw StubError()
+    }
+    func handleWithoutDismissal(_ result: ActionResult, in view: NSView?) async {}
+}
+
+@MainActor
+private final class StubCancellingHandler: ActionResultHandler, Sendable {
+    func handle(_ result: ActionResult, in view: NSView?) async throws {
+        throw CancellationError()
     }
     func handleWithoutDismissal(_ result: ActionResult, in view: NSView?) async {}
 }

@@ -210,8 +210,11 @@ public final class HotkeyManager {
                         at: mousePoint
                     )
                 }
+            } catch is CancellationError {
+                return
             } catch {
-                Log.selection.error("Paste Last Result failed: \(error.localizedDescription)")
+                guard !Task.isCancelled else { return }
+                Log.selection.error("Paste Last Result failed (\(String(describing: type(of: error)), privacy: .public)): \(error.localizedDescription)")
                 self.presentPasteLastResultToast(StatusFeedback(error: error), at: mousePoint)
             }
         }
