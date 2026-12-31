@@ -225,7 +225,11 @@ public final class FloatingBarMorph: ObservableObject {
         let delta = clampedTargetWidth - currentFrame.width
         if delta > 0.5 {
             let maxAllowed = maxAnchoredWidth(for: currentFrame, anchor: newAnchor, in: screenFrame)
-            let preExpandedWidth = min(clampedTargetWidth, maxAllowed)
+            let exceededAnchorHeadroom = clampedTargetWidth > maxAllowed + 0.5
+            // When the incoming page cannot fit at the current anchor without sliding on screen,
+            // pre-expand to the full clamped target at its final screen-clamped origin instead of
+            // clipping inside the smaller anchor headroom until settle.
+            let preExpandedWidth = exceededAnchorHeadroom ? clampedTargetWidth : min(clampedTargetWidth, maxAllowed)
             guard preExpandedWidth > currentFrame.width + 0.5 else {
                 clearMorphState()
                 commit()
@@ -251,6 +255,9 @@ public final class FloatingBarMorph: ObservableObject {
                 enforceActiveLayout: true
             )
             applyFrameInternally(constrained, display: false, using: host)
+            if exceededAnchorHeadroom {
+                anchorCoordinate = Self.coordinate(for: constrained, anchor: newAnchor)
+            }
 
             commitHandle = clock.nextTurn { [weak self] in
                 guard let self, self.generation == currentGen else { return }

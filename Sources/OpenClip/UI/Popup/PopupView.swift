@@ -1283,18 +1283,16 @@ public struct PopupView: View {
             }
         }
         .overlay(alignment: .trailing) {
-            if showsSecondaryLeft {
-                chevronButton(systemImage: "chevron.left", label: "Previous page") {
-                    transitionMainBarPage(to: currentPage - 1, anchor: .right)
+            chevronButton(systemImage: "chevron.left", label: "Previous page") {
+                transitionMainBarPage(to: currentPage - 1, anchor: .right)
+            }
+            .padding(.trailing, chevronWidth)
+            .opacity(showsSecondaryLeft ? 1 : 0)
+            .allowsHitTesting(showsSecondaryLeft)
+            .transformPreference(PopupHoverFramePreferenceKey.self) { frames in
+                if !showsSecondaryLeft {
+                    frames.removeAll()
                 }
-                .padding(.trailing, chevronWidth)
-                .allowsHitTesting(showsSecondaryLeft)
-                .transformPreference(PopupHoverFramePreferenceKey.self) { frames in
-                    if !showsSecondaryLeft {
-                        frames.removeAll()
-                    }
-                }
-                .transition(.opacity)
             }
         }
         .zIndex(2)

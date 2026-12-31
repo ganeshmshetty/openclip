@@ -204,7 +204,8 @@ final class FloatingBarMorphTests: XCTestCase {
             accuracy: 0.001
         )
 
-        // Grow with .left near right edge must pre-expand only to headroom without pushing left edge off.
+        // Grow with .left near right edge shifts minimally to fit the full 500pt target inside [8, 792]
+        // instead of clipping inside the 192pt anchor headroom during the morph.
         let fakeHost = FakeMorphHost(frame: leftFrame, screenFrame: screen)
         let clock = ManualMorphClock()
         let morph = FloatingBarMorph(
@@ -217,11 +218,33 @@ final class FloatingBarMorphTests: XCTestCase {
         var committed = false
         morph.paginate(to: .panel(500), anchor: .left) { committed = true }
         XCTAssertFalse(committed)
-        XCTAssertEqual(fakeHost.frame.origin.x, 600, accuracy: 0.001)
-        XCTAssertEqual(fakeHost.frame.width, 192, accuracy: 0.001)
+        XCTAssertEqual(fakeHost.frame.origin.x, 292, accuracy: 0.001)
+        XCTAssertEqual(fakeHost.frame.width, 500, accuracy: 0.001)
         XCTAssertEqual(fakeHost.frame.maxX, 792, accuracy: 0.001)
         clock.flushNextTurns()
         XCTAssertTrue(committed)
+
+        // Subsequent settle keeps the bar at its screen-clamped position instead of snapping off-screen.
+        let nearEdgeCenterFrame = NSRect(x: 760, y: 200, width: 200, height: 80)
+        let wideScreen = NSRect(x: 0, y: 0, width: 1000, height: 600)
+        let centerHost = FakeMorphHost(frame: nearEdgeCenterFrame, screenFrame: wideScreen)
+        let centerClock = ManualMorphClock()
+        let centerMorph = FloatingBarMorph(
+            host: centerHost.makeHost(),
+            clock: centerClock.makeClock(),
+            reduceMotion: { false },
+            shadowInset: 28,
+            screenPadding: padding
+        )
+        centerMorph.paginate(to: .panel(600), anchor: .center) {}
+        XCTAssertEqual(centerHost.frame.width, 600, accuracy: 0.001)
+        XCTAssertEqual(centerHost.frame.maxX, 992, accuracy: 0.001)
+        XCTAssertEqual(centerHost.frame.minX, 392, accuracy: 0.001)
+        centerClock.flushNextTurns()
+        centerMorph.contentDidMeasure(CGSize(width: 600, height: 80))
+        centerClock.flushDelayed()
+        XCTAssertEqual(centerHost.frame.width, 600, accuracy: 0.001)
+        XCTAssertEqual(centerHost.frame.maxX, 992, accuracy: 0.001)
 
         // constrainFrame clamps width and origin.x within padded screen bounds.
         let proposed = NSRect(x: 600, y: 200, width: 900, height: 80)
