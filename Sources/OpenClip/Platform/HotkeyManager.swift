@@ -12,6 +12,7 @@ import OpenSelection
 extension KeyboardShortcuts.Name {
     public static let togglePopup = Self("togglePopup", initial: .init(.c, modifiers: [.command, .option]))
     public static let captureText = Self("captureText", initial: .init(.o, modifiers: [.command, .option]))
+    public static let pasteLastResult = Self("pasteLastResult")
     static let cancelCaptureText = Self("cancelCaptureText", initial: .init(.escape))
 
     static func actionHotkey(_ actionID: String) -> Self {
@@ -61,6 +62,10 @@ public final class HotkeyManager {
         }
     }
     internal private(set) var togglePopupTask: Task<Void, Never>?
+    internal private(set) var pasteLastResultTask: Task<Void, Never>?
+    internal var lastResultStore: LastActionResultStore = .shared
+    internal var actionResultHandler: any ActionResultHandler = DefaultActionResultHandler()
+    internal var toastPresenter: (@MainActor (StatusFeedback, CGPoint) -> Void)?
 
     internal func resetDocumentURLProviders() {
         documentURLProvider = { app in
@@ -118,6 +123,9 @@ public final class HotkeyManager {
         KeyboardShortcuts.onKeyDown(for: .captureText) { [weak self] in
             MainActor.assumeIsolated { self?.captureTextController?.toggleCapture() }
         }
+        KeyboardShortcuts.onKeyDown(for: .pasteLastResult) { [weak self] in
+            MainActor.assumeIsolated { self?.handlePasteLastResult() }
+        }
         KeyboardShortcuts.onKeyDown(for: .cancelCaptureText) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.captureTextController?.isCapturing == true else { return }
@@ -131,6 +139,65 @@ public final class HotkeyManager {
                 self?.registerActionHotkeys(actions)
             }
             .store(in: &cancellables)
+    }
+
+    public func handlePasteLastResult(
+        frontmostApp: NSRunningApplication? = NSWorkspace.shared.frontmostApplication,
+        settingsStore: SettingsStore = DefaultSettingsStore.shared
+    ) {
+        guard KeyboardShortcuts.isEnabled else { return }
+        guard Self.triggerAllowed(frontmost: frontmostApp, settingsStore: settingsStore) else { return }
+        if let popupController, popupController.isVisible {
+            popupController.hide()
+        }
+        let mousePoint = NSEvent.mouseLocation
+        guard let lastResult = lastResultStore.current else {
+            presentPasteLastResultToast(
+                StatusFeedback(
+                    message: String(localized: "No recent result to paste"),
+                    style: .info,
+                    symbolName: "doc.on.clipboard"
+                ),
+                at: mousePoint
+            )
+            return
+        }
+        pasteLastResultTask?.cancel()
+        pasteLastResultTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.pasteLastResultTask = nil }
+            let focused = await self.focusedAppProvider()
+            guard !Task.isCancelled else { return }
+            let targetApp = ApplicationFocus.preferredActiveApplication(frontmost: frontmostApp, focused: focused)
+            guard Self.triggerAllowed(frontmost: targetApp, settingsStore: settingsStore) else { return }
+            let policy = targetApp.map { RuleEngine.shared.resolvePolicies(for: TargetApp($0)) } ?? .default
+            let actionResult = policy.denyPaste ? lastResult.copyActionResult : lastResult.pasteActionResult
+            do {
+                try await self.actionResultHandler.handle(actionResult, in: nil, targetApp: targetApp)
+                if policy.denyPaste {
+                    self.presentPasteLastResultToast(
+                        StatusFeedback(
+                            message: String(localized: "Copied"),
+                            style: .success,
+                            symbolName: "checkmark",
+                            isCopyable: false
+                        ),
+                        at: mousePoint
+                    )
+                }
+            } catch {
+                Log.selection.error("Paste Last Result failed: \(error.localizedDescription)")
+                self.presentPasteLastResultToast(StatusFeedback(error: error), at: mousePoint)
+            }
+        }
+    }
+
+    private func presentPasteLastResultToast(_ feedback: StatusFeedback, at point: CGPoint) {
+        if let toastPresenter {
+            toastPresenter(feedback, point)
+        } else {
+            popupController?.showToast(feedback, at: point)
+        }
     }
 
     func enableCaptureCancellation() { KeyboardShortcuts.enable(.cancelCaptureText) }

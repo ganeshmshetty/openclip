@@ -24,6 +24,7 @@ enum TestIsolation {
         AIServiceManager.shared.providerOverride = nil
         CustomActionJSRunnerRegistry.runner = DefaultCustomActionJSRunner()
         TextSpellCheckerRegistry.checker = nil
+        LastActionResultStore.shared.reset()
     }
 
     /// Serializes tests accessing shared process-wide gates/locks (e.g. `OpenClipJSHost.syncEvaluationGate`).

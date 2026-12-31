@@ -180,6 +180,9 @@ extension PopupWindowController {
         }
         setCardConversation(conversation)
         guard let shown = conversation.steps.last?.result else { return }
+        if !shown.isEmpty {
+            LastActionResultStore.shared.record(.plain(shown))
+        }
         showResultCard(text: shown, isError: false, title: card.title, icon: card.icon, isStreaming: false, session: aiSessionID, originalText: card.original, overrideOriginal: true)
     }
 
@@ -245,6 +248,7 @@ extension PopupWindowController {
                     self.redoSteps = []
                     self.setCardConversation(conversation.appending(instruction: prompt, result: finalResponse))
                     self.showResultCard(text: finalResponse, isError: false, title: activeTitle, isStreaming: false, session: session, originalText: previous.original, overrideOriginal: true)
+                    LastActionResultStore.shared.record(.plain(finalResponse))
                 }
             } catch is CancellationError {
                 // cancelFollowUp / hide already put the card back or took it down.
@@ -414,6 +418,7 @@ extension PopupWindowController {
                         self.setCardConversation(AIConversation(original: finalResponse, steps: [.init(instruction: prompt, result: finalResponse)]))
                     }
                     self.showResultCard(text: finalResponse, isError: false, title: activeTitle, isStreaming: false, session: session, originalText: originalForCard, overrideOriginal: overrideOriginal)
+                    LastActionResultStore.shared.record(.plain(finalResponse))
                     ActionSoundPolicy.play(owner: presetID.map { AIAction(presetID: $0, title: "").id })
                 }
             } catch is CancellationError {

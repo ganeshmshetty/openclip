@@ -48,7 +48,8 @@ extension SettingsCatalog {
         // `stringOrBoolKey` preserves the library's Bool `false` ("shortcut disabled") sentinel
         // alongside its encoded-String form, so a restore does not re-enable a disabled default.
         var keys: [AnySettingKey] = [
-            .stringOrBoolKey(named: "KeyboardShortcuts_togglePopup")
+            .stringOrBoolKey(named: "KeyboardShortcuts_togglePopup"),
+            .stringOrBoolKey(named: "KeyboardShortcuts_pasteLastResult")
         ]
         for row in 1...9 {
             keys.append(.stringOrBoolKey(named: "KeyboardShortcuts_paletteRow\(row)"))

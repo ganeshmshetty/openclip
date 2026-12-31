@@ -157,6 +157,19 @@ struct GeneralTab: View {
                             .id(GeneralSearchTarget.captureTextAutoCopy)
                             .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.captureTextAutoCopy))
                     }
+
+                    SettingsDivider()
+
+                    SettingsRow(
+                        title: "Paste Last Result",
+                        info: "Paste the most recent text result from an action.",
+                        systemImage: "doc.on.clipboard",
+                        plainIcon: true
+                    ) {
+                        Shortcut(for: .pasteLastResult)
+                    }
+                    .id(GeneralSearchTarget.pasteLastResult)
+                    .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.pasteLastResult))
                 }
 
                 SettingsCard("Files & Links") {

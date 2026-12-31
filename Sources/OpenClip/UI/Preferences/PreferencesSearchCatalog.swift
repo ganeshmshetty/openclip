@@ -81,6 +81,7 @@ enum PreferencesSearchCatalog {
             (GeneralSearchTarget.commandPalette, "Command Palette"),
             (GeneralSearchTarget.captureText, "Capture Text"),
             (GeneralSearchTarget.captureTextAutoCopy, "Copy to Clipboard Automatically"),
+            (GeneralSearchTarget.pasteLastResult, "Paste Last Result"),
             (GeneralSearchTarget.saveLocation, "Save Location"),
             (GeneralSearchTarget.browser, "Browser"),
             (GeneralSearchTarget.playActionSound, "Play Sound"),
@@ -96,6 +97,8 @@ enum PreferencesSearchCatalog {
                 ["Links", "Open Links In", "Default Browser"]
             case GeneralSearchTarget.doubleTapModifier:
                 ["Double-Tap", "Double-Tap Key", "Double-Tap Modifier", "Shortcut"]
+            case GeneralSearchTarget.pasteLastResult:
+                ["Last Result", "Shortcut", "Hotkey", "Paste"]
             default:
                 []
             }
