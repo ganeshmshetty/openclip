@@ -19,6 +19,8 @@ final class PasteLastResultHotkeyTests: XCTestCase {
         HotkeyManager.shared.actionResultHandler = DefaultActionResultHandler()
         HotkeyManager.shared.toastPresenter = nil
         HotkeyManager.shared.focusedAppProvider = { nil }
+        HotkeyManager.shared.frontmostPIDProvider = { 4242 }
+        HotkeyManager.shared.resetDocumentURLProviders()
     }
 
     override func tearDown() async throws {
@@ -27,6 +29,8 @@ final class PasteLastResultHotkeyTests: XCTestCase {
         HotkeyManager.shared.actionResultHandler = DefaultActionResultHandler()
         HotkeyManager.shared.toastPresenter = nil
         HotkeyManager.shared.focusedAppProvider = { await ApplicationFocus.focusedApplication() }
+        HotkeyManager.shared.frontmostPIDProvider = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+        HotkeyManager.shared.resetDocumentURLProviders()
         try? FileManager.default.removeItem(at: tempRulesURL)
         try await super.tearDown()
     }
@@ -250,6 +254,75 @@ final class PasteLastResultHotkeyTests: XCTestCase {
         popup.runAIPreset(prompt: "p", title: "Test")
         await popup.activeStreamingTask?.value
         XCTAssertEqual(LastActionResultStore.shared.current, .plain("Refined text"))
+    }
+
+    func testDisabledWebsiteIsBlockedWhileHotkeyOnlyWebsitePastes() async {
+        let manager = HotkeyManager.shared
+        let handler = StubResultHandler()
+        manager.actionResultHandler = handler
+        LastActionResultStore.shared.record(.plain("web text"))
+        RuleEngine.shared.setWebsite("blocked.example", mode: .disabled, saveURL: tempRulesURL)
+        RuleEngine.shared.setWebsite("hotkey.example", mode: .hotkeyOnly, saveURL: tempRulesURL)
+
+        let browser = MockTargetApp(bundleID: "com.apple.Safari", pid: 4242)
+        manager.documentURLProvider = { _ in URL(string: "https://blocked.example/page") }
+        manager.handlePasteLastResult(frontmostApp: browser, settingsStore: MemorySettingsStore())
+        await manager.pasteLastResultTask?.value
+        XCTAssertTrue(handler.results.isEmpty)
+
+        manager.documentURLProvider = { _ in URL(string: "https://hotkey.example/page") }
+        manager.handlePasteLastResult(frontmostApp: browser, settingsStore: MemorySettingsStore())
+        await manager.pasteLastResultTask?.value
+        XCTAssertEqual(handler.results.count, 1)
+    }
+
+    func testTargetAppSwitchDuringFocusLookupCancelsPaste() async {
+        let manager = HotkeyManager.shared
+        let handler = StubResultHandler()
+        manager.actionResultHandler = handler
+        LastActionResultStore.shared.record(.plain("stale target"))
+
+        manager.focusedAppProvider = {
+            await MainActor.run { manager.frontmostPIDProvider = { 9999 } }
+            return nil
+        }
+
+        let app = MockTargetApp(bundleID: "com.apple.TextEdit", pid: 4242)
+        manager.handlePasteLastResult(frontmostApp: app, settingsStore: MemorySettingsStore())
+        await manager.pasteLastResultTask?.value
+        XCTAssertTrue(handler.results.isEmpty)
+    }
+
+    func testCancelledOlderTaskDoesNotClearNewerTask() async {
+        let manager = HotkeyManager.shared
+        let handler = StubResultHandler()
+        manager.actionResultHandler = handler
+        LastActionResultStore.shared.record(.plain("overlap"))
+
+        let firstRelease = AsyncStream<Void>.makeStream()
+        let secondRelease = AsyncStream<Void>.makeStream()
+        var callCount = 0
+        manager.focusedAppProvider = {
+            callCount += 1
+            let current = callCount
+            let stream = current == 1 ? firstRelease.stream : secondRelease.stream
+            for await _ in stream { break }
+            return nil
+        }
+
+        let app = MockTargetApp(bundleID: "com.apple.TextEdit", pid: 4242)
+        manager.handlePasteLastResult(frontmostApp: app, settingsStore: MemorySettingsStore())
+        let firstTask = manager.pasteLastResultTask
+        manager.handlePasteLastResult(frontmostApp: app, settingsStore: MemorySettingsStore())
+        let secondTask = manager.pasteLastResultTask
+
+        firstRelease.continuation.finish()
+        await firstTask?.value
+        XCTAssertNotNil(manager.pasteLastResultTask)
+
+        secondRelease.continuation.finish()
+        await secondTask?.value
+        XCTAssertNil(manager.pasteLastResultTask)
     }
 }
 

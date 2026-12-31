@@ -63,6 +63,7 @@ public final class HotkeyManager {
     }
     internal private(set) var togglePopupTask: Task<Void, Never>?
     internal private(set) var pasteLastResultTask: Task<Void, Never>?
+    private var pasteLastResultRequestID: UUID?
     internal var lastResultStore: LastActionResultStore = .shared
     internal var actionResultHandler: any ActionResultHandler = DefaultActionResultHandler()
     internal var toastPresenter: (@MainActor (StatusFeedback, CGPoint) -> Void)?
@@ -162,15 +163,38 @@ public final class HotkeyManager {
             )
             return
         }
+        let initialFrontPID = frontmostApp?.processIdentifier
+        let requestID = UUID()
         pasteLastResultTask?.cancel()
+        pasteLastResultRequestID = requestID
         pasteLastResultTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { self.pasteLastResultTask = nil }
+            defer {
+                if self.pasteLastResultRequestID == requestID {
+                    self.pasteLastResultTask = nil
+                    self.pasteLastResultRequestID = nil
+                }
+            }
             let focused = await self.focusedAppProvider()
-            guard !Task.isCancelled else { return }
-            let targetApp = ApplicationFocus.preferredActiveApplication(frontmost: frontmostApp, focused: focused)
-            guard Self.triggerAllowed(frontmost: targetApp, settingsStore: settingsStore) else { return }
-            let policy = targetApp.map { RuleEngine.shared.resolvePolicies(for: TargetApp($0)) } ?? .default
+            guard !Task.isCancelled,
+                  KeyboardShortcuts.isEnabled,
+                  self.frontmostPIDProvider() == initialFrontPID else { return }
+            guard let targetApp = ApplicationFocus.preferredActiveApplication(frontmost: frontmostApp, focused: focused),
+                  Self.triggerAllowed(frontmost: targetApp, settingsStore: settingsStore) else { return }
+            let target = TargetApp(targetApp)
+            var policy = RuleEngine.shared.resolvePolicies(for: target)
+            if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: target.bundleID, policy: policy) {
+                let url = await self.documentURLProvider(targetApp)
+                guard !Task.isCancelled,
+                      KeyboardShortcuts.isEnabled,
+                      self.frontmostPIDProvider() == initialFrontPID else { return }
+                if targetApp.processIdentifier != initialFrontPID {
+                    guard (await self.focusedAppProvider())?.processIdentifier == targetApp.processIdentifier else { return }
+                }
+                policy = RuleEngine.shared.resolvePolicies(for: target)
+                guard !policy.disabled,
+                      !WebsitePolicyGate.isDisabled(url: url, policy: policy) else { return }
+            }
             let actionResult = policy.denyPaste ? lastResult.copyActionResult : lastResult.pasteActionResult
             do {
                 try await self.actionResultHandler.handle(actionResult, in: nil, targetApp: targetApp)
