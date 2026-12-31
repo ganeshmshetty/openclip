@@ -2,6 +2,7 @@
 // OpenClipTests
 import XCTest
 import AppKit
+import SwiftUI
 import CoreGraphics
 import Core
 @testable import OpenClip
@@ -63,6 +64,41 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
         var recognizer = PopupPageSwipeRecognizer()
         XCTAssertEqual(recognizer.handle(.init(deltaX: 10, deltaY: 10, phase: .began, timestamp: 1)), .undecided)
         XCTAssertEqual(recognizer.handle(.init(deltaX: 4, deltaY: 4, phase: .changed, timestamp: 1.01)), .vertical)
+    }
+
+    func testSlightlyDiagonalHorizontalSwipeLocksHorizontalInsteadOfVertical() {
+        var recognizer = PopupPageSwipeRecognizer()
+        XCTAssertEqual(recognizer.handle(.init(deltaX: 0, deltaY: 0, phase: .began, timestamp: 1)), .undecided)
+        XCTAssertEqual(recognizer.handle(.init(deltaX: -14, deltaY: 11, phase: .changed, timestamp: 1.01)), .horizontal(step: nil))
+        XCTAssertEqual(recognizer.handle(.init(deltaX: -32, deltaY: 8, phase: .changed, timestamp: 1.02)), .horizontal(step: .next))
+    }
+
+    @MainActor
+    func testControllerVerticalFallbackOverBarIgnoresHorizontalDeltaForDismissal() {
+        let coordinator = ActionCoordinator.shared
+        let originalActions = coordinator.actions
+        defer { coordinator.replaceActions(matching: { _ in true }, with: originalActions) }
+        coordinator.replaceActions(
+            matching: { _ in true },
+            with: (0..<5).map { SwipeMockAction(id: "diag.item\($0)", title: "Item \($0)") }
+        )
+
+        let controller = PopupWindowController(
+            resultHandler: SwipeMockResultHandler(),
+            pasteProbe: SwipeImmediatePasteProbe(),
+            settingsStore: MemorySettingsStore()
+        )
+        defer { controller.hide() }
+        controller.show(for: SwipeTestSupport.selection(text: "diag"), pasteAvailable: true)
+        controller.pagedBarSurfaceOverride = { _ in .mainBar }
+        controller.pointerLocationProvider = { .zero }
+
+        // Starts vertical enough to lock `.vertical`, and must neither dismiss nor leak over the bar.
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, dy: 0, phase: 1)))
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, dy: -11, phase: 2)))
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -20, dy: 0, phase: 2)))
+        XCTAssertTrue(controller.isVisible, "scrolling over a bar must not dismiss the popup")
     }
 
     func testDiscreteWheelStepsAfterAccumulatedTravelAndResetsAfterIdleGap() {
@@ -215,7 +251,7 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
     }
 
     @MainActor
-    func testControllerVerticalScrollOverBarStillDismisses() {
+    func testControllerVerticalScrollOverBarDoesNotDismiss() {
         let coordinator = ActionCoordinator.shared
         let originalActions = coordinator.actions
         defer { coordinator.replaceActions(matching: { _ in true }, with: originalActions) }
@@ -235,8 +271,8 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
         controller.pointerLocationProvider = { .zero }
 
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dy: 0, phase: 1)))
-        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dy: -15, phase: 2)))
-        XCTAssertFalse(controller.isVisible)
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeScrollEvent(dy: -15, phase: 2)))
+        XCTAssertTrue(controller.isVisible, "vertical scroll directly over the bar must not dismiss the popup")
     }
 
     @MainActor
@@ -395,6 +431,98 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
         XCTAssertNil(controller.modeStore.pageStepRequest, "global scroll events must never page popup bars")
     }
 
+    @MainActor
+    func testRealBarRoutingHandlesUnattachedScrollHeldMorphMarginAndSubBarSwipe() {
+        let coordinator = ActionCoordinator.shared
+        let originalActions = coordinator.actions
+        defer { coordinator.replaceActions(matching: { _ in true }, with: originalActions) }
+        coordinator.replaceActions(
+            matching: { _ in true },
+            with: (0..<5).map { SwipeMockAction(id: "real.route\($0)", title: "Item \($0)") }
+        )
+
+        let settings = MemorySettingsStore()
+        settings.set(.popupPageSize, value: 3)
+        let visibleMainPanel = SwipeVisiblePopupPanel()
+        let visibleSubPanel = SwipeVisibleSubBarPanel()
+        let controller = PopupWindowController(
+            resultHandler: SwipeMockResultHandler(),
+            pasteProbe: SwipeImmediatePasteProbe(),
+            subBarController: SubBarPanelController(panel: visibleSubPanel),
+            settingsStore: settings
+        )
+        controller.panel = visibleMainPanel
+        defer { controller.hide() }
+        controller.show(for: SwipeTestSupport.selection(text: "real route"), pasteAvailable: true)
+
+        guard let panel = controller.panel else {
+            XCTFail("Expected popup panel after show")
+            return
+        }
+        let panelFrame = NSRect(x: 200, y: 200, width: 320, height: 100)
+        panel.horizontalAnchor = .none
+        panel.setFrame(panelFrame, display: false)
+        controller.pagedBarSurfaceOverride = nil
+
+        let cardCenter = CGPoint(x: panel.frame.midX, y: panel.frame.midY)
+        controller.pointerLocationProvider = { cardCenter }
+        XCTAssertTrue(controller.isOverPanelContent(cardCenter), "panel=\(panel.frame) content=\(String(describing: panel.contentView?.bounds)) center=\(cardCenter)")
+
+        // Unattached (event.window == nil) local scroll inside the real bar frame routes to .mainBar and pages.
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, phase: 1)))
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -50, phase: 2)))
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.modeStore.pageStepRequest?.surface, .mainBar)
+        XCTAssertEqual(controller.modeStore.pageStepRequest?.delta, 1)
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, phase: 3)))
+
+        // Shrinking morph leaves a held transparent margin that still belongs to the bar for back-to-back swipes.
+        let preShrinkFrame = panel.frame
+        controller.widthMorph.paginate(to: .panel(200), anchor: .right) {}
+        XCTAssertTrue(controller.widthMorph.isMorphing)
+        let heldMarginPoint = CGPoint(
+            x: preShrinkFrame.minX + PopupMetrics.popupShadowInset + 10,
+            y: preShrinkFrame.midY
+        )
+        XCTAssertFalse(controller.isOverPanelContent(heldMarginPoint), "held margin must stay click-through")
+        XCTAssertTrue(controller.isOverBarForSwipe(heldMarginPoint, isSubBar: false), "held margin must still catch swipes (panel=\(panel.frame) point=\(heldMarginPoint))")
+
+        controller.pointerLocationProvider = { heldMarginPoint }
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, phase: 1)))
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 50, phase: 2)))
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertEqual(controller.modeStore.pageStepRequest?.surface, .mainBar)
+        XCTAssertEqual(controller.modeStore.pageStepRequest?.delta, -1)
+        controller.widthMorph.reset()
+
+        // Swipe over an open real sub-bar panel does not dismiss the popup; outside still does.
+        let shownSubBar = controller.subBarController.show(
+            for: SwipeMockAction(id: "group.test", title: "Group"),
+            parentIndex: 0,
+            subActions: (0..<4).map { SwipeMockAction(id: "sub.route\($0)", title: "Sub \($0)") },
+            parentButtonScreenFrame: NSRect(x: 300, y: 260, width: 40, height: 32),
+            isPinned: true,
+            effectiveTheme: "dark",
+            effectiveColorScheme: .dark,
+            scale: 1.0,
+            context: ActionContext(selection: SwipeTestSupport.selection(text: "real route")),
+            presenter: ActionCustomizationManager.shared,
+            modeStore: controller.modeStore,
+            settingsStore: settings,
+            onResult: { _ in },
+            onRunAI: { _ in },
+            onRunLoadingAction: { _, _ in },
+            onWillPerformAction: { _, _ in true },
+            onActionPerformed: { _ in },
+            onClickIntent: { .primary }
+        )
+        XCTAssertTrue(shownSubBar)
+        let subFrame = controller.subBarController.panelFrame
+        let subCenter = CGPoint(x: subFrame.midX, y: subFrame.midY)
+        XCTAssertFalse(controller.shouldDismissOnSwipe(at: subCenter), "swipe over an open sub-bar must not dismiss")
+        XCTAssertTrue(controller.shouldDismissOnSwipe(at: CGPoint(x: 10, y: 10)), "swipe outside both bars must dismiss")
+    }
+
     // MARK: - Helpers
 
     @MainActor
@@ -449,4 +577,18 @@ private struct SwipeImmediatePasteProbe: PasteAvailabilityProbing {
 private struct SwipeMockResultHandler: ActionResultHandler {
     @MainActor func handle(_ result: ActionResult, in view: NSView?) async throws {}
     @MainActor func handleWithoutDismissal(_ result: ActionResult, in view: NSView?) async {}
+}
+
+@MainActor
+private final class SwipeVisiblePopupPanel: PopupPanel {
+    override var isVisible: Bool { true }
+    override func orderOut(_ sender: Any?) {}
+    override func orderFront(_ sender: Any?) {}
+}
+
+@MainActor
+private final class SwipeVisibleSubBarPanel: SubBarPanel {
+    override var isVisible: Bool { true }
+    override func orderOut(_ sender: Any?) {}
+    override func orderFront(_ sender: Any?) {}
 }

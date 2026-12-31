@@ -23,15 +23,20 @@ public struct GroupSubActionBarView: View {
     public let scale: CGFloat
     @Environment(\.colorScheme) private var effectiveColorScheme
     @Binding public var currentPage: Int
+    private let externalPageDirection: Binding<Int>?
+    @State private var localPageDirection: Int = 1
     private let hoverState: SubBarHoverState
     /// Inline children show computed text in place of their icon, as on the main bar.
     @ObservedObject private var modeStore: PopupModeStore
+    private let morph: FloatingBarMorph
 
     @Setting(SettingKey.popupPageSize) private var pageSize
 
     @Namespace private var hoverHighlightNamespace
 
     private var cornerRadius: CGFloat { PopupMetrics.popupCornerRadius * scale }
+    private var chevronWidth: CGFloat { PopupPageLayout.chevronWidth * scale }
+    private var barButtonHeight: CGFloat { PopupMetrics.barButtonHeight * scale }
 
     public let screenWidth: CGFloat?
 
@@ -39,8 +44,10 @@ public struct GroupSubActionBarView: View {
         settingsStore: SettingsStore = DefaultSettingsStore.shared,
         subActions: [any Action],
         currentPage: Binding<Int>,
+        pageDirection: Binding<Int>? = nil,
         hoverState: SubBarHoverState = .shared,
         modeStore: PopupModeStore = PopupModeStore(),
+        morph: FloatingBarMorph = .detached,
         onResult: @escaping @MainActor (ActionResult) -> Void,
         onRunAI: @escaping @MainActor (String) -> Void,
         onRunLoadingAction: @escaping @MainActor (any Action, ActionResultDelivery.ClickIntent) -> Void,
@@ -59,8 +66,10 @@ public struct GroupSubActionBarView: View {
         _pageSize = Setting(SettingKey.popupPageSize, store: settingsStore)
         self.subActions = subActions
         self._currentPage = currentPage
+        self.externalPageDirection = pageDirection
         self.hoverState = hoverState
         self._modeStore = ObservedObject(wrappedValue: modeStore)
+        self.morph = morph
         self.onResult = onResult
         self.onRunAI = onRunAI
         self.onRunLoadingAction = onRunLoadingAction
@@ -115,6 +124,27 @@ public struct GroupSubActionBarView: View {
         )
     }
 
+    static func expectedCardWidth(
+        pages: [[any Action]],
+        pageIndex: Int,
+        inlineResults: [String: InlineResultValue],
+        scale: CGFloat,
+        presenter: any ActionPresenting
+    ) -> CGFloat? {
+        guard pages.indices.contains(pageIndex) else { return nil }
+        let endInset = PopupMetrics.subBarEndInset * scale
+        return PopupPageLayout.measuredBarWidth(
+            actions: pages[pageIndex],
+            inlineResults: inlineResults,
+            hasLeftChevron: pageIndex > 0,
+            hasRightChevron: pageIndex < pages.count - 1,
+            leadingWidth: endInset,
+            trailingWidth: endInset,
+            scale: scale,
+            presenter: presenter
+        )
+    }
+
     private var pages: [[any Action]] {
         // Reading `modeStore.inlineResults` makes this re-evaluate when previews land.
         Self.resolvePages(
@@ -131,6 +161,10 @@ public struct GroupSubActionBarView: View {
         max(1, pages.count)
     }
 
+    private var clampedPage: Int {
+        max(0, min(currentPage, max(0, pages.count - 1)))
+    }
+
     private var pagedSubActions: [any Action] {
         let p = pages
         let clamped = max(0, min(currentPage, p.count - 1))
@@ -138,8 +172,21 @@ public struct GroupSubActionBarView: View {
         return p[clamped]
     }
 
-    private var hasLeftChevron: Bool { currentPage > 0 }
-    private var hasRightChevron: Bool { currentPage < totalPages - 1 }
+    private var pageDirection: Int {
+        externalPageDirection?.wrappedValue ?? localPageDirection
+    }
+
+    private func setPageDirection(_ direction: Int) {
+        let normalized = direction >= 0 ? 1 : -1
+        if let externalPageDirection {
+            externalPageDirection.wrappedValue = normalized
+        } else {
+            localPageDirection = normalized
+        }
+    }
+
+    private var hasLeftChevron: Bool { clampedPage > 0 }
+    private var hasRightChevron: Bool { clampedPage < totalPages - 1 }
 
     private var visibleKeyboardDigitByActionID: [String: Int] {
         guard modeStore.keyboardNavigation.isActive,
@@ -152,30 +199,53 @@ public struct GroupSubActionBarView: View {
         return map
     }
 
+    private func transitionPage(
+        to targetPage: Int,
+        anchor: PopupPanel.HorizontalAnchor? = nil,
+        direction explicitDirection: Int? = nil
+    ) {
+        let clamped = max(0, min(targetPage, totalPages - 1))
+        guard clamped != currentPage else { return }
+        let resolvedAnchor = anchor ?? (morph.anchor == .none ? .center : morph.anchor)
+        let target: WidthTarget = Self.expectedCardWidth(
+            pages: pages,
+            pageIndex: clamped,
+            inlineResults: modeStore.inlineResults,
+            scale: scale,
+            presenter: presenter
+        ).map { .card($0) } ?? .measured
+        setPageDirection(explicitDirection ?? (clamped > currentPage ? 1 : -1))
+        if morph === FloatingBarMorph.detached {
+            onPaginationAnchor?(resolvedAnchor)
+        }
+        morph.paginate(to: target, anchor: resolvedAnchor) {
+            withAnimation(PopupMetrics.pageTransitionAnimation) {
+                currentPage = clamped
+            }
+        }
+    }
+
     public var body: some View {
         let digits = visibleKeyboardDigitByActionID
         HStack(spacing: 0) {
-            // Identity by action id, not slot: page turns must replace rows, not cross-fade them.
-            ForEach(Array(pagedSubActions.enumerated()), id: \.element.id) { index, action in
-                let isHovered = hoveredTarget == .subAction(index)
-                subActionButton(action: action, index: index, isHovered: isHovered, shortcutDigit: digits[action.id])
+            PagedStripLayout(activePage: clampedPage) {
+                HStack(spacing: 0) {
+                    // Identity by action id, not slot: page turns must replace rows, not cross-fade them.
+                    ForEach(Array(pagedSubActions.enumerated()), id: \.element.id) { index, action in
+                        let isHovered = hoveredTarget == .subAction(index)
+                        subActionButton(action: action, index: index, isHovered: isHovered, shortcutDigit: digits[action.id])
+                    }
+                }
+                .id(clampedPage)
+                .layoutValue(key: PagedStripLayout.PageIndexKey.self, value: clampedPage)
+                .transition(DirectionalPageTransition(direction: pageDirection))
             }
+            .clipped()
+            .transition(.identity)
 
-            if hasLeftChevron {
-                let isHovered = hoveredTarget == .chevron("chevron.left.sub")
-                chevronButton(systemImage: "chevron.left", targetKey: "chevron.left.sub",
-                              label: "Previous page", isHovered: isHovered) {
-                    onPaginationAnchor?(.right)
-                    currentPage -= 1
-                }
-            }
-            if hasRightChevron {
-                let isHovered = hoveredTarget == .chevron("chevron.right.sub")
-                chevronButton(systemImage: "chevron.right", targetKey: "chevron.right.sub",
-                              label: "Next page", isHovered: isHovered) {
-                    onPaginationAnchor?(.right)
-                    currentPage += 1
-                }
+            if hasLeftChevron || hasRightChevron {
+                paginationChevrons
+                    .transition(.identity)
             }
         }
         .padding(.horizontal, PopupMetrics.subBarEndInset * scale)
@@ -183,8 +253,58 @@ public struct GroupSubActionBarView: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .onChange(of: totalPages) { _, count in
             // A preview widening a child can shrink the page count; keep `currentPage` in range.
-            if currentPage > count - 1 { currentPage = max(0, count - 1) }
+            if currentPage > count - 1 {
+                let clamped = max(0, count - 1)
+                setPageDirection(clamped >= currentPage ? 1 : -1)
+                currentPage = clamped
+            }
         }
+    }
+
+    private var paginationChevrons: some View {
+        let showsRight = hasRightChevron
+        let showsSecondaryLeft = hasLeftChevron && hasRightChevron
+        let primaryTargetKey = showsRight ? "chevron.right.sub" : "chevron.left.sub"
+        let primarySystemImage = showsRight ? "chevron.right" : "chevron.left"
+        let primaryLabel: LocalizedStringKey = showsRight ? "Next page" : "Previous page"
+        return HStack(spacing: 0) {
+            if showsSecondaryLeft {
+                Color.clear
+                    .frame(width: chevronWidth, height: barButtonHeight)
+            }
+            chevronButton(
+                systemImage: primarySystemImage,
+                targetKey: primaryTargetKey,
+                label: primaryLabel,
+                trailingEdge: true,
+                isHovered: hoveredTarget == .chevron(primaryTargetKey)
+            ) {
+                transitionPage(
+                    to: showsRight ? currentPage + 1 : currentPage - 1,
+                    anchor: .right
+                )
+            }
+        }
+        .overlay(alignment: .trailing) {
+            chevronButton(
+                systemImage: "chevron.left",
+                targetKey: "chevron.left.sub",
+                label: "Previous page",
+                trailingEdge: false,
+                isHovered: hoveredTarget == .chevron("chevron.left.sub")
+            ) {
+                transitionPage(to: currentPage - 1, anchor: .right)
+            }
+            .padding(.trailing, chevronWidth)
+            .opacity(showsSecondaryLeft ? 1 : 0)
+            .allowsHitTesting(showsSecondaryLeft)
+            .transformPreference(PopupHoverFramePreferenceKey.self) { frames in
+                if !showsSecondaryLeft {
+                    frames.removeAll()
+                }
+            }
+        }
+        .zIndex(2)
     }
 
     @ViewBuilder
@@ -206,6 +326,7 @@ public struct GroupSubActionBarView: View {
             showsDisplayOnlyHelp: true,
             shortcutDigit: shortcutDigit,
             hoverNamespace: hoverHighlightNamespace,
+            hoverMatchedID: "subBarHover-\(clampedPage)",
             onTap: {
                 PopupActionExecution.perform(
                     action: action,
@@ -229,7 +350,14 @@ public struct GroupSubActionBarView: View {
     }
 
     @ViewBuilder
-    private func chevronButton(systemImage: String, targetKey: String, label: LocalizedStringKey, isHovered: Bool, action: @escaping () -> Void) -> some View {
+    private func chevronButton(
+        systemImage: String,
+        targetKey: String,
+        label: LocalizedStringKey,
+        trailingEdge: Bool,
+        isHovered: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
         PopupBarChevronButton(
             systemImage: systemImage,
             target: .chevron(targetKey),
@@ -238,10 +366,11 @@ public struct GroupSubActionBarView: View {
             scale: scale,
             fontSize: 12.5,
             fontWeight: .semibold,
-            trailingEdge: systemImage == "chevron.right" || !hasRightChevron,
+            trailingEdge: trailingEdge,
             outerInset: 3 - PopupMetrics.subBarEndInset,
             isHovered: isHovered,
             hoverNamespace: hoverHighlightNamespace,
+            hoverMatchedID: nil,
             action: action,
             onHoverChange: { isHovering in
                 useLocalHoverFallback(for: .chevron(targetKey), isHovering: isHovering)

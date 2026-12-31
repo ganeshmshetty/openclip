@@ -16,6 +16,10 @@ import OpenSelection
 @MainActor
 public class PopupWindowController {
     var panel: PopupPanel?
+    lazy var widthMorph = FloatingBarMorph(
+        host: makeWidthMorphHost(),
+        settleDelay: PopupMetrics.pageMorphSettleDelay
+    )
     // Re-shows keep the AI session but invalidate pending Space recovery from an earlier presentation.
     private let spaceRecovery = PanelSpaceRecovery<PopupPanel>(
         label: "popup",
@@ -397,10 +401,11 @@ public class PopupWindowController {
 
         let panel = self.panel ?? PopupPanel()
         self.panel = panel
+        panel.widthMorph = widthMorph
+        widthMorph.reset()
         // A fresh show is placed as-is; enterSearch() re-enables pinning for growth.
         panel.pinBottomEdgeOnResize = false
         panel.releasesBottomPinAfterGrowth = false
-        panel.horizontalAnchor = .none
         modeStore.resultCardSize = nil
         modeStore.isSurfaceUserSized = false
         if preservingSessionID == nil {
@@ -478,7 +483,9 @@ public class PopupWindowController {
                 searchCatalog: searchCatalog,
                 screenWidth: screenBounds.width,
                 initialAICardAboveBar: cardAbove,
+                isStatic: false,
                 modeStore: modeStore,
+                morph: widthMorph,
                 sessionID: aiSession,
                 actionCallbacks: .init(
                     onResult: { [weak self] result in
@@ -578,6 +585,7 @@ public class PopupWindowController {
         )
         syncPanelAppearance(panel)
         let hosting = PopupPanel.ContentView(rootView: rootView)
+        hosting.widthMorph = widthMorph
         hosting.onMouseMoved = { [weak self] in self?.handleTrackingMouseMoved() }
         panel.contentView = hosting
         panel.contentView?.layoutSubtreeIfNeeded()
@@ -660,7 +668,10 @@ public class PopupWindowController {
             replacement.allowsKey = oldPanel.allowsKey
             replacement.pinBottomEdgeOnResize = oldPanel.pinBottomEdgeOnResize
             replacement.releasesBottomPinAfterGrowth = oldPanel.releasesBottomPinAfterGrowth
-            replacement.horizontalAnchor = oldPanel.horizontalAnchor
+            replacement.widthMorph = oldPanel.widthMorph
+            if replacement.widthMorph == nil {
+                replacement.horizontalAnchor = oldPanel.horizontalAnchor
+            }
             NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: oldPanel)
             // Swap `self.panel` before ordering out so `windowDidResignKey(_:)` ignores the retired window.
             self.panel = replacement
@@ -807,11 +818,21 @@ public class PopupWindowController {
         guard let panel, panel.isVisible else { return }
         // Fresh palette: drop the intent of the click that opened it, so a keyboard run isn't delivered as secondary.
         pendingClickIntent = .primary
-        if preSearchFrame == nil {
-            preSearchFrame = panel.frame
+        let capturedBarFrame: NSRect
+        if let existing = preSearchFrame {
+            capturedBarFrame = existing
+        } else if widthMorph.isMorphing, let hosting = panel.contentView as? PopupPanel.ContentView {
+            let inset = PopupMetrics.popupShadowInset
+            let activeCard = hosting.clickableRect().insetBy(dx: -inset, dy: -inset)
+            let windowRect = hosting.convert(activeCard, to: nil)
+            capturedBarFrame = panel.convertToScreen(windowRect)
+        } else {
+            capturedBarFrame = panel.frame
         }
+        preSearchFrame = capturedBarFrame
         subBarController.hide()
         resetPaginationGesture()
+        widthMorph.reset()
         modeStore.isSubBarActive = false
         modeStore.activeSubGroupID = nil
         if modeStore.mode != .search || scope != nil {
@@ -833,22 +854,36 @@ public class PopupWindowController {
         lastVisibleMainBarPage = 0
         keyboardPointerFreezeOrigin = nil
 
+        // Measure the palette synchronously before making the panel key so macOS never flashes
+        // an intermediate bar-height window before SwiftUI's preference pass resizes it.
+        var measuredSize = panel.frame.size
+        if let contentView = panel.contentView {
+            contentView.invalidateIntrinsicContentSize()
+            contentView.layoutSubtreeIfNeeded()
+            let fit = sanitizedPopupSize(contentView.fittingSize)
+            if fit.width > 0, fit.height > 0 {
+                measuredSize = fit
+            }
+        }
+
         if let buttonLocalFrame {
             panel.horizontalAnchor = .none
-            let barFrame = preSearchFrame ?? panel.frame
-            preSearchFrame = barFrame
-            let buttonScreenMidX = barFrame.minX + buttonLocalFrame.midX
-            let searchPanelWidth = currentSearchPanelWidth
+            let barFrame = preSearchFrame ?? capturedBarFrame
+            let buttonScreenMidX = panel.frame.minX + buttonLocalFrame.midX
+            let targetWidth = max(currentSearchPanelWidth, measuredSize.width)
             let screen = panel.screen ?? NSScreen.main
             let screenBounds = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
             let clampedMidX = PopupPositioner.searchPaletteMidX(
                 buttonScreenMidX: buttonScreenMidX,
-                searchWidth: searchPanelWidth,
+                searchWidth: targetWidth,
                 barMaxX: barFrame.maxX,
                 screenBounds: screenBounds
             )
-
-            panel.setFrame(CGRect(x: clampedMidX - searchPanelWidth / 2, y: panel.frame.origin.y, width: searchPanelWidth, height: panel.frame.height), display: false)
+            let originY = panel.pinBottomEdgeOnResize ? panel.frame.minY : (panel.frame.maxY - measuredSize.height)
+            panel.setFrame(CGRect(x: clampedMidX - targetWidth / 2, y: originY, width: targetWidth, height: measuredSize.height), display: true)
+        } else if measuredSize.height > panel.frame.height + 0.5 || abs(measuredSize.width - panel.frame.width) > 0.5 {
+            let originY = panel.pinBottomEdgeOnResize ? panel.frame.minY : (panel.frame.maxY - measuredSize.height)
+            panel.setFrame(CGRect(x: panel.frame.minX, y: originY, width: measuredSize.width, height: measuredSize.height), display: true)
         }
         panel.horizontalAnchor = .center
 
@@ -993,6 +1028,7 @@ public class PopupWindowController {
             }
         }
         if enteringContentMode {
+            widthMorph.reset()
             hasUserMovedCard = false
             PaletteRowShortcuts.setActive(false)
             panel?.pinBottomEdgeOnResize = modeStore.searchResultsAbove
@@ -1043,7 +1079,8 @@ public class PopupWindowController {
         guard let contentView = panel?.contentView else { return }
         contentView.invalidateIntrinsicContentSize()
         contentView.layoutSubtreeIfNeeded()
-        resizePanel(to: sanitizedPopupSize(contentView.fittingSize))
+        let rawSize = sanitizedPopupSize(contentView.fittingSize)
+        resizePanel(to: widthMorph.measuredFittingSize(from: rawSize))
         keepPanelOnScreen()
     }
 
@@ -1344,7 +1381,7 @@ public class PopupWindowController {
         modeStore.scope = nil
         panel?.pinBottomEdgeOnResize = false
         panel?.releasesBottomPinAfterGrowth = false
-        panel?.horizontalAnchor = .none
+        widthMorph.reset()
         panel?.heightCap = PopupMetrics.popupMaxHeight
         panel?.endUserDrag()
         cardDragAnchor = nil
@@ -1559,9 +1596,9 @@ public class PopupWindowController {
 
         case .vertical:
             activePaginationClaim = pageSwipeRecognizer.hasActiveSession ? (activePaginationClaim ?? claimAtStart) : nil
+            accumulatedScrollDelta = 0
+            return true
         }
-
-        return handleScrollDismissal(event)
     }
 
     private func handleScrollDismissal(_ event: NSEvent) -> Bool {
@@ -1600,17 +1637,34 @@ public class PopupWindowController {
         guard isLocal else { return nil }
         if let pagedBarSurfaceOverride { return pagedBarSurfaceOverride(screenLocation) }
         let targetWindow = event.window
+        let isBarWindowOrUnattached = targetWindow == nil || targetWindow === panel || (subBarController.isShowing && targetWindow === subBarController.panel)
+        guard isBarWindowOrUnattached else { return nil }
         if subBarController.isShowing,
-           targetWindow === subBarController.panel,
-           subBarController.isOverContent(screenLocation) {
+           isOverBarForSwipe(screenLocation, isSubBar: true) {
             return .subBar
         }
-        if let panel,
-           targetWindow === panel,
-           isOverPanelContent(screenLocation) {
+        if isOverBarForSwipe(screenLocation, isSubBar: false) {
             return .mainBar
         }
         return nil
+    }
+
+    func isOverBarForSwipe(_ screenLocation: CGPoint, isSubBar: Bool) -> Bool {
+        if isSubBar {
+            if subBarController.isOverContent(screenLocation) { return true }
+            return subBarController.widthMorph.isMorphing
+                && PopupMetrics.visibleCardFrame(for: subBarController.panelFrame).contains(screenLocation)
+        }
+        if isOverPanelContent(screenLocation) { return true }
+        guard let panel, panel.isVisible else { return false }
+        return widthMorph.isMorphing
+            && PopupMetrics.visibleCardFrame(for: panel.frame).contains(screenLocation)
+    }
+
+    func shouldDismissOnSwipe(at pointerLocation: CGPoint) -> Bool {
+        let overBar = isOverBarForSwipe(pointerLocation, isSubBar: false)
+            || (subBarController.isShowing && isOverBarForSwipe(pointerLocation, isSubBar: true))
+        return !cardIsModal && !overBar
     }
 
     nonisolated static func gesturePhase(_ phase: NSEvent.Phase) -> PopupPageSwipeRecognizer.Phase {
@@ -1738,15 +1792,16 @@ public class PopupWindowController {
         case .scrollWheel:
             return handleScrollWheelEvent(event, isLocal: isLocal)
         case .swipe:
+            let pointerLocation = pointerLocationProvider()
             if isLocal,
                modeStore.mode == .actions,
                let step = PopupPageSwipeRecognizer.swipeStep(deltaX: event.deltaX, deltaY: event.deltaY),
-               let surface = pagedBarSurface(for: event, at: pointerLocationProvider(), isLocal: true) {
+               let surface = pagedBarSurface(for: event, at: pointerLocation, isLocal: true) {
                 accumulatedScrollDelta = 0
                 modeStore.requestPageStep(step, on: surface)
                 return true
             }
-            if !cardIsModal {
+            if shouldDismissOnSwipe(at: pointerLocation) {
                 hide(reason: "swipe")
             }
             return false
@@ -1794,10 +1849,41 @@ public class PopupWindowController {
               panel.frame.contains(screenLocation) else { return false }
         let windowPoint = panel.convertPoint(fromScreen: screenLocation)
         let contentPoint = contentView.convert(windowPoint, from: nil)
-        if contentView is PopupPanel.ContentView {
-            return PopupPanel.ContentView.isInsideClickableRegion(point: contentPoint, bounds: contentView.bounds)
+        if let hosting = contentView as? PopupPanel.ContentView {
+            return hosting.clickableRect().contains(contentPoint)
         }
         return contentView.bounds.contains(contentPoint)
+    }
+
+    private func makeWidthMorphHost() -> FloatingBarMorphHost {
+        FloatingBarMorphHost(
+            currentFrame: { [weak self] in self?.panel?.frame ?? .zero },
+            screenFrame: { [weak self] in
+                guard let self, let panel = self.panel else { return nil }
+                return self.screenBounds(for: panel)
+            },
+            applyFrame: { [weak self] frame, display in
+                self?.panel?.setFrame(frame, display: display)
+            },
+            measureFittingSize: { [weak self] in
+                guard let contentView = self?.panel?.contentView else { return nil }
+                contentView.invalidateIntrinsicContentSize()
+                contentView.layoutSubtreeIfNeeded()
+                return self?.sanitizedPopupSize(contentView.fittingSize)
+            },
+            currentPointerX: { [weak self] in
+                self?.pointerLocationProvider().x
+            },
+            onDidSettle: { [weak self] in
+                guard let self else { return }
+                self.keepPanelOnScreen()
+                self.updateToastPlacement()
+                let location = self.pointerLocationProvider()
+                if !self.shouldIgnoreStationaryPointerDuringKeyboardNav(location) {
+                    self.updatePopupHover(at: location)
+                }
+            }
+        )
     }
 
     func updatePopupHover(at screenLocation: CGPoint, toggleClickThrough: Bool = true) {

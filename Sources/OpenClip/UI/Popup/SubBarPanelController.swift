@@ -11,6 +11,10 @@ import Core
 @MainActor
 public final class SubBarPanelController {
     public private(set) var panel: SubBarPanel
+    lazy var widthMorph = FloatingBarMorph(
+        host: makeWidthMorphHost(),
+        settleDelay: PopupMetrics.pageMorphSettleDelay
+    )
     private var graceTask: Task<Void, Never>?
     private var dwellTask: Task<Void, Never>?
     public private(set) var activeState: ActiveSubGroupState?
@@ -37,6 +41,7 @@ public final class SubBarPanelController {
                 tooltipController: TooltipPanelController = .shared) {
         self.panel = panel
         self.tooltipController = tooltipController
+        self.panel.widthMorph = self.widthMorph
     }
 
     @discardableResult
@@ -74,6 +79,9 @@ public final class SubBarPanelController {
             return false
         }
 
+        panel.widthMorph = widthMorph
+        widthMorph.reset()
+
         let spaceAttempt = spaceRecovery.beginPresentation()
 
         let state = ActiveSubGroupState(
@@ -109,6 +117,7 @@ public final class SubBarPanelController {
             context: context,
             presenter: presenter,
             modeStore: modeStore,
+            morph: widthMorph,
             onResult: onResult,
             onRunAI: onRunAI,
             onRunLoadingAction: onRunLoadingAction,
@@ -125,9 +134,7 @@ public final class SubBarPanelController {
                     self.startGrace()
                 }
             },
-            onPaginationAnchor: { [weak self] anchor in
-                self?.panel.horizontalAnchor = anchor
-            },
+            onPaginationAnchor: nil,
             onContentSizeChange: { [weak self] size in
                 self?.resizePanel(to: size)
             },
@@ -140,6 +147,7 @@ public final class SubBarPanelController {
         )
 
         let hosting = SubBarPanel.ContentView(rootView: AnyView(contentView))
+        hosting.widthMorph = widthMorph
         hosting.onMouseMoved = { [weak self] in self?.onTrackingMouseMoved?() }
         panel.appearance = NSAppearance(named: effectiveColorScheme == .dark ? .darkAqua : .aqua)
         panel.contentView = hosting
@@ -205,7 +213,10 @@ public final class SubBarPanelController {
             isShowing: activeState != nil,
             makePanel: makePanel,
             prepareReplacement: { current, replacement in
-                replacement.horizontalAnchor = current.horizontalAnchor
+                replacement.widthMorph = current.widthMorph
+                if replacement.widthMorph == nil {
+                    replacement.horizontalAnchor = current.horizontalAnchor
+                }
                 // Click-through is momentary hover state. A fresh window accepts clicks, like a new show.
                 replacement.ignoresMouseEvents = false
             },
@@ -321,7 +332,7 @@ public final class SubBarPanelController {
         activeState = nil
         mainBarScreenFrame = nil
         SubBarHoverState.shared.location = nil
-        panel.horizontalAnchor = .none
+        widthMorph.reset()
         panel.ignoresMouseEvents = false
         panel.orderOut(nil)
         panel.contentView = nil
@@ -335,10 +346,42 @@ public final class SubBarPanelController {
         }
         let windowPoint = panel.convertPoint(fromScreen: screenLocation)
         let contentPoint = contentView.convert(windowPoint, from: nil)
-        if contentView is SubBarPanel.ContentView {
-            return SubBarPanel.ContentView.isInsideClickableRegion(point: contentPoint, bounds: contentView.bounds)
+        if let hosting = contentView as? SubBarPanel.ContentView {
+            return hosting.clickableRect().contains(contentPoint)
         }
         return contentView.bounds.contains(contentPoint)
+    }
+
+    var pointerLocationProvider: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
+
+    private func makeWidthMorphHost() -> FloatingBarMorphHost {
+        FloatingBarMorphHost(
+            currentFrame: { [weak self] in self?.panel.frame ?? .zero },
+            screenFrame: { [weak self] in
+                guard let self else { return nil }
+                let screen = self.panel.screen ?? ScreenGeometry.screen(containingOrIntersecting: self.panel.frame)
+                return ScreenGeometry.visibleFrame(for: screen)
+            },
+            applyFrame: { [weak self] frame, display in
+                self?.panel.setFrame(frame, display: display)
+            },
+            measureFittingSize: { [weak self] in
+                guard let contentView = self?.panel.contentView else { return nil }
+                contentView.invalidateIntrinsicContentSize()
+                contentView.layoutSubtreeIfNeeded()
+                let fit = contentView.fittingSize
+                return CGSize(
+                    width: max(fit.width, PopupMetrics.actionButtonWidth),
+                    height: max(fit.height, 30)
+                )
+            },
+            currentPointerX: { [weak self] in
+                self?.pointerLocationProvider().x
+            },
+            onDidSettle: { [weak self] in
+                self?.updateHoverLocation()
+            }
+        )
     }
 
     /// Resizes to content changes (e.g. pagination), keeping the horizontal anchor fixed.
@@ -348,6 +391,9 @@ public final class SubBarPanelController {
         let newHeight = max(proposedSize.height, 30)
         let currentFrame = panel.frame
         guard abs(newWidth - currentFrame.width) > 0.5 || abs(newHeight - currentFrame.height) > 0.5 else { return }
+        if widthMorph.isMorphing, abs(newHeight - currentFrame.height) <= 0.5, newWidth <= currentFrame.width + 0.5 {
+            return
+        }
         let newFrame = NSRect(x: currentFrame.origin.x, y: currentFrame.origin.y, width: newWidth, height: newHeight)
         panel.setFrame(newFrame, display: true)
         updateHoverLocation(at: mouseLocation)
@@ -383,7 +429,7 @@ public final class SubBarPanelController {
 }
 
 /// The inner content view rendered in SubBarPanel.
-private struct SubBarContentView: View {
+struct SubBarContentView: View {
     let groupID: String
     let subActions: [any Action]
     let settingsStore: SettingsStore
@@ -394,6 +440,7 @@ private struct SubBarContentView: View {
     let context: ActionContext
     let presenter: any ActionPresenting
     @ObservedObject var modeStore: PopupModeStore
+    let morph: FloatingBarMorph
     let onResult: @MainActor @Sendable (ActionResult) -> Void
     let onRunAI: @MainActor @Sendable (String) -> Void
     let onRunLoadingAction: @MainActor @Sendable (any Action, ActionResultDelivery.ClickIntent) -> Void
@@ -412,7 +459,8 @@ private struct SubBarContentView: View {
 
     @Setting(SettingKey.popupPageSize) private var pageSize
     @State private var currentPage: Int = 0
-    private let hoverState: SubBarHoverState = .shared
+    @State private var pageDirection: Int = 1
+    private let hoverState: SubBarHoverState
     @State private var hoveredTarget: PopupHoverTarget? = nil
     @State private var tooltipPresenter = TooltipPresenter()
     @State private var hoverFrames: [PopupHoverTarget: CGRect] = [:]
@@ -428,6 +476,8 @@ private struct SubBarContentView: View {
         context: ActionContext,
         presenter: any ActionPresenting,
         modeStore: PopupModeStore,
+        morph: FloatingBarMorph = .detached,
+        hoverState: SubBarHoverState = .shared,
         onResult: @escaping @MainActor @Sendable (ActionResult) -> Void,
         onRunAI: @escaping @MainActor @Sendable (String) -> Void,
         onRunLoadingAction: @escaping @MainActor @Sendable (any Action, ActionResultDelivery.ClickIntent) -> Void,
@@ -453,6 +503,8 @@ private struct SubBarContentView: View {
         self.context = context
         self.presenter = presenter
         self._modeStore = ObservedObject(wrappedValue: modeStore)
+        self.morph = morph
+        self.hoverState = hoverState
         let nav = modeStore.keyboardNavigation
         let initialPage = (nav.isActive && nav.zone == .subBar) ? nav.subBarPage : 0
         self._currentPage = State(initialValue: initialPage)
@@ -480,6 +532,7 @@ private struct SubBarContentView: View {
             set: { newPage in
                 let clamped = max(0, newPage)
                 guard clamped != currentPage else { return }
+                tooltipPresenter.reset { onHideTooltip() }
                 currentPage = clamped
                 onPageChanged?(clamped)
             }
@@ -488,8 +541,10 @@ private struct SubBarContentView: View {
             settingsStore: settingsStore,
             subActions: subActions,
             currentPage: pageBinding,
+            pageDirection: $pageDirection,
             hoverState: hoverState,
             modeStore: modeStore,
+            morph: morph,
             onResult: onResult,
             onRunAI: onRunAI,
             onRunLoadingAction: onRunLoadingAction,
@@ -523,7 +578,7 @@ private struct SubBarContentView: View {
             .environment(\.colorScheme, effectiveColorScheme)
             .environment(\.popupEffectiveTheme, effectiveTheme)
             .padding(PopupMetrics.popupShadowInset)
-            .coordinateSpace(name: "popupHoverSpace")
+            .floatingBarMorphContainer(morph)
             .background(
                 GeometryReader { proxy in
                     Color.clear
@@ -600,6 +655,39 @@ private struct SubBarContentView: View {
         return pages[clamped]
     }
 
+    private func transitionSubBarPage(
+        to targetPage: Int,
+        anchor: PopupPanel.HorizontalAnchor,
+        direction explicitDirection: Int? = nil,
+        notifyPageChanged: Bool = true,
+        pinUnderCursor: Bool = false
+    ) {
+        let pages = liveSubPages
+        guard !pages.isEmpty else { return }
+        let clamped = max(0, min(targetPage, pages.count - 1))
+        guard clamped != currentPage else { return }
+        let target: WidthTarget = GroupSubActionBarView.expectedCardWidth(
+            pages: pages,
+            pageIndex: clamped,
+            inlineResults: modeStore.inlineResults,
+            scale: scale,
+            presenter: presenter
+        ).map { .card($0) } ?? .measured
+        pageDirection = explicitDirection ?? (clamped > currentPage ? 1 : -1)
+        if morph === FloatingBarMorph.detached {
+            onPaginationAnchor?(anchor)
+        }
+        morph.paginate(to: target, anchor: anchor, pinUnderCursor: pinUnderCursor) {
+            tooltipPresenter.reset { onHideTooltip() }
+            withAnimation(PopupMetrics.pageTransitionAnimation) {
+                currentPage = clamped
+                if notifyPageChanged {
+                    onPageChanged?(clamped)
+                }
+            }
+        }
+    }
+
     private func stepSubBarPage(by delta: Int) {
         guard delta != 0 else { return }
         let target = PopupPageLayout.steppedPage(
@@ -608,9 +696,13 @@ private struct SubBarContentView: View {
             pageCount: liveSubPages.count
         )
         guard target != currentPage else { return }
-        onPaginationAnchor?(.center)
-        currentPage = target
-        onPageChanged?(target)
+        transitionSubBarPage(
+            to: target,
+            anchor: .center,
+            direction: delta > 0 ? 1 : -1,
+            notifyPageChanged: true,
+            pinUnderCursor: true
+        )
     }
 
     private func syncSubBarKeyboardHighlight(_ nav: PopupKeyboardNavigationState) {
@@ -620,8 +712,11 @@ private struct SubBarContentView: View {
         }
         if nav.zone == .subBar {
             if nav.subBarPage != currentPage {
-                onPaginationAnchor?(.right)
-                currentPage = nav.subBarPage
+                transitionSubBarPage(
+                    to: nav.subBarPage,
+                    anchor: .right,
+                    notifyPageChanged: false
+                )
             }
             let desiredTarget: PopupHoverTarget? = {
                 if case .chevron = pointerTarget {

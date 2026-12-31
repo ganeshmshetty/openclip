@@ -127,6 +127,7 @@ public enum HorizontalAnchorClamper {
 /// tracking active while OpenClip is inactive over another app's fullscreen Space.
 public final class ShadowInsetHostingView<Content: View>: NSHostingView<Content> {
     private var trackingAreaRef: NSTrackingArea?
+    weak var widthMorph: FloatingBarMorph?
 
     /// Event monitors and `.onHover` do not fire over another app's fullscreen Space; the controller
     /// recomputes from the live pointer because relayouts emit spurious exit events.
@@ -136,10 +137,15 @@ public final class ShadowInsetHostingView<Content: View>: NSHostingView<Content>
         bounds.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset).contains(point)
     }
 
+    func clickableRect() -> NSRect {
+        widthMorph?.clickableRect(in: bounds)
+            ?? bounds.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset)
+    }
+
     public nonisolated override func isMousePoint(_ point: NSPoint, in rect: NSRect) -> Bool {
         guard Thread.isMainThread else { return false }
         return MainActor.assumeIsolated {
-            Self.isInsideClickableRegion(point: point, bounds: self.bounds)
+            self.clickableRect().contains(point)
         }
     }
 
@@ -151,7 +157,7 @@ public final class ShadowInsetHostingView<Content: View>: NSHostingView<Content>
     }
 
     private func hitTestOnMainThread(_ point: NSPoint) -> NSView? {
-        guard Self.isInsideClickableRegion(point: point, bounds: bounds) else {
+        guard clickableRect().contains(point) else {
             return nil
         }
         return super.hitTest(point)
@@ -187,7 +193,7 @@ public final class ShadowInsetHostingView<Content: View>: NSHostingView<Content>
     }
 
     private func isOverCard(_ event: NSEvent) -> Bool {
-        Self.isInsideClickableRegion(point: convert(event.locationInWindow, from: nil), bounds: bounds)
+        clickableRect().contains(convert(event.locationInWindow, from: nil))
     }
 
     public override func mouseMoved(with event: NSEvent) {
@@ -202,7 +208,7 @@ public final class ShadowInsetHostingView<Content: View>: NSHostingView<Content>
 
     public override func resetCursorRects() {
         super.resetCursorRects()
-        let clickable = bounds.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset)
+        let clickable = clickableRect()
         if !clickable.isEmpty {
             addCursorRect(clickable, cursor: .arrow)
         }
