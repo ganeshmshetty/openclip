@@ -45,7 +45,7 @@ public enum PopupResizeGeometry {
     }
 
     /// `value` limited to `min...max`, with the minimum taking precedence when `max` is smaller.
-    private static func bounded(_ value: CGFloat, min minimum: CGFloat, max maximum: CGFloat) -> CGFloat {
+    static func bounded(_ value: CGFloat, min minimum: CGFloat, max maximum: CGFloat) -> CGFloat {
         min(max(value, minimum), max(maximum, minimum))
     }
 }

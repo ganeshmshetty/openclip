@@ -13,85 +13,29 @@ struct ContextualActionsPopoverView: View {
     @ObservedObject private var coordinator = ActionCoordinator.shared
     @ObservedObject private var customizationManager = ActionCustomizationManager.shared
 
-    private var eligibleActions: [any Action] {
-        coordinator.actions.filter { $0.isContextual }
-    }
-
-    private var listHeight: CGFloat {
-        let estimatedRowHeight: CGFloat = 32
-        let total = CGFloat(eligibleActions.count) * estimatedRowHeight
-        return min(max(total, 32), 240)
+    private var items: [ActionToggleListPopover.Item] {
+        coordinator.actions.filter { $0.isContextual }.map { action in
+            let presentation = customizationManager.presented(action, surface: .table)
+            let isGloballyDisabled = globallyDisabledActionIDs.contains(action.id)
+                || (ActionIdentity.extensionPackageID(of: action).map { disabledPackages.contains($0) } ?? false)
+            return ActionToggleListPopover.Item(
+                id: action.id,
+                title: presentation.title,
+                icon: presentation.icon,
+                isToggleDisabled: isGloballyDisabled,
+                disabledHelp: String(localized: "Off in Actions"),
+                titleHelp: presentation.title,
+                toggleAccessibilityLabel: String(format: String(localized: "Suggest %@ when it matches"), presentation.title)
+            )
+        }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(String(localized: "Suggestions"))
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(SettingsDesignTokens.rowTitleColor)
-
-            Divider()
-
-            if eligibleActions.isEmpty {
-                Text(String(localized: "No actions can be suggested yet. Extensions can add them."))
-                    .font(.caption)
-                    .foregroundStyle(SettingsDesignTokens.secondaryText)
-                    .padding(.vertical, 8)
-            } else {
-                ScrollView(.vertical) {
-                    VStack(spacing: 8) {
-                        ForEach(eligibleActions, id: \.id) { action in
-                            actionRow(action)
-                        }
-                    }
-                    .padding(.trailing, 4)
-                }
-                .frame(height: listHeight)
-                .scrollIndicators(.automatic)
-            }
-        }
-        .padding(14)
-        .frame(width: 280)
-    }
-
-    private func actionRow(_ action: any Action) -> some View {
-        let isActionPrioritized = Binding<Bool>(
-            get: { !disabledActionIDs.contains(action.id) },
-            set: { enabled in
-                var updated = disabledActionIDs
-                if enabled {
-                    updated.remove(action.id)
-                } else {
-                    updated.insert(action.id)
-                }
-                disabledActionIDs = updated
-            }
+        ActionToggleListPopover(
+            title: String(localized: "Suggestions"),
+            emptyText: String(localized: "No actions can be suggested yet. Extensions can add them."),
+            items: items,
+            disabledIDs: $disabledActionIDs
         )
-
-        let presentation = customizationManager.presented(action, surface: .table)
-        let isGloballyDisabled = globallyDisabledActionIDs.contains(action.id)
-            || (ActionIdentity.extensionPackageID(of: action).map { disabledPackages.contains($0) } ?? false)
-
-        return HStack(alignment: .center, spacing: 10) {
-            ActionIconView(icon: presentation.icon, size: 15)
-                .frame(width: 18, height: 18, alignment: .center)
-                .foregroundStyle(.secondary)
-
-            Text(presentation.title)
-                .font(.system(size: 12.5, weight: .regular))
-                .foregroundStyle(SettingsDesignTokens.rowTitleColor)
-                .lineLimit(1)
-                .help(presentation.title)
-
-            Spacer(minLength: 8)
-
-            Toggle("", isOn: isActionPrioritized)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .disabled(isGloballyDisabled)
-                .help(isGloballyDisabled ? String(localized: "Off in Actions") : "")
-                .accessibilityLabel(String(format: String(localized: "Suggest %@ when it matches"), presentation.title))
-        }
-        .opacity(isGloballyDisabled ? 0.65 : 1)
     }
 }

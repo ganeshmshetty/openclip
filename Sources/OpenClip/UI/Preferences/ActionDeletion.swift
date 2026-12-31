@@ -67,17 +67,28 @@ enum ActionDeletion {
         await removeManifest(actionID: packageID)
     }
 
+    /// Uninstalls the extension package identified by `packageID`, reporting failures in the settings window.
+    @discardableResult
     @MainActor
-    private static func uninstall(actionID id: String) async {
+    static func uninstallPackage(packageID: String) async -> Bool {
+        let actionID = InstalledExtensionInfo.info(for: packageID, in: ActionCoordinator.shared.actions)?.uninstallActionID ?? packageID
+        return await uninstall(actionID: actionID)
+    }
+
+    @discardableResult
+    @MainActor
+    private static func uninstall(actionID id: String) async -> Bool {
         do {
             try await ExtensionManager.shared.uninstallExtension(actionID: id)
             NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
+            return true
         } catch {
             Log.extensions.error("Failed to uninstall extension '\(id, privacy: .public)': \(error.localizedDescription)")
             SettingsRouter.shared.notifyError(
                 title: String(localized: "Remove Failed"),
                 message: String(localized: "OpenClip could not remove extension: \(error.localizedDescription)")
             )
+            return false
         }
     }
 

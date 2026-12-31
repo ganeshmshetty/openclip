@@ -27,15 +27,12 @@ public enum OnboardingStep: Int, CaseIterable, Identifiable, Sendable {
 
 @MainActor
 public struct OnboardingView: View {
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @ObservedObject private var permissionManager = PermissionManager.shared
     public var onComplete: @MainActor () -> Void
 
     @State private var step: OnboardingStep = .welcome
     @State private var slideEdge: Edge = .trailing
     @State private var isSkipHovered = false
-    @State private var didRequestScreenRecording = false
     @State private var isCelebrating = false
     @State private var showReadyState = false
     @State private var finishTask: Task<Void, Never>?
@@ -66,7 +63,7 @@ public struct OnboardingView: View {
                 VStack {
                     Spacer(minLength: 0)
 
-                    permissionStep
+                    OnboardingPermissionStep()
                         .transition(.push(from: slideEdge))
 
                     Spacer(minLength: 0)
@@ -111,11 +108,13 @@ public struct OnboardingView: View {
         .background {
             FrostedWindowBackground()
         }
-        .onAppear { permissionManager.startMonitoring() }
+        .onAppear {
+            PermissionManager.shared.startMonitoring()
+        }
         .onDisappear {
+            PermissionManager.shared.stopMonitoring()
             finishTask?.cancel()
             finishTask = nil
-            permissionManager.stopMonitoring()
         }
     }
 
@@ -182,7 +181,7 @@ public struct OnboardingView: View {
                 }
             } label: {
                 HStack(spacing: 6) {
-                    Text(continueTitle)
+                    continueTitleView
                     Image(systemName: "return")
                         .font(.system(size: 10.5, weight: .bold))
                 }
@@ -194,11 +193,15 @@ public struct OnboardingView: View {
         }
     }
 
-    private var continueTitle: String {
+    @ViewBuilder
+    private var continueTitleView: some View {
         switch step {
-        case .extensions: return String(localized: "Get Started")
-        case .permission where !permissionManager.isAccessibilityGranted: return String(localized: "Continue without access")
-        default: return String(localized: "Continue")
+        case .extensions:
+            Text(String(localized: "Get Started"))
+        case .permission:
+            PermissionContinueTitle()
+        case .welcome:
+            Text(String(localized: "Continue"))
         }
     }
 
@@ -235,63 +238,6 @@ public struct OnboardingView: View {
             try? await Task.sleep(for: .milliseconds(950))
             guard !Task.isCancelled else { return }
             onComplete()
-        }
-    }
-
-    private func glowingHeroIcon(_ icon: Image, size: CGFloat) -> some View {
-        let isDark = colorScheme == .dark
-        return icon
-            .renderingMode(.template)
-            .symbolRenderingMode(.monochrome)
-            .resizable()
-            .scaledToFit()
-            .frame(width: size, height: size)
-            .foregroundStyle(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.34, green: 0.69, blue: 1.0),
-                        Color(red: 0.05, green: 0.45, blue: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .shadow(color: Color.accentColor.opacity(isDark ? 0.22 : 0.12), radius: 8, y: 2)
-            .background {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                Color.accentColor.opacity(isDark ? 0.11 : 0.06),
-                                Color.clear
-                            ],
-                            center: .center,
-                            startRadius: 4,
-                            endRadius: size * 0.9
-                        )
-                    )
-                    .frame(width: size * 1.7, height: size * 1.7)
-                    .blur(radius: 10)
-                    .allowsHitTesting(false)
-            }
-    }
-
-    /// The shared page header. Every step uses it so the icon, title and subtitle sit at the same
-    /// place and size on every page.
-    private func stepHero(icon: Image, title: LocalizedStringKey, subtitle: LocalizedStringKey? = nil) -> some View {
-        VStack(spacing: 6) {
-            glowingHeroIcon(icon, size: 44)
-                .padding(.bottom, 4)
-
-            Text(title)
-                .font(.title2.weight(.bold))
-
-            if let subtitle {
-                Text(subtitle)
-                    .font(.system(size: 13))
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-            }
         }
     }
 
@@ -347,7 +293,7 @@ public struct OnboardingView: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Text(continueTitle)
+                        Text(String(localized: "Continue"))
                         Image(systemName: "return")
                             .font(.system(size: 10.5, weight: .bold))
                     }
@@ -364,12 +310,117 @@ public struct OnboardingView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Screen 2: Permission & Privacy
+    // MARK: - Screen 3: Extensions (Curated Defaults)
 
-    private var permissionStep: some View {
+    private var extensionsStep: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 10) {
+                GlowingHeroIcon(icon: Image(systemName: "puzzlepiece.extension.fill"), size: 54)
+                    .padding(.bottom, 4)
+
+                Text("Essential Extensions")
+                    .font(.system(size: 18, weight: .bold))
+                    .foregroundColor(.primary)
+                    .multilineTextAlignment(.center)
+
+                Text("Pick a few to start with. You can add more anytime.")
+                    .font(.system(size: 12))
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 6)
+            }
+            .frame(width: 192)
+            .padding(.horizontal, 14)
+
+            Rectangle()
+                .fill(Color.primary.opacity(0.08))
+                .frame(width: 1)
+                .padding(.vertical, 12)
+
+            VStack {
+                Spacer(minLength: 0)
+                RecommendedExtensionsView()
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct GlowingHeroIcon: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let icon: Image
+    let size: CGFloat
+
+    var body: some View {
+        let isDark = colorScheme == .dark
+        icon
+            .renderingMode(.template)
+            .symbolRenderingMode(.monochrome)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .foregroundStyle(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0.34, green: 0.69, blue: 1.0),
+                        Color(red: 0.05, green: 0.45, blue: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .shadow(color: Color.accentColor.opacity(isDark ? 0.22 : 0.12), radius: 8, y: 2)
+            .background {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color.accentColor.opacity(isDark ? 0.11 : 0.06),
+                                Color.clear
+                            ],
+                            center: .center,
+                            startRadius: 4,
+                            endRadius: size * 0.9
+                        )
+                    )
+                    .frame(width: size * 1.7, height: size * 1.7)
+                    .blur(radius: 10)
+                    .allowsHitTesting(false)
+            }
+    }
+}
+
+private struct PermissionContinueTitle: View {
+    @ObservedObject private var permissionManager = PermissionManager.shared
+
+    var body: some View {
+        Text(permissionManager.isAccessibilityGranted
+             ? String(localized: "Continue")
+             : String(localized: "Continue without access"))
+    }
+}
+
+// MARK: - Screen 2: Permission & Privacy
+
+private struct OnboardingPermissionStep: View {
+    @ObservedObject private var permissionManager = PermissionManager.shared
+    @State private var didRequestScreenRecording = false
+
+    var body: some View {
         VStack(spacing: 18) {
-            stepHero(icon: Image(systemName: "lock.shield.fill"), title: "Two quick permissions")
-                .padding(.bottom, 10)
+            VStack(spacing: 6) {
+                GlowingHeroIcon(icon: Image(systemName: "lock.shield.fill"), size: 44)
+                    .padding(.bottom, 4)
+
+                Text("Two quick permissions")
+                    .font(.title2.weight(.bold))
+            }
+            .padding(.bottom, 10)
+
             VStack(spacing: 10) {
                 permissionRow(
                     icon: "hand.raised.fill",
@@ -489,45 +540,6 @@ public struct OnboardingView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(SettingsDesignTokens.sectionCardBorder, lineWidth: 1)
         )
-    }
-
-    // MARK: - Screen 3: Extensions (Curated Defaults)
-
-    private var extensionsStep: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 10) {
-                glowingHeroIcon(Image(systemName: "puzzlepiece.extension.fill"), size: 54)
-                    .padding(.bottom, 4)
-
-                Text("Essential Extensions")
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(.primary)
-                    .multilineTextAlignment(.center)
-
-                Text("Pick a few to start with. You can add more anytime.")
-                    .font(.system(size: 12))
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 6)
-            }
-            .frame(width: 192)
-            .padding(.horizontal, 14)
-
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(width: 1)
-                .padding(.vertical, 12)
-
-            VStack {
-                Spacer(minLength: 0)
-                RecommendedExtensionsView()
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

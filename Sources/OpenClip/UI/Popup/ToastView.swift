@@ -113,47 +113,14 @@ struct ToastView: View {
                 .allowsHitTesting(false)
         }
 
-        Group {
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            if effectiveTheme == "glass",
-               #available(macOS 26.0, *),
-               !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-                content
-                    .background(
-                        NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
-                    )
-                    .clipShape(shape)
-                    .overlay(
-                        NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
-                    )
-            } else if PopupThemeModel.isTranslucent(effectiveTheme) && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-                content
-                    .background(
-                        VisualEffectView(
-                            material: .popover,
-                            blendingMode: .behindWindow,
-                            state: .active,
-                            colorScheme: effectiveColorScheme
-                        )
-                    )
-                    .clipShape(shape)
-                    .overlay(
-                        NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
-                    )
-                    .shadow(color: Color.black.opacity(effectiveColorScheme == .dark ? 0.14 : 0.08), radius: 3, x: 0, y: 1)
-            } else {
-                content
-                    .background(
-                        PopupThemeModel.classicSurfaceBackground(for: effectiveColorScheme, in: shape)
-                    )
-                    .clipShape(shape)
-                    .overlay(
-                        NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: effectiveColorScheme)
-                    )
-                    .shadow(color: Color.black.opacity(effectiveColorScheme == .dark ? 0.28 : 0.12), radius: 4, x: 0, y: 1.5)
-            }
-        }
-        .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        content
+            .popupCardChrome(
+                cornerRadius: cornerRadius,
+                effectiveTheme: effectiveTheme,
+                colorScheme: effectiveColorScheme,
+                compactShadow: true
+            )
+            .contentShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .onHover { hovering in
             isHovered = hovering
             onHover?(hovering)
@@ -187,42 +154,12 @@ struct ToastLoadingIndicator: View {
                     .foregroundStyle(color)
                     .transition(.identity)
             } else {
-                ToastSpinnerView(color: color, scale: scale)
+                PopupSpinnerView(size: 16 * scale, color: color, lineWidth: 1.5 * scale)
                     .transition(.identity)
             }
         }
         .frame(width: 16 * scale, height: 16 * scale)
         .accessibilityHidden(true)
-    }
-}
-
-/// Custom spinner: AppKit-backed `ProgressView` ignores foreground color and tint on macOS.
-private struct ToastSpinnerView: View {
-    let color: Color
-    let scale: CGFloat
-
-    @State private var isSpinning = false
-
-    var body: some View {
-        ZStack {
-            ForEach(0..<8) { i in
-                RoundedRectangle(cornerRadius: 0.75 * scale, style: .continuous)
-                    .fill(color)
-                    .opacity(0.20 + 0.80 * (Double(i) / 7.0))
-                    .frame(width: 1.5 * scale, height: 3.5 * scale)
-                    .offset(y: -5.25 * scale)
-                    .rotationEffect(.degrees(Double(i) * 45))
-            }
-        }
-        .frame(width: 16 * scale, height: 16 * scale)
-        .rotationEffect(.degrees(isSpinning ? 360 : 0))
-        .animation(isSpinning ? .linear(duration: 0.8).repeatForever(autoreverses: false) : nil, value: isSpinning)
-        .onAppear {
-            isSpinning = true
-        }
-        .onDisappear {
-            isSpinning = false
-        }
     }
 }
 
