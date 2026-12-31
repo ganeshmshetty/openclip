@@ -7,68 +7,30 @@ import AppKit
 import SwiftUI
 
 @MainActor
-final class SupportPromptWindowController: NSWindowController, NSWindowDelegate {
-    private let onClose: () -> Void
-    private var isProgrammaticClose = false
-
+final class SupportPromptWindowController: SecondaryWindowController<SupportPromptView> {
     init(
         onStar: @escaping () -> Void,
         onSupport: @escaping () -> Void,
-        onClose: @escaping () -> Void
+        onClose: @escaping @MainActor () -> Void
     ) {
-        self.onClose = onClose
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 400, height: 368),
+        // StarPrompt owns the AppActivationPolicy lease for this window.
+        super.init(
+            contentSize: NSSize(width: 400, height: 368),
             styleMask: [.titled, .closable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
+            title: String(localized: "Support OpenClip"),
+            usesActivationPolicy: false,
+            onClose: onClose
         )
-        window.title = String(localized: "Support OpenClip")
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.isReleasedWhenClosed = false
-        window.center()
-        super.init(window: window)
-        window.delegate = self
-
-        let hosting = NSHostingView(rootView: SupportPromptView(
+        setContent(SupportPromptView(
             onStar: onStar,
             onSupport: onSupport,
             onClose: onClose
         ))
-        hosting.translatesAutoresizingMaskIntoConstraints = false
-        hosting.wantsLayer = true
-        hosting.layer?.backgroundColor = NSColor.clear.cgColor
-        window.contentView = hosting
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func showWindow(_ sender: Any?) {
-        super.showWindow(sender)
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(sender)
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        guard !isProgrammaticClose else { return }
-        onClose()
-    }
-
-    func closeProgrammatically() {
-        isProgrammaticClose = true
-        close()
     }
 }
 
 @MainActor
-private struct SupportPromptView: View {
+struct SupportPromptView: View {
     let onStar: () -> Void
     let onSupport: () -> Void
     let onClose: () -> Void

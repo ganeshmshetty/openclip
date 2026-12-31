@@ -6,6 +6,7 @@
 import SwiftUI
 import AppKit
 import Core
+import OpenSelection
 
 @MainActor
 public struct PermissionRecoveryView: View {
@@ -92,6 +93,7 @@ public struct PermissionRecoveryView: View {
         }
         .onAppear {
             permissionManager.startMonitoring()
+            scheduleAutoDismissIfGranted(permissionManager.accessibilityGrantScope)
         }
         .onDisappear {
             autoDismissTask?.cancel()
@@ -99,14 +101,17 @@ public struct PermissionRecoveryView: View {
             permissionManager.stopMonitoring()
         }
         .onChange(of: permissionManager.accessibilityGrantScope) { _, scope in
-            if scope == .full && !hasAutoDismissed {
-                hasAutoDismissed = true
-                autoDismissTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 500_000_000) // 0.5s visual confirmation
-                    guard !Task.isCancelled else { return }
-                    onComplete()
-                }
-            }
+            scheduleAutoDismissIfGranted(scope)
+        }
+    }
+
+    private func scheduleAutoDismissIfGranted(_ scope: Permissions.AccessibilityScope) {
+        guard scope == .full, !hasAutoDismissed else { return }
+        hasAutoDismissed = true
+        autoDismissTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000) // 0.5s visual confirmation
+            guard !Task.isCancelled else { return }
+            onComplete()
         }
     }
 

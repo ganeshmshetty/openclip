@@ -14,7 +14,6 @@ public struct NewGroupPage: View {
     @ObservedObject private var customizationManager = ActionCustomizationManager.shared
     @State private var title: String = ""
     @State private var iconName: String = "folder"
-    @State private var isIconPickerPresented = false
 
     public init(memberActionIDs: [String]) {
         self.memberActionIDs = memberActionIDs
@@ -29,36 +28,11 @@ public struct NewGroupPage: View {
             VStack(alignment: .leading, spacing: 14) {
                 SettingsCard {
                     HStack(alignment: .center, spacing: 14) {
-                        Button {
-                            isIconPickerPresented = true
-                        } label: {
-                            ZStack(alignment: .bottomTrailing) {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color.primary.opacity(0.05))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(Color.primary.opacity(0.10), lineWidth: 1)
-                                    )
-                                    .frame(width: 48, height: 48)
-
-                                ActionIconView(icon: ActionIcon.resolve(from: iconName.isEmpty ? "folder" : iconName), size: 16)
-                                    .frame(width: 48, height: 48)
-
-                                Image(systemName: "pencil.circle.fill")
-                                    .font(.system(size: 17))
-                                    .foregroundStyle(.secondary)
-                                    .background(Circle().fill(Color(nsColor: .windowBackgroundColor)).padding(1))
-                                    .offset(x: 2, y: 2)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .help(String(localized: "Choose icon"))
-                        .accessibilityLabel(String(localized: "Choose icon"))
-                        .popover(isPresented: $isIconPickerPresented, arrowEdge: .bottom) {
-                            IconPickerPopover(selectedSymbol: $iconName) {
-                                isIconPickerPresented = false
-                            }
-                        }
+                        HeroIconPickerButton(
+                            selectedSymbol: $iconName,
+                            previewIcon: ActionIcon.resolve(from: iconName.isEmpty ? "folder" : iconName),
+                            iconSize: 16
+                        )
 
                         VStack(alignment: .leading, spacing: 6) {
                             TextField("Group Name", text: $title)
@@ -115,11 +89,10 @@ public struct NewGroupPage: View {
                 }
             }
         } footer: {
-            HStack(spacing: 12) {
-                Spacer()
-                Button("Cancel") { router.pop() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Create") {
+            SettingsFooterBar(
+                primaryTitle: "Create",
+                onCancel: { router.pop() },
+                onPrimary: {
                     let trimmed = title.trimmingCharacters(in: .whitespaces)
                     ActionCoordinator.shared.createGroup(
                         title: trimmed.isEmpty ? defaultTitle : trimmed,
@@ -128,9 +101,7 @@ public struct NewGroupPage: View {
                     )
                     router.pop()
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-            }
+            )
         }
         .onAppear {
             if title.isEmpty { title = defaultTitle }

@@ -25,7 +25,7 @@ func presentInstallExtensionPanel() {
             do {
                 _ = try await ExtensionManager.shared.installExtension(from: selectedURL, source: ExtensionSource.package.rawValue)
                 await MainActor.run {
-                    NotificationCenter.default.post(name: .init("OpenClipExtensionsDidChange"), object: nil)
+                    NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
                 }
             } catch {
                 await MainActor.run {

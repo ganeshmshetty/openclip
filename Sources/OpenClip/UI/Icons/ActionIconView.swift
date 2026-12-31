@@ -43,7 +43,9 @@ struct RemoteTemplateIcon: View {
                 state = .failed
                 return
             }
-            if let decoded = await RemoteTemplateIconCache.shared.image(for: url) {
+            let decoded = await RemoteActionIconCache.shared.templateImage(for: url)
+            guard !Task.isCancelled else { return }
+            if let decoded {
                 state = .loaded(decoded)
             } else {
                 state = .failed
@@ -52,35 +54,70 @@ struct RemoteTemplateIcon: View {
     }
 }
 
-actor RemoteTemplateIconCache {
-    static let shared = RemoteTemplateIconCache()
-    private let cache = NSCache<NSString, Box>()
+actor RemoteActionIconCache {
+    static let shared = RemoteActionIconCache()
 
-    final class Box: @unchecked Sendable {
+    static let maxItemCount = 64
+    static let maxTotalCost = 16 * 1024 * 1024
+
+    private final class Box: @unchecked Sendable {
         let image: NSImage
         init(_ image: NSImage) { self.image = image }
     }
 
+    private let cache: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = maxItemCount
+        cache.totalCostLimit = maxTotalCost
+        return cache
+    }()
+
+    func templateImage(for url: URL) async -> NSImage? {
+        await loadImage(for: url, cacheKey: "template:\(url.absoluteString)") { data in
+            guard let decoded = SDImageSVGCoder.shared.decodedImage(with: data, options: nil) else {
+                return nil
+            }
+            // Template mode lets AppKit tint the mask with foregroundColor.
+            decoded.isTemplate = true
+            decoded.size = NSSize(width: 64, height: 64)
+            return decoded
+        }
+    }
+
     func image(for url: URL) async -> NSImage? {
-        if let hit = cache.object(forKey: url.absoluteString as NSString) {
+        await loadImage(for: url, cacheKey: "raster:\(url.absoluteString)") { data in
+            NSImage(data: data)
+        }
+    }
+
+    private func loadImage(
+        for url: URL,
+        cacheKey: String,
+        decode: @Sendable @escaping (Data) -> NSImage?
+    ) async -> NSImage? {
+        let key = cacheKey as NSString
+        if let hit = cache.object(forKey: key) {
             return hit.image
         }
         do {
             let (data, _) = try await URLSession.shared.data(from: url)
-            // Decode off the main actor.
-            let decoded = await Task.detached(priority: .utility) { () -> NSImage? in
-                SDImageSVGCoder.shared.decodedImage(with: data, options: nil)
+            guard !Task.isCancelled else { return nil }
+            let decoded = await Task.detached(priority: .utility) {
+                decode(data)
             }.value
-            guard let decoded else { return nil }
-            // Template mode lets AppKit tint the mask with foregroundColor.
-            decoded.isTemplate = true
-            decoded.size = NSSize(width: 64, height: 64)
-            let box = Box(decoded)
-            cache.setObject(box, forKey: url.absoluteString as NSString)
+            guard !Task.isCancelled, let decoded else { return nil }
+            cache.setObject(Box(decoded), forKey: key, cost: Self.estimatedCost(of: decoded))
             return decoded
         } catch {
             return nil
         }
+    }
+
+    private static func estimatedCost(of image: NSImage) -> Int {
+        if let rep = image.representations.first, rep.pixelsWide > 0, rep.pixelsHigh > 0 {
+            return max(1, rep.pixelsWide * rep.pixelsHigh * 4)
+        }
+        return Int(max(1, image.size.width * image.size.height * 4))
     }
 }
 
@@ -258,31 +295,6 @@ public struct ActionIconView: View {
     }
 }
 
-@MainActor
-private final class BoundedRemoteActionIconCache {
-    private final class Entry {
-        let image: NSImage
-        init(_ image: NSImage) { self.image = image }
-    }
-
-    static let shared = BoundedRemoteActionIconCache()
-    private let cache = NSCache<NSString, Entry>()
-
-    private init() {
-        cache.countLimit = 64
-        cache.totalCostLimit = 16 * 1024 * 1024
-    }
-
-    func image(for url: URL) -> NSImage? {
-        cache.object(forKey: url.absoluteString as NSString)?.image
-    }
-
-    func store(_ image: NSImage, for url: URL) {
-        let cost = Int(max(1, image.size.width * image.size.height * 4))
-        cache.setObject(Entry(image), forKey: url.absoluteString as NSString, cost: cost)
-    }
-}
-
 private struct BoundedRemoteActionIconView: View {
     let url: URL
     let targetDimension: CGFloat
@@ -308,26 +320,10 @@ private struct BoundedRemoteActionIconView: View {
         .task(id: url.absoluteString) {
             image = nil
             failed = false
-            if let cached = BoundedRemoteActionIconCache.shared.image(for: url) {
-                image = cached
-                return
-            }
-            do {
-                let (data, _) = try await URLSession.shared.data(from: url)
-                guard !Task.isCancelled else { return }
-                if let decoded = NSImage(data: data) {
-                    BoundedRemoteActionIconCache.shared.store(decoded, for: url)
-                    image = decoded
-                    failed = false
-                } else {
-                    image = nil
-                    failed = true
-                }
-            } catch {
-                guard !Task.isCancelled else { return }
-                image = nil
-                failed = true
-            }
+            let loaded = await RemoteActionIconCache.shared.image(for: url)
+            guard !Task.isCancelled else { return }
+            image = loaded
+            failed = (loaded == nil)
         }
     }
 }

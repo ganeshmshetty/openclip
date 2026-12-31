@@ -69,7 +69,7 @@ struct GeneralTab: View {
                     .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.appearAutomatically))
                     .onChange(of: isAppEnabled) { _, newValue in
                         DefaultSettingsStore.shared.set(.isAppEnabled, value: newValue)
-                        NotificationCenter.default.post(name: Notification.Name("OpenClipEnabledStateChanged"), object: newValue)
+                        NotificationCenter.default.post(name: .openClipEnabledStateChanged, object: newValue)
                     }
 
                     SettingsDivider()
@@ -87,7 +87,7 @@ struct GeneralTab: View {
                         DefaultSettingsStore.shared.set(.isMouseHoldEnabled, value: newValue)
                     }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenClipEnabledStateChanged"))) { notification in
+                .onReceive(NotificationCenter.default.publisher(for: .openClipEnabledStateChanged)) { notification in
                     isAppEnabled = (notification.object as? Bool) ?? DefaultSettingsStore.shared.get(.isAppEnabled)
                 }
 
@@ -366,7 +366,15 @@ struct GeneralTab: View {
                         systemImage: "lock.shield",
                         plainIcon: true
                     ) {
-                        accessibilityTrailingControls
+                        PermissionStatusTrailing(
+                            isGranted: permissionManager.accessibilityGrantScope == .full,
+                            statusLabel: permissionManager.isAccessibilityScopedOnly
+                                ? String(localized: "Limited Access")
+                                : (permissionManager.accessibilityGrantScope == .full
+                                    ? String(localized: "Granted")
+                                    : String(localized: "Access Required")),
+                            onOpenSettings: { permissionManager.requestAccessibilityPermission() }
+                        )
                     }
                     .id(GeneralSearchTarget.accessibilityAccess)
                     .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.accessibilityAccess))
@@ -379,27 +387,13 @@ struct GeneralTab: View {
                         systemImage: "rectangle.dashed.badge.record",
                         plainIcon: true
                     ) {
-                        HStack(spacing: 8) {
-                            Image(systemName: permissionManager.isScreenRecordingGranted
-                                  ? "checkmark.circle.fill"
-                                  : "exclamationmark.triangle.fill")
-                                .font(.callout)
-                                .foregroundStyle(permissionManager.isScreenRecordingGranted ? Color.green : Color.orange)
-                                .accessibilityLabel(permissionManager.isScreenRecordingGranted
-                                                    ? String(localized: "Granted")
-                                                    : String(localized: "Access Required"))
-
-                            Button(String(localized: "Open Settings")) {
-                                permissionManager.requestScreenRecordingPermission()
-                            }
-                            .buttonStyle(.plain)
-                            .font(.system(size: 11.5, weight: .medium))
-                            .foregroundStyle(SettingsDesignTokens.primaryText)
-                            .padding(.horizontal, 10)
-                            .frame(height: 24)
-                            .settingsGlassCapsule()
-                            .contentShape(Capsule())
-                        }
+                        PermissionStatusTrailing(
+                            isGranted: permissionManager.isScreenRecordingGranted,
+                            statusLabel: permissionManager.isScreenRecordingGranted
+                                ? String(localized: "Granted")
+                                : String(localized: "Access Required"),
+                            onOpenSettings: { permissionManager.requestScreenRecordingPermission() }
+                        )
                     }
                     .id(GeneralSearchTarget.screenRecordingAccess)
                     .modifier(SettingsSearchHighlight(isHighlighted: highlightedControlID == GeneralSearchTarget.screenRecordingAccess))
@@ -413,23 +407,11 @@ struct GeneralTab: View {
                             systemImage: "doc.on.clipboard",
                             plainIcon: true
                         ) {
-                            HStack(spacing: 8) {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                                    .font(.callout)
-                                    .foregroundStyle(Color.orange)
-                                    .accessibilityLabel(String(localized: "Access Required"))
-
-                                Button(String(localized: "Open Settings")) {
-                                    permissionManager.requestPasteboardAccess()
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 11.5, weight: .medium))
-                                .foregroundStyle(SettingsDesignTokens.primaryText)
-                                .padding(.horizontal, 10)
-                                .frame(height: 24)
-                                .settingsGlassCapsule()
-                                .contentShape(Capsule())
-                            }
+                            PermissionStatusTrailing(
+                                isGranted: false,
+                                statusLabel: String(localized: "Access Required"),
+                                onOpenSettings: { permissionManager.requestPasteboardAccess() }
+                            )
                         }
                     }
                 }
@@ -473,31 +455,6 @@ struct GeneralTab: View {
             return PermissionCopy.grantSteps
         }
         return "Required to read the selected text."
-    }
-
-    private var accessibilityTrailingControls: some View {
-        let hasFullAccess = permissionManager.accessibilityGrantScope == .full
-        return HStack(spacing: 8) {
-            Image(systemName: hasFullAccess ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .font(.callout)
-                .foregroundStyle(hasFullAccess ? Color.green : Color.orange)
-                .accessibilityLabel(
-                    permissionManager.isAccessibilityScopedOnly
-                        ? String(localized: "Limited Access")
-                        : (hasFullAccess ? String(localized: "Granted") : String(localized: "Access Required"))
-                )
-
-            Button(String(localized: "Open Settings")) {
-                permissionManager.requestAccessibilityPermission()
-            }
-            .buttonStyle(.plain)
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(SettingsDesignTokens.primaryText)
-            .padding(.horizontal, 10)
-            .frame(height: 24)
-            .settingsGlassCapsule()
-            .contentShape(Capsule())
-        }
     }
 
     private func pausedBanner(remainingSeconds: TimeInterval) -> some View {
@@ -591,6 +548,31 @@ struct GeneralTab: View {
         if panel.runModal() == .OK, let chosenURL = panel.url {
             fileSaveLocation = chosenURL.path
             DefaultSettingsStore.shared.set(.fileSaveLocation, value: chosenURL.path)
+        }
+    }
+}
+
+@MainActor
+private struct PermissionStatusTrailing: View {
+    let isGranted: Bool
+    let statusLabel: String
+    let onOpenSettings: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: isGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .font(.callout)
+                .foregroundStyle(isGranted ? Color.green : Color.orange)
+                .accessibilityLabel(statusLabel)
+
+            Button(String(localized: "Open Settings"), action: onOpenSettings)
+                .buttonStyle(.plain)
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(SettingsDesignTokens.primaryText)
+                .padding(.horizontal, 10)
+                .frame(height: 24)
+                .settingsGlassCapsule()
+                .contentShape(Capsule())
         }
     }
 }

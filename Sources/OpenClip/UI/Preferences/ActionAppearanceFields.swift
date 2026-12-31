@@ -2,9 +2,6 @@
 // OpenClip
 //
 // Provides reusable SwiftUI form controls for customizing action titles, icon symbols, and display modes.
-// Follows Approach 2 (Hero Header / Shortcuts style): prominent 48x48 hero icon button on the left,
-// action name TextField and [Show Icon | Show Text] segmented control on the right. The hero button
-// asks the router for the icon chooser page (see `IconPickerPage`) instead of floating a popover.
 import SwiftUI
 import Core
 
@@ -22,9 +19,6 @@ struct ActionAppearanceFields: View {
     /// Show-Icon fallback for text-glyph builtins (Copy/Cut/Paste) until a replacement is picked.
     var textGlyphFallbackSymbol: String? = nil
     var onPickIcon: (() -> Void)? = nil
-
-    @State private var isIconPickerPresented = false
-    @State private var isIconHovered = false
 
     private var previewIcon: ActionIcon {
         Self.resolvedPreviewIcon(
@@ -64,18 +58,6 @@ struct ActionAppearanceFields: View {
         return ActionIcon.resolve(from: iconSymbol)
     }
 
-    @ViewBuilder
-    private var heroIconView: some View {
-        if case .text(let text) = previewIcon, !text.isEmpty, !ActionTextIconStyle.isCompactGlyph(text) {
-            Text(text)
-                .font(.system(size: 13, weight: .semibold, design: .rounded))
-                .lineLimit(1)
-                .padding(.horizontal, 4)
-        } else {
-            ActionIconView(icon: previewIcon, size: 22)
-        }
-    }
-
     private var iconButtonHelp: String {
         switch previewIcon {
         case .symbol(let name):
@@ -97,59 +79,20 @@ struct ActionAppearanceFields: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 14) {
-            Button {
-                isIconPickerPresented = true
-                onPickIcon?()
-            } label: {
-                ZStack(alignment: .bottomTrailing) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.primary.opacity(isIconHovered ? 0.09 : 0.05))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .stroke(Color.primary.opacity(isIconHovered ? 0.22 : 0.10), lineWidth: 1)
-                        )
-                        .frame(width: 48, height: 48)
-
-                    heroIconView
-                        .frame(width: 48, height: 48)
-
-                    Image(systemName: "pencil.circle.fill")
-                        .font(.system(size: 17))
-                        .foregroundColor(.secondary)
-                        .background(Circle().fill(Color(nsColor: .windowBackgroundColor)).padding(1))
-                        .offset(x: 2, y: 2)
-                        .opacity(isIconHovered ? 1.0 : 0.6)
-                }
-            }
-            .buttonStyle(.plain)
-            .help(iconButtonHelp)
-            .onHover { isIconHovered = $0 }
-            .accessibilityLabel(String(localized: "Choose icon"))
-            .popover(isPresented: $isIconPickerPresented, arrowEdge: .bottom) {
-                IconPickerPopover(selectedSymbol: $iconSymbol) {
-                    isIconPickerPresented = false
-                }
-            }
+            HeroIconPickerButton(
+                selectedSymbol: $iconSymbol,
+                previewIcon: previewIcon,
+                iconSize: 22,
+                helpText: iconButtonHelp,
+                onOpen: onPickIcon
+            )
 
             VStack(alignment: .leading, spacing: 8) {
                 TextField("Action Name", text: $title)
                     .font(.system(size: 13, weight: .medium))
                     .textFieldStyle(.roundedBorder)
 
-                HStack(spacing: 8) {
-                    Text("Show as:")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-
-                    Picker("", selection: $displayMode) {
-                        Text("Icon").tag(0)
-                        Text("Text").tag(1)
-                        Text("Both").tag(2)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .frame(width: 195)
-                }
+                BarDisplayPicker(displayMode: $displayMode)
             }
         }
         .padding(14)

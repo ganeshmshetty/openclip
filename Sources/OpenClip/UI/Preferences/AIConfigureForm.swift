@@ -13,26 +13,13 @@ public struct AIConfigureForm: View {
     private let embedded: Bool
 
     @ObservedObject private var aiManager = AIServiceManager.shared
+    @StateObject private var modelLoader = AIProviderModelLoader()
 
-    @State private var fetchedCloudModels: [String] = []
-    @State private var isFetchingCloudModels: Bool = false
-    @State private var cloudFetchError: String? = nil
-    @State private var cloudFetchGeneration: Int = 0
     @State private var draftCloudAPIKey: String
     @State private var cloudAPIKeyCommitTask: Task<Void, Never>?
     @State private var cloudKeyDebounceTask: Task<Void, Never>?
     @State private var cloudURLDebounceTask: Task<Void, Never>?
     @FocusState private var cloudAPIKeyFocused: Bool
-
-    @State private var fetchedLocalModels: [String]?
-    @State private var isFetchingLocalModels: Bool = false
-    @State private var localFetchError: String? = nil
-    @State private var localFetchGeneration: Int = 0
-    @State private var localFetchEndpoint: String?
-
-    @State private var fetchedCLIModels: [String] = []
-    @State private var isFetchingCLIModels: Bool = false
-    @State private var configuredCLIModel: String?
 
     @State private var cliReadiness: [CLIPreset: CLIReadiness] = [:]
     @State private var checkingCLI: Set<CLIPreset> = []
@@ -115,13 +102,7 @@ public struct AIConfigureForm: View {
                     TextField("Server Endpoint", text: $aiManager.localURL, prompt: Text(aiManager.localPreset.defaultBaseURL))
                         .textFieldStyle(.roundedBorder)
                         .onChange(of: aiManager.localURL) { _, endpoint in
-                            if localFetchEndpoint != endpoint {
-                                localFetchGeneration += 1
-                                localFetchEndpoint = nil
-                                fetchedLocalModels = nil
-                                localFetchError = nil
-                                isFetchingLocalModels = false
-                            }
+                            modelLoader.resetLocalIfEndpointChanged(endpoint)
                         }
 
                     HStack(spacing: 8) {
@@ -136,7 +117,7 @@ public struct AIConfigureForm: View {
                         }
 
                         Button(action: fetchLocalModels) {
-                            if isFetchingLocalModels {
+                            if modelLoader.isFetchingLocal {
                                 ProgressView().controlSize(.small)
                             } else {
                                 Image(systemName: "arrow.triangle.2.circlepath")
@@ -144,7 +125,7 @@ public struct AIConfigureForm: View {
                         }
                         .buttonStyle(.borderless)
                         .help("Fetch loaded models from local server")
-                        .disabled(isFetchingLocalModels)
+                        .disabled(modelLoader.isFetchingLocal)
                     }
 
                     if aiManager.localModel == "custom" {
@@ -158,7 +139,7 @@ public struct AIConfigureForm: View {
                             .foregroundColor(.orange)
                     }
 
-                    if localFetchEndpoint == aiManager.localURL, let localFetchError {
+                    if modelLoader.localEndpoint == aiManager.localURL, let localFetchError = modelLoader.localError {
                         HStack(spacing: 4) {
                             Text("Status:")
                                 .foregroundColor(.secondary)
@@ -217,7 +198,7 @@ public struct AIConfigureForm: View {
                             )
 
                             Button(action: fetchCLIModels) {
-                                if isFetchingCLIModels {
+                                if modelLoader.isFetchingCLI {
                                     ProgressView().controlSize(.small)
                                 } else {
                                     Image(systemName: "arrow.triangle.2.circlepath")
@@ -225,7 +206,7 @@ public struct AIConfigureForm: View {
                             }
                             .buttonStyle(.borderless)
                             .help("Detect available models from CLI")
-                            .disabled(isFetchingCLIModels)
+                            .disabled(modelLoader.isFetchingCLI)
                         }
 
                         if aiManager.cliModel == "custom" {
@@ -241,8 +222,7 @@ public struct AIConfigureForm: View {
                     }
                     .onChange(of: aiManager.cloudServiceProvider) { _ in
                         cloudURLDebounceTask?.cancel()
-                        fetchedCloudModels = []
-                        cloudFetchError = nil
+                        modelLoader.resetCloud()
                         refreshCloudModelsIfStale()
                     }
 
@@ -278,8 +258,7 @@ public struct AIConfigureForm: View {
                         // Switching providers changes the computed `cloudCustomURL`; only user edits on the same provider should debounce-refetch.
                         guard oldValue.provider == newValue.provider else { return }
                         cloudURLDebounceTask?.cancel()
-                        fetchedCloudModels = []
-                        cloudFetchError = nil
+                        modelLoader.resetCloud()
                         cloudURLDebounceTask = Task {
                             try? await Task.sleep(nanoseconds: 600_000_000)
                             guard !Task.isCancelled else { return }
@@ -305,23 +284,6 @@ public struct AIConfigureForm: View {
                             commitCloudAPIKeyNow()
                         }
                     }
-                    .onChange(of: aiManager.cloudAPIKey) { _, newKey in
-                        cloudKeyDebounceTask?.cancel()
-                        let trimmed = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !trimmed.isEmpty else {
-                            cloudFetchGeneration += 1
-                            isFetchingCloudModels = false
-                            fetchedCloudModels = []
-                            cloudFetchError = nil
-                            return
-                        }
-                        cloudKeyDebounceTask = Task {
-                            try? await Task.sleep(nanoseconds: 500_000_000)
-                            guard !Task.isCancelled else { return }
-                            guard aiManager.activeProviderType == .cloud else { return }
-                            fetchCloudModels()
-                        }
-                    }
 
                     HStack(spacing: 8) {
                         Text("Model")
@@ -335,7 +297,7 @@ public struct AIConfigureForm: View {
                         )
 
                         Button(action: fetchCloudModels) {
-                            if isFetchingCloudModels {
+                            if modelLoader.isFetchingCloud {
                                 ProgressView().controlSize(.small)
                             } else {
                                 Image(systemName: "arrow.triangle.2.circlepath")
@@ -343,7 +305,7 @@ public struct AIConfigureForm: View {
                         }
                         .buttonStyle(.borderless)
                         .help("Fetch available models live from API")
-                        .disabled(!canFetchCloudModels || isFetchingCloudModels)
+                        .disabled(!canFetchCloudModels || modelLoader.isFetchingCloud)
                     }
 
                     if isCloudModelUnlisted {
@@ -357,7 +319,7 @@ public struct AIConfigureForm: View {
                             .textFieldStyle(.roundedBorder)
                     }
 
-                    if let cloudFetchError {
+                    if let cloudFetchError = modelLoader.cloudError {
                         Text("Query failed: \(cloudFetchError)")
                             .font(.caption)
                             .foregroundColor(.red)
@@ -377,9 +339,6 @@ public struct AIConfigureForm: View {
                 refreshCloudModelsIfStale()
             }
         }
-        .task(id: aiManager.cliPreset) {
-            await loadConfiguredCLIModel(for: aiManager.cliPreset)
-        }
         .onDisappear {
             commitCloudAPIKeyNow()
             cloudKeyDebounceTask?.cancel()
@@ -391,6 +350,18 @@ public struct AIConfigureForm: View {
                 cloudAPIKeyCommitTask?.cancel()
                 cloudAPIKeyCommitTask = nil
                 draftCloudAPIKey = newKey
+            }
+            cloudKeyDebounceTask?.cancel()
+            let trimmed = newKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                modelLoader.resetCloud()
+                return
+            }
+            cloudKeyDebounceTask = Task {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard !Task.isCancelled else { return }
+                guard aiManager.activeProviderType == .cloud else { return }
+                fetchCloudModels()
             }
         }
         .onChange(of: aiManager.activeProviderRaw) { newRaw in
@@ -458,7 +429,7 @@ public struct AIConfigureForm: View {
         Self.localModelOptions(
             primary: aiManager.localPreset.primaryModel,
             current: aiManager.localModel,
-            discovered: localFetchEndpoint == aiManager.localURL ? fetchedLocalModels : nil
+            discovered: modelLoader.localEndpoint == aiManager.localURL ? modelLoader.localModels : nil
         )
     }
 
@@ -480,9 +451,9 @@ public struct AIConfigureForm: View {
 
     private var resolvedCLIModels: [String] {
         Self.resolvedCLIModels(
-            fetched: fetchedCLIModels,
+            fetched: modelLoader.cliModels,
             preset: aiManager.cliPreset,
-            configured: configuredCLIModel,
+            configured: modelLoader.configuredCLIModel,
             current: aiManager.cliModel
         )
     }
@@ -507,19 +478,10 @@ public struct AIConfigureForm: View {
         return list
     }
 
-    private func loadConfiguredCLIModel(for preset: CLIPreset) async {
-        configuredCLIModel = nil
-        let model = await Task.detached(priority: .utility) {
-            CLIProvider.inspectConfiguredModel(for: preset)
-        }.value
-        guard !Task.isCancelled, aiManager.cliPreset == preset else { return }
-        configuredCLIModel = model
-    }
-
     private var resolvedCloudModels: [String] {
         let provider = aiManager.cloudServiceProvider
         return ["default"] + CloudModelCatalog.choices(
-            live: fetchedCloudModels,
+            live: modelLoader.cloudModels,
             cached: CloudModelCatalog.cached(for: provider),
             provider: provider,
             current: aiManager.cloudModel
@@ -529,7 +491,7 @@ public struct AIConfigureForm: View {
     private var isCloudModelUnlisted: Bool {
         CloudModelCatalog.isUnlisted(
             aiManager.cloudModel,
-            live: fetchedCloudModels,
+            live: modelLoader.cloudModels,
             cached: CloudModelCatalog.cached(for: aiManager.cloudServiceProvider)
         )
     }
@@ -751,94 +713,35 @@ public struct AIConfigureForm: View {
 
     private func fetchCLIModels() {
         let preset = aiManager.cliPreset
-        isFetchingCLIModels = true
         Task {
-            async let configuredModel = Task.detached(priority: .utility) {
-                CLIProvider.inspectConfiguredModel(for: preset)
-            }.value
-            let models = await CLIProvider.fetchAvailableModels(for: preset)
-            let configured = await configuredModel
-            await MainActor.run {
-                guard aiManager.cliPreset == preset else { return }
-                self.configuredCLIModel = configured
-                self.fetchedCLIModels = models
-                self.isFetchingCLIModels = false
+            await modelLoader.fetchCLIModels(for: preset, includeConfiguredModel: true) {
+                aiManager.cliPreset == preset
             }
         }
     }
 
     private func fetchCloudModels() {
-        cloudFetchGeneration += 1
-        let currentGeneration = cloudFetchGeneration
         let targetProvider = aiManager.cloudServiceProvider
         let targetCustomURL = aiManager.cloudCustomURL
         let targetAPIKey = aiManager.cloudAPIKey
-
-        isFetchingCloudModels = true
-        cloudFetchError = nil
         Task {
-            do {
-                let models = try await CloudAPIProvider.fetchAvailableModels(
-                    apiKey: targetAPIKey,
-                    provider: targetProvider,
-                    customBaseURL: targetCustomURL
-                )
-                await MainActor.run {
-                    guard currentGeneration == self.cloudFetchGeneration,
-                          aiManager.cloudServiceProvider == targetProvider,
-                          aiManager.cloudCustomURL == targetCustomURL,
-                          aiManager.cloudAPIKey == targetAPIKey else {
-                        return
-                    }
-                    self.fetchedCloudModels = models
-                    self.isFetchingCloudModels = false
-                    CloudModelCatalog.save(models, for: targetProvider)
-                }
-            } catch {
-                await MainActor.run {
-                    guard currentGeneration == self.cloudFetchGeneration,
-                          aiManager.cloudServiceProvider == targetProvider,
-                          aiManager.cloudCustomURL == targetCustomURL,
-                          aiManager.cloudAPIKey == targetAPIKey else {
-                        return
-                    }
-                    self.cloudFetchError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                    self.fetchedCloudModels = []
-                    self.isFetchingCloudModels = false
-                }
+            await modelLoader.fetchCloudModels(
+                apiKey: targetAPIKey,
+                provider: targetProvider,
+                customBaseURL: targetCustomURL
+            ) {
+                aiManager.cloudServiceProvider == targetProvider
+                    && aiManager.cloudCustomURL == targetCustomURL
+                    && aiManager.cloudAPIKey == targetAPIKey
             }
         }
     }
 
     private func fetchLocalModels() {
-        localFetchGeneration += 1
-        let currentGeneration = localFetchGeneration
         let targetURL = aiManager.localURL
-        if localFetchEndpoint != targetURL {
-            fetchedLocalModels = nil
-        }
-        localFetchEndpoint = targetURL
-
-        isFetchingLocalModels = true
-        localFetchError = nil
-        Task { @MainActor in
-            let result: Result<[String], Error>
-            do {
-                result = .success(try await LocalLLMProvider.fetchAvailableModels(baseURL: targetURL))
-            } catch {
-                result = .failure(error)
-            }
-
-            guard currentGeneration == localFetchGeneration else { return }
-            isFetchingLocalModels = false
-            guard aiManager.localURL == targetURL else { return }
-
-            switch result {
-            case .success(let models):
-                fetchedLocalModels = models
-            case .failure(let error):
-                localFetchError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                fetchedLocalModels = nil
+        Task {
+            await modelLoader.fetchLocalModels(baseURL: targetURL) {
+                aiManager.localURL == targetURL
             }
         }
     }

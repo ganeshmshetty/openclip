@@ -4,7 +4,6 @@
 // The Settings window: Liquid Glass layout with a fixed-width sidebar on the window background and an inset rounded detail card.
 
 import SwiftUI
-import Combine
 import Core
 import KeyboardShortcuts
 
@@ -42,39 +41,6 @@ public enum PreferenceTab: String, CaseIterable, Hashable, Sendable {
 }
 
 @MainActor
-private final class PreferencesSearchIndex {
-    private var cachedEntries: [PreferencesSearchEntry]?
-    private var cancellables = Set<AnyCancellable>()
-
-    init() {
-        let publishers = [
-            ActionCoordinator.shared.objectWillChange,
-            ActionCustomizationManager.shared.objectWillChange,
-            AIServiceManager.shared.objectWillChange,
-            ActionBindingStore.shared.objectWillChange
-        ]
-        for publisher in publishers {
-            publisher
-                .sink { [weak self] _ in
-                    MainActor.assumeIsolated { self?.invalidate() }
-                }
-                .store(in: &cancellables)
-        }
-    }
-
-    func invalidate() {
-        cachedEntries = nil
-    }
-
-    func entries(_ build: () -> [PreferencesSearchEntry]) -> [PreferencesSearchEntry] {
-        if let cachedEntries { return cachedEntries }
-        let built = build()
-        cachedEntries = built
-        return built
-    }
-}
-
-@MainActor
 public struct PreferencesView: View {
     private static let customizeListMaxWidth: CGFloat = SettingsLayout.contentMaxWidth
 
@@ -89,7 +55,7 @@ public struct PreferencesView: View {
     @State private var isSearchExpanded = false
     @FocusState private var isSearchFocused: Bool
     @StateObject private var storeViewModel = ExtensionsStoreViewModel()
-    @State private var searchIndex = PreferencesSearchIndex()
+    @StateObject private var searchIndex = PreferencesSearchIndex()
     @ObservedObject private var coordinator = ActionCoordinator.shared
     @ObservedObject private var customizationManager = ActionCustomizationManager.shared
     @ObservedObject private var aiManager = AIServiceManager.shared
@@ -160,9 +126,6 @@ public struct PreferencesView: View {
                 }
             }
         }
-        .onReceive(coordinator.objectWillChange.receive(on: RunLoop.main)) { _ in syncToolbar() }
-        .onReceive(customizationManager.objectWillChange.receive(on: RunLoop.main)) { _ in syncToolbar() }
-        .onReceive(aiManager.objectWillChange.receive(on: RunLoop.main)) { _ in syncToolbar() }
         .onReceive(toolbarModel.actions) { action in
             switch action {
             case .newGroup:
@@ -261,8 +224,13 @@ public struct PreferencesView: View {
             if info.commands.count == 1 && !info.isGroup {
                 return nil
             }
-            let isAllCommandsDisabled = !info.commands.isEmpty && info.commands.allSatisfy { disabledActionIDs.contains($0.id) }
-            let isEnabled = info.gatedReason == nil && !disabledPackages.contains(id) && !isAllCommandsDisabled
+            let isEnabled = ActionEnablement.packageBinding(
+                packageID: id,
+                gatedReason: info.gatedReason,
+                disabledPackages: $disabledPackages,
+                disabledActionIDs: $disabledActionIDs,
+                coordinator: coordinator
+            ).wrappedValue
             return SettingsToolbarToggle(
                 isOn: isEnabled,
                 label: String(localized: "Enable \(info.name)")
@@ -360,18 +328,9 @@ public struct PreferencesView: View {
     }
 
     private func uninstallExtension(_ info: InstalledExtensionInfo) {
-        let packageID = info.packageID
         Task {
-            do {
-                try await ExtensionManager.shared.uninstallExtension(actionID: info.uninstallActionID)
-                NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
+            if await ActionDeletion.uninstallPackage(packageID: info.packageID) {
                 router.select(.customize)
-            } catch {
-                Log.extensions.error("Failed to uninstall extension '\(packageID, privacy: .public)': \(error.localizedDescription)")
-                router.notifyError(
-                    title: String(localized: "Remove Failed"),
-                    message: String(localized: "OpenClip could not remove extension: \(error.localizedDescription)")
-                )
             }
         }
     }
@@ -447,151 +406,12 @@ public struct PreferencesView: View {
     }
 
     private var preferencesSearchEntries: [PreferencesSearchEntry] {
-        searchIndex.entries {
-            buildPreferencesSearchEntries()
-        }
-    }
-
-    private func buildPreferencesSearchEntries() -> [PreferencesSearchEntry] {
-        var entries = SettingsPage.systemPages.map { page in
-            PreferencesSearchEntry.page(
-                id: "page:\(page.id)",
-                title: page.staticTitle ?? page.id,
-                breadcrumb: String(localized: "Settings"),
-                aliases: [englishTitle(for: page)] + page.searchKeywords,
-                path: [page]
-            )
-        }
-
-        let generalControls: [(String, String)] = [
-            (GeneralSearchTarget.appearAutomatically, "Appear Automatically"),
-            (GeneralSearchTarget.holdMouseToTrigger, "Hold Mouse to Trigger"),
-            (GeneralSearchTarget.doubleTapModifier, "Popup Bar"),
-            (GeneralSearchTarget.commandPalette, "Command Palette"),
-            (GeneralSearchTarget.captureText, "Capture Text"),
-            (GeneralSearchTarget.captureTextAutoCopy, "Copy to Clipboard Automatically"),
-            (GeneralSearchTarget.saveLocation, "Save Location"),
-            (GeneralSearchTarget.browser, "Browser"),
-            (GeneralSearchTarget.playActionSound, "Play Sound"),
-            (GeneralSearchTarget.showMenuBarIcon, "Show Menu Bar Icon"),
-            (GeneralSearchTarget.showCommandPalette, "Show Command Palette"),
-            (GeneralSearchTarget.startAtLogin, "Start at Login"),
-            (GeneralSearchTarget.accessibilityAccess, PermissionCopy.accessTitleKey),
-            (GeneralSearchTarget.screenRecordingAccess, "Screen Recording Access")
-        ]
-        entries.append(contentsOf: generalControls.map { control in
-            let extraAliases: [String] = switch control.0 {
-            case GeneralSearchTarget.browser:
-                ["Links", "Open Links In", "Default Browser"]
-            case GeneralSearchTarget.doubleTapModifier:
-                ["Double-Tap", "Double-Tap Key", "Double-Tap Modifier", "Shortcut"]
-            default:
-                []
-            }
-            return .generalControl(
-                id: control.0,
-                title: String(localized: String.LocalizationValue(control.1)),
-                aliases: [control.1] + extraAliases
-            )
-        })
-
-        let actions = coordinator.actions
-        let packageInfos = InstalledExtensionInfo.all(from: actions)
-        let packageNames = Dictionary(uniqueKeysWithValues: packageInfos.map { ($0.packageID, $0.name) })
-        let groupIDs = Set(coordinator.actionGroupDefs.map(\.id))
-        var seenPresetIDs = Set<String>()
-
-        for action in actions {
-            if ActionIdentity.isAIPreset(action) {
-                if let preset = aiManager.preset(forActionID: action.id) {
-                    seenPresetIDs.insert(preset.id)
-                    appendPreset(preset, to: &entries)
-                }
-                continue
-            }
-            if action.chrome.launchesAI { continue }
-            if groupIDs.contains(action.id), let group = coordinator.actionGroupDefs.first(where: { $0.id == action.id }) {
-                let alias = bindingStore.alias(for: action.id)
-                entries.append(.page(
-                    id: "custom-group:\(group.id)",
-                    title: customizationManager.presented(action, surface: .table).title,
-                    breadcrumb: String(localized: "Actions"),
-                    aliases: [alias].compactMap { $0 },
-                    path: [.customize, .action(id: action.id)],
-                    section: .actions
-                ))
-                continue
-            }
-
-            let packageID = ActionIdentity.extensionPackageID(of: action)
-            let packageName = packageID.flatMap { packageNames[$0] }
-            if case .extensionPkg = action.chrome.source,
-               action.chrome.popupBehavior == .showSubActions {
-                guard let packageID else { continue }
-                entries.append(.page(
-                    id: "extension-package:\(packageID)",
-                    title: packageName ?? action.title,
-                    breadcrumb: String(localized: "Extensions"),
-                    aliases: [bindingStore.alias(for: action.id)].compactMap { $0 },
-                    path: SettingsDestination.path(forPackage: packageID),
-                    section: .actions
-                ))
-                continue
-            }
-            if action is GatedExtensionAction, let packageID {
-                entries.append(.page(
-                    id: "extension-package:\(packageID)",
-                    title: packageName ?? action.title,
-                    breadcrumb: String(localized: "Extensions"),
-                    aliases: [bindingStore.alias(for: action.id)].compactMap { $0 },
-                    path: SettingsDestination.path(forPackage: packageID),
-                    section: .actions
-                ))
-                continue
-            }
-
-            let presentedTitle = customizationManager.presented(action, surface: .table).title
-            let alias = bindingStore.alias(for: action.id)
-            entries.append(.page(
-                id: "action:\(action.id)",
-                title: presentedTitle,
-                breadcrumb: packageName.map { "\(String(localized: "Extensions")) › \($0)" }
-                    ?? String(localized: "Actions"),
-                aliases: [alias].compactMap { $0 },
-                path: SettingsDestination.path(for: action),
-                section: .actions
-            ))
-        }
-
-        for preset in aiManager.presets where !seenPresetIDs.contains(preset.id) {
-            appendPreset(preset, to: &entries)
-        }
-        return entries
-    }
-
-    private func appendPreset(_ preset: AIActionPreset, to entries: inout [PreferencesSearchEntry]) {
-        let actionID = "ai.preset.\(preset.id)"
-        entries.append(.page(
-            id: "ai-preset:\(preset.id)",
-            title: customizationManager.displayTitle(for: AIAction(presetID: preset.id, title: preset.title)),
-            breadcrumb: String(localized: "AI"),
-            aliases: [bindingStore.alias(for: actionID)].compactMap { $0 },
-            path: [.ai, .aiPreset(id: preset.id)],
-            section: .actions
-        ))
-    }
-
-    private func englishTitle(for page: SettingsPage) -> String {
-        switch page {
-        case .general: return "General"
-        case .appearance: return "Customize"
-        case .customize: return "Actions"
-        case .ai: return "AI"
-        case .appRules: return "Rules"
-        case .store: return "Store"
-        case .about: return "About"
-        default: return page.id
-        }
+        searchIndex.entries(
+            coordinator: coordinator,
+            customizationManager: customizationManager,
+            aiManager: aiManager,
+            bindingStore: bindingStore
+        )
     }
 
     private var sidebarSelection: Binding<SettingsPage?> {
@@ -732,8 +552,10 @@ public struct PreferencesView: View {
 
     @ViewBuilder
     private var trailingTopBarControls: some View {
+        let currentToggle = pageToggle(for: router.currentPage)
+        let currentMenuItems = pageMenuItems(for: router.currentPage)
         HStack(spacing: 8) {
-            if let toggle = toolbarModel.pageToggle {
+            if let toggle = currentToggle {
                 HStack(spacing: 8) {
                     Text(toggle.label)
                         .font(.system(size: 12, weight: .medium))
@@ -779,7 +601,7 @@ public struct PreferencesView: View {
                     .buttonStyle(.plain)
                 } else {
                     Menu {
-                        ForEach(plusItems, id: \.title) { item in
+                        ForEach(plusItems, id: \.plusItemID) { item in
                             if item.startsGroup {
                                 Divider()
                             }
@@ -858,9 +680,9 @@ public struct PreferencesView: View {
                 .buttonStyle(.plain)
             }
 
-            if !toolbarModel.pageMenuItems.isEmpty {
+            if !currentMenuItems.isEmpty {
                 Menu {
-                    ForEach(toolbarModel.pageMenuItems) { item in
+                    ForEach(currentMenuItems) { item in
                         if item.isSeparator {
                             Divider()
                         } else {
@@ -1135,6 +957,23 @@ public struct PreferencesView: View {
             }
         } else {
             Color.clear.onAppear { router.pop() }
+        }
+    }
+}
+
+private extension PreferencesPlusMenuItem {
+    var plusItemID: String {
+        switch action {
+        case .newGroup: return "newGroup"
+        case .addCustomAction: return "addCustomAction"
+        case .addApplication: return "addApplication"
+        case .addAIAction: return "addAIAction"
+        case .installExtensionFile: return "installExtensionFile"
+        case .openCustomActions: return "openCustomActions"
+        case .refreshStore: return "refreshStore"
+        case .setStoreSort(let sort): return "setStoreSort.\(sort)"
+        case .setPageToggle(let isOn): return "setPageToggle.\(isOn)"
+        case .pageMenuItem(let id): return "pageMenuItem.\(id)"
         }
     }
 }

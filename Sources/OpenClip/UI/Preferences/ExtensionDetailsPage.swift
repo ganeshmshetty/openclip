@@ -64,7 +64,6 @@ struct ExtensionDetailsPage: View {
 
     @State private var isInstalling = false
     @State private var isUninstalling = false
-    @State private var isUpdating = false
     @State private var actionError: String?
     @State private var checkFeedback: UpdateCheckFeedback = .idle
     @State private var checkFeedbackGeneration = 0
@@ -90,23 +89,19 @@ struct ExtensionDetailsPage: View {
     private var details: ExtensionDetails? { viewModel.details }
 
     private var isInstalled: Bool {
-        let target = item.id.lowercased()
-        return coordinator.actions.contains { action in
-            let actionID = action.id.lowercased()
-            if actionID == target || actionID.hasPrefix(target + ".") { return true }
-            if let packageID = ActionIdentity.extensionPackageID(of: action)?.lowercased(), packageID == target {
-                return true
-            }
-            return false
-        }
+        ExtensionInstallActions.isInstalled(packageID: item.id, in: coordinator.actions)
     }
 
     private var hasUpdate: Bool {
         updateManager.updatablePackageIDs.contains { $0.caseInsensitiveCompare(item.id) == .orderedSame }
     }
 
+    private var isUpdating: Bool {
+        ExtensionInstallActions.isUpdating(packageID: item.id, in: updateManager.updatingPackageIDs)
+    }
+
     private var isBusy: Bool {
-        isInstalling || isUninstalling || isUpdating
+        isInstalling || isUninstalling || isUpdating || updateManager.isUpdatingAll
     }
 
     var body: some View {
@@ -126,7 +121,7 @@ struct ExtensionDetailsPage: View {
 
     private var heroSection: some View {
         HStack(alignment: .top, spacing: 16) {
-            ExtensionHeroIcon(item: item, size: 44, frameSize: 76)
+            ExtensionItemIcon(item: item, glyphSize: 44, frameSize: 76, fallback: .letterText)
                 .padding(.top, 2)
 
             VStack(alignment: .leading, spacing: 8) {
@@ -306,7 +301,7 @@ struct ExtensionDetailsPage: View {
             cells.append((String(localized: "Type"), actionType))
         }
         if item.downloadCount > 0 {
-            cells.append((String(localized: "Downloads"), formattedDownloadCount(item.downloadCount)))
+            cells.append((String(localized: "Downloads"), ExtensionMetrics.formattedDownloads(item.downloadCount)))
         }
         if let minVersion, !minVersion.isEmpty {
             cells.append((String(localized: "Minimum Version"), minVersion))
@@ -460,37 +455,19 @@ struct ExtensionDetailsPage: View {
         }
     }
 
-    private func formattedDownloadCount(_ count: Int) -> String {
-        storeFormattedDownloadCount(count)
-    }
-
     // MARK: - Actions
 
     private func performInstall() {
-        guard let url = URL(string: item.downloadURL) else {
-            actionError = String(localized: "Invalid download URL.")
-            return
-        }
-        guard RemoteExtensionInstaller.shared.confirmInstall(name: item.name, packageID: item.id, downloadURL: url) else {
-            return
-        }
-        isInstalling = true
-        actionError = nil
         Task {
             do {
-                ExtensionManager.shared.prepareInstall(source: "store", packageID: item.id)
-                _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(
-                    url,
-                    extensionID: item.id,
-                    expectedSHA256: item.sha256,
-                    requireChecksum: true
-                )
-                await ExtensionUpdateManager.shared.checkForUpdates()
+                _ = try await ExtensionInstallActions.install(item: item) {
+                    isInstalling = true
+                    actionError = nil
+                }
             } catch {
                 actionError = error.localizedDescription
             }
             isInstalling = false
-            NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
         }
     }
 
@@ -532,71 +509,14 @@ struct ExtensionDetailsPage: View {
     }
 
     private func performUpdate() {
-        isUpdating = true
         actionError = nil
         Task {
             do {
-                try await ExtensionUpdateManager.shared.update(packageID: item.id)
+                try await ExtensionInstallActions.update(item: item)
             } catch {
                 actionError = error.localizedDescription
             }
-            isUpdating = false
-            NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
         }
-    }
-}
-
-private func storeFormattedDownloadCount(_ count: Int) -> String {
-    if count >= 1_000_000 {
-        return String(format: "%.1fM", Double(count) / 1_000_000.0)
-    } else if count >= 1_000 {
-        let thousands = Double(count) / 1_000.0
-        return thousands.truncatingRemainder(dividingBy: 1) == 0 ? "\(Int(thousands))k" : String(format: "%.1fk", thousands)
-    }
-    return "\(count)"
-}
-
-private struct ExtensionHeroIcon: View {
-    let item: ExtensionItem
-    var size: CGFloat = 44
-    var frameSize: CGFloat?
-
-    private var bareSymbolName: String? {
-        var icon = item.icon
-        if icon.hasPrefix("symbol:") { icon = String(icon.dropFirst("symbol:".count)) }
-        guard !icon.isEmpty else { return nil }
-        let lowered = icon.lowercased()
-        guard !lowered.hasSuffix(".svg")
-            && !lowered.hasSuffix(".png")
-            && !icon.contains("/")
-            && !icon.contains(":") else { return nil }
-        return icon
-    }
-
-    private var fallbackHue: Double {
-        var h = 0
-        for b in item.id.utf8 { h = (h &* 31 &+ Int(b)) % 360 }
-        return Double(max(h, 0)) / 360
-    }
-
-    var body: some View {
-        let glyphSize = size
-        let container = frameSize ?? size
-        ZStack {
-            if let urlString = item.iconURL, let url = URL(string: urlString) {
-                RemoteTemplateIcon(url: url)
-                    .frame(width: glyphSize, height: glyphSize)
-                    .foregroundColor(.primary)
-            } else if let symbolName = bareSymbolName {
-                ActionIconView(icon: .symbol(symbolName), size: glyphSize)
-                    .foregroundColor(.accentColor)
-            } else {
-                Text(verbatim: String(item.name.trimmingCharacters(in: .whitespaces).first.map(String.init) ?? "?"))
-                    .font(.system(size: glyphSize * 0.85, weight: .semibold))
-                    .foregroundColor(Color(hue: fallbackHue, saturation: 0.62, brightness: 0.78))
-            }
-        }
-        .frame(width: container, height: container)
     }
 }
 
@@ -683,7 +603,7 @@ private struct RelatedExtensionCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
-                ExtensionHeroIcon(item: item, size: 24, frameSize: 36)
+                ExtensionItemIcon(item: item, glyphSize: 24, frameSize: 36, fallback: .letterText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: item.name)
                         .font(.callout.weight(.semibold))
@@ -705,7 +625,7 @@ private struct RelatedExtensionCard: View {
 
             HStack {
                 if item.downloadCount > 1 {
-                    Text(String(localized: "\(storeFormattedDownloadCount(item.downloadCount)) downloads"))
+                    Text(String(localized: "\(ExtensionMetrics.formattedDownloads(item.downloadCount)) downloads"))
                         .font(.caption2)
                         .foregroundStyle(SettingsDesignTokens.tertiaryText)
                 }

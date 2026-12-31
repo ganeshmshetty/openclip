@@ -15,154 +15,6 @@ import Combine
 
 private let actionPasteboardType = NSPasteboard.PasteboardType("com.openclip.action-id")
 
-// MARK: - Tree Node
-
-@MainActor
-final class OutlineNode: NSObject {
-    enum Kind {
-        case customGroup(ActionGroupDef, any Action)
-        case extensionGroup(any Action)
-        case standaloneAction(any Action)
-        case packageHeader(packageID: String, title: String, gatedReason: ExtensionGateReason?)
-        case groupMember(action: any Action, parentGroupID: String)
-        case extensionSubAction(action: any Action, parentGroupID: String)
-    }
-
-    let id: String
-    let kind: Kind
-    let children: [OutlineNode]
-    let signature: String
-
-    init(
-        id: String,
-        kind: Kind,
-        children: [OutlineNode] = [],
-        customization: ActionCustomizationManager,
-        disabledActionIDs: Set<String> = [],
-        disabledPackages: Set<String> = []
-    ) {
-        self.id = id
-        self.kind = kind
-        self.children = children
-        self.signature = Self.computeSignature(
-            id: id,
-            kind: kind,
-            children: children,
-            using: customization,
-            disabledActionIDs: disabledActionIDs,
-            disabledPackages: disabledPackages
-        )
-        super.init()
-    }
-
-    /// For tests and synthetic nodes with an explicit signature.
-    init(id: String, kind: Kind, children: [OutlineNode] = [], signature: String = "") {
-        self.id = id
-        self.kind = kind
-        self.children = children
-        self.signature = signature.isEmpty ? id : signature
-        super.init()
-    }
-
-    var isGroup: Bool {
-        switch kind {
-        case .customGroup, .extensionGroup: return true
-        default: return false
-        }
-    }
-
-    var isCustomGroup: Bool {
-        switch kind {
-        case .customGroup: return true
-        default: return false
-        }
-    }
-
-    var action: (any Action)? {
-        switch kind {
-        case .customGroup(_, let action): return action
-        case .extensionGroup(let action): return action
-        case .standaloneAction(let action): return action
-        case .groupMember(let action, _): return action
-        case .extensionSubAction(let action, _): return action
-        case .packageHeader: return nil
-        }
-    }
-
-    var groupDef: ActionGroupDef? {
-        switch kind {
-        case .customGroup(let def, _): return def
-        default: return nil
-        }
-    }
-
-    override var hash: Int { id.hashValue }
-    override func isEqual(_ object: Any?) -> Bool {
-        guard let other = object as? OutlineNode else { return false }
-        return id == other.id
-    }
-
-    private static func computeSignature(
-        id: String,
-        kind: Kind,
-        children: [OutlineNode],
-        using customization: ActionCustomizationManager,
-        disabledActionIDs: Set<String> = [],
-        disabledPackages: Set<String> = []
-    ) -> String {
-        var sig = id + ":"
-        switch kind {
-        case .customGroup(let def, let action):
-            let p = customization.presented(action, surface: .table)
-            let dis = disabledActionIDs.contains(def.id)
-            sig += "cg:\(def.title):\(def.iconName):\(def.memberActionIDs.joined(separator: ",")):\(p.title):\(String(describing: p.icon)):dis=\(dis)"
-        case .extensionGroup(let action):
-            let p = customization.presented(action, surface: .table)
-            let dis = disabledActionIDs.contains(action.id) || (ActionIdentity.extensionPackageID(of: action).map { disabledPackages.contains($0) } ?? false)
-            sig += "eg:\(p.title):\(String(describing: p.icon)):dis=\(dis)"
-        case .standaloneAction(let action):
-            let p = customization.presented(action, surface: .table)
-            let dis = disabledActionIDs.contains(action.id) || (ActionIdentity.extensionPackageID(of: action).map { disabledPackages.contains($0) } ?? false)
-            sig += "sa:\(p.title):\(String(describing: p.icon)):dis=\(dis)"
-        case .packageHeader(let pkgID, let title, let gatedReason):
-            let dis = disabledPackages.contains(pkgID)
-            sig += "ph:\(pkgID):\(title):\(String(describing: gatedReason)):dis=\(dis)"
-        case .groupMember(let action, let parentGroupID):
-            let p = customization.presented(action, surface: .table)
-            let dis = disabledActionIDs.contains(action.id) || disabledActionIDs.contains(parentGroupID)
-                || (ActionIdentity.extensionPackageID(of: action).map { disabledPackages.contains($0) } ?? false)
-            sig += "gm:\(parentGroupID):\(p.title):\(String(describing: p.icon)):dis=\(dis)"
-        case .extensionSubAction(let action, let parentGroupID):
-            let p = customization.presented(action, surface: .table)
-            let dis = disabledActionIDs.contains(action.id) || disabledActionIDs.contains(parentGroupID)
-                || (ActionIdentity.extensionPackageID(of: action).map { disabledPackages.contains($0) } ?? false)
-            // Options are part of the signature so a hot-reloaded manifest re-renders the settings cog.
-            let optionsSig = action.actionOptions.map { opt in
-                "\(opt.identifier):\(opt.type.rawValue):\(opt.label):\(opt.defaultValue ?? ""):\(opt.options?.joined(separator: "|") ?? "")"
-            }.joined(separator: ",")
-            sig += "es:\(parentGroupID):\(p.title):\(String(describing: p.icon)):\(optionsSig):dis=\(dis)"
-        }
-        if !children.isEmpty {
-            sig += "[" + children.map(\.signature).joined(separator: ";") + "]"
-        }
-        return sig
-    }
-
-    static func treesEqual(_ a: [OutlineNode], _ b: [OutlineNode]) -> Bool {
-        guard a.count == b.count else { return false }
-        for i in 0..<a.count {
-            if a[i].signature != b[i].signature {
-                return false
-            }
-        }
-        return true
-    }
-
-    static func treesEqual(_ a: [OutlineNode], _ b: [OutlineNode], using customization: ActionCustomizationManager) -> Bool {
-        treesEqual(a, b)
-    }
-}
-
 // MARK: - Outline Cell View
 
 private final class OutlineCellView: NSTableCellView {
@@ -869,194 +721,15 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
     @discardableResult
     func rebuildTree() -> Bool {
         treeRebuildCount += 1
-        let actions = parent.coordinator.actions
-        let groupDefs = parent.coordinator.actionGroupDefs
-        let standaloneAIIDs = parent.coordinator.standaloneAIActionIDs
-
-        let needle = parent.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        func matchesAction(_ action: any Action) -> Bool {
-            guard !needle.isEmpty else { return true }
-            let title = parent.customizationManager.presented(action, surface: .table).title.lowercased()
-            if title.contains(needle) { return true }
-            if let alias = ActionBindingStore.shared.alias(for: action.id)?.lowercased(), alias.contains(needle) {
-                return true
-            }
-            return action.keywords.contains { $0.lowercased().contains(needle) }
-        }
-
-        let groupPackageIDs = Set(
-            actions
-                .filter { $0.chrome.popupBehavior == .showSubActions }
-                .compactMap { ActionIdentity.extensionPackageID(of: $0) }
+        let newRoots = OutlineTreeBuilder.build(
+            actions: parent.coordinator.actions,
+            groupDefs: parent.coordinator.actionGroupDefs,
+            standaloneAIActionIDs: parent.coordinator.standaloneAIActionIDs,
+            searchQuery: parent.searchQuery,
+            customization: parent.customizationManager,
+            disabledActionIDs: parent.disabledActionIDs,
+            disabledPackages: parent.disabledPackages
         )
-
-        var memberToCustomGroup: [String: ActionGroupDef] = [:]
-        for def in groupDefs {
-            for memberID in def.memberActionIDs {
-                memberToCustomGroup[memberID] = def
-            }
-        }
-
-        var newRoots: [OutlineNode] = []
-        var seenCustomGroups = Set<String>()
-        var seenPackages = Set<String>()
-
-        for action in actions {
-            if ActionIdentity.isAIPreset(action), !standaloneAIIDs.contains(action.id) { continue }
-
-            if let def = groupDefs.first(where: { $0.id == action.id }) {
-                seenCustomGroups.insert(def.id)
-                let groupMatches = needle.isEmpty || def.title.lowercased().contains(needle)
-                let memberNodes: [OutlineNode] = def.memberActionIDs.compactMap { memberID in
-                    guard let memberAction = actions.first(where: { $0.id == memberID }) else { return nil }
-                    if !needle.isEmpty && !groupMatches && !matchesAction(memberAction) { return nil }
-                    return OutlineNode(
-                        id: memberID,
-                        kind: .groupMember(action: memberAction, parentGroupID: def.id),
-                        customization: parent.customizationManager,
-                        disabledActionIDs: parent.disabledActionIDs,
-                        disabledPackages: parent.disabledPackages
-                    )
-                }
-                if needle.isEmpty || groupMatches || !memberNodes.isEmpty {
-                    newRoots.append(OutlineNode(
-                        id: def.id,
-                        kind: .customGroup(def, action),
-                        children: memberNodes,
-                        customization: parent.customizationManager,
-                        disabledActionIDs: parent.disabledActionIDs,
-                        disabledPackages: parent.disabledPackages
-                    ))
-                }
-                continue
-            }
-
-            // Rendered under its group parent.
-            if memberToCustomGroup[action.id] != nil {
-                continue
-            }
-
-            if action.chrome.popupBehavior == .showSubActions {
-                let groupMatches = needle.isEmpty || matchesAction(action)
-                let subActionNodes: [OutlineNode] = actions.compactMap { sub in
-                    guard sub.id != action.id && sub.id.hasPrefix(action.id + ".") else { return nil }
-                    if !needle.isEmpty && !groupMatches && !matchesAction(sub) { return nil }
-                    return OutlineNode(
-                        id: sub.id,
-                        kind: .extensionSubAction(action: sub, parentGroupID: action.id),
-                        customization: parent.customizationManager,
-                        disabledActionIDs: parent.disabledActionIDs,
-                        disabledPackages: parent.disabledPackages
-                    )
-                }
-                if needle.isEmpty || groupMatches || !subActionNodes.isEmpty {
-                    newRoots.append(OutlineNode(
-                        id: action.id,
-                        kind: .extensionGroup(action),
-                        children: subActionNodes,
-                        customization: parent.customizationManager,
-                        disabledActionIDs: parent.disabledActionIDs,
-                        disabledPackages: parent.disabledPackages
-                    ))
-                }
-                continue
-            }
-
-            // Sub-action of an extension group: rendered under its parent.
-            if let pkgID = ActionIdentity.extensionPackageID(of: action), groupPackageIDs.contains(pkgID) {
-                continue
-            }
-
-            if let pkgID = ActionIdentity.extensionPackageID(of: action) {
-                let pkgActions = actions.filter { ActionIdentity.extensionPackageID(of: $0) == pkgID }
-                if pkgActions.count >= 2 && !seenPackages.contains(pkgID) {
-                    let anyMatches = needle.isEmpty || pkgActions.contains { matchesAction($0) }
-                    if anyMatches {
-                        seenPackages.insert(pkgID)
-                        let title: String
-                        if case .extensionPkg(let name) = action.chrome.badge {
-                            title = name
-                        } else {
-                            title = pkgID
-                        }
-                        let gatedReason = (action as? GatedExtensionAction)?.reason
-                        newRoots.append(OutlineNode(
-                            id: "pkg.\(pkgID)",
-                            kind: .packageHeader(packageID: pkgID, title: title, gatedReason: gatedReason),
-                            customization: parent.customizationManager,
-                            disabledActionIDs: parent.disabledActionIDs,
-                            disabledPackages: parent.disabledPackages
-                        ))
-                    }
-                }
-            }
-
-            if action.chrome.launchesAI {
-                let aiPresets = SubActionResolver().subActions(of: action, in: actions)
-                guard !aiPresets.isEmpty else { continue }
-                let groupMatches = needle.isEmpty || matchesAction(action)
-                let subActionNodes: [OutlineNode] = aiPresets.compactMap { preset in
-                    if !needle.isEmpty && !groupMatches && !matchesAction(preset) { return nil }
-                    return OutlineNode(
-                        id: preset.id,
-                        kind: .groupMember(action: preset, parentGroupID: action.id),
-                        customization: parent.customizationManager,
-                        disabledActionIDs: parent.disabledActionIDs,
-                        disabledPackages: parent.disabledPackages
-                    )
-                }
-                if needle.isEmpty || groupMatches || !subActionNodes.isEmpty {
-                    newRoots.append(OutlineNode(
-                        id: action.id,
-                        kind: .extensionGroup(action),
-                        children: subActionNodes,
-                        customization: parent.customizationManager,
-                        disabledActionIDs: parent.disabledActionIDs,
-                        disabledPackages: parent.disabledPackages
-                    ))
-                }
-                continue
-            }
-
-            if needle.isEmpty || matchesAction(action) {
-                newRoots.append(OutlineNode(
-                    id: action.id,
-                    kind: .standaloneAction(action),
-                    customization: parent.customizationManager,
-                    disabledActionIDs: parent.disabledActionIDs,
-                    disabledPackages: parent.disabledPackages
-                ))
-            }
-        }
-
-        // Groups whose parent action is missing from `actions`.
-        for def in groupDefs where !seenCustomGroups.contains(def.id) {
-            let groupMatches = needle.isEmpty || def.title.lowercased().contains(needle)
-            let memberNodes: [OutlineNode] = def.memberActionIDs.compactMap { memberID in
-                guard let memberAction = actions.first(where: { $0.id == memberID }) else { return nil }
-                if !needle.isEmpty && !groupMatches && !matchesAction(memberAction) { return nil }
-                return OutlineNode(
-                    id: memberID,
-                    kind: .groupMember(action: memberAction, parentGroupID: def.id),
-                    customization: parent.customizationManager,
-                    disabledActionIDs: parent.disabledActionIDs,
-                    disabledPackages: parent.disabledPackages
-                )
-            }
-            if let dummyAction = actions.first(where: { $0.id == def.id }) {
-                if needle.isEmpty || groupMatches || !memberNodes.isEmpty {
-                    newRoots.append(OutlineNode(
-                        id: def.id,
-                        kind: .customGroup(def, dummyAction),
-                        children: memberNodes,
-                        customization: parent.customizationManager,
-                        disabledActionIDs: parent.disabledActionIDs,
-                        disabledPackages: parent.disabledPackages
-                    ))
-                }
-            }
-        }
-
         let changed = !OutlineNode.treesEqual(newRoots, self.rootNodes)
         if changed {
             self.rootNodes = newRoots
@@ -1298,22 +971,17 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
 
         // AI presets can return to their launcher. Other actions cannot join AI Tools.
         if let targetNode = item as? OutlineNode, targetNode.action?.chrome.launchesAI == true,
-           index == NSOutlineViewDropOnItemIndex || index >= 0 {
-            let allPresets = draggedIDs.allSatisfy { id in
-                parent.coordinator.actions.contains { $0.id == id && ActionIdentity.isAIPreset($0) }
-            }
-            if !draggedIDs.isEmpty && allPresets { return .move }
+           index == NSOutlineViewDropOnItemIndex || index >= 0,
+           OutlineDragRules.canDropIntoAIGroup(draggedIDs: draggedIDs, actions: parent.coordinator.actions) {
+            return .move
         }
-        let extensionOwners = Set(draggedIDs.compactMap { extensionGroupID(ofSubActionWithID: $0) })
-        let dragIsAllExtensionCommands = !draggedIDs.isEmpty && extensionOwners.count > 0
-            && draggedIDs.allSatisfy { extensionGroupID(ofSubActionWithID: $0) != nil }
+        let extensionScope = OutlineDragRules.extensionScope(for: draggedIDs) { extensionGroupID(ofSubActionWithID: $0) }
 
         // Case 0: extension commands stay in their package. Every dragged id must belong to the target's
         // package, or the drop is refused. A mixed drag falls through so its other members still work.
-        if dragIsAllExtensionCommands {
-            guard extensionOwners.count == 1,
-                  let owningGroupID = extensionOwners.first,
-                  let targetNode = item as? OutlineNode else { return [] }
+        switch extensionScope {
+        case .confined(let owningGroupID):
+            guard let targetNode = item as? OutlineNode else { return [] }
             if case .extensionGroup(let groupAction) = targetNode.kind,
                groupAction.id == owningGroupID, index >= 0 { return .move }
             if index == NSOutlineViewDropOnItemIndex,
@@ -1325,13 +993,19 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
                 return .move
             }
             return []
+        case .invalid:
+            return []
+        case .none:
+            break
         }
 
         // Case 1: custom group. Judge a multi-row selection by the members that could join.
         if let targetNode = item as? OutlineNode, case .customGroup(let def, _) = targetNode.kind {
-            let candidates = draggedIDs.filter {
-                def.memberActionIDs.contains($0) || couldJoinGroup($0, def: def)
-            }
+            let candidates = OutlineDragRules.customGroupJoinCandidates(
+                draggedIDs: draggedIDs,
+                def: def,
+                couldJoinGroup: couldJoinGroup
+            )
             guard !candidates.isEmpty else { return [] }
             if index == NSOutlineViewDropOnItemIndex || index >= 0 {
                 return .move
@@ -1412,9 +1086,9 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
         if let targetNode = item as? OutlineNode, targetNode.action?.chrome.launchesAI == true,
            index == NSOutlineViewDropOnItemIndex || index >= 0 {
             let ids = draggedIDs
-            guard !ids.isEmpty, ids.allSatisfy({ id in
-                parent.coordinator.actions.contains { $0.id == id && ActionIdentity.isAIPreset($0) }
-            }) else { return false }
+            guard OutlineDragRules.canDropIntoAIGroup(draggedIDs: ids, actions: parent.coordinator.actions) else {
+                return false
+            }
             parent.coordinator.setAIActionPlacement(actionIDs: ids, standalone: false)
             if index >= 0 {
                 let previousMembers = targetNode.children.map(\.id)
@@ -1453,9 +1127,11 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
         // The gap index counts selected members, so they are removed before inserting.
         if let targetNode = item as? OutlineNode, case .customGroup(let def, _) = targetNode.kind,
            index == NSOutlineViewDropOnItemIndex || index >= 0 {
-            let ids = draggedIDs.filter {
-                def.memberActionIDs.contains($0) || couldJoinGroup($0, def: def)
-            }
+            let ids = OutlineDragRules.customGroupJoinCandidates(
+                draggedIDs: draggedIDs,
+                def: def,
+                couldJoinGroup: couldJoinGroup
+            )
             guard !ids.isEmpty else { return false }
             let members = Self.inserting(def.memberActionIDs, moving: ids,
                 toChildIndex: index < 0 ? def.memberActionIDs.count : index)
@@ -1556,24 +1232,15 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
 
     /// Moves `id` to an outline gap index, which counts the dragged row while it is still on screen.
     static func reordered(_ members: [String], moving id: String, toChildIndex index: Int) -> [String] {
-        guard members.contains(id) else { return members }
-        return inserting(members, moving: [id], toChildIndex: index)
+        OutlineDragRules.reordered(members, moving: id, toChildIndex: index)
     }
 
     static func inserting(_ members: [String], moving ids: [String], toChildIndex index: Int) -> [String] {
-        var seen = Set<String>()
-        let moving = ids.filter { seen.insert($0).inserted }
-        let gap = min(max(index, 0), members.count)
-        let destination = gap - members.prefix(gap).filter { seen.contains($0) }.count
-        var result = members.filter { !seen.contains($0) }
-        result.insert(contentsOf: moving, at: destination)
-        return result
+        OutlineDragRules.inserting(members, moving: ids, toChildIndex: index)
     }
 
     static func isRootGapAfterGroup(point: NSPoint, lastRow: NSRect, childContentMinX: CGFloat) -> Bool {
-        guard point.x >= lastRow.minX, point.x <= lastRow.maxX,
-              point.y >= lastRow.maxY - 4, point.y <= lastRow.maxY + 8 else { return false }
-        return point.x < childContentMinX || point.y > lastRow.maxY + 2
+        OutlineDragRules.isRootGapAfterGroup(point: point, lastRow: lastRow, childContentMinX: childContentMinX)
     }
 
     /// Every action id in a drag, in pasteboard order (multi-row drags arrive as several items).
@@ -1586,15 +1253,7 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
 
     /// Whether a dragged id may join `def`: a groupable top-level action, not a group or extension group.
     func couldJoinGroup(_ id: String, def: ActionGroupDef) -> Bool {
-        guard id != def.id else { return false }
-        guard !parent.coordinator.actionGroupDefs.contains(where: { $0.id == id }) else { return false }
-        guard parent.coordinator.isEligibleForGrouping(actionID: id) else { return false }
-        guard !def.memberActionIDs.contains(id) else { return false }
-        if let action = parent.coordinator.actions.first(where: { $0.id == id }),
-           action.chrome.popupBehavior == .showSubActions {
-            return false
-        }
-        return true
+        OutlineDragRules.couldJoinGroup(id, def: def, coordinator: parent.coordinator)
     }
 
     // MARK: - Live drag support
@@ -1651,33 +1310,10 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
 
     // MARK: - Grouping by drop
 
-    /// Outcome of dropping `draggedID` onto `target`, or nil to fall through to reordering.
-    enum DropOntoOutcome: Equatable {
-        /// Neither action is in a group: make one holding both, the target first.
-        case makeGroup(withTargetID: String)
-        /// The target is already in a custom group: put the dragged action in beside it.
-        case joinGroup(id: String, afterMemberID: String)
-    }
+    typealias DropOntoOutcome = OutlineDropOntoOutcome
 
     func dropOntoOutcome(draggedID: String, target: OutlineNode) -> DropOntoOutcome? {
-        guard draggedID != target.id,
-              parent.coordinator.isEligibleForGrouping(actionID: draggedID) else { return nil }
-
-        switch target.kind {
-        case .standaloneAction(let action):
-            guard parent.coordinator.isEligibleForGrouping(actionID: action.id) else { return nil }
-            return .makeGroup(withTargetID: action.id)
-
-        case .groupMember(let action, let parentGroupID):
-            // Already a sibling: this is a reorder, not a grouping.
-            guard let def = parent.coordinator.actionGroupDefs.first(where: { $0.id == parentGroupID }),
-                  !def.memberActionIDs.contains(draggedID) else { return nil }
-            return .joinGroup(id: parentGroupID, afterMemberID: action.id)
-
-        case .customGroup, .extensionGroup, .extensionSubAction, .packageHeader:
-            // Custom groups are handled earlier; extension nodes cannot take members.
-            return nil
-        }
+        OutlineDragRules.dropOntoOutcome(draggedID: draggedID, target: target, coordinator: parent.coordinator)
     }
 
     private func perform(
@@ -1724,13 +1360,7 @@ final class ActionsOutlineCoordinator: NSObject, NSOutlineViewDataSource, NSOutl
         numbered: (Int) -> String,
         existing: [String]
     ) -> String {
-        let taken = Set(existing)
-        guard taken.contains(base) else { return base }
-        var index = 2
-        while taken.contains(numbered(index)) {
-            index += 1
-        }
-        return numbered(index)
+        OutlineDragRules.uniqueGroupTitle(base: base, numbered: numbered, existing: existing)
     }
 
     // MARK: - Actions & Menus

@@ -9,8 +9,8 @@ struct AIPresetModelSection: View {
     @Binding var provider: String?
     @Binding var model: String?
     @ObservedObject private var aiManager = AIServiceManager.shared
+    @StateObject private var modelLoader = AIProviderModelLoader()
 
-    @State private var fetchedModels: [String] = []
     @State private var isCustom = false
 
     private static let customTag = "__custom__"
@@ -68,18 +68,46 @@ struct AIPresetModelSection: View {
                             .padding(.horizontal, SettingsDesignTokens.sectionCardPaddingH)
                             .padding(.bottom, SettingsDesignTokens.sectionCardPaddingV)
                     }
+
+                    if let modelFetchError {
+                        Text("Query failed: \(modelFetchError)")
+                            .font(.caption)
+                            .foregroundColor(.red)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, SettingsDesignTokens.sectionCardPaddingH)
+                            .padding(.bottom, SettingsDesignTokens.sectionCardPaddingV)
+                    }
                 }
             }
         }
-        .task(id: effectiveType) { await loadChoices() }
+        .task(id: modelFetchKey) {
+            await modelLoader.fetchModels(for: effectiveType, aiManager: aiManager)
+        }
         .onAppear { isCustom = model.map { !$0.isEmpty && !choices.contains($0) } ?? false }
+    }
+
+    private var modelFetchKey: String {
+        switch effectiveType {
+        case .local: return "local:\(aiManager.localURL)"
+        case .cli: return "cli:\(aiManager.cliPreset.rawValue)"
+        case .cloud: return "cloud:\(aiManager.cloudServiceProvider.rawValue):\(aiManager.cloudCustomURL):\(aiManager.cloudAPIKey.hashValue)"
+        case .apple: return "apple"
+        }
+    }
+
+    private var modelFetchError: String? {
+        switch effectiveType {
+        case .local: return modelLoader.localEndpoint == aiManager.localURL ? modelLoader.localError : nil
+        case .cloud: return modelLoader.cloudError
+        case .cli, .apple: return nil
+        }
     }
 
     private var isCloudModelUnlisted: Bool {
         guard effectiveType == .cloud else { return false }
         return CloudModelCatalog.isUnlisted(
             model,
-            live: fetchedModels,
+            live: modelLoader.cloudModels,
             cached: CloudModelCatalog.cached(for: aiManager.cloudServiceProvider)
         )
     }
@@ -102,12 +130,13 @@ struct AIPresetModelSection: View {
         var list: [String]
         switch effectiveType {
         case .local:
-            list = fetchedModels.isEmpty ? aiManager.localPreset.defaultModels : fetchedModels
+            let discovered = modelLoader.localEndpoint == aiManager.localURL ? (modelLoader.localModels ?? []) : []
+            list = discovered.isEmpty ? aiManager.localPreset.defaultModels : discovered
         case .cli:
-            list = fetchedModels.isEmpty ? aiManager.cliPreset.defaultModels : fetchedModels
+            list = modelLoader.cliModels.isEmpty ? aiManager.cliPreset.defaultModels : modelLoader.cliModels
         case .cloud:
             list = CloudModelCatalog.choices(
-                live: fetchedModels,
+                live: modelLoader.cloudModels,
                 cached: CloudModelCatalog.cached(for: aiManager.cloudServiceProvider),
                 provider: aiManager.cloudServiceProvider,
                 current: nil
@@ -118,26 +147,6 @@ struct AIPresetModelSection: View {
         list.removeAll { $0 == "default" || $0 == "custom" }
         if let model, !model.isEmpty, !isCustom, !list.contains(model) { list.insert(model, at: 0) }
         return list
-    }
-
-    private func loadChoices() async {
-        fetchedModels = []
-        switch effectiveType {
-        case .local:
-            fetchedModels = (try? await LocalLLMProvider.fetchAvailableModels(baseURL: aiManager.localURL)) ?? []
-        case .cli:
-            fetchedModels = await CLIProvider.fetchAvailableModels(for: aiManager.cliPreset)
-        case .cloud:
-            let key = aiManager.cloudAPIKey
-            guard !key.isEmpty || aiManager.cloudServiceProvider == .openrouter else { return }
-            let provider = aiManager.cloudServiceProvider
-            if let models = try? await CloudAPIProvider.fetchAvailableModels(apiKey: key, provider: provider, customBaseURL: aiManager.cloudCustomURL) {
-                fetchedModels = models
-                CloudModelCatalog.save(models, for: provider)
-            }
-        case .apple:
-            break
-        }
     }
 }
 

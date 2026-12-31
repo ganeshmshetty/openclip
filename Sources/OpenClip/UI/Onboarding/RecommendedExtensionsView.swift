@@ -14,7 +14,6 @@ public struct RecommendedExtensionsView: View {
     }
 
     @StateObject private var viewModel = ExtensionsStoreViewModel()
-    @ObservedObject private var coordinator = ActionCoordinator.shared
 
     public init() {}
 
@@ -75,45 +74,21 @@ private struct RecommendedExtensionRow: View {
     @State private var isInstalling = false
     @State private var installError: String? = nil
 
-    private var matchingInstalledAction: (any Action)? {
-        coordinator.actions.first { action in
-            let actID = action.id.lowercased()
-            let itemID = item.id.lowercased()
-            return actID == itemID || actID.hasPrefix(itemID + ".")
-        }
-    }
-
     private var isInstalled: Bool {
-        matchingInstalledAction != nil
-    }
-
-    private var bareSymbolName: String {
-        var icon = item.icon
-        if icon.hasPrefix("symbol:") { icon = String(icon.dropFirst("symbol:".count)) }
-        let lowered = icon.lowercased()
-        guard !icon.isEmpty
-            && !lowered.hasSuffix(".svg")
-            && !lowered.hasSuffix(".png")
-            && !icon.contains("/")
-            && !icon.contains(":") else { return "puzzlepiece.extension" }
-        return icon
+        ExtensionInstallActions.isInstalled(packageID: item.id, in: coordinator.actions)
     }
 
     var body: some View {
         HStack(spacing: 10) {
-            ZStack {
-                if let urlString = item.iconURL, let url = URL(string: urlString) {
-                    RemoteTemplateIcon(url: url)
-                        .frame(width: 16, height: 16)
-                        .foregroundColor(.primary.opacity(0.9))
-                } else {
-                    Image(systemName: bareSymbolName)
-                        .symbolRenderingMode(.hierarchical)
-                        .font(.system(size: 14))
-                        .foregroundColor(.primary.opacity(0.9))
-                }
-            }
-            .frame(width: 28, height: 28)
+            ExtensionItemIcon(
+                item: item,
+                glyphSize: 16,
+                symbolSize: 14,
+                frameSize: 28,
+                remoteTint: .primary.opacity(0.9),
+                symbolTint: .primary.opacity(0.9),
+                fallback: .letterTile(cornerRadius: 8, fontSize: 12)
+            )
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color.primary.opacity(0.08))
@@ -176,26 +151,12 @@ private struct RecommendedExtensionRow: View {
     }
 
     private func installExtension() {
-        guard let url = URL(string: item.downloadURL) else {
-            installError = String(localized: "Invalid download URL.")
-            return
-        }
-        guard RemoteExtensionInstaller.shared.confirmInstall(name: item.name, packageID: item.id, downloadURL: url) else {
-            return
-        }
-        isInstalling = true
-        installError = nil
         Task {
             do {
-                ExtensionManager.shared.prepareInstall(source: "store", packageID: item.id)
-                _ = try await RemoteExtensionInstaller.shared.installFromRemoteURL(
-                    url,
-                    extensionID: item.id,
-                    expectedSHA256: item.sha256,
-                    requireChecksum: true
-                )
-                await ExtensionUpdateManager.shared.checkForUpdates()
-                NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
+                _ = try await ExtensionInstallActions.install(item: item) {
+                    isInstalling = true
+                    installError = nil
+                }
             } catch {
                 installError = error.localizedDescription
             }
@@ -210,48 +171,40 @@ private struct RecommendedExtensionRow: View {
 /// Placeholder rows shown while the catalog loads: same size and spacing as the real rows, with a
 /// soft highlight sweeping across, so the list doesn't jump when the content arrives.
 private struct ExtensionsSkeletonList: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sweep = false
 
     var body: some View {
         VStack(spacing: 9) {
-            ForEach(0..<4, id: \.self) { _ in skeletonRow }
+            ForEach(0..<4, id: \.self) { _ in
+                ExtensionSkeletonRow(style: .compact)
+            }
         }
         .overlay {
-            GeometryReader { geo in
-                LinearGradient(
-                    colors: [.clear, Color.white.opacity(0.14), .clear],
-                    startPoint: .leading, endPoint: .trailing
-                )
-                .frame(width: geo.size.width * 0.4)
-                .offset(x: sweep ? geo.size.width : -geo.size.width * 0.4)
+            if !reduceMotion {
+                GeometryReader { geo in
+                    LinearGradient(
+                        colors: [.clear, Color.white.opacity(0.14), .clear],
+                        startPoint: .leading, endPoint: .trailing
+                    )
+                    .frame(width: geo.size.width * 0.4)
+                    .offset(x: sweep ? geo.size.width : -geo.size.width * 0.4)
+                }
+                .allowsHitTesting(false)
             }
-            .allowsHitTesting(false)
         }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onAppear {
+            guard !reduceMotion else { return }
             withAnimation(.linear(duration: 1.3).repeatForever(autoreverses: false)) { sweep = true }
         }
-        .accessibilityLabel(String(localized: "Loading extensions"))
-    }
-
-    private var skeletonRow: some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.primary.opacity(0.10))
-                .frame(width: 28, height: 28)
-            Capsule().fill(Color.primary.opacity(0.12)).frame(width: 96, height: 10)
-            Spacer(minLength: 4)
-            Circle().fill(Color.primary.opacity(0.10)).frame(width: 18, height: 18)
+        .onChange(of: reduceMotion) { _, reduced in
+            if reduced {
+                sweep = false
+            } else {
+                withAnimation(.linear(duration: 1.3).repeatForever(autoreverses: false)) { sweep = true }
+            }
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 9)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(SettingsDesignTokens.sectionCardBackground)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(SettingsDesignTokens.sectionCardBorder, lineWidth: 1)
-        )
+        .accessibilityLabel(String(localized: "Loading extensions"))
     }
 }
