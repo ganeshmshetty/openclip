@@ -5,124 +5,10 @@
 // or Esc (see PopupWindowController.handleEvent). Its header is a drag handle and its edges are
 // resize handles; the size the user settles on caps the content-driven size when the next card opens.
 // A follow-up field re-streams the answer in place; the previous answer stays visible while it runs.
-import SwiftUI
 import AppKit
-import PDFKit
-import ImageIO
-import UniformTypeIdentifiers
 import Core
-import SDWebImageSVGCoder
-
-private struct FilePreviewMetadata: @unchecked Sendable {
-    var image: NSImage?
-    var icon: NSImage?
-    var sizeText = ""
-    var typeText = ""
-    var text: String?
-    var textFailed = false
-    var textTruncated = false
-    var pageSize: CGSize?
-    var pdfDocument: PDFDocument?
-    var pdfFailed = false
-}
-
-struct ResultCardSizingInput: Equatable {
-    var measuredText: String
-    var title: String
-    var presentation: ResultPresentation?
-    var showsDiff: Bool
-    var hasDiff: Bool
-    var showsFollowUp: Bool
-    var rendersMarkdown: Bool
-    var isTypedVisualResult: Bool
-    var hasFile: Bool
-    var fileKind: FileOutputKind?
-    var previewFileText: String?
-    var previewFileTextFailed: Bool
-    var previewImageSize: CGSize?
-    var previewPDFPageSize: CGSize?
-    var scale: CGFloat
-    var maxSize: CGSize?
-    var isUserSized: Bool
-    var renderedBodyHeight: CGFloat?
-}
-
-struct ResultCardSizingMetrics: Equatable {
-    let width: CGFloat
-    let height: CGFloat
-    let naturalTextWidth: CGFloat
-    let naturalHeaderWidth: CGFloat
-    let fileTextNaturalWidth: CGFloat
-    let fileTextMeasuredHeight: CGFloat
-    let naturalContentHeight: CGFloat
-}
-
-@MainActor
-final class ResultCardSizingMemo {
-    private var cachedInput: ResultCardSizingInput?
-    private var cachedMetrics: ResultCardSizingMetrics?
-    private(set) var calculationCount = 0
-
-    func metrics(
-        for input: ResultCardSizingInput,
-        compute: (ResultCardSizingInput) -> ResultCardSizingMetrics
-    ) -> ResultCardSizingMetrics {
-        if let cachedInput, cachedInput == input, let cachedMetrics {
-            return cachedMetrics
-        }
-        let metrics = compute(input)
-        calculationCount += 1
-        cachedInput = input
-        cachedMetrics = metrics
-        return metrics
-    }
-}
-
-enum ResultCardImagePreview {
-    static let maxPixelSize = 1600
-
-    static func isSVG(_ url: URL) -> Bool {
-        url.pathExtension.lowercased() == "svg"
-    }
-
-    static func downsampledImage(at url: URL, maxPixelSize: Int = maxPixelSize) -> NSImage? {
-        guard maxPixelSize > 0,
-              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let cappedSize = min(maxPixelSize, sourceMaxPixelDimension(source) ?? maxPixelSize)
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: cappedSize
-        ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
-        return NSImage(
-            cgImage: cgImage,
-            size: NSSize(width: CGFloat(cgImage.width), height: CGFloat(cgImage.height))
-        )
-    }
-
-    static func loadPreviewImage(at url: URL) -> NSImage? {
-        if !isSVG(url), let image = downsampledImage(at: url) {
-            return image
-        }
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        if let image = SDImageSVGCoder.shared.decodedImage(with: data, options: nil) {
-            return image
-        }
-        return NSImage(data: data)
-    }
-
-    private static func sourceMaxPixelDimension(_ source: CGImageSource) -> Int? {
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-              let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-              width > 0, height > 0 else { return nil }
-        return max(width, height)
-    }
-}
+import PDFKit
+import SwiftUI
 
 private enum HoverButtonStyle {
     case header
@@ -232,7 +118,6 @@ private struct OptionalAccessibilityLabel: ViewModifier {
 
 // MARK: - Card Drag
 
-
 /// Drag phases from the card or search header. The views only report them; the controller moves the
 /// panel. A SwiftUI `DragGesture` drives it because AppKit dragging never receives the press in this
 /// borderless hosting view, and the move uses the absolute cursor position, not the gesture translation.
@@ -316,30 +201,17 @@ public struct ResultCardView: View {
             systemIsDark: colorScheme == .dark
         )
     }
+
     @FocusState private var isCardFocused: Bool
     @FocusState private var isFollowUpFocused: Bool
     @State private var followUp = ""
     @State private var isCardHovered = false
-    @State private var previewImage: NSImage?
-    @State private var fileIconImage: NSImage?
-    @State private var fileMetadataSize = ""
-    @State private var fileMetadataType = ""
-    @State private var hasAttemptedImageLoad = false
-    @State private var previewFileText: String?
-    @State private var previewFileTextFailed = false
-    @State private var previewFileTruncated = false
-    @State private var previewPDFPageSize: CGSize?
-    @State private var previewPDFDocument: PDFDocument?
-    @State private var previewPDFLoadFailed = false
-    /// Diff of `payload.original` → `payload.text`, recomputed when the payload settles, not mid-stream.
-    @State private var diffSegments: [TextDiffSegment] = []
-    @State private var diffMeasuredText = ""
-    @State private var showsDiff = false
+    @State private var filePreview = FilePreviewState.initial
+    @State private var diffModel = ResultCardDiffModel()
     /// Measured height of the rendered Markdown body; nil until the first layout pass reports it.
     @State private var renderedBodyHeight: CGFloat?
     @State private var sizingMemo = ResultCardSizingMemo()
-    /// Set once the user works the toggle, so a later payload update can't override their choice.
-    @State private var didChooseDiffMode = false
+    @State private var cachedTextDirection = LayoutDirection.leftToRight
     /// Makes `.began` fire once per drag.
     @State private var isDraggingCard = false
 
@@ -441,8 +313,8 @@ public struct ResultCardView: View {
             onCopy()
             return true
         case .toggleDiff:
-            guard hasDiff, payload.file == nil, !isTypedVisualResult else { return false }
-            toggleDiff()
+            guard diffModel.hasDiff, payload.file == nil, !isTypedVisualResult else { return false }
+            diffModel.toggle()
             return true
         case .save:
             guard payload.file != nil || payload.color != nil else { return false }
@@ -459,20 +331,23 @@ public struct ResultCardView: View {
         }
     }
 
-    private var showsFollowUp: Bool { onFollowUp != nil && !payload.isError && payload.canFollowUp && payload.file == nil && !isTypedVisualResult }
+    private var showsFollowUp: Bool {
+        onFollowUp != nil && !payload.isError && payload.canFollowUp && payload.file == nil && !isTypedVisualResult
+    }
 
     /// Typed color cards have their own body; diff, follow-up, and text metrics do not apply.
     private var isTypedVisualResult: Bool { payload.color != nil }
 
     /// Diff and pin rest hidden until hover, but stay visible while active so a set state is never hidden.
     private var revealsSecondaryChrome: Bool {
-        isCardHovered || showsDiff || isPinned
+        isCardHovered || diffModel.showsDiff || isPinned
     }
 
     public var body: some View {
+        let metrics = currentSizingMetrics
         cardChrome {
             ZStack(alignment: .top) {
-                cardContent
+                cardContent(metrics: metrics)
 
                 PopupResizeHandles(
                     tint: PopupThemeModel.restForeground(for: effectiveTheme),
@@ -481,7 +356,7 @@ public struct ResultCardView: View {
                 )
             }
         }
-        .frame(width: dynamicCardWidth, height: dynamicCardHeight)
+        .frame(width: metrics.width, height: metrics.height)
         .onHover { isCardHovered = $0 }
         .background(
             ResultCardKeyCatcher(
@@ -494,10 +369,10 @@ public struct ResultCardView: View {
         .focused($isCardFocused)
         .onAppear {
             if showsFollowUp { isFollowUpFocused = true } else { isCardFocused = true }
-            refreshDiff()
+            refreshDerivedPayloadState()
         }
         .onChange(of: payload) { _, _ in
-            refreshDiff()
+            refreshDerivedPayloadState()
             // A new answer invalidates the previous Markdown measurement.
             renderedBodyHeight = nil
         }
@@ -522,78 +397,30 @@ public struct ResultCardView: View {
         }
     }
 
-    // MARK: Diff
-
-    private var hasDiff: Bool { !diffSegments.isEmpty }
-
-    /// Picks the default view: light edits open on the diff, wholesale rewrites on the plain result.
-    /// A streaming response is never diffed.
-    private func refreshDiff() {
-        guard !isTypedVisualResult, !payload.isError, !payload.isStreaming,
-              let original = payload.original else {
-            diffSegments = []
-            diffMeasuredText = ""
-            showsDiff = false
-            return
-        }
-        let source = original.trimmingCharacters(in: .whitespacesAndNewlines)
-        let result = payload.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard TextDiff.isMeaningfulEdit(from: source, to: result) else {
-            diffSegments = []
-            diffMeasuredText = ""
-            showsDiff = false
-            return
-        }
-        let segments = TextDiff.segments(from: source, to: result)
-        diffSegments = segments
-        diffMeasuredText = segments.map(\.text).joined()
-        if !didChooseDiffMode {
-            // AI keeps its existing default; an explicit format owns the initial view.
-            showsDiff = payload.presentation == nil || payload.presentation == .diff
-        }
+    private func refreshDerivedPayloadState() {
+        diffModel.refresh(for: payload, isTypedVisualResult: isTypedVisualResult)
+        cachedTextDirection = Self.textDirection(for: payload, rendersMarkdown: rendersMarkdown)
     }
 
-    private func toggleDiff() {
-        didChooseDiffMode = true
-        showsDiff.toggle()
-    }
-
-    private var insertionColor: Color {
-        colorScheme == .dark ? Color(red: 0.35, green: 0.82, blue: 0.50) : Color(red: 0.11, green: 0.53, blue: 0.24)
-    }
-
-    private var deletionColor: Color {
-        colorScheme == .dark ? Color(red: 0.98, green: 0.47, blue: 0.47) : Color(red: 0.74, green: 0.15, blue: 0.15)
-    }
-
-    /// Removed text is red with strikethrough, added text green; both are tinted so changed whitespace shows.
-    private var diffAttributedText: AttributedString {
-        var output = AttributedString()
-        for segment in diffSegments {
-            var run = AttributedString(segment.text)
-            switch segment.kind {
-            case .equal:
-                run.foregroundColor = Color.primary.opacity(0.85)
-            case .insert:
-                run.foregroundColor = insertionColor
-                run.backgroundColor = insertionColor.opacity(colorScheme == .dark ? 0.20 : 0.14)
-            case .delete:
-                run.foregroundColor = deletionColor
-                run.backgroundColor = deletionColor.opacity(colorScheme == .dark ? 0.20 : 0.12)
-                run.strikethroughStyle = Text.LineStyle.single
-            }
-            output.append(run)
+    private static func textDirection(for payload: ResultCardPayload, rendersMarkdown: Bool) -> LayoutDirection {
+        switch payload.presentation {
+        case .code, .diff:
+            return .leftToRight
+        case .markdown:
+            return ResultTextDirection.layoutDirection(forMarkdown: payload.text)
+        case .plain:
+            return ResultTextDirection.layoutDirection(for: payload.text)
+        case nil:
+            return rendersMarkdown
+                ? ResultTextDirection.layoutDirection(forMarkdown: payload.text)
+                : ResultTextDirection.layoutDirection(for: payload.text)
         }
-        return output
     }
 
     // MARK: - Chrome
 
-    private static let cardCornerRadius: CGFloat = PopupMetrics.cardCornerRadius
-    private static let followUpFieldCornerRadius: CGFloat = PopupMetrics.followUpFieldCornerRadius
-
-    private var cardCornerRadius: CGFloat { Self.cardCornerRadius * scale }
-    private var followUpFieldCornerRadius: CGFloat { Self.followUpFieldCornerRadius * scale }
+    private var cardCornerRadius: CGFloat { PopupMetrics.cardCornerRadius * scale }
+    private var followUpFieldCornerRadius: CGFloat { PopupMetrics.followUpFieldCornerRadius * scale }
 
     private func cardChrome<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         content()
@@ -602,7 +429,7 @@ public struct ResultCardView: View {
 
     // MARK: - Header
 
-    private var header: some View {
+    private func header(metrics: ResultCardSizingMetrics) -> some View {
         HStack(spacing: 8 * scale) {
             ResultCardHoverButton(
                 style: .header,
@@ -644,7 +471,7 @@ public struct ResultCardView: View {
 
             HStack(spacing: 8 * scale) {
                 HStack(spacing: 8 * scale) {
-                    if hasDiff && payload.file == nil && !isTypedVisualResult {
+                    if diffModel.hasDiff && payload.file == nil && !isTypedVisualResult {
                         diffToggle
                     }
 
@@ -658,9 +485,9 @@ public struct ResultCardView: View {
             }
         }
         .padding(.horizontal, 14 * scale)
-        .padding(.top, Self.headerTopPadding * scale)
+        .padding(.top, ResultCardSizingEngine.headerTopPadding * scale)
         .padding(.bottom, 4 * scale)
-        .frame(height: headerTotalHeight)
+        .frame(height: metrics.headerTotalHeight)
     }
 
     private var closeButton: some View {
@@ -703,14 +530,14 @@ public struct ResultCardView: View {
             shape: .circle,
             effectiveTheme: effectiveTheme,
             colorScheme: colorScheme,
-            tint: showsDiff ? .accentColor : nil,
-            help: showsDiff ? String(localized: "Show the plain result (⌘D)") : String(localized: "Show what changed (⌘D)"),
+            tint: diffModel.showsDiff ? .accentColor : nil,
+            help: diffModel.showsDiff ? String(localized: "Show the plain result (⌘D)") : String(localized: "Show what changed (⌘D)"),
             accessibilityLabel: String(localized: "Toggle change highlighting"),
-            action: { toggleDiff() }
+            action: { diffModel.toggle() }
         ) { isHovered in
             Image(systemName: "arrow.left.arrow.right")
                 .font(.system(size: 10 * scale, weight: .bold))
-                .foregroundColor(showsDiff ? .white : PopupThemeModel.restForeground(for: effectiveTheme).opacity(isHovered ? 0.9 : 0.6))
+                .foregroundColor(diffModel.showsDiff ? .white : PopupThemeModel.restForeground(for: effectiveTheme).opacity(isHovered ? 0.9 : 0.6))
                 .frame(width: 22 * scale, height: 22 * scale)
         }
     }
@@ -733,27 +560,64 @@ public struct ResultCardView: View {
         }
     }
 
-    // MARK: - Dynamic Dimensions
+    // MARK: - Dynamic Dimensions & Forwarding
+
+    static let followUpCardMinWidth: CGFloat = ResultCardSizingEngine.followUpCardMinWidth
+    static let followUpCardMaxWidth: CGFloat = ResultCardSizingEngine.followUpCardMaxWidth
+    static let followUpMaxWidthCollapsed: CGFloat = ResultCardSizingEngine.followUpMaxWidthCollapsed
+
+    static func cardWidth(
+        naturalTextWidth: CGFloat,
+        showsFollowUp: Bool,
+        isUserSized: Bool,
+        userWidth: CGFloat?,
+        scale: CGFloat = 1.0
+    ) -> CGFloat {
+        ResultCardSizingEngine.cardWidth(
+            naturalTextWidth: naturalTextWidth,
+            showsFollowUp: showsFollowUp,
+            isUserSized: isUserSized,
+            userWidth: userWidth,
+            scale: scale
+        )
+    }
+
+    static func sizingMetrics(for input: ResultCardSizingInput) -> ResultCardSizingMetrics {
+        ResultCardSizingEngine.sizingMetrics(for: input)
+    }
+
+    nonisolated static func displayPageSize(cropBox: CGSize, rotation: Int) -> CGSize {
+        ResultCardSizingEngine.displayPageSize(cropBox: cropBox, rotation: rotation)
+    }
+
+    public static func imageCardSize(
+        imageSize: CGSize?,
+        userSize: CGSize?,
+        isUserSized: Bool
+    ) -> CGSize {
+        ResultCardSizingEngine.imageCardSize(
+            imageSize: imageSize,
+            userSize: userSize,
+            isUserSized: isUserSized
+        )
+    }
+
+    static func colorSwatchSize(for available: CGSize, scale: CGFloat = 1.0) -> CGFloat {
+        ResultCardSizingEngine.colorSwatchSize(for: available, scale: scale)
+    }
+
+    typealias PDFFilePreviewState = ResultCardFilePreviewLoader.PDFFilePreviewState
+
+    static func pdfFilePreviewState(document: PDFDocument?, loadFailed: Bool) -> PDFFilePreviewState {
+        ResultCardFilePreviewLoader.pdfFilePreviewState(document: document, loadFailed: loadFailed)
+    }
 
     /// What the body renders; a diff is longer than the result, so measure what is shown.
     private var measuredText: String {
-        if showsDiff, hasDiff {
-            return diffMeasuredText
+        if diffModel.showsDiff, diffModel.hasDiff {
+            return diffModel.measuredText
         }
         return payload.text
-    }
-
-    private static let horizontalTextInset: CGFloat = 16.0
-    private var horizontalTextInset: CGFloat { Self.horizontalTextInset * scale }
-
-    static let followUpCardMinWidth: CGFloat = 340.0
-    static let followUpCardMaxWidth: CGFloat = 400.0
-
-    static func cardWidth(naturalTextWidth: CGFloat, showsFollowUp: Bool, isUserSized: Bool, userWidth: CGFloat?, scale: CGFloat = 1.0) -> CGFloat {
-        let minWidth: CGFloat = (showsFollowUp ? followUpCardMinWidth : PopupMetrics.aiCardMinWidth) * scale
-        let maxWidth: CGFloat = userWidth ?? ((showsFollowUp ? followUpCardMaxWidth : PopupMetrics.aiCardIdealWidth) * scale)
-        if isUserSized, let userWidth { return max(userWidth, minWidth) }
-        return bounded(naturalTextWidth, min: minWidth, max: max(minWidth, maxWidth))
     }
 
     private var currentSizingInput: ResultCardSizingInput {
@@ -761,17 +625,17 @@ public struct ResultCardView: View {
             measuredText: measuredText,
             title: payload.title,
             presentation: payload.presentation,
-            showsDiff: showsDiff,
-            hasDiff: hasDiff,
+            showsDiff: diffModel.showsDiff,
+            hasDiff: diffModel.hasDiff,
             showsFollowUp: showsFollowUp,
             rendersMarkdown: rendersMarkdown,
             isTypedVisualResult: isTypedVisualResult,
             hasFile: payload.file != nil,
             fileKind: payload.file?.kind,
-            previewFileText: previewFileText,
-            previewFileTextFailed: previewFileTextFailed,
-            previewImageSize: previewImage?.size,
-            previewPDFPageSize: previewPDFPageSize,
+            previewFileText: filePreview.text,
+            previewFileTextFailed: filePreview.textFailed,
+            previewImageSize: filePreview.image?.size,
+            previewPDFPageSize: filePreview.pageSize,
             scale: scale,
             maxSize: maxSize,
             isUserSized: isUserSized,
@@ -781,319 +645,12 @@ public struct ResultCardView: View {
 
     private var currentSizingMetrics: ResultCardSizingMetrics {
         sizingMemo.metrics(for: currentSizingInput) { input in
-            Self.sizingMetrics(for: input)
+            ResultCardSizingEngine.sizingMetrics(for: input)
         }
-    }
-
-    static func sizingMetrics(for input: ResultCardSizingInput) -> ResultCardSizingMetrics {
-        let scale = input.scale
-        if input.isUserSized, let maxSize = input.maxSize {
-            let effectiveFileKind: FileOutputKind? = input.fileKind.map { kind in
-                if kind == .text, input.previewFileTextFailed { return .other }
-                return kind
-            }
-            let width: CGFloat
-            if let kind = effectiveFileKind {
-                switch kind {
-                case .image, .pdf:
-                    width = maxSize.width
-                case .text:
-                    width = Self.cardWidth(
-                        naturalTextWidth: 0,
-                        showsFollowUp: input.showsFollowUp,
-                        isUserSized: true,
-                        userWidth: maxSize.width,
-                        scale: scale
-                    )
-                case .other:
-                    width = max(maxSize.width, 340 * scale)
-                }
-            } else {
-                width = Self.cardWidth(
-                    naturalTextWidth: 0,
-                    showsFollowUp: input.showsFollowUp,
-                    isUserSized: true,
-                    userWidth: maxSize.width,
-                    scale: scale
-                )
-            }
-            return ResultCardSizingMetrics(
-                width: width,
-                height: maxSize.height,
-                naturalTextWidth: 0,
-                naturalHeaderWidth: 0,
-                fileTextNaturalWidth: 0,
-                fileTextMeasuredHeight: 0,
-                naturalContentHeight: 0
-            )
-        }
-        let inset = Self.horizontalTextInset * scale
-        let headerTotalHeight = Self.headerTotalHeight * scale
-        let baseBottomInset = Self.baseBottomInset * scale
-        let bodyFont = NSFont.systemFont(ofSize: 13.5 * scale, weight: .regular)
-        let codeFont = NSFont.monospacedSystemFont(ofSize: 13 * scale, weight: .regular)
-        let fileTextFont = NSFont.monospacedSystemFont(ofSize: 12 * scale, weight: .regular)
-        let paragraphStyle = NSMutableParagraphStyle()
-        paragraphStyle.lineSpacing = 3.5 * scale
-
-        func trimmed(_ value: String?) -> String {
-            (value ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-
-        let bodyText = trimmed(input.measuredText)
-        let isCode = input.presentation == .code && !input.showsDiff
-        let naturalTextWidth: CGFloat
-        if bodyText.isEmpty {
-            naturalTextWidth = 0
-        } else {
-            let rect = (bodyText as NSString).boundingRect(
-                with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: isCode ? codeFont : bodyFont, .paragraphStyle: paragraphStyle]
-            )
-            // A point of slack so SwiftUI's own line breaking never wraps the measured line.
-            naturalTextWidth = ceil(rect.width) + 2 * inset + 1
-        }
-
-        let titleText = trimmed(input.title)
-        let naturalHeaderWidth: CGFloat
-        if titleText.isEmpty {
-            naturalHeaderWidth = PopupMetrics.aiCardMinWidth * scale
-        } else {
-            let titleFont = NSFont.systemFont(ofSize: 13 * scale, weight: .semibold)
-            let rect = (titleText as NSString).boundingRect(
-                with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin],
-                attributes: [.font: titleFont]
-            )
-            // Padding, back button, icon, gaps, and min spacer.
-            let baseChrome: CGFloat = (28 + 22 + 8 + 13 + 7 + 8) * scale
-            // Right controls: 74 with diff, 48 without.
-            let controlsWidth: CGFloat = ((input.hasDiff && !input.hasFile && !input.isTypedVisualResult) ? 74 : 48) * scale
-            naturalHeaderWidth = ceil(rect.width) + baseChrome + controlsWidth
-        }
-
-        let fileText = trimmed(input.previewFileText)
-        let fileTextNaturalWidth: CGFloat
-        if fileText.isEmpty {
-            fileTextNaturalWidth = 0
-        } else {
-            let rect = (fileText as NSString).boundingRect(
-                with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: fileTextFont]
-            )
-            fileTextNaturalWidth = ceil(rect.width) + 2 * inset + 1
-        }
-
-        let effectiveFileKind: FileOutputKind? = input.fileKind.map { kind in
-            if kind == .text, input.previewFileTextFailed { return .other }
-            return kind
-        }
-
-        let width: CGFloat
-        if let kind = effectiveFileKind {
-            switch kind {
-            case .image:
-                width = Self.imageCardSize(
-                    imageSize: input.previewImageSize,
-                    userSize: input.maxSize,
-                    isUserSized: input.isUserSized
-                ).width
-            case .pdf:
-                width = Self.imageCardSize(
-                    imageSize: input.previewPDFPageSize,
-                    userSize: input.maxSize,
-                    isUserSized: input.isUserSized
-                ).width
-            case .text:
-                width = Self.cardWidth(
-                    naturalTextWidth: fileTextNaturalWidth,
-                    showsFollowUp: input.showsFollowUp,
-                    isUserSized: input.isUserSized,
-                    userWidth: input.maxSize?.width,
-                    scale: scale
-                )
-            case .other:
-                if let userWidth = input.maxSize?.width {
-                    width = max(userWidth, 340 * scale)
-                } else {
-                    width = 370.0 * scale
-                }
-            }
-        } else {
-            let neededWidth = input.isUserSized ? naturalTextWidth : max(naturalTextWidth, naturalHeaderWidth)
-            width = Self.cardWidth(
-                naturalTextWidth: neededWidth,
-                showsFollowUp: input.showsFollowUp,
-                isUserSized: input.isUserSized,
-                userWidth: input.maxSize?.width,
-                scale: scale
-            )
-        }
-
-        let fileTextMeasuredHeight: CGFloat
-        if fileText.isEmpty {
-            fileTextMeasuredHeight = PopupMetrics.aiCardMinHeight * scale
-        } else {
-            let availableWidth = width - 2 * inset
-            let rect = (fileText as NSString).boundingRect(
-                with: CGSize(width: availableWidth, height: .greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: fileTextFont]
-            )
-            fileTextMeasuredHeight = ceil(rect.height) + headerTotalHeight + baseBottomInset + 16.0 * scale
-        }
-
-        let naturalContentHeight: CGFloat
-        if input.isTypedVisualResult {
-            naturalContentHeight = PopupMetrics.typedCardNaturalHeight * scale
-        } else if input.rendersMarkdown, !input.showsDiff,
-                  let measured = input.renderedBodyHeight, measured > 0 {
-            // Rendered Markdown is shorter than its source; use the measured layout height once reported.
-            naturalContentHeight = ceil(measured) + headerTotalHeight + baseBottomInset + 16.0 * scale
-        } else if bodyText.isEmpty {
-            naturalContentHeight = PopupMetrics.aiCardMinHeight * scale
-        } else {
-            let availableWidth = width - 2 * inset
-            let rect = (bodyText as NSString).boundingRect(
-                with: CGSize(width: availableWidth, height: .greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                attributes: [.font: isCode ? codeFont : bodyFont, .paragraphStyle: paragraphStyle]
-            )
-            naturalContentHeight = ceil(rect.height) + headerTotalHeight + baseBottomInset + 16.0 * scale
-        }
-
-        let maxCardHeight = input.maxSize?.height ?? (PopupMetrics.aiCardMaxHeight * scale)
-        let height: CGFloat
-        if input.isUserSized, let maxSize = input.maxSize {
-            height = maxSize.height
-        } else if let kind = effectiveFileKind {
-            switch kind {
-            case .image:
-                height = Self.imageCardSize(
-                    imageSize: input.previewImageSize,
-                    userSize: input.maxSize,
-                    isUserSized: input.isUserSized
-                ).height
-            case .pdf:
-                height = Self.imageCardSize(
-                    imageSize: input.previewPDFPageSize,
-                    userSize: input.maxSize,
-                    isUserSized: input.isUserSized
-                ).height
-            case .text:
-                height = Self.bounded(
-                    fileTextMeasuredHeight,
-                    min: PopupMetrics.aiCardMinHeight * scale,
-                    max: maxCardHeight
-                )
-            case .other:
-                height = 340.0 * scale
-            }
-        } else {
-            height = Self.bounded(
-                naturalContentHeight,
-                min: PopupMetrics.aiCardMinHeight * scale,
-                max: maxCardHeight
-            )
-        }
-
-        return ResultCardSizingMetrics(
-            width: width,
-            height: height,
-            naturalTextWidth: naturalTextWidth,
-            naturalHeaderWidth: naturalHeaderWidth,
-            fileTextNaturalWidth: fileTextNaturalWidth,
-            fileTextMeasuredHeight: fileTextMeasuredHeight,
-            naturalContentHeight: naturalContentHeight
-        )
-    }
-
-    /// On-screen PDF page size: the crop box (what `PDFView` shows), rotated into display space.
-    nonisolated static func displayPageSize(cropBox: CGSize, rotation: Int) -> CGSize {
-        rotation % 180 == 0 ? cropBox : CGSize(width: cropBox.height, height: cropBox.width)
-    }
-
-    /// Sizes an image card from its aspect ratio; a user-dragged size is honored verbatim.
-    public static func imageCardSize(
-        imageSize: CGSize?,
-        userSize: CGSize?,
-        isUserSized: Bool
-    ) -> CGSize {
-        if isUserSized, let userSize {
-            return userSize
-        }
-
-        let defaultWidth: CGFloat = 370.0
-        let defaultHeight: CGFloat = 290.0
-
-        guard let imageSize, imageSize.width > 0, imageSize.height > 0 else {
-            if let userWidth = userSize?.width {
-                return CGSize(width: max(userWidth, 340.0), height: defaultHeight)
-            }
-            return CGSize(width: defaultWidth, height: defaultHeight)
-        }
-
-        let w = imageSize.width
-        let h = imageSize.height
-
-        if w <= 160 && h <= 160 {
-            let smallWidth: CGFloat = userSize?.width != nil ? max(userSize!.width, 320.0) : 320.0
-            return CGSize(width: smallWidth, height: 240.0)
-        }
-
-        let ratio = w / h
-        let maxAllowedWidth: CGFloat = userSize?.width != nil ? max(userSize!.width, 460.0) : 460.0
-        let maxAllowedHeight: CGFloat = userSize?.height != nil ? max(userSize!.height, 380.0) : 380.0
-
-        let targetWidth: CGFloat
-        let targetHeight: CGFloat
-
-        if ratio < 0.85 {
-            targetHeight = min(380.0, maxAllowedHeight)
-            let neededImageWidth = (targetHeight - 142.0) * ratio
-            let idealWidth = neededImageWidth + 2 * horizontalTextInset + 32.0
-            targetWidth = bounded(idealWidth, min: 320.0, max: 370.0)
-        } else if ratio > 1.35 {
-            let baseHeight: CGFloat = ratio > 2.0 ? 250.0 : 275.0
-            targetHeight = min(baseHeight, maxAllowedHeight)
-            let neededImageWidth = (targetHeight - 142.0) * ratio
-            let idealWidth = neededImageWidth + 2 * horizontalTextInset + 24.0
-            targetWidth = bounded(idealWidth, min: 370.0, max: maxAllowedWidth)
-        } else {
-            targetWidth = bounded(350.0, min: 340.0, max: maxAllowedWidth)
-            targetHeight = bounded(330.0, min: 290.0, max: maxAllowedHeight)
-        }
-
-        return CGSize(width: ceil(targetWidth), height: ceil(targetHeight))
-    }
-
-    /// Width the text needs, clamped to the min and max; a user-sized card is exactly the dragged width.
-    private var dynamicCardWidth: CGFloat {
-        currentSizingMetrics.width
-    }
-
-    static func bounded(_ value: CGFloat, min minimum: CGFloat, max maximum: CGFloat) -> CGFloat {
-        min(max(value, minimum), max(maximum, minimum))
-    }
-
-    private static let headerTopPadding: CGFloat = 8.0
-    private static let headerTotalHeight: CGFloat = 44.0
-    private static let baseBottomInset: CGFloat = 46.0
-    private static let followUpFieldHeight: CGFloat = 28.0
-
-    private var headerTotalHeight: CGFloat { Self.headerTotalHeight * scale }
-    private var baseBottomInset: CGFloat { Self.baseBottomInset * scale }
-    private var followUpFieldHeight: CGFloat { Self.followUpFieldHeight * scale }
-
-    /// Height the text needs, clamped to the min and max (the body scrolls past max); user-sized is verbatim.
-    private var dynamicCardHeight: CGFloat {
-        currentSizingMetrics.height
     }
 
     private func effectiveFileKind(_ file: FileOutputPayload) -> FileOutputKind {
-        if file.kind == .text, previewFileTextFailed { return .other }
+        if file.kind == .text, filePreview.textFailed { return .other }
         return file.kind
     }
 
@@ -1106,50 +663,50 @@ public struct ResultCardView: View {
     // MARK: - Body
 
     @ViewBuilder
-    private var cardContent: some View {
+    private func cardContent(metrics: ResultCardSizingMetrics) -> some View {
         ZStack {
-            cardBody
+            cardBody(metrics: metrics)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             VStack(spacing: 0) {
-                header
+                header(metrics: metrics)
                 Spacer(minLength: 0)
-                footer
+                footer(metrics: metrics)
             }
         }
-        .frame(height: dynamicCardHeight)
+        .frame(height: metrics.height)
     }
 
     @ViewBuilder
-    private var cardBody: some View {
+    private func cardBody(metrics: ResultCardSizingMetrics) -> some View {
         if let file = payload.file {
             // Native scrolling previews sit outside the outer ScrollView (nested scrollers make
             // wheel input ambiguous). Text needs the outer scroll; an image scales to fit.
             if embedsScrollablePreview(file) {
-                filePreviewContent(file)
+                filePreviewContent(file, metrics: metrics)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.top, headerTotalHeight)
-                    .padding(.bottom, Self.baseBottomInset)
+                    .padding(.top, metrics.headerTotalHeight)
+                    .padding(.bottom, metrics.bottomInset)
             } else {
-                cardScrollView {
-                    filePreviewContent(file)
+                cardScrollView(metrics: metrics) {
+                    filePreviewContent(file, metrics: metrics)
                         .frame(maxWidth: .infinity)
                 }
             }
         } else if let color = payload.color {
-            colorPreviewContent(color)
+            colorPreviewContent(color, metrics: metrics)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, headerTotalHeight)
-                .padding(.bottom, Self.baseBottomInset)
+                .padding(.top, metrics.headerTotalHeight)
+                .padding(.bottom, metrics.bottomInset)
         } else {
-            cardScrollView {
+            cardScrollView(metrics: metrics) {
                 bodyText
                     .font(.system(size: 13.5 * scale, weight: .regular))
                     .lineSpacing(3.5 * scale)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .textSelection(.enabled)
-                    .padding(.horizontal, horizontalTextInset)
+                    .padding(.horizontal, metrics.horizontalTextInset)
                     .padding(.vertical, 8 * scale)
                     .draggable(payload.text)
                     .environment(\.layoutDirection, bodyTextDirection)
@@ -1158,46 +715,37 @@ public struct ResultCardView: View {
     }
 
     private var bodyTextDirection: LayoutDirection {
-        if showsDiff, hasDiff { return .leftToRight }
-        switch payload.presentation {
-        case .code, .diff:
-            return .leftToRight
-        case .markdown:
-            return ResultTextDirection.layoutDirection(forMarkdown: payload.text)
-        case .plain:
-            return ResultTextDirection.layoutDirection(for: payload.text)
-        case nil:
-            if rendersMarkdown {
-                return ResultTextDirection.layoutDirection(forMarkdown: payload.text)
-            }
-            return ResultTextDirection.layoutDirection(for: payload.text)
-        }
+        if diffModel.showsDiff, diffModel.hasDiff { return .leftToRight }
+        return cachedTextDirection
     }
 
-    private func cardScrollView<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    private func cardScrollView<Content: View>(
+        metrics: ResultCardSizingMetrics,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         ScrollView {
             content()
         }
         .scrollContentBackground(.hidden)
-        .contentMargins(.top, headerTotalHeight, for: .scrollContent)
-        .contentMargins(.bottom, Self.baseBottomInset, for: .scrollContent)
-        .contentMargins(.top, headerTotalHeight, for: .scrollIndicators)
-        .contentMargins(.bottom, Self.baseBottomInset, for: .scrollIndicators)
+        .contentMargins(.top, metrics.headerTotalHeight, for: .scrollContent)
+        .contentMargins(.bottom, metrics.bottomInset, for: .scrollContent)
+        .contentMargins(.top, metrics.headerTotalHeight, for: .scrollIndicators)
+        .contentMargins(.bottom, metrics.bottomInset, for: .scrollIndicators)
         .popupVerticalDissolve(
-            topHeight: headerTotalHeight + 4 * scale,
-            bottomHeight: Self.baseBottomInset + 4 * scale
+            topHeight: metrics.headerTotalHeight + 4 * scale,
+            bottomHeight: metrics.bottomInset + 4 * scale
         )
     }
 
     @ViewBuilder
     private var bodyText: some View {
-        if showsDiff, hasDiff {
-            Text(diffAttributedText)
+        if diffModel.showsDiff, diffModel.hasDiff {
+            Text(diffModel.attributedText(colorScheme: colorScheme))
         } else if payload.presentation == .code {
             ResultCodeBody(text: payload.text)
                 .foregroundColor(payload.isError ? Color.red : Color.primary)
         } else if rendersMarkdown {
-            ResultMarkdownBody(text: payload.text)
+            ResultMarkdownBody(text: payload.text, layoutDirection: bodyTextDirection)
                 .fixedSize(horizontal: false, vertical: true)
                 .background(
                     GeometryReader { proxy in
@@ -1231,7 +779,7 @@ public struct ResultCardView: View {
 
     /// A typed color: one bounded swatch plus its canonical hex. Copy/Save are explicit card actions;
     /// the swatch grows with the card while the hex keeps its fixed type size.
-    private func colorPreviewContent(_ color: InlineColor) -> some View {
+    private func colorPreviewContent(_ color: InlineColor, metrics: ResultCardSizingMetrics) -> some View {
         GeometryReader { proxy in
             let swatch = Self.colorSwatchSize(for: proxy.size, scale: scale)
             VStack(spacing: PopupMetrics.colorPreviewSpacing * scale) {
@@ -1243,20 +791,13 @@ public struct ResultCardView: View {
                     .textSelection(.enabled)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, horizontalTextInset)
+            .padding(.horizontal, metrics.horizontalTextInset)
             .padding(.vertical, PopupMetrics.colorPreviewPadding * scale)
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .clipped()
         .accessibilityElement(children: .combine)
         .accessibilityLabel(color.hex)
-    }
-
-    /// Largest swatch that still leaves the fixed-size hex room inside the body.
-    static func colorSwatchSize(for available: CGSize, scale: CGFloat = 1.0) -> CGFloat {
-        let height = available.height - (PopupMetrics.colorHexLineHeight + PopupMetrics.colorPreviewSpacing + 2 * PopupMetrics.colorPreviewPadding) * scale
-        let width = available.width - 2 * horizontalTextInset * scale
-        return max(PopupMetrics.colorSwatchMinSize * scale, min(width, height))
     }
 
     // MARK: - Footer
@@ -1269,10 +810,8 @@ public struct ResultCardView: View {
         Self.isTyping(text: followUp)
     }
 
-    static let followUpMaxWidthCollapsed: CGFloat = 160.0
-
-    private var footer: some View {
-        HStack(spacing: 8) {
+    private func footer(metrics: ResultCardSizingMetrics) -> some View {
+        HStack(spacing: 8 * scale) {
             if showsFollowUp {
                 followUpField
                     .frame(maxWidth: isTypingFollowUp ? .infinity : Self.followUpMaxWidthCollapsed, alignment: .leading)
@@ -1293,11 +832,11 @@ public struct ResultCardView: View {
         }
         .animation(PopupMetrics.springOrImmediate(response: 0.28, dampingFraction: 0.82), value: isTypingFollowUp)
         .animation(.easeInOut(duration: 0.15), value: showsResultButtons)
-        .padding(.leading, 14)
+        .padding(.leading, 14 * scale)
         // Compact trailing inset; the resize grip only occupies the bottom-right corner.
-        .padding(.trailing, 10)
-        .padding(.bottom, 6)
-        .frame(height: Self.baseBottomInset)
+        .padding(.trailing, 10 * scale)
+        .padding(.bottom, 6 * scale)
+        .frame(height: metrics.bottomInset)
     }
 
     private var showsResultButtons: Bool {
@@ -1342,10 +881,12 @@ public struct ResultCardView: View {
         let strokeColor = colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
         return HStack(spacing: 6 * scale) {
             if payload.isStreaming {
-                ProgressView()
-                    .controlSize(.small)
-                    .scaleEffect(0.6 * scale)
-                    .frame(width: 14 * scale, height: 14 * scale)
+                PopupSpinnerView(
+                    size: 12 * scale,
+                    color: PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.65),
+                    lineWidth: max(1, 1.2 * scale)
+                )
+                .frame(width: 14 * scale, height: 14 * scale)
             } else if !isTypingFollowUp {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 11 * scale, weight: .bold))
@@ -1388,7 +929,7 @@ public struct ResultCardView: View {
         }
         .padding(.leading, (isTypingFollowUp ? 10 : 8) * scale)
         .padding(.trailing, (isTypingFollowUp ? 6 : 8) * scale)
-        .frame(height: followUpFieldHeight)
+        .frame(height: ResultCardSizingEngine.followUpFieldHeight * scale)
         .background(
             shape
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
@@ -1451,118 +992,79 @@ public struct ResultCardView: View {
     }
 
     private var dismissButton: some View {
-        ResultCardHoverButton(
-            style: .footer,
+        PopupActionPillButton(
+            title: String(localized: "Dismiss"),
             effectiveTheme: effectiveTheme,
-            colorScheme: colorScheme,
+            scale: scale,
             help: String(localized: "Dismiss the error (⎋)"),
             action: { onDismiss() }
-        ) { _ in
-            Text(String(localized: "Dismiss"))
-                .font(.system(size: 11.5 * scale, weight: .medium))
-                .lineLimit(1)
-                .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.85))
-                .padding(.horizontal, 10 * scale)
-                .padding(.vertical, 6 * scale)
-        }
+        )
     }
 
-    @ViewBuilder
     private var fileButtons: some View {
         HStack(spacing: 4) {
-            ResultCardHoverButton(
-                style: .footer,
+            PopupActionPillButton(
+                title: String(localized: "Copy"),
+                shortcut: "⌘C",
                 effectiveTheme: effectiveTheme,
-                colorScheme: colorScheme,
+                scale: scale,
                 help: String(localized: "Copy the file to the clipboard and close (⌘C)"),
                 accessibilityLabel: String(localized: "Copy file and close"),
                 action: { onCopy() }
-            ) { _ in
-                HStack(spacing: 4 * scale) {
-                    Text(String(localized: "Copy"))
-                        .font(.system(size: 11.5 * scale, weight: .medium))
-                    Text("⌘C")
-                        .font(.system(size: 11 * scale, weight: .semibold, design: .rounded))
-                        .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
-                }
-                .lineLimit(1)
-                .fixedSize()
-                .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.85))
-                .padding(.horizontal, 10 * scale)
-                .padding(.vertical, 6 * scale)
-            }
+            )
 
-            ResultCardHoverButton(
-                style: .footer,
+            PopupActionPillButton(
+                title: String(localized: "Save"),
+                shortcut: "⏎",
+                isPrimary: true,
                 effectiveTheme: effectiveTheme,
-                colorScheme: colorScheme,
-                tint: .accentColor,
+                scale: scale,
                 help: String(localized: "Save the file to your configured save location and close (⏎)"),
                 accessibilityLabel: String(localized: "Save file and close"),
                 action: { (onSave ?? onPaste)() }
-            ) { _ in
-                HStack(spacing: 4 * scale) {
-                    Text(String(localized: "Save"))
-                        .font(.system(size: 11.5 * scale, weight: .medium))
-                    Image(systemName: "return")
-                        .font(.system(size: 10 * scale, weight: .semibold, design: .rounded))
-                        .opacity(0.9)
-                }
-                .lineLimit(1)
-                .fixedSize()
-                .foregroundColor(.white)
-                .padding(.horizontal, 10 * scale)
-                .padding(.vertical, 6 * scale)
-            }
+            )
         }
     }
+
+    // MARK: - File Previews
 
     /// Renders a file result by kind; falls back to the generic icon card so a file result is never blank.
     @ViewBuilder
-    private func filePreviewContent(_ file: FileOutputPayload) -> some View {
+    private func filePreviewContent(_ file: FileOutputPayload, metrics: ResultCardSizingMetrics) -> some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            filePreviewBody(file)
+            filePreviewBody(file, metrics: metrics)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, Self.horizontalTextInset)
-        .padding(.vertical, 8)
+        .padding(.horizontal, metrics.horizontalTextInset)
+        .padding(.vertical, 8 * scale)
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .task(id: file.url) {
-            await loadFileMetadata(for: file)
+            if let loadedURL = filePreview.url, loadedURL != file.url {
+                filePreview = .initial
+            }
+            guard let loaded = await ResultCardFilePreviewLoader.load(for: file),
+                  !Task.isCancelled else { return }
+            filePreview = loaded
         }
     }
 
-    enum PDFFilePreviewState {
-        case loading
-        case failed
-        case ready(PDFDocument)
-    }
-
-    static func pdfFilePreviewState(document: PDFDocument?, loadFailed: Bool) -> PDFFilePreviewState {
-        if loadFailed { return .failed }
-        guard let document else { return .loading }
-        return .ready(document)
-    }
-
     @ViewBuilder
-    private func filePreviewBody(_ file: FileOutputPayload) -> some View {
+    private func filePreviewBody(_ file: FileOutputPayload, metrics: ResultCardSizingMetrics) -> some View {
         switch effectiveFileKind(file) {
         case .image:
-            imageFileBody(file)
+            imageFileBody(file, metrics: metrics)
                 .fileExportDrag(file.url)
         case .pdf:
-            switch Self.pdfFilePreviewState(document: previewPDFDocument, loadFailed: previewPDFLoadFailed) {
+            switch Self.pdfFilePreviewState(document: filePreview.pdfDocument, loadFailed: filePreview.pdfFailed) {
             case .failed:
                 genericFileBody(file)
                     .fileExportDrag(file.url)
             case .loading:
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, maxHeight: 100 * scale)
+                previewSpinner
             case .ready(let document):
-                framedPreviewBody {
+                framedPreviewBody(metrics: metrics) {
                     PDFPreviewView(url: file.url, document: document)
                 } caption: {
                     // Drag-out lives on the caption: a drag on the page belongs to the preview (e.g. PDF text selection).
@@ -1574,7 +1076,7 @@ public struct ResultCardView: View {
             textFileBody(file)
                 .fileExportDrag(file.url)
         case .other:
-            framedPreviewBody {
+            framedPreviewBody(metrics: metrics) {
                 QuickLookPreviewView(url: file.url)
             } caption: {
                 fileCaption(file)
@@ -1585,14 +1087,15 @@ public struct ResultCardView: View {
 
     @ViewBuilder
     private func framedPreviewBody<Preview: View, Caption: View>(
+        metrics: ResultCardSizingMetrics,
         @ViewBuilder preview: () -> Preview,
         @ViewBuilder caption: () -> Caption
     ) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 8 * scale) {
             preview()
                 .frame(maxWidth: .infinity)
                 // Yields height to the card; a floor of 140 would clip the caption at minimum size.
-                .frame(height: max(60, dynamicCardHeight - Self.headerTotalHeight - Self.baseBottomInset - 52))
+                .frame(height: max(60 * scale, metrics.height - metrics.headerTotalHeight - metrics.bottomInset - 52 * scale))
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1604,12 +1107,12 @@ public struct ResultCardView: View {
     }
 
     @ViewBuilder
-    private func imageFileBody(_ file: FileOutputPayload) -> some View {
-        if previewImage != nil || !hasAttemptedImageLoad {
-            if let nsImage = previewImage {
-                VStack(spacing: 8) {
-                    let maxAllowedH = max(80, dynamicCardHeight - Self.headerTotalHeight - Self.baseBottomInset - 32)
-                    let maxAllowedW = max(100, dynamicCardWidth - 2 * Self.horizontalTextInset)
+    private func imageFileBody(_ file: FileOutputPayload, metrics: ResultCardSizingMetrics) -> some View {
+        if filePreview.image != nil || !filePreview.hasAttemptedLoad {
+            if let nsImage = filePreview.image {
+                VStack(spacing: 8 * scale) {
+                    let maxAllowedH = max(80 * scale, metrics.height - metrics.headerTotalHeight - metrics.bottomInset - 32 * scale)
+                    let maxAllowedW = max(100 * scale, metrics.width - 2 * metrics.horizontalTextInset)
                     let isSmall = nsImage.size.width <= 160 && nsImage.size.height <= 160
 
                     if isSmall {
@@ -1649,13 +1152,20 @@ public struct ResultCardView: View {
                 }
                 .frame(maxWidth: .infinity)
             } else {
-                ProgressView()
-                    .controlSize(.small)
-                    .frame(maxWidth: .infinity, maxHeight: 100)
+                previewSpinner
             }
         } else {
             genericFileBody(file)
         }
+    }
+
+    private var previewSpinner: some View {
+        PopupSpinnerView(
+            size: 16 * scale,
+            color: PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.65),
+            lineWidth: max(1, 1.5 * scale)
+        )
+        .frame(maxWidth: .infinity, maxHeight: 100 * scale)
     }
 
     private func fileCaption(_ file: FileOutputPayload) -> some View {
@@ -1666,10 +1176,10 @@ public struct ResultCardView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
 
-            if !fileMetadataSize.isEmpty {
+            if !filePreview.sizeText.isEmpty {
                 Text("•")
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.35))
-                Text(fileMetadataSize)
+                Text(filePreview.sizeText)
                     .font(.system(size: 11 * scale, weight: .regular))
                     .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.65))
             }
@@ -1678,7 +1188,7 @@ public struct ResultCardView: View {
 
     @ViewBuilder
     private func textFileBody(_ file: FileOutputPayload) -> some View {
-        if let text = previewFileText {
+        if let text = filePreview.text {
             let direction = ResultTextDirection.layoutDirection(for: text)
             VStack(alignment: .leading, spacing: 6 * scale) {
                 Text(text)
@@ -1689,25 +1199,23 @@ public struct ResultCardView: View {
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .environment(\.layoutDirection, direction)
 
-                if previewFileTruncated {
+                if filePreview.textTruncated {
                     Text(String(localized: "Preview truncated"))
                         .font(.system(size: 10.5 * scale, weight: .medium))
                         .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
                 }
             }
-        } else if previewFileTextFailed {
+        } else if filePreview.textFailed {
             genericFileBody(file)
         } else {
-            ProgressView()
-                .controlSize(.small)
-                .frame(maxWidth: .infinity, maxHeight: 100 * scale)
+            previewSpinner
         }
     }
 
     @ViewBuilder
     private func genericFileBody(_ file: FileOutputPayload) -> some View {
         VStack(spacing: 10 * scale) {
-            if let icon = fileIconImage {
+            if let icon = filePreview.icon {
                 Image(nsImage: icon)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -1723,18 +1231,18 @@ public struct ResultCardView: View {
                     .truncationMode(.middle)
 
                 HStack(spacing: 5 * scale) {
-                    if !fileMetadataType.isEmpty {
-                        Text(fileMetadataType)
+                    if !filePreview.typeText.isEmpty {
+                        Text(filePreview.typeText)
                             .font(.system(size: 11 * scale, weight: .regular))
                             .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.65))
                     }
 
-                    if !fileMetadataSize.isEmpty {
-                        if !fileMetadataType.isEmpty {
+                    if !filePreview.sizeText.isEmpty {
+                        if !filePreview.typeText.isEmpty {
                             Text("•")
                                 .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.35))
                         }
-                        Text(fileMetadataSize)
+                        Text(filePreview.sizeText)
                             .font(.system(size: 11 * scale, weight: .regular))
                             .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.65))
                     }
@@ -1763,78 +1271,6 @@ public struct ResultCardView: View {
         .frame(maxWidth: .infinity)
     }
 
-    /// Loads file preview data and metadata without blocking the result-card UI.
-    private func loadFileMetadata(for file: FileOutputPayload) async {
-        let url = file.url
-        let kind = file.kind
-        let metadata = await Task.detached(priority: .userInitiated) { () -> FilePreviewMetadata in
-            var result = FilePreviewMetadata()
-
-            if kind == .image {
-                result.image = ResultCardImagePreview.loadPreviewImage(at: url)
-            }
-
-            if kind == .pdf {
-                if let document = PDFDocument(url: url), let page = document.page(at: 0) {
-                    result.pdfDocument = document
-                    result.pageSize = Self.displayPageSize(
-                        cropBox: page.bounds(for: .cropBox).size,
-                        rotation: page.rotation
-                    )
-                } else {
-                    result.pdfFailed = true
-                }
-            }
-
-            if kind == .text {
-                let cap = 100_000
-                if let handle = try? FileHandle(forReadingFrom: url) {
-                    var data = (try? handle.read(upToCount: cap + 1)) ?? Data()
-                    try? handle.close()
-                    if data.count > cap {
-                        data = data.prefix(cap)
-                        result.textTruncated = true
-                    }
-                    if let decoded = String(data: data, encoding: .utf8) {
-                        result.text = decoded
-                    } else {
-                        result.textFailed = true
-                    }
-                } else {
-                    result.textFailed = true
-                }
-            }
-
-            result.icon = NSWorkspace.shared.icon(forFile: url.path)
-
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-               let size = attrs[.size] as? Int64 {
-                result.sizeText = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
-            }
-
-            if let type = try? url.resourceValues(forKeys: [.contentTypeKey]).contentType {
-                result.typeText = type.localizedDescription ?? type.preferredFilenameExtension?.uppercased() ?? "File"
-            } else {
-                let ext = url.pathExtension.uppercased()
-                result.typeText = ext.isEmpty ? "File" : "\(ext) File"
-            }
-
-            return result
-        }.value
-
-        self.previewImage = metadata.image
-        self.previewPDFPageSize = metadata.pageSize
-        self.previewPDFDocument = metadata.pdfDocument
-        self.previewPDFLoadFailed = metadata.pdfFailed
-        self.previewFileText = metadata.text
-        self.previewFileTextFailed = metadata.textFailed
-        self.previewFileTruncated = metadata.textTruncated
-        self.fileIconImage = metadata.icon
-        self.fileMetadataSize = metadata.sizeText
-        self.fileMetadataType = metadata.typeText
-        self.hasAttemptedImageLoad = true
-    }
-
     private var isCopyPrimary: Bool {
         canPaste == false
     }
@@ -1842,112 +1278,57 @@ public struct ResultCardView: View {
     /// Color card actions are explicit requests: Copy the canonical hex, or save it as a text file.
     private var colorButtons: some View {
         HStack(spacing: 4) {
-            ResultCardHoverButton(
-                style: .footer,
+            PopupActionPillButton(
+                title: String(localized: "Copy"),
+                shortcut: "⏎",
+                isPrimary: true,
                 effectiveTheme: effectiveTheme,
-                colorScheme: colorScheme,
-                tint: .accentColor,
+                scale: scale,
                 help: String(localized: "Copy"),
                 accessibilityLabel: String(localized: "Copy"),
                 action: { onCopy() }
-            ) { _ in
-                HStack(spacing: 4 * scale) {
-                    Text(String(localized: "Copy"))
-                        .font(.system(size: 11.5 * scale, weight: .semibold))
-                    Image(systemName: "return")
-                        .font(.system(size: 10 * scale, weight: .semibold, design: .rounded))
-                        .opacity(0.9)
-                }
-                .lineLimit(1)
-                .fixedSize()
-                .foregroundColor(.white)
-                .padding(.horizontal, 10 * scale)
-                .padding(.vertical, 6 * scale)
-            }
+            )
 
             if let onSave {
-                ResultCardHoverButton(
-                    style: .footer,
+                PopupActionPillButton(
+                    title: String(localized: "Save"),
+                    shortcut: "⌘S",
                     effectiveTheme: effectiveTheme,
-                    colorScheme: colorScheme,
+                    scale: scale,
                     help: String(localized: "Save"),
                     accessibilityLabel: String(localized: "Save"),
                     action: { onSave() }
-                ) { _ in
-                    HStack(spacing: 4 * scale) {
-                        Text(String(localized: "Save"))
-                            .font(.system(size: 11.5 * scale, weight: .medium))
-                        Text("⌘S")
-                            .font(.system(size: 11 * scale, weight: .semibold, design: .rounded))
-                            .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
-                    }
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.85))
-                    .padding(.horizontal, 10 * scale)
-                    .padding(.vertical, 6 * scale)
-                }
+                )
             }
         }
     }
 
     /// Copy / Paste — the answers that consume the result. Absent on an error card, which only
     /// offers Close.
-    @ViewBuilder
     private var resultButtons: some View {
         HStack(spacing: 4) {
-            ResultCardHoverButton(
-                style: .footer,
+            PopupActionPillButton(
+                title: String(localized: "Copy"),
+                shortcut: isCopyPrimary ? "⏎" : "⌘C",
+                isPrimary: isCopyPrimary,
                 effectiveTheme: effectiveTheme,
-                colorScheme: colorScheme,
-                tint: isCopyPrimary ? .accentColor : nil,
+                scale: scale,
                 help: isCopyPrimary ? String(localized: "Copy the response to the clipboard and close (⏎)") : String(localized: "Copy the response to the clipboard and close (⌘C)"),
                 accessibilityLabel: String(localized: "Copy response and close"),
                 action: { onCopy() }
-            ) { _ in
-                HStack(spacing: 4 * scale) {
-                    Text(String(localized: "Copy"))
-                        .font(.system(size: 11.5 * scale, weight: isCopyPrimary ? .semibold : .medium))
-                    if isCopyPrimary {
-                        Image(systemName: "return")
-                            .font(.system(size: 10 * scale, weight: .semibold, design: .rounded))
-                            .opacity(0.9)
-                    } else {
-                        Text("⌘C")
-                            .font(.system(size: 11 * scale, weight: .semibold, design: .rounded))
-                            .foregroundColor(PopupThemeModel.restSecondary(for: effectiveTheme))
-                    }
-                }
-                .lineLimit(1)
-                .fixedSize()
-                .foregroundColor(isCopyPrimary ? .white : PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.85))
-                .padding(.horizontal, 10 * scale)
-                .padding(.vertical, 6 * scale)
-            }
+            )
 
             if canPaste != false {
-                ResultCardHoverButton(
-                    style: .footer,
+                PopupActionPillButton(
+                    title: String(localized: "Paste"),
+                    shortcut: "⏎",
+                    isPrimary: true,
                     effectiveTheme: effectiveTheme,
-                    colorScheme: colorScheme,
-                    tint: .accentColor,
+                    scale: scale,
                     help: String(localized: "Paste the response over the selection (⏎)"),
                     accessibilityLabel: String(localized: "Paste response over selection"),
                     action: { onPaste() }
-                ) { _ in
-                    HStack(spacing: 4 * scale) {
-                        Text(String(localized: "Paste"))
-                            .font(.system(size: 11.5 * scale, weight: .semibold))
-                        Image(systemName: "return")
-                            .font(.system(size: 10 * scale, weight: .semibold, design: .rounded))
-                            .opacity(0.9)
-                    }
-                    .lineLimit(1)
-                    .fixedSize()
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 10 * scale)
-                    .padding(.vertical, 6 * scale)
-                }
+                )
             }
         }
     }
@@ -1998,8 +1379,6 @@ struct ResultCardKeyCatcher: NSViewRepresentable {
 
 private extension View {
     func fileExportDrag(_ url: URL) -> some View {
-        self
-            .draggable(url)
-            .onDrag { NSItemProvider(contentsOf: url) ?? NSItemProvider() }
+        draggable(url)
     }
 }

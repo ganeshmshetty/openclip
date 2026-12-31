@@ -17,13 +17,19 @@ import OpenSelection
 public class PopupWindowController {
     var panel: PopupPanel?
     // Re-shows keep the AI session but invalidate pending Space recovery from an earlier presentation.
-    private(set) var presentationAttemptID = UUID()
+    private let spaceRecovery = PanelSpaceRecovery<PopupPanel>(
+        label: "popup",
+        maxAttempts: PopupWindowController.maxSpaceRecoveryAttempts,
+        delay: .milliseconds(150)
+    )
+    var presentationAttemptID: UUID { spaceRecovery.ensurePresentation() }
     private var didAttemptSpaceRecovery = false
     private var spaceRecoveryAttempts = 0
+    private var spaceRecoveryCheckTask: Task<Void, Never>?
     private static let maxSpaceRecoveryAttempts = 2
     private var globalEventMonitor: Any?
     private var localEventMonitor: Any?
-    private var currentContext: SelectionContext?
+    var currentContext: SelectionContext?
     public var sourceAppBundleID: String? { currentContext?.sourceApp.bundleID }
     var currentActionContext: ActionContext?
     private var cardAbove = false
@@ -44,39 +50,26 @@ public class PopupWindowController {
     /// Session start time. `workspaceDidActivateApp` ignores activations within ~300 ms, when a clipboard manager's queued activation can arrive.
     var sessionShowTime: TimeInterval = 0
 
-    private var hoveredAction: (any Action)?
+    var hoveredAction: (any Action)?
     /// Stable ID of the hovered main-bar control (action ID, `"bar.search"`, or `"bar.chevron.*"`).
     private(set) var hoveredBarTargetID: String?
     /// Left-to-right visual slot index of the hovered main-bar control, matching `ActiveSubGroupState.parentIndex`.
-    private var hoveredBarSlotIndex: Int?
+    var hoveredBarSlotIndex: Int?
     /// Latest rendered button frames keyed by target in `popupHoverSpace`, reported by `PopupView`.
     private(set) var barHoverFrames: [PopupHoverTarget: CGRect] = [:]
     /// Latest page index rendered by `PopupView` so double-tap and chevron clicks stay in sync.
     private(set) var lastVisibleMainBarPage: Int = 0
     /// Screen-space cursor location frozen on the last keyboard action so resize/page-shift relayout under a stationary pointer doesn't hijack focus.
-    private var keyboardPointerFreezeOrigin: CGPoint? = nil
-    private var commandHintsDelayTask: Task<Void, Never>?
+    var keyboardPointerFreezeOrigin: CGPoint? = nil
+    var commandHintsDelayTask: Task<Void, Never>?
     var commandHintsDelayNanoseconds: UInt64 = 180_000_000
 
     /// Last two pointer samples for sub-bar menu-aim. `previous` is the sample before `latest`.
-    private var latestPointerLocation: CGPoint?
-    private var previousPointerLocation: CGPoint?
-    private var lastPointerMoveTime: TimeInterval?
-    private var pendingGroupAim: PendingGroupAim?
-    private var groupAimRestTask: Task<Void, Never>?
-
-    /// Pending aim toward an immediate neighbor. Committing switches to an adjacent group or,
-    /// for a normal action, dismisses the open row.
-    private struct PendingGroupAim {
-        let groupID: String
-        let commit: @MainActor () -> Void
-    }
-
-    private struct AimSegment {
-        var previous: CGPoint?
-        var current: CGPoint
-        var isNewMovement: Bool
-    }
+    var latestPointerLocation: CGPoint?
+    var previousPointerLocation: CGPoint?
+    var lastPointerMoveTime: TimeInterval?
+    var pendingGroupAim: PendingGroupAim?
+    var groupAimRestTask: Task<Void, Never>?
 
     private var isMenuTracking = false
 
@@ -84,31 +77,71 @@ public class PopupWindowController {
     private var isRightClickInProgress = false
 
     /// Click intent of the latest bar/palette action (left vs right/⇧). Snapshotted into a `DeliveryContext` when the action performs.
-    private var pendingClickIntent: ActionResultDelivery.ClickIntent = .primary
+    var pendingClickIntent: ActionResultDelivery.ClickIntent = .primary
 
-    /// Declared delivery of the latest bar/palette action. Set just before it runs; consumed once by the next `deliverResult`.
-    var pendingDelivery: ActionDelivery? = nil
+    /// Metadata of the latest bar/palette action. Set just before it runs; consumed once by the next `deliverResult`.
+    var pendingAction: PendingActionMetadata? = nil
 
-    /// Latest action's title for the card header. Same lifecycle as `pendingDelivery`.
-    var pendingActionTitle: String? = nil
+    var pendingDelivery: ActionDelivery? {
+        get { pendingAction?.delivery }
+        set { updatePendingAction { $0.delivery = newValue } }
+    }
+    var pendingActionTitle: String? {
+        get { pendingAction?.title }
+        set { updatePendingAction { $0.title = newValue } }
+    }
+    var pendingActionRecommendedResult: ActionResultDeliveryMode? {
+        get { pendingAction?.recommendedResult }
+        set { updatePendingAction { $0.recommendedResult = newValue } }
+    }
+    var pendingActionOutputKind: ActionOutputKind? {
+        get { pendingAction?.outputKind }
+        set { updatePendingAction { $0.outputKind = newValue } }
+    }
 
-    /// Latest action's display icon for the card header. Same lifecycle as `pendingActionTitle`.
-    var pendingActionIcon: ActionIcon? = nil
-
-    /// Latest action's ID for delivery preference resolution. Same lifecycle as `pendingActionTitle`.
-    var pendingActionID: String? = nil
-
-    /// Latest action's recommended result. Same lifecycle as `pendingActionTitle`.
-    var pendingActionRecommendedResult: ActionResultDeliveryMode? = nil
-
-    /// Latest action's output kind. Same lifecycle as `pendingActionTitle`.
-    var pendingActionOutputKind: ActionOutputKind? = nil
-
-    /// Latest action's card format. Same lifecycle as `pendingActionTitle`.
-    var pendingActionPresentation: ResultPresentation? = nil
+    private func updatePendingAction(_ mutate: (inout PendingActionMetadata) -> Void) {
+        var meta = pendingAction ?? PendingActionMetadata()
+        mutate(&meta)
+        pendingAction = meta.isEmpty ? nil : meta
+    }
 
     /// Delivery context snapshotted before an action performs. Kept across hide() so async actions deliver with it.
     var inFlightDeliveryContext: DeliveryContext? = nil
+
+    /// Settable in `init` so the effect-delivery tests can inject a recording handler.
+    var resultHandler: ActionResultHandler
+
+    /// The card a follow-up refines, kept so cancel or failure can restore it. Non-nil only while in flight.
+    var refiningPrevious: ResultCardPayload?
+
+    /// Session history handed to follow-ups as labelled context.
+    internal private(set) var cardConversation: AIConversation? {
+        didSet { if cardConversation == nil { redoSteps = [] } }
+    }
+
+    /// Results undone with the version switcher, newest last; a new follow-up discards them.
+    var redoSteps: [AIConversation.Step] = []
+
+    internal private(set) var lastDeliveryStatus: SelectionTriggerStatus?
+
+    func setCardConversation(_ conversation: AIConversation?) {
+        cardConversation = conversation
+    }
+
+    func setLastDeliveryStatus(_ status: SelectionTriggerStatus?) {
+        lastDeliveryStatus = status
+    }
+
+    func setHoveredBarState(action: (any Action)?, targetID: String?, slotIndex: Int?) {
+        hoveredAction = action
+        hoveredBarTargetID = targetID
+        hoveredBarSlotIndex = slotIndex
+    }
+
+    func setBarNavigationContext(frames: [PopupHoverTarget: CGRect], visiblePage: Int) {
+        barHoverFrames = frames
+        lastVisibleMainBarPage = visiblePage
+    }
 
     /// Frontmost-app provider; injectable for app-switching tests.
     var frontmostApplicationProvider: @MainActor () -> NSRunningApplication? = {
@@ -122,7 +155,7 @@ public class PopupWindowController {
 
     /// Resolves a live non-self `NSRunningApplication` from a recorded `TargetApp`, verifying its
     /// bundle identifier so a reused PID after process exit cannot redirect delivery to another app.
-    private static func liveSourceApplication(for sourceApp: TargetApp) -> NSRunningApplication? {
+    static func liveSourceApplication(for sourceApp: TargetApp) -> NSRunningApplication? {
         guard let pid = sourceApp.pid,
               pid > 0,
               let app = NSRunningApplication(processIdentifier: pid),
@@ -137,7 +170,7 @@ public class PopupWindowController {
     }
 
     /// Paste-support probe; injectable for tests.
-    private let pasteProbe: PasteAvailabilityProbing
+    let pasteProbe: PasteAvailabilityProbing
 
     /// Focused-element editability probe for sessions that start without a selection; injectable for tests.
     private let editabilityProbe: @MainActor () async -> Bool?
@@ -145,8 +178,8 @@ public class PopupWindowController {
     /// Capabilities from the last shown session. A completion paste delivered after `hide()` still
     /// knows where the session pointed; liveness is rechecked at delivery. The session ID keeps a
     /// late editability probe from leaking into a later session.
-    private var lastCapabilities: TargetCapabilities = .unknown
-    private var lastCapabilitiesSession: UUID?
+    var lastCapabilities: TargetCapabilities = .unknown
+    var lastCapabilitiesSession: UUID?
 
     /// Toast surface for statuses and the paste→copy notice. Independent of the panel, so it shows after hide().
     let toastController: ToastPanelController
@@ -163,29 +196,29 @@ public class PopupWindowController {
     public let tooltipController: TooltipPanelController
 
     /// The resolved active actions for the current session, used for sub-action resolution.
-    private var currentActions: [any Action]? = nil
+    var currentActions: [any Action]? = nil
     /// Search catalog computed/reused once per presentation, shared by the bar and palette.
     private var currentSearchCatalog: [any Action]? = nil
 
     /// Last on-screen popup frame (screen coords), kept after hide() so toasts stay where the popup was.
     var lastPopupFrame: NSRect?
     /// Horizontal pointer coordinate captured on mouse-triggered actions so toasts align with the clicked button.
-    private var lastToastFocusX: CGFloat?
+    var lastToastFocusX: CGFloat?
     var pointerLocationProvider: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
 
     /// Settings store for the per-click result-delivery preference.
-    private let settingsStore: SettingsStore
+    let settingsStore: SettingsStore
 
     /// Session token for AI streaming, bumped by hide() and show(for:). Chunks from an abandoned stream are dropped on mismatch.
     public private(set) var aiSessionID = UUID()
 
     /// Live AI stream for the session, cancelled directly by hide() rather than via SwiftUI teardown, which can race AppKit's hide().
     var activeStreamingTask: Task<Void, Never>?
-    private var activeAIPresetID: String?
+    var activeAIPresetID: String?
 
     /// Active loading action task reference so clicking the loading toast can cancel in-flight execution.
     var activeLoadingTask: Task<Void, Never>?
-    private var activeLoadingID: UUID?
+    var activeLoadingID: UUID?
 
     /// Suppresses distance-based auto-dismiss during the onboarding sandbox.
     public var isOnboardingVisible: Bool = false
@@ -204,7 +237,7 @@ public class PopupWindowController {
     private var activePaginationClaim: ActivePaginationClaim?
 
     /// True while a detached interactive surface is open (`ActionResult.suspendsScrollDismissal`). Cleared when the session ends.
-    private var isScrollDismissalSuspended = false
+    var isScrollDismissalSuspended = false
     private var distanceDismissGraceUntil: TimeInterval?
 
     public init(resultHandler: ActionResultHandler = DefaultActionResultHandler(),
@@ -307,10 +340,11 @@ public class PopupWindowController {
 
     func show(for context: SelectionContext, pasteAvailable: Bool?, preservingSessionID: UUID?, streamingTask: Task<Void, Never>?, initialMode: PopupMode = .actions, prewarm: PopupPrewarmHandoff? = nil) {
         ActionSound.prepareIfEnabled()
-        presentationAttemptID = UUID()
+        let attemptID = spaceRecovery.beginPresentation()
+        spaceRecoveryCheckTask?.cancel()
+        spaceRecoveryCheckTask = nil
         didAttemptSpaceRecovery = false
         spaceRecoveryAttempts = 0
-        let attemptID = presentationAttemptID
         let evaluator = InlineResultEvaluator.shared
         let aiSession: UUID
         if let preservingSessionID {
@@ -436,114 +470,111 @@ public class PopupWindowController {
         }
 
         let rootView = PopupView(
-            settingsStore: settingsStore,
-            actions: activeActions,
-            allActions: activeActions,
-            context: actionContext,
-            searchCatalog: searchCatalog,
-            screenWidth: screenBounds.width,
-            initialAICardAboveBar: cardAbove,
-            modeStore: modeStore,
-            sessionID: aiSession,
-            registerStreamingTask: { [weak self] task in
-                self?.activeStreamingTask = task
-            },
-            onEnterSearch: { [weak self] frame in self?.enterSearch(buttonLocalFrame: frame) },
-            onExitSearch: { [weak self] in self?.exitSearch() },
-            onExitContent: { [weak self] in self?.exitContent() },
-            onDismissContent: { [weak self] in self?.hide() },
-            onCardDrag: { [weak self] phase in self?.handleCardDrag(phase) },
-            onResize: { [weak self] edge, phase in self?.handleResize(edge, phase: phase) },
-            onPinCard: { [weak self] in self?.pinCard() },
-            onCardEffect: { [weak self] result in
-                self?.performCardEffect(result)
-            },
-            onResult: { [weak self] result in
-                self?.deliverResult(result)
-            },
-            onContentSizeChange: { [weak self] size in
-                self?.resizePanel(to: size)
-                self?.keepPanelOnScreen()
-                self?.updateToastPlacement()
-            },
-            onAIStateChange: { [weak self] active, _ in
-                self?.setAIProcessing(active, session: aiSession)
-            },
-            onAIResult: { [weak self] text, isError, title, isStreaming in
-                self?.showResultCard(text: text, isError: isError, title: title, isStreaming: isStreaming, session: aiSession)
-            },
-            onRequestSubBarToggle: { [weak self] action, index, frame in
-                self?.handleSubBarToggle(for: action, index: index, frame: frame)
-            },
-            onRequestSubBarDwell: { [weak self] action, index, frame in
-                self?.handleSubBarDwell(for: action, index: index, frame: frame)
-            },
-            onCancelSubBarDwell: { [weak self] in
-                self?.handleCancelSubBarDwell()
-            },
-            onHoveredActionChanged: { [weak self] action, targetID, slotIndex in
-                self?.updateHoveredAction(action, targetID: targetID, slotIndex: slotIndex)
-            },
-            onBarNavigationContextChanged: { [weak self] layout, frames, visiblePage in
-                self?.updateBarNavigationContext(layout: layout, frames: frames, visiblePage: visiblePage)
-            },
-            onPointerSelectedTarget: { [weak self] target, currentPage in
-                self?.syncKeyboardSelectionFromPointer(target: target, currentPage: currentPage)
-            },
-            onEnteredScopedSearch: { [weak self] action, frame in
-                self?.enterScopedSearch(for: action, buttonLocalFrame: frame)
-            },
-            onPaginationAnchor: { [weak self] anchor in
-                self?.panel?.horizontalAnchor = anchor
-            },
-            onActionPerformed: { [weak self] actionID in
-                self?.recordActionPerformed(actionID)
-            },
-            onWillPerformAction: { [weak self] action, clickIntent in
-                guard let self, let context = self.currentActionContext,
-                      self.canPerformAction(action, in: context) else { return false }
-                self.pendingDelivery = action.delivery
-                self.pendingActionTitle = action.title
-                self.pendingActionIcon = action.displayIcon(using: ActionCustomizationManager.shared)
-                self.pendingActionID = action.id
-                self.pendingActionRecommendedResult = action.chrome.recommendedResult
-                self.pendingActionOutputKind = action.chrome.outputKind
-                self.pendingActionPresentation = action.chrome.presentation
-                self.inFlightDeliveryContext = self.deliverySnapshot(for: action, clickIntent: clickIntent)
-                self.captureToastFocusXIfPointerTriggered()
-                return true
-            },
-            onRunLoadingAction: { [weak self] action, clickIntent in
-                guard let self, let context = self.currentActionContext else { return }
-                self.runLoadingAction(action, with: context, isSecondaryClick: clickIntent == .secondary)
-            },
-            onRunAI: { [weak self] actionID in
-                guard let self, let preset = AIServiceManager.shared.preset(forActionID: actionID) else { return }
-                let prompt = AIServiceManager.shared.promptForPreset(preset)
-                self.runAIPreset(prompt: prompt, title: preset.title, presetID: preset.id)
-            },
-            onRunAIPrompt: { [weak self] instruction, replace, includeContext in
-                self?.runAIPrompt(instruction, replace: replace, includeContext: includeContext)
-            },
-            onSaveAIPrompt: { [weak self] instruction, replace in
-                self?.saveAndRunAIPrompt(instruction, replace: replace)
-            },
-            onFollowUp: { [weak self] instruction in
-                self?.runFollowUp(instruction)
-            },
-            onCancelFollowUp: { [weak self] in
-                self?.cancelFollowUp()
-            },
-            onStepVersion: { [weak self] delta in
-                self?.stepVersion(delta)
-            },
-            onClickIntent: { [weak self] in self?.pendingClickIntent ?? .primary },
-            onShowTooltip: { [weak self] text, localFrame, theme, isDark in
-                self?.presentTooltip(text: text, localFrame: localFrame, effectiveTheme: theme, isDark: isDark)
-            },
-            onHideTooltip: { [weak self] in
-                self?.tooltipController.hide()
-            }
+            configuration: PopupViewConfiguration(
+                settingsStore: settingsStore,
+                actions: activeActions,
+                allActions: activeActions,
+                context: actionContext,
+                searchCatalog: searchCatalog,
+                screenWidth: screenBounds.width,
+                initialAICardAboveBar: cardAbove,
+                modeStore: modeStore,
+                sessionID: aiSession,
+                actionCallbacks: .init(
+                    onResult: { [weak self] result in
+                        self?.deliverResult(result)
+                    },
+                    onActionPerformed: { [weak self] actionID in
+                        self?.recordActionPerformed(actionID)
+                    },
+                    onWillPerformAction: { [weak self] action, clickIntent in
+                        self?.prepareWillPerformAction(action, clickIntent: clickIntent) ?? false
+                    },
+                    onRunLoadingAction: { [weak self] action, clickIntent in
+                        guard let self, let context = self.currentActionContext else { return }
+                        self.runLoadingAction(action, with: context, isSecondaryClick: clickIntent == .secondary)
+                    },
+                    onRunAI: { [weak self] actionID in
+                        guard let self, let preset = AIServiceManager.shared.preset(forActionID: actionID) else { return }
+                        let prompt = AIServiceManager.shared.promptForPreset(preset)
+                        self.runAIPreset(prompt: prompt, title: preset.title, presetID: preset.id)
+                    },
+                    onRunAIPrompt: { [weak self] instruction, replace, includeContext in
+                        self?.runAIPrompt(instruction, replace: replace, includeContext: includeContext)
+                    },
+                    onSaveAIPrompt: { [weak self] instruction, replace in
+                        self?.saveAndRunAIPrompt(instruction, replace: replace)
+                    },
+                    onClickIntent: { [weak self] in self?.pendingClickIntent ?? .primary }
+                ),
+                contentCallbacks: .init(
+                    onContentSizeChange: { [weak self] size in
+                        self?.resizePanel(to: size)
+                        self?.keepPanelOnScreen()
+                        self?.updateToastPlacement()
+                    },
+                    onEnterSearch: { [weak self] frame in self?.enterSearch(buttonLocalFrame: frame) },
+                    onExitSearch: { [weak self] in self?.exitSearch() },
+                    onEnteredScopedSearch: { [weak self] action, frame in
+                        self?.enterScopedSearch(for: action, buttonLocalFrame: frame)
+                    },
+                    onExitContent: { [weak self] in self?.exitContent() },
+                    onDismissContent: { [weak self] in self?.hide() },
+                    onCardDrag: { [weak self] phase in self?.handleCardDrag(phase) },
+                    onResize: { [weak self] edge, phase in self?.handleResize(edge, phase: phase) },
+                    onPinCard: { [weak self] in self?.pinCard() },
+                    onCardEffect: { [weak self] result in
+                        self?.performCardEffect(result)
+                    },
+                    onAIStateChange: { [weak self] active, _ in
+                        self?.setAIProcessing(active, session: aiSession)
+                    },
+                    onAIResult: { [weak self] text, isError, title, isStreaming in
+                        self?.showResultCard(text: text, isError: isError, title: title, isStreaming: isStreaming, session: aiSession)
+                    },
+                    registerStreamingTask: { [weak self] task in
+                        self?.activeStreamingTask = task
+                    },
+                    onFollowUp: { [weak self] instruction in
+                        self?.runFollowUp(instruction)
+                    },
+                    onCancelFollowUp: { [weak self] in
+                        self?.cancelFollowUp()
+                    },
+                    onStepVersion: { [weak self] delta in
+                        self?.stepVersion(delta)
+                    }
+                ),
+                interactionCallbacks: .init(
+                    onRequestSubBarToggle: { [weak self] action, index, frame in
+                        self?.handleSubBarToggle(for: action, index: index, frame: frame)
+                    },
+                    onRequestSubBarDwell: { [weak self] action, index, frame in
+                        self?.handleSubBarDwell(for: action, index: index, frame: frame)
+                    },
+                    onCancelSubBarDwell: { [weak self] in
+                        self?.handleCancelSubBarDwell()
+                    },
+                    onHoveredActionChanged: { [weak self] action, targetID, slotIndex in
+                        self?.updateHoveredAction(action, targetID: targetID, slotIndex: slotIndex)
+                    },
+                    onBarNavigationContextChanged: { [weak self] layout, frames, visiblePage in
+                        self?.updateBarNavigationContext(layout: layout, frames: frames, visiblePage: visiblePage)
+                    },
+                    onPointerSelectedTarget: { [weak self] target, currentPage in
+                        self?.syncKeyboardSelectionFromPointer(target: target, currentPage: currentPage)
+                    },
+                    onPaginationAnchor: { [weak self] anchor in
+                        self?.panel?.horizontalAnchor = anchor
+                    },
+                    onShowTooltip: { [weak self] text, localFrame, theme, isDark in
+                        self?.presentTooltip(text: text, localFrame: localFrame, effectiveTheme: theme, isDark: isDark)
+                    },
+                    onHideTooltip: { [weak self] in
+                        self?.tooltipController.hide()
+                    }
+                )
+            )
         )
         syncPanelAppearance(panel)
         let hosting = PopupPanel.ContentView(rootView: rootView)
@@ -575,12 +606,12 @@ public class PopupWindowController {
         // step afterwards; without it the panel must stay interactive so clicks still land.
         updatePopupHover(at: NSEvent.mouseLocation)
         // Bounded snapshots catch delayed AppKit hiding/Space changes without polling. A fullscreen
-        // transition can settle after the first check, so keep checking through the second window.
-        Task { @MainActor [weak self] in
+        // transition can settle after the first check, so keep checking through the 150/450/600ms windows.
+        spaceRecoveryCheckTask = Task { @MainActor [weak self] in
             let delays: [UInt64] = [150_000_000, 450_000_000, 600_000_000]
             for (index, delay) in delays.enumerated() {
                 try? await Task.sleep(nanoseconds: delay)
-                guard let self, self.presentationAttemptID == attemptID, self.currentContext != nil else { return }
+                guard !Task.isCancelled, let self, self.presentationAttemptID == attemptID, self.currentContext != nil else { return }
                 if let panel = self.panel, !Self.needsSpaceRecovery(panel) {
                     if self.didAttemptSpaceRecovery {
                         self.logPresentation("space-recovery-verified")
@@ -616,42 +647,60 @@ public class PopupWindowController {
               spaceRecoveryAttempts < Self.maxSpaceRecoveryAttempts,
               let context = currentContext, let panel,
               Self.needsSpaceRecovery(panel),
-              (!panel.isKeyWindow || modeStore.keyboardNavigation.isActive),
               modeStore.mode == .actions,
               let sourcePID = context.sourceApp.pid,
               frontmostPID == sourcePID else { return false }
-        didAttemptSpaceRecovery = true
-        spaceRecoveryAttempts += 1
-        logPresentation("space-recovery-start")
-        // Reordering the same window failed in live traces; keep the hosting view but give WindowServer a new window identity.
-        let wasKey = panel.isKeyWindow
-        let frame = panel.frame
-        let content = panel.contentView
-        let replacement = makePanel()
-        replacement.heightCap = panel.heightCap
-        replacement.appearance = panel.appearance
-        replacement.ignoresMouseEvents = panel.ignoresMouseEvents
-        replacement.allowsKey = panel.allowsKey
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: panel)
-        // Swap `self.panel` before ordering out so `windowDidResignKey(_:)` ignores the retired window.
-        self.panel = replacement
-        panel.orderOut(nil)
-        panel.contentView = nil
-        replacement.contentView = content
-        replacement.setFrame(frame, display: false)
-        replacement.pinBottomEdgeOnResize = panel.pinBottomEdgeOnResize
-        replacement.releasesBottomPinAfterGrowth = panel.releasesBottomPinAfterGrowth
-        replacement.horizontalAnchor = panel.horizontalAnchor
-        NotificationCenter.default.addObserver(self, selector: #selector(panelOcclusionDidChange(_:)),
-            name: NSWindow.didChangeOcclusionStateNotification, object: replacement)
-        if wasKey {
-            replacement.makeKeyAndOrderFront(nil)
-        } else {
-            replacement.orderFront(nil)
+
+        let configureReplacement: (PopupPanel, PopupPanel) -> Void = { oldPanel, replacement in
+            self.didAttemptSpaceRecovery = true
+            self.spaceRecoveryAttempts += 1
+            self.logPresentation("space-recovery-start")
+            replacement.heightCap = oldPanel.heightCap
+            replacement.ignoresMouseEvents = oldPanel.ignoresMouseEvents
+            replacement.allowsKey = oldPanel.allowsKey
+            replacement.pinBottomEdgeOnResize = oldPanel.pinBottomEdgeOnResize
+            replacement.releasesBottomPinAfterGrowth = oldPanel.releasesBottomPinAfterGrowth
+            replacement.horizontalAnchor = oldPanel.horizontalAnchor
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: oldPanel)
+            // Swap `self.panel` before ordering out so `windowDidResignKey(_:)` ignores the retired window.
+            self.panel = replacement
+            NotificationCenter.default.addObserver(self, selector: #selector(self.panelOcclusionDidChange(_:)),
+                name: NSWindow.didChangeOcclusionStateNotification, object: replacement)
         }
-        lastPopupFrame = replacement.frame
-        logPresentation("space-recovery-recreated")
-        return true
+
+        if panel.isKeyWindow {
+            // PanelSpaceRecovery skips key windows; double-tap keyboard-nav bars are already key
+            // and must preserve key focus across the replacement.
+            guard modeStore.keyboardNavigation.isActive else { return false }
+            let frame = panel.frame
+            let content = panel.contentView
+            let replacement = makePanel()
+            replacement.appearance = panel.appearance
+            configureReplacement(panel, replacement)
+            panel.orderOut(nil)
+            panel.contentView = nil
+            replacement.contentView = content
+            replacement.setFrame(frame, display: false)
+            replacement.makeKeyAndOrderFront(nil)
+            lastPopupFrame = replacement.frame
+            logPresentation("space-recovery-recreated")
+            return true
+        }
+
+        let recovered = spaceRecovery.recoverIfNeeded(
+            for: attemptID,
+            currentPanel: panel,
+            isShowing: true,
+            makePanel: makePanel,
+            prepareReplacement: configureReplacement,
+            assignPanel: { self.panel = $0 },
+            orderFront: { $0.orderFront(nil) }
+        )
+        if recovered {
+            lastPopupFrame = self.panel?.frame
+            logPresentation("space-recovery-recreated")
+        }
+        return recovered
     }
 
     /// A presentation is healthy only while its panel is on screen and on the active Space. AppKit
@@ -689,7 +738,9 @@ public class PopupWindowController {
 
     /// Starts a session without creating AppKit window monitors or ordering windows on screen.
     func startTestSession(for context: SelectionContext, pasteAvailable: Bool? = nil, initialMode: PopupMode = .actions) {
-        presentationAttemptID = UUID()
+        let attemptID = spaceRecovery.beginPresentation()
+        spaceRecoveryCheckTask?.cancel()
+        spaceRecoveryCheckTask = nil
         didAttemptSpaceRecovery = false
         spaceRecoveryAttempts = 0
         isMenuTracking = false
@@ -702,7 +753,7 @@ public class PopupWindowController {
         let actionContext = ActionContext(selection: selectionContext, modifiers: [])
         currentActionContext = actionContext
         lastCapabilities = actionContext.capabilities
-        lastCapabilitiesSession = presentationAttemptID
+        lastCapabilitiesSession = attemptID
         modeStore.mode = initialMode
         modeStore.isCardPinned = false
         hasUserMovedCard = false
@@ -734,7 +785,7 @@ public class PopupWindowController {
     }
 
     /// Makes the panel key (a scoped exception to the never-key rule) without activating OpenClip, so the source app stays active.
-    private func enterKeyMode() {
+    func enterKeyMode() {
         guard let panel else { return }
         captureFrontmostAppIfNeeded()
         panel.allowsKey = true
@@ -816,7 +867,7 @@ public class PopupWindowController {
             + 2 * PopupMetrics.popupShadowInset
     }
 
-    private var currentPopupScale: CGFloat {
+    var currentPopupScale: CGFloat {
         PopupMetrics.scaleMultiplier(for: settingsStore.get(SettingKey.popupScale))
     }
 
@@ -839,17 +890,8 @@ public class PopupWindowController {
 
     private func focusSearchField() {
         guard let panel, panel.isVisible, modeStore.mode == .search else { return }
-        guard let field = findTextInput(in: panel.contentView) else { return }
+        guard let field = panel.contentView?.firstDescendant(ofType: NSView.self, where: { $0 is NSTextView || $0 is NSTextField }) else { return }
         panel.makeFirstResponder(field)
-    }
-
-    private func findTextInput(in view: NSView?) -> NSView? {
-        guard let view else { return nil }
-        if view is NSTextView || view is NSTextField { return view }
-        for subview in view.subviews {
-            if let found = findTextInput(in: subview) { return found }
-        }
-        return nil
     }
 
     /// Leaves search mode for the actions bar. Hides only if the session opened directly in search. The bottom-edge pin stays
@@ -1166,7 +1208,7 @@ public class PopupWindowController {
         exitKeyMode()
     }
 
-    private func recordActionPerformed(_ actionID: String) {
+    func recordActionPerformed(_ actionID: String) {
         ActionUsageStore.shared.record(actionID)
     }
 
@@ -1180,16 +1222,6 @@ public class PopupWindowController {
         hoveredAction = action
         hoveredBarTargetID = resolvedTargetID
         hoveredBarSlotIndex = slotIndex
-    }
-
-    /// Runs an explicit card button (Paste/Copy) with no delivery context. Dismissing results hide the popup first, so exitKeyMode() reactivates the target app.
-    private func performCardEffect(_ result: ActionResult) {
-        if result.dismissesPopup {
-            hide()
-            handleActionResult(result, delivery: nil)
-        } else {
-            _ = handleEffect(result, delivery: nil)
-        }
     }
 
     // MARK: - Panel Resize
@@ -1257,7 +1289,9 @@ public class PopupWindowController {
     }
 
     public func hide(reason: String = #function, callerLine: Int = #line) {
-        presentationAttemptID = UUID()
+        _ = spaceRecovery.beginPresentation()
+        spaceRecoveryCheckTask?.cancel()
+        spaceRecoveryCheckTask = nil
         logPresentation("hide reason=\(reason) callerLine=\(callerLine)")
         // End the AI session first: cancel the stream and invalidate its token so in-flight chunks are dropped.
         activeStreamingTask?.cancel()
@@ -1291,13 +1325,7 @@ public class PopupWindowController {
         modeStore.completionToggleRequest = nil
         // Clear click intent so a stale intent or declared delivery can't leak into the next session.
         pendingClickIntent = .primary
-        pendingDelivery = nil
-        pendingActionTitle = nil
-        pendingActionIcon = nil
-        pendingActionID = nil
-        pendingActionRecommendedResult = nil
-        pendingActionOutputKind = nil
-        pendingActionPresentation = nil
+        pendingAction = nil
         accumulatedScrollDelta = 0
         resetPaginationGesture()
         isScrollDismissalSuspended = false
@@ -1426,17 +1454,8 @@ public class PopupWindowController {
             return activateKeyboardDigit(row, isSecondaryClick: NSEvent.modifierFlags.contains(.shift))
         }
         guard modeStore.mode == .search, let panel,
-              let catcher = Self.findCommandDigitCatcher(in: panel.contentView) else { return false }
+              let catcher = panel.contentView?.firstDescendant(ofType: CommandDigitCatcher.CatcherView.self) else { return false }
         return catcher.run(row: row)
-    }
-
-    private static func findCommandDigitCatcher(in view: NSView?) -> CommandDigitCatcher.CatcherView? {
-        guard let view else { return nil }
-        if let catcher = view as? CommandDigitCatcher.CatcherView { return catcher }
-        for subview in view.subviews {
-            if let found = findCommandDigitCatcher(in: subview) { return found }
-        }
-        return nil
     }
 
     func handleEvent(_ event: NSEvent) {
@@ -1917,40 +1936,6 @@ public class PopupWindowController {
         updateSubBarHover(at: cursorLoc, toggleClickThrough: false)
         trackPointerForGroupAim(at: cursorLoc)
     }
-
-    private func freezePointerHoverForKeyboardNavigation() {
-        keyboardPointerFreezeOrigin = NSEvent.mouseLocation
-        PopupHoverState.shared.location = nil
-        SubBarHoverState.shared.location = nil
-    }
-
-    private func shouldIgnoreStationaryPointerDuringKeyboardNav(_ cursorLoc: CGPoint) -> Bool {
-        guard modeStore.keyboardNavigation.isActive, let origin = keyboardPointerFreezeOrigin else {
-            return false
-        }
-        if hypot(cursorLoc.x - origin.x, cursorLoc.y - origin.y) < 2.0 {
-            return true
-        }
-        keyboardPointerFreezeOrigin = nil
-        return false
-    }
-
-    private func handleCancelSubBarDwell() {
-        clearPendingGroupAim()
-        if let targetID = hoveredBarTargetID, let currentIndex = hoveredBarSlotIndex,
-           subBarController.isImmediateNeighbor(actionIndex: currentIndex) {
-            // Pointer is over an immediate neighbor: cancel dwell without starting grace. A normal
-            // neighbor (including non-action bar controls like the search button) gets the same
-            // 200 ms aim window as an adjacent group, but expires to dismissal.
-            subBarController.cancelDwell(startGrace: false)
-            subBarController.cancelGrace()
-            if hoveredAction?.opensSubActions != true {
-                beginNeighborDismissAim(for: targetID)
-            }
-            return
-        }
-        subBarController.cancelDwell()
-    }
     
     @objc private func appDidDeactivate() {
         // A right-click resigns active before rightMouseUp; skip hide() so the right-click completes. Modal cards survive focus changes.
@@ -1994,22 +1979,10 @@ public class PopupWindowController {
         hide()
     }
 
-    // MARK: - Sub-Bar Presentation
-
-    private func convertHoverFrameToScreen(_ hoverFrame: CGRect) -> NSRect {
-        guard let panel, let contentView = panel.contentView else { return .zero }
-        let viewRect = NSRect(x: hoverFrame.minX, y: hoverFrame.minY, width: hoverFrame.width, height: hoverFrame.height)
-        let windowRect = contentView.convert(viewRect, to: nil)
-        return panel.convertToScreen(windowRect)
-    }
-
     // MARK: - Tooltip Presentation
 
     /// Presents a bar button's hover tooltip in the screen-space window, avoiding the expanded sub-bar so it flips above or below the bar.
     private func presentTooltip(text: String, localFrame: CGRect, effectiveTheme: String, isDark: Bool) {
-        guard let panel, panel.isVisible else { return }
-        let targetScreenFrame = convertHoverFrameToScreen(localFrame)
-        guard !targetScreenFrame.isEmpty else { return }
         var avoidanceRects: [CGRect] = []
         if toastController.isShowing, toastController.currentPlacement != .overlay {
             avoidanceRects.append(toastController.panelFrame)
@@ -2017,183 +1990,20 @@ public class PopupWindowController {
         if subBarController.isShowing {
             avoidanceRects.append(subBarController.panelFrame)
         }
-        tooltipController.show(
+        PopupTooltipCoordinator.present(
             text: text,
-            targetScreenFrame: targetScreenFrame,
+            localFrame: localFrame,
+            in: panel,
+            tooltipController: tooltipController,
             avoidanceRects: avoidanceRects,
             effectiveTheme: effectiveTheme,
-            isDark: isDark,
-            maxWidth: panel.frame.width - 32
+            isDark: isDark
         )
     }
 
-    private func handleSubBarToggle(for action: any Action, index: Int, frame: CGRect) {
-        if subBarController.isShowing, subBarController.activeState?.groupID == action.id {
-            subBarController.hide()
-            modeStore.isSubBarActive = false
-            modeStore.activeSubGroupID = nil
-            return
-        }
-        // Click and hover feel the same: both open transiently with immediate-neighbor tolerance
-        showSubBar(for: action, index: index, frame: frame, isPinned: false)
-    }
+    // MARK: - Sub-Bar Presentation
 
-    private func handleSubBarDwell(for action: any Action, index: Int, frame: CGRect) {
-        // An adjacent group must not replace the open row while the pointer is only
-        // crossing it on the way in (#194). The triangle decides; other groups still switch now.
-        if subBarController.isShowing,
-           subBarController.activeState?.groupID != action.id,
-           subBarController.isImmediateNeighbor(actionIndex: index) {
-            beginAdjacentGroupAim(for: action, index: index, frame: frame)
-            return
-        }
-        clearPendingGroupAim()
-        subBarController.startDwell { [weak self] in
-            guard let self else { return }
-            self.showSubBar(for: action, index: index, frame: frame, isPinned: false)
-        }
-    }
-
-    private func beginAdjacentGroupAim(for action: any Action, index: Int, frame: CGRect) {
-        clearPendingGroupAim()
-        pendingGroupAim = PendingGroupAim(groupID: action.id) { [weak self] in
-            self?.showSubBar(for: action, index: index, frame: frame, isPinned: false)
-        }
-        let location = NSEvent.mouseLocation
-        let now = ProcessInfo.processInfo.systemUptime
-        let segment = aimSegment(for: location)
-        notePointer(at: location, now: now)
-        lastPointerMoveTime = now
-        evaluateGroupAim(segment: segment, at: location, now: now)
-    }
-
-    private func beginNeighborDismissAimIfNeeded(for targetID: String) {
-        guard pendingGroupAim?.groupID != targetID else { return }
-        beginNeighborDismissAim(for: targetID)
-    }
-
-    /// A non-group neighbor shares the adjacent-group aim window; its commit is dismissal instead
-    /// of switching to another row.
-    private func beginNeighborDismissAim(for targetID: String) {
-        clearPendingGroupAim()
-        pendingGroupAim = PendingGroupAim(groupID: targetID) { [weak self] in
-            self?.subBarController.hide()
-        }
-        let location = NSEvent.mouseLocation
-        let now = ProcessInfo.processInfo.systemUptime
-        let segment = aimSegment(for: location)
-        notePointer(at: location, now: now)
-        lastPointerMoveTime = now
-        evaluateGroupAim(segment: segment, at: location, now: now)
-    }
-
-    private func trackPointerForGroupAim(at location: CGPoint) {
-        let now = ProcessInfo.processInfo.systemUptime
-        let segment = aimSegment(for: location)
-        notePointer(at: location, now: now)
-        guard pendingGroupAim != nil else { return }
-        evaluateGroupAim(segment: segment, at: location, now: now)
-    }
-
-    private func evaluateGroupAim(segment: AimSegment, at location: CGPoint, now: TimeInterval) {
-        guard let pending = pendingGroupAim, subBarController.isShowing, !subBarController.isPinned else {
-            clearPendingGroupAim()
-            return
-        }
-        guard hoveredBarTargetID == pending.groupID else {
-            clearPendingGroupAim()
-            return
-        }
-        // The panel's shadow ring overlaps the main bar, so the triangle uses the visible row.
-        let rect = subBarController.panelFrame.insetBy(
-            dx: PopupMetrics.popupShadowInset,
-            dy: PopupMetrics.popupShadowInset
-        )
-        let rested = segment.isNewMovement ? 0 : pointerRestDuration(at: location, now: now)
-        let decision = SubBarAim.decision(
-            previous: segment.previous,
-            current: segment.current,
-            subBarRect: rect,
-            rested: rested
-        )
-        switch decision {
-        case .switchToHovered:
-            // Leaving the triangle lets the existing 200 ms countdown run without resetting on further away-movement.
-            subBarController.cancelGrace()
-            if groupAimRestTask == nil {
-                armGroupAimRest(for: pending.groupID)
-            }
-        case .keepMovingToward:
-            subBarController.cancelGrace()
-            if segment.isNewMovement || groupAimRestTask == nil {
-                armGroupAimRest(for: pending.groupID)
-            }
-        case .keepResting:
-            subBarController.cancelGrace()
-            if groupAimRestTask == nil {
-                armGroupAimRest(for: pending.groupID)
-            }
-        }
-    }
-
-    private func aimSegment(for location: CGPoint) -> AimSegment {
-        guard let latest = latestPointerLocation else {
-            return AimSegment(previous: nil, current: location, isNewMovement: false)
-        }
-        if hypot(location.x - latest.x, location.y - latest.y) < SubBarAim.movementEpsilon {
-            return AimSegment(previous: previousPointerLocation, current: latest, isNewMovement: false)
-        }
-        return AimSegment(previous: latest, current: location, isNewMovement: true)
-    }
-
-    private func notePointer(at location: CGPoint, now: TimeInterval) {
-        guard let latest = latestPointerLocation else {
-            latestPointerLocation = location
-            lastPointerMoveTime = now
-            return
-        }
-        guard hypot(location.x - latest.x, location.y - latest.y) >= SubBarAim.movementEpsilon else { return }
-        previousPointerLocation = latest
-        latestPointerLocation = location
-        lastPointerMoveTime = now
-    }
-
-    private func pointerRestDuration(at location: CGPoint, now: TimeInterval) -> TimeInterval {
-        guard let latest = latestPointerLocation,
-              hypot(location.x - latest.x, location.y - latest.y) < SubBarAim.movementEpsilon,
-              let lastPointerMoveTime else { return 0 }
-        return max(0, now - lastPointerMoveTime)
-    }
-
-    private func armGroupAimRest(for groupID: String) {
-        groupAimRestTask?.cancel()
-        let nanos = UInt64((SubBarAim.switchDwell * 1_000_000_000).rounded())
-        groupAimRestTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: nanos)
-            guard !Task.isCancelled else { return }
-            self.groupAimRestTask = nil
-            guard let pending = self.pendingGroupAim, pending.groupID == groupID,
-                  self.hoveredBarTargetID == groupID,
-                  self.subBarController.isShowing,
-                  self.subBarController.activeState?.groupID != groupID else { return }
-            // No further mouse event arrives while the pointer is still, so the timer is the rest half of SubBarAim.
-            self.commitPendingGroupAim()
-        }
-    }
-
-    private func commitPendingGroupAim() {
-        let pending = pendingGroupAim
-        clearPendingGroupAim()
-        pending?.commit()
-    }
-
-    private func clearPendingGroupAim() {
-        pendingGroupAim = nil
-        groupAimRestTask?.cancel()
-        groupAimRestTask = nil
-    }
-
-    private func showSubBar(for action: any Action, index: Int, frame: CGRect, isPinned: Bool) {
+    func showSubBar(for action: any Action, index: Int, frame: CGRect, isPinned: Bool) {
         clearPendingGroupAim()
         guard let context = currentActionContext else { return }
         let resolver = SubActionResolver()
@@ -2206,7 +2016,7 @@ public class PopupWindowController {
             return
         }
 
-        let buttonScreenFrame = convertHoverFrameToScreen(frame)
+        let buttonScreenFrame = PopupTooltipCoordinator.screenFrame(for: frame, in: panel)
         modeStore.isSubBarActive = true
         modeStore.activeSubGroupID = action.id
 
@@ -2264,18 +2074,7 @@ public class PopupWindowController {
                 self.runLoadingAction(action, with: context, isSecondaryClick: clickIntent == .secondary)
             },
             onWillPerformAction: { [weak self] action, clickIntent in
-                guard let self, let context = self.currentActionContext,
-                      self.canPerformAction(action, in: context) else { return false }
-                self.pendingDelivery = action.delivery
-                self.pendingActionTitle = action.title
-                self.pendingActionIcon = action.displayIcon(using: ActionCustomizationManager.shared)
-                self.pendingActionID = action.id
-                self.pendingActionRecommendedResult = action.chrome.recommendedResult
-                self.pendingActionOutputKind = action.chrome.outputKind
-                self.pendingActionPresentation = action.chrome.presentation
-                self.inFlightDeliveryContext = self.deliverySnapshot(for: action, clickIntent: clickIntent)
-                self.captureToastFocusXIfPointerTriggered()
-                return true
+                self?.prepareWillPerformAction(action, clickIntent: clickIntent) ?? false
             },
             onActionPerformed: { [weak self] actionID in
                 self?.recordActionPerformed(actionID)
@@ -2295,1068 +2094,10 @@ public class PopupWindowController {
     /// Frontmost app when an in-place answer lands; pasting is only safe into the selection's app. Settable for tests.
     var frontmostBundleIDProvider: @MainActor () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
 
-    /// Runs a palette instruction on the selection (standalone if `includeContext` is false). `replace` pastes over the selection (⏎);
-    /// otherwise the answer streams into the card (⇧⏎).
-    func runAIPrompt(_ instruction: String, replace: Bool, includeContext: Bool = true) {
-        let replace = replace && currentActionContext?.selection.source != .ocr
-        let prompt = PaletteAIPrompt.instruction(from: instruction)
-        guard !prompt.isEmpty else { return }
-        let taskPrompt = includeContext
-            ? PaletteAIPrompt.askAITaskPrompt(for: prompt)
-            : PaletteAIPrompt.standaloneQuestionPrompt(for: prompt)
-        let inputText: String? = includeContext ? nil : ""
-        if replace {
-            Log.ai.notice("Running a palette AI prompt, replacing the selection")
-            runAIPromptReplacing(prompt: taskPrompt, inputText: inputText)
-        } else {
-            Log.ai.notice("Running a palette AI prompt into the result card")
-            runAIPreset(prompt: taskPrompt, title: PaletteAIPrompt.toolTitle(for: prompt), inputText: inputText)
-        }
-    }
-
-    /// Saves a palette instruction as a regular custom AI tool (reusing one with the same prompt) and runs it like `runAIPrompt`.
-    func saveAndRunAIPrompt(_ instruction: String, replace: Bool) {
-        let replace = replace && currentActionContext?.selection.source != .ocr
-        let prompt = PaletteAIPrompt.instruction(from: instruction)
-        guard !prompt.isEmpty else { return }
-        let manager = AIServiceManager.shared
-        let existing = manager.preset(matchingPrompt: prompt)
-        var preset = existing ?? manager.addCustomPreset(title: PaletteAIPrompt.toolTitle(for: prompt), prompt: prompt)
-        recordActionPerformed(AIAction(presetID: preset.id, title: preset.title).id)
-        if existing == nil {
-            Log.ai.notice("Saved a palette prompt as AI tool \(preset.id, privacy: .public)")
-        }
-
-        // A reused tool already has its name; only a newly saved one asks the model for a title.
-        let taskPrompt = existing == nil ? PaletteAIPrompt.saveToolTaskPrompt(for: prompt) : prompt
-        let onTitle: ((String) -> Void)? = existing == nil ? { cleanTitle in
-            let trimmed = cleanTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty, trimmed != preset.title else { return }
-            preset.title = trimmed
-            manager.updatePreset(preset)
-        } : nil
-
-        if replace {
-            runAIPromptReplacing(
-                prompt: taskPrompt,
-                presetID: preset.id,
-                loadingMessage: existing == nil ? String(localized: "Saved as AI tool · Replacing…") : nil,
-                onGeneratedTitle: onTitle
-            )
-        } else {
-            runAIPreset(
-                prompt: taskPrompt,
-                title: preset.title,
-                presetID: preset.id,
-                loadingMessage: existing == nil ? String(localized: "Saved as AI tool · Generating…") : nil,
-                onGeneratedTitle: onTitle
-            )
-        }
-    }
-
-    /// Runs `prompt` on the selection and pastes the answer over it, with no card. Copies instead when the target can't paste
-    /// or the frontmost app changed.
-    func runAIPromptReplacing(prompt: String, presetID: String? = nil, loadingMessage: String? = nil, inputText: String? = nil, onGeneratedTitle: ((String) -> Void)? = nil) {
-        guard let context = currentActionContext else {
-            Log.ai.error("Cannot replace with AI: currentActionContext is nil")
-            return
-        }
-        activeAIPresetID = presetID
-        activeStreamingTask?.cancel()
-        activeStreamingTask = nil
-
-        let selection = context.selection
-        let selectionText = inputText ?? selection.text
-        let anchorFrame = panel?.frame ?? lastPopupFrame
-        let targetCanPaste = PasteAvailability.effective(policy: selection.appPolicy, probe: modeStore.canPaste)
-        let sourceBundleID = selection.sourceApp.bundleID
-        let savedDelivery = deliverySnapshot()
-
-        captureToastFocusXIfPointerTriggered()
-        let focusX = lastToastFocusX
-        hide()
-        let session = aiSessionID
-        toastController.showLoading(message: loadingMessage ?? String(localized: "Replacing…"), anchorFrame: anchorFrame, placement: anchorFrame != nil ? .overlay : nil, preferredX: focusX) { [weak self] in
-            self?.cancelActiveTasks()
-        }
-
-        let task = Task { @MainActor in
-            self.modeStore.isProcessingAI = true
-            defer {
-                if !Task.isCancelled {
-                    self.activeStreamingTask = nil
-                    self.modeStore.isProcessingAI = false
-                }
-            }
-            do {
-                let provider = AIServiceManager.shared.provider(forPresetID: self.activeAIPresetID)
-                var accumulated = ""
-                var didExtractTitle = false
-                for try await chunk in provider.processStream(prompt: prompt, text: selectionText) {
-                    guard !Task.isCancelled, session == self.aiSessionID else {
-                        self.toastController.hide()
-                        return
-                    }
-                    accumulated += chunk
-                    if !didExtractTitle,
-                       let generated = AIRequestSupport.extractTitleText(accumulated), !generated.isEmpty {
-                        didExtractTitle = true
-                        onGeneratedTitle?(generated)
-                    }
-                }
-                guard !Task.isCancelled, session == self.aiSessionID else {
-                    self.toastController.hide()
-                    return
-                }
-                if !didExtractTitle,
-                   let generated = AIRequestSupport.extractTitleText(accumulated), !generated.isEmpty {
-                    didExtractTitle = true
-                    onGeneratedTitle?(generated)
-                }
-                let answer = AIRequestSupport.extractResultText(accumulated)
-                guard !answer.isEmpty else { throw AIError.invalidResponse }
-                let stillInSourceApp: Bool
-                if let sourceApp = Self.liveSourceApplication(for: selection.sourceApp),
-                   sourceApp.activationPolicy != .regular {
-                    stillInSourceApp = await self.targetActiveChecker(sourceApp)
-                } else {
-                    stillInSourceApp = sourceBundleID == nil || self.frontmostBundleIDProvider() == sourceBundleID
-                }
-                guard !Task.isCancelled, session == self.aiSessionID else {
-                    self.toastController.hide()
-                    return
-                }
-                let pastes = targetCanPaste != false && stillInSourceApp
-                self.handleActionResult(pastes ? .paste(answer) : .copy(answer), delivery: savedDelivery, suppressDeliveryToast: true)
-                let message = pastes
-                    ? String(localized: "Replaced with AI result")
-                    : (stillInSourceApp ? String(localized: "Copied AI result") : String(localized: "Copied — the app changed"))
-                self.toastController.show(StatusFeedback(message: message, style: .success, symbolName: "sparkle"), anchorFrame: anchorFrame)
-            } catch is CancellationError {
-                self.toastController.hide()
-            } catch let error as AIError where error == .cancelled {
-                self.toastController.hide()
-            } catch {
-                guard !Task.isCancelled, session == self.aiSessionID else {
-                    self.toastController.hide()
-                    return
-                }
-                Log.ai.error("Replacing with AI failed: \(error.localizedDescription)")
-                self.toastController.show(StatusFeedback(error: error), anchorFrame: anchorFrame)
-            }
-        }
-        activeStreamingTask = task
-    }
-
-    /// Runs a follow-up instruction on the card's current text. The card re-streams in place and diffs against the text it ran on.
-    func runFollowUp(_ instruction: String) {
-        guard let card = modeStore.resultCard, !card.isStreaming, !card.isError, currentActionContext != nil else { return }
-        let prompt = PaletteAIPrompt.instruction(from: instruction)
-        guard !prompt.isEmpty else { return }
-        Log.ai.notice("Running a follow-up instruction in the result card")
-        refineCard(card, prompt: prompt)
-    }
-
-    /// The card a follow-up refines, kept so cancel or failure can restore it. Non-nil only while in flight.
-    private var refiningPrevious: ResultCardPayload?
-
-    /// Session history handed to follow-ups as labelled context.
-    private(set) var cardConversation: AIConversation? {
-        didSet { if cardConversation == nil { redoSteps = [] } }
-    }
-
-    /// Results undone with the version switcher, newest last; a new follow-up discards them.
-    private var redoSteps: [AIConversation.Step] = []
-
-    /// Moves the card one result back (-1) or forward (+1) in the session. The next follow-up continues from the shown result.
-    func stepVersion(_ delta: Int) {
-        guard var conversation = cardConversation, let card = modeStore.resultCard, !card.isStreaming, !card.isError else { return }
-        if delta < 0 {
-            guard conversation.steps.count > 1 else { return }
-            redoSteps.append(conversation.steps.removeLast())
-        } else {
-            guard let step = redoSteps.popLast() else { return }
-            conversation.steps.append(step)
-        }
-        cardConversation = conversation
-        guard let shown = conversation.steps.last?.result else { return }
-        showResultCard(text: shown, isError: false, title: card.title, icon: card.icon, isStreaming: false, session: aiSessionID, originalText: card.original, overrideOriginal: true)
-    }
-
-    /// Runs a follow-up inside the card: nothing hides, and the previous answer stays dimmed until the first chunk. Esc cancels;
-    /// a failure restores the previous answer.
-    private func refineCard(_ previous: ResultCardPayload, prompt: String) {
-        activeStreamingTask?.cancel()
-        activeStreamingTask = nil
-        let session = aiSessionID
-        let sourceText = previous.text
-        let conversation = cardConversation
-            ?? AIConversation(original: previous.original ?? sourceText, steps: [])
-        refiningPrevious = previous
-        modeStore.isProcessingAI = true
-        freezeCardSizeForRefinement()
-        modeStore.resultCard = ResultCardPayload(
-            text: sourceText,
-            isError: false,
-            title: previous.title,
-            icon: nil,
-            isStreaming: true,
-            original: previous.original,
-            isRefining: true
-        )
-
-        let task = Task { @MainActor in
-            defer {
-                if !Task.isCancelled {
-                    self.activeStreamingTask = nil
-                    self.modeStore.isProcessingAI = false
-                }
-            }
-            // The card is the only render target; chunks after leaving content mode or session end are dropped.
-            @MainActor func stillRefining() -> Bool {
-                if Task.isCancelled { return false }
-                if session != self.aiSessionID { return false }
-                if self.modeStore.mode != .content { return false }
-                return self.refiningPrevious != nil
-            }
-            do {
-                let provider = AIServiceManager.shared.provider(forPresetID: self.activeAIPresetID)
-                var accumulated = ""
-                let activeTitle = previous.title
-                for try await chunk in provider.processStream(refining: conversation, instruction: prompt, currentText: sourceText) {
-                    guard stillRefining() else { return }
-                    accumulated += chunk
-                    let cleaned = AIRequestSupport.extractResultText(accumulated)
-                    if !cleaned.isEmpty {
-                        self.showResultCard(text: cleaned, isError: false, title: activeTitle, isStreaming: true, session: session, originalText: previous.original, overrideOriginal: true)
-                    }
-                }
-                guard stillRefining() else { return }
-                let finalResponse = AIRequestSupport.extractResultText(accumulated)
-                if finalResponse.isEmpty {
-                    self.restoreRefiningCard()
-                    if let anchor = self.openWindowToastAnchor {
-                        self.toastController.show(StatusFeedback(message: String(localized: "No response generated"), style: .error), anchorFrame: anchor.frame, placement: anchor.placement, avoidanceRects: anchor.avoidance, preferredX: anchor.preferredX)
-                    } else {
-                        self.toastController.show(StatusFeedback(message: String(localized: "No response generated"), style: .error))
-                    }
-                } else {
-                    self.refiningPrevious = nil
-                    self.redoSteps = []
-                    self.cardConversation = conversation.appending(instruction: prompt, result: finalResponse)
-                    self.showResultCard(text: finalResponse, isError: false, title: activeTitle, isStreaming: false, session: session, originalText: previous.original, overrideOriginal: true)
-                }
-            } catch is CancellationError {
-                // cancelFollowUp / hide already put the card back or took it down.
-            } catch let error as AIError where error == .cancelled {
-                // Same as above: cancelFollowUp / hide already restored the card.
-            } catch {
-                guard stillRefining() else { return }
-                Log.ai.error("Follow-up failed in the result card: \(error.localizedDescription)")
-                self.restoreRefiningCard()
-                if let anchor = self.openWindowToastAnchor {
-                    self.toastController.show(StatusFeedback(error: error), anchorFrame: anchor.frame, placement: anchor.placement, avoidanceRects: anchor.avoidance, preferredX: anchor.preferredX)
-                } else {
-                    self.toastController.show(StatusFeedback(error: error))
-                }
-            }
-        }
-        activeStreamingTask = task
-    }
-
-    /// Freezes the card at its current size so streaming refinements don't re-measure it per chunk. The body scrolls if needed.
-    /// A card the user already resized is left alone.
-    private func freezeCardSizeForRefinement() {
-        guard !modeStore.isSurfaceUserSized, let panel else { return }
-        let frozen = Self.cardSize(forPanelSize: panel.frame.size)
-        let scale = currentPopupScale
-        guard frozen.width >= PopupMetrics.aiCardMinWidth * scale, frozen.height >= PopupMetrics.aiCardMinHeight * scale else { return }
-        modeStore.resultCardSize = frozen
-        modeStore.isSurfaceUserSized = true
-    }
-
-    /// The card's size inside a panel frame: the panel minus the transparent shadow ring.
-    static func cardSize(forPanelSize size: CGSize) -> CGSize {
-        CGSize(width: size.width - 2 * PopupMetrics.popupShadowInset, height: size.height - 2 * PopupMetrics.popupShadowInset)
-    }
-
-    /// Puts the answer the follow-up was refining back, settled, with the field focused again.
-    private func restoreRefiningCard() {
-        guard let previous = refiningPrevious else { return }
-        refiningPrevious = nil
-        modeStore.isProcessingAI = false
-        showResultCard(text: previous.text, isError: previous.isError, title: previous.title, icon: previous.icon, isStreaming: false, session: aiSessionID, originalText: previous.original, overrideOriginal: true, canFollowUp: previous.canFollowUp)
-    }
-
-    /// Esc while a follow-up streams: stop it and keep the previous answer on screen.
-    func cancelFollowUp() {
-        guard refiningPrevious != nil else { return }
-        Log.ai.info("Follow-up cancelled in the result card")
-        activeStreamingTask?.cancel()
-        activeStreamingTask = nil
-        restoreRefiningCard()
-    }
-
-    /// Gives a settled card keyboard focus on the next run-loop turn. A @FocusState request during
-    /// the mode change is dropped on macOS, so the follow-up field (or the card's AppKit catcher)
-    /// is made first responder directly.
-    private func focusResultCard() {
-        guard let panel, panel.isVisible, modeStore.mode == .content else { return }
-        if let field = Self.findEditableTextField(in: panel.contentView) {
-            panel.makeFirstResponder(field)
-            return
-        }
-        guard let catcher = Self.findResultCardKeyCatcher(in: panel.contentView) else { return }
-        guard panel.firstResponder !== catcher else { return }
-        // Never steal focus from an editable field or a preview that owns its own keyboard input.
-        if panel.firstResponder is NSTextView || panel.firstResponder is NSTextField { return }
-        panel.makeFirstResponder(catcher)
-    }
-
-    /// The first editable text field in a view tree (the result card's follow-up field), or nil.
-    static func findEditableTextField(in view: NSView?) -> NSTextField? {
-        guard let view else { return nil }
-        if let field = view as? NSTextField, field.isEditable { return field }
-        for subview in view.subviews {
-            if let found = findEditableTextField(in: subview) { return found }
-        }
-        return nil
-    }
-
-    private static func findResultCardKeyCatcher(in view: NSView?) -> ResultCardKeyCatcher.CatcherView? {
-        guard let view else { return nil }
-        if let catcher = view as? ResultCardKeyCatcher.CatcherView { return catcher }
-        for subview in view.subviews {
-            if let found = findResultCardKeyCatcher(in: subview) { return found }
-        }
-        return nil
-    }
-
-    func runAIPreset(prompt: String, title: String, presetID: String? = nil, loadingMessage: String? = nil, inputText: String? = nil, onGeneratedTitle: ((String) -> Void)? = nil) {
-        activeAIPresetID = presetID
-        guard let context = currentActionContext else {
-            Log.ai.error("Cannot run AI preset: currentActionContext is nil")
-            return
-        }
-        activeStreamingTask?.cancel()
-        activeStreamingTask = nil
-
-        let selection = context.selection
-        let selectionText = inputText ?? selection.text
-        let originalForCard = inputText != nil ? (inputText!.isEmpty ? nil : inputText) : nil
-        let overrideOriginal = inputText != nil
-        let anchorFrame = panel?.frame ?? lastPopupFrame
-        let targetCanPaste = PasteAvailability.effective(policy: selection.appPolicy, probe: modeStore.canPaste)
-
-        captureToastFocusXIfPointerTriggered()
-        let focusX = lastToastFocusX
-        hide()
-        let session = aiSessionID
-
-        toastController.showLoading(message: loadingMessage ?? String(localized: "Generating…"), anchorFrame: anchorFrame, placement: anchorFrame != nil ? .overlay : nil, preferredX: focusX) { [weak self] in
-            self?.cancelActiveTasks()
-        }
-
-        let task = Task { @MainActor in
-            self.modeStore.isProcessingAI = true
-            defer {
-                if !Task.isCancelled {
-                    self.activeStreamingTask = nil
-                    self.modeStore.isProcessingAI = false
-                }
-            }
-
-            var hasYielded = false
-            var activeTitle = title
-            var didExtractTitle = false
-
-            do {
-                let provider = AIServiceManager.shared.provider(forPresetID: self.activeAIPresetID)
-
-                var accumulated = ""
-
-                for try await chunk in provider.processStream(prompt: prompt, text: selectionText) {
-                    guard !Task.isCancelled, session == self.aiSessionID else {
-                        self.toastController.hide()
-                        return
-                    }
-                    accumulated += chunk
-                    if !didExtractTitle,
-                       let newTitle = AIRequestSupport.extractTitleText(accumulated), !newTitle.isEmpty {
-                        didExtractTitle = true
-                        activeTitle = newTitle
-                        onGeneratedTitle?(newTitle)
-                    }
-                    let cleaned = AIRequestSupport.extractResultText(accumulated)
-                    if !cleaned.isEmpty {
-                        if !hasYielded {
-                            hasYielded = true
-                            self.toastController.hide()
-                            let canPaste = targetCanPaste
-                            guard !Task.isCancelled, session == self.aiSessionID else { return }
-                            self.show(for: selection, pasteAvailable: canPaste, preservingSessionID: session, streamingTask: self.activeStreamingTask)
-                        }
-                        self.showResultCard(text: cleaned, isError: false, title: activeTitle, isStreaming: true, session: session, originalText: originalForCard, overrideOriginal: overrideOriginal)
-                    }
-                }
-
-                guard !Task.isCancelled, session == self.aiSessionID else {
-                    self.toastController.hide()
-                    return
-                }
-                self.toastController.hide()
-                if !didExtractTitle,
-                   let newTitle = AIRequestSupport.extractTitleText(accumulated), !newTitle.isEmpty {
-                    didExtractTitle = true
-                    activeTitle = newTitle
-                    onGeneratedTitle?(newTitle)
-                }
-                let finalResponse = AIRequestSupport.extractResultText(accumulated)
-                if finalResponse.isEmpty {
-                    if !hasYielded {
-                        let canPaste = targetCanPaste
-                        guard !Task.isCancelled, session == self.aiSessionID else { return }
-                        self.show(for: selection, pasteAvailable: canPaste, preservingSessionID: session, streamingTask: self.activeStreamingTask)
-                        self.showResultCard(text: "No response generated", isError: true, title: activeTitle, isStreaming: false, session: session, originalText: originalForCard, overrideOriginal: overrideOriginal)
-                    }
-                } else {
-                    if !hasYielded {
-                        let canPaste = targetCanPaste
-                        guard !Task.isCancelled, session == self.aiSessionID else { return }
-                        self.show(for: selection, pasteAvailable: canPaste, preservingSessionID: session, streamingTask: self.activeStreamingTask)
-                    }
-                    // A fresh run starts the card's session history; refineCard extends it.
-                    self.redoSteps = []
-                    if inputText == nil {
-                        self.cardConversation = AIConversation(original: selectionText, steps: [.init(instruction: prompt, result: finalResponse)])
-                    } else {
-                        self.cardConversation = AIConversation(original: finalResponse, steps: [.init(instruction: prompt, result: finalResponse)])
-                    }
-                    self.showResultCard(text: finalResponse, isError: false, title: activeTitle, isStreaming: false, session: session, originalText: originalForCard, overrideOriginal: overrideOriginal)
-                    ActionSoundPolicy.play(owner: presetID.map { AIAction(presetID: $0, title: "").id })
-                }
-            } catch is CancellationError {
-                Log.ai.info("AI streaming cancelled")
-                self.toastController.hide()
-            } catch {
-                guard !Task.isCancelled, session == self.aiSessionID else {
-                    self.toastController.hide()
-                    return
-                }
-                self.toastController.hide()
-                Log.ai.error("AI preset execution failed: \(error.localizedDescription)")
-                if !hasYielded {
-                    let canPaste = targetCanPaste
-                    guard !Task.isCancelled, session == self.aiSessionID else { return }
-                    self.show(for: selection, pasteAvailable: canPaste, preservingSessionID: session, streamingTask: self.activeStreamingTask)
-                }
-                let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
-                self.showResultCard(text: message, isError: true, title: title, isStreaming: false, session: session, originalText: originalForCard, overrideOriginal: overrideOriginal)
-            }
-        }
-        activeStreamingTask = task
-    }
-    
-    /// Settable in `init` so the effect-delivery tests can inject a recording handler.
-    var resultHandler: ActionResultHandler
-
-    // MARK: - Decision 8: ActionResult Tree-Walk
-
-    /// Inputs to the paste-vs-copy decision, captured synchronously when an action performs. `nil` (explicit user requests) means never re-decided.
-    struct DeliveryContext {
-        let policy: AppPolicyContext
-        let clickIntent: ActionResultDelivery.ClickIntent
-        /// Declared delivery (secondary outcome and per-click toasts); nil means none.
-        let delivery: ActionDelivery?
-        /// Target app for delivery, captured synchronously; `exitKeyMode()` reactivates this app on hide.
-        let application: NSRunningApplication?
-        /// The user's per-action override if one was configured in Action Editor.
-        let userOverride: ResultDeliveryPreference?
-        /// The author's recommended delivery mode.
-        let recommendedResult: ActionResultDeliveryMode?
-        /// The action's uncommitted output kind.
-        let outputKind: ActionOutputKind?
-        /// The action's declared card format for text results.
-        let presentation: ResultPresentation?
-        /// The performing action's title — the result card header. nil for explicit user requests.
-        let actionTitle: String?
-        /// Display icon for the card header (customization-resolved).
-        let actionIcon: ActionIcon?
-        /// Input/destination requirements rechecked immediately before effects are executed.
-        let requirements: ActionRequirements?
-        /// Capability snapshot captured with the selection; liveness and the delivery-time probe
-        /// are applied by `resolveDelivery` before effects run.
-        let capabilities: TargetCapabilities
-        /// The session that produced this snapshot. A late editability probe may only fill in an
-        /// unknown answer for the same session.
-        let sessionID: UUID
-        /// The selection context captured before any early-close (loading actions), used to re-show
-        /// the popup as a preview card. nil when the popup never closed.
-        let selection: SelectionContext?
-
-        /// Resolves a declared secondary on a secondary click. Consuming it sets `clickIntent` to `.primary` and moves
-        /// `secondaryToast` to `primaryToast`, so explicit outcomes aren't downgraded by the clipboard invariant.
-        func consumeDeclaredSecondary(for result: ActionResult) -> (result: ActionResult, delivery: DeliveryContext) {
-            guard clickIntent == .secondary, let declared = delivery?.secondary else {
-                return (result, self)
-            }
-            let consumed = DeliveryContext(
-                policy: policy,
-                clickIntent: .primary,
-                delivery: ActionDelivery(secondary: nil, primaryToast: delivery?.secondaryToast, secondaryToast: nil),
-                application: application,
-                userOverride: userOverride,
-                recommendedResult: recommendedResult,
-                outputKind: outputKind,
-                presentation: presentation,
-                actionTitle: actionTitle,
-                actionIcon: actionIcon,
-                requirements: requirements,
-                capabilities: capabilities,
-                sessionID: sessionID,
-                selection: selection
-            )
-            return (declared, consumed)
-        }
-    }
-
-    /// Snapshots delivery inputs synchronously, before any dismissal or await.
-    func deliverySnapshot(for action: (any Action)? = nil, clickIntent: ActionResultDelivery.ClickIntent? = nil) -> DeliveryContext {
-        let intent = clickIntent ?? pendingClickIntent
-        let actionDelivery = action?.delivery ?? pendingDelivery
-        let title = action?.title ?? pendingActionTitle
-        let icon = action?.displayIcon(using: ActionCustomizationManager.shared) ?? pendingActionIcon
-        let actionID = action?.id ?? pendingActionID
-        let override = actionID.flatMap { ActionCustomizationManager.shared.override(for: $0)?.deliveryPreference }
-        let rec = action?.chrome.recommendedResult ?? pendingActionRecommendedResult
-        let outKind = action?.chrome.outputKind ?? pendingActionOutputKind
-        let presentation = action?.chrome.presentation ?? pendingActionPresentation
-        let resolvedSourceApp = currentActionContext.flatMap { Self.liveSourceApplication(for: $0.selection.sourceApp) }
-        let targetApp = resolvedSourceApp
-            ?? previousFrontmostApp
-            ?? (frontmostApplicationProvider()?.bundleIdentifier != Bundle.main.bundleIdentifier ? frontmostApplicationProvider() : previousFrontmostApp)
-        return DeliveryContext(
-            policy: currentActionContext?.selection.appPolicy ?? .default,
-            clickIntent: intent,
-            delivery: actionDelivery,
-            application: targetApp,
-            userOverride: override,
-            recommendedResult: rec,
-            outputKind: outKind,
-            presentation: presentation,
-            actionTitle: title,
-            actionIcon: icon,
-            requirements: (action as? any ActionWithRules)?.rules?.requirements,
-            capabilities: currentActionContext?.capabilities ?? lastCapabilities,
-            sessionID: presentationAttemptID,
-            selection: currentActionContext?.selection
-        )
-    }
-
-    /// Whether the target app is still frontmost; async paste must not post into a new foreground window.
-    /// Whether the target app is still active; non-activating panels stay AX-focused without
-    /// becoming `frontmostApplication`, so async delivery verifies live AX focus there.
-    private func isTargetApplicationActive(_ targetApp: NSRunningApplication?) -> Bool {
-        guard let targetApp else { return true }
-        guard let frontmost = frontmostApplicationProvider() else { return true }
-        if frontmost.bundleIdentifier == Bundle.main.bundleIdentifier {
-            return true
-        }
-        if frontmost.processIdentifier == targetApp.processIdentifier {
-            return true
-        }
-        // Synchronous gate allows non-activating panels when they are the live session's source;
-        // async delivery re-verifies live AX focus before sending paste/cut/copy.
-        return targetApp.activationPolicy != .regular
-            && currentContext?.sourceApp.pid == targetApp.processIdentifier
-    }
-
-    private func isTargetApplicationActiveAsync(_ targetApp: NSRunningApplication?) async -> Bool {
-        guard let targetApp else { return true }
-        guard let frontmost = frontmostApplicationProvider() else { return true }
-        if frontmost.bundleIdentifier == Bundle.main.bundleIdentifier {
-            return true
-        }
-        if frontmost.processIdentifier == targetApp.processIdentifier {
-            return true
-        }
-        guard targetApp.activationPolicy != .regular else { return false }
-        return await targetActiveChecker(targetApp)
-    }
-
-    /// Declared paste-target requirements also apply to the async paste probe and post-hide delivery.
-    func requiredPasteTargetIsActive(_ delivery: DeliveryContext?) async -> Bool {
-        guard let delivery, delivery.requirements?.requiresPasteTarget == true else { return true }
-        return await isTargetApplicationActiveAsync(delivery.application)
-    }
-
-    /// Routes a performed result into the tree-walk. The delivery snapshot is taken before `hide()` clears the live context, and
-    /// is single-use: a later paste must never reuse a prior action's declaration.
-    func deliverResult(_ result: ActionResult, delivery: DeliveryContext? = nil) {
-        let resolvedDelivery = delivery ?? inFlightDeliveryContext ?? deliverySnapshot()
-        let completedActionID = pendingActionID
-        inFlightDeliveryContext = nil
-        pendingDelivery = nil
-        pendingActionTitle = nil
-        pendingActionIcon = nil
-        pendingActionID = nil
-        pendingActionRecommendedResult = nil
-        pendingActionOutputKind = nil
-        pendingActionPresentation = nil
-        let (deliveredResult, effectiveDelivery) = resolvedDelivery.consumeDeclaredSecondary(for: result)
-        if shouldDismiss(deliveredResult, delivery: effectiveDelivery) {
-            hide()
-        }
-        handleActionResult(deliveredResult, delivery: effectiveDelivery, suppressDeliveryToast: deliveredResult.containsToast, completionActionID: completedActionID)
-    }
-
-    /// Walks a performed result: presentation renders in the popup, leaf effects go to the effect handler. Dismissal is decided
-    /// once at the top level. A top-level `.toast` suppresses delivery toasts, and a `.sequence` runs its items in order.
-    @discardableResult
-    func handleActionResult(_ result: ActionResult, delivery: DeliveryContext? = nil, suppressDeliveryToast: Bool = false, completionActionID: String? = nil, isFinalStep: Bool = true) -> Task<Void, Never>? {
-        let (selectedResult, effectiveDelivery) = delivery?.consumeDeclaredSecondary(for: result) ?? (result, delivery)
-        let effectiveSuppressToast = suppressDeliveryToast || selectedResult.containsToast
-        switch selectedResult {
-        case .toast(let feedback):
-            presentToast(feedback)
-            ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
-            return nil
-        case .openConfiguration(let request):
-            presentConfiguration(for: request)
-            return nil
-        case .sequence(let items):
-            return Task { @MainActor in
-                for (index, item) in items.enumerated() {
-                    let isLast = isFinalStep && index == items.count - 1
-                    await self.handleActionResult(item, delivery: effectiveDelivery, suppressDeliveryToast: effectiveSuppressToast, completionActionID: completionActionID, isFinalStep: isLast)?.value
-                }
-            }
-        default:
-            return handleEffect(selectedResult, delivery: effectiveDelivery, suppressDeliveryToast: effectiveSuppressToast, completionActionID: completionActionID, isFinalStep: isFinalStep)
-        }
-    }
-
-    /// Routes a leaf effect to DefaultActionResultHandler. A thrown error becomes a dismissing error toast. Applies the paste-vs-copy
-    /// decision (`.paste` becomes `.copy` on force-copy, policy, or an unavailable target); nil `delivery` passes through.
-    @discardableResult
-    private func handleEffect(_ result: ActionResult, delivery: DeliveryContext?, suppressDeliveryToast: Bool = false, completionActionID: String? = nil, isFinalStep: Bool = true) -> Task<Void, Never> {
-        let effect = result
-        return Task { @MainActor in
-            do {
-                let resolved = await resolveDelivery(effect, delivery: delivery, suppressDeliveryToast: suppressDeliveryToast)
-                guard await requiredPasteTargetIsActive(delivery) else { return }
-                if let content = resolved.result.textContent {
-                    // Preview: show the text in the card and deliver nothing; the popup stays open. Probe paste if it was skipped,
-                    // so the card gates Paste on a real answer (unknown normalizes to cannot-paste).
-                    if modeStore.canPaste == nil {
-                        modeStore.canPaste = await pasteProbe.canPaste(in: delivery?.application, policy: delivery?.policy ?? .default) ?? false
-                    }
-                    showResultCard(text: content.text, isError: false, title: delivery?.actionTitle ?? "Action", icon: delivery?.actionIcon, session: aiSessionID, canFollowUp: false, presentation: content.presentation ?? delivery?.presentation)
-                    ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
-                    return
-                }
-                if case .file(let filePayload) = resolved.result {
-                    showResultCard(
-                        text: filePayload.displayName,
-                        isError: false,
-                        title: delivery?.actionTitle ?? filePayload.displayName,
-                        icon: delivery?.actionIcon,
-                        session: aiSessionID,
-                        canFollowUp: false,
-                        file: filePayload
-                    )
-                    ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
-                    return
-                }
-                if case .color(let color) = resolved.result {
-                    showResultCard(
-                        text: color.hex,
-                        isError: false,
-                        title: delivery?.actionTitle ?? String(localized: "Color"),
-                        icon: delivery?.actionIcon,
-                        session: aiSessionID,
-                        canFollowUp: false,
-                        color: color
-                    )
-                    ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
-                    return
-                }
-                // A detached-surface result suspends scroll dismissal for the rest of the session.
-                isScrollDismissalSuspended = resolved.result.suspendsScrollDismissal
-                try await resultHandler.handle(resolved.result, in: panel?.contentView, targetApp: delivery?.application,
-                                               isSelectionCurrent: { [weak self] selection in
-                    self?.selectionIsCurrent(selection) == true
-                })
-                ActionSoundPolicy.play(owner: completionActionID, result: resolved.result, isFinalStep: isFinalStep)
-                let toastToShow: StatusFeedback? = {
-                    if let toast = resolved.toast {
-                        if case .saveFile = resolved.result {
-                            let saveDir = settingsStore.get(.fileSaveLocation)
-                            let folderName = !saveDir.isEmpty ? URL(fileURLWithPath: (saveDir as NSString).expandingTildeInPath).lastPathComponent : "Downloads"
-                            return StatusFeedback(message: String(localized: "Saved to \(folderName)"), style: .success, symbolName: "arrow.down.circle")
-                        }
-                        return toast
-                    }
-                    if delivery == nil {
-                        switch resolved.result {
-                        case .saveFile:
-                            let saveDir = settingsStore.get(.fileSaveLocation)
-                            let folderName = !saveDir.isEmpty ? URL(fileURLWithPath: (saveDir as NSString).expandingTildeInPath).lastPathComponent : "Downloads"
-                            return StatusFeedback(message: String(localized: "Saved to \(folderName)"), style: .success, symbolName: "arrow.down.circle")
-                        case .copyFile:
-                            return StatusFeedback(message: String(localized: "Copied File"), style: .success, symbolName: "doc.on.doc", isCopyable: false)
-                        default:
-                            return nil
-                        }
-                    }
-                    return nil
-                }()
-                if let toast = toastToShow, !suppressDeliveryToast {
-                    if let anchor = openWindowToastAnchor {
-                        toastController.show(toast, anchorFrame: anchor.frame, placement: anchor.placement, avoidanceRects: anchor.avoidance, preferredX: anchor.preferredX)
-                    } else {
-                        toastController.show(toast)
-                    }
-                }
-            } catch {
-                handleActionResult(.toast(StatusFeedback(error: error)))
-            }
-        }
-    }
-
-    /// Decides a text result's delivery and companion toast from the snapshot. A nil `delivery` passes through with no toast.
-    /// Text insertion uses the captured editability; the paste probe runs only for payloads that
-    /// need a paste destination, since only those consult the app's Paste command.
+    /// Test seam to check whether the captured selection is still current at delivery.
     internal var selectionIsCurrent: @MainActor (SelectionContext) -> Bool = { _ in true }
-    internal private(set) var lastDeliveryStatus: SelectionTriggerStatus?
 
-    private func resolveDelivery(_ result: ActionResult, delivery: DeliveryContext?, suppressDeliveryToast: Bool = false) async -> (result: ActionResult, toast: StatusFeedback?) {
-        guard let delivery else { return (result, nil) }
-        let selected = ActionResultDelivery.select(
-            raw: result,
-            clickIntent: delivery.clickIntent,
-            delivery: delivery.delivery ?? .none,
-            preference: delivery.userOverride,
-            recommendedResult: delivery.recommendedResult,
-            outputKind: delivery.outputKind
-        )
-        var capabilities = delivery.capabilities
-        if capabilities.textInsertion == .unknown, delivery.sessionID == lastCapabilitiesSession {
-            capabilities.textInsertion = lastCapabilities.textInsertion
-        }
-        let isTargetActive = await isTargetApplicationActiveAsync(delivery.application)
-            && (delivery.selection.map(selectionIsCurrent) ?? true)
-        capabilities.targetIsLive = isTargetActive ? .available : .unavailable
-        capabilities.applyDenyPaste(delivery.policy)
-        if !delivery.policy.denyPaste, isTargetActive, needsPasteboardProbe(selected, delivery: delivery) {
-            let probed = await pasteProbe.canPaste(in: delivery.application, policy: delivery.policy)
-            capabilities.pasteboardPaste = CapabilityAvailability(
-                PasteAvailability.effective(policy: delivery.policy, probe: probed)
-            )
-        }
-        // A target may change while the AX paste probe is suspended.
-        let stillActive = await isTargetApplicationActiveAsync(delivery.application)
-            && (delivery.selection.map(selectionIsCurrent) ?? true)
-        capabilities.targetIsLive = stillActive ? .available : .unavailable
-        if !isTargetActive || !stillActive {
-            lastDeliveryStatus = .targetChanged
-            Log.selection.debug("delivery outcome: targetChanged")
-        } else {
-            lastDeliveryStatus = nil
-        }
-        if let requirements = delivery.requirements,
-           !ActionEligibility.isSatisfied(
-               requirements: requirements,
-               selection: delivery.selection,
-               capabilities: capabilities
-           ) {
-            return (.none, nil)
-        }
-        let resolved = ActionResultDelivery.resolve(
-            raw: result,
-            clickIntent: delivery.clickIntent,
-            capabilities: capabilities,
-            delivery: delivery.delivery ?? .none,
-            preference: delivery.userOverride,
-            recommendedResult: delivery.recommendedResult,
-            outputKind: delivery.outputKind
-        )
-        return (resolved.result, suppressDeliveryToast ? nil : resolved.toast)
-    }
-
-    /// Text insertion is decided by editability. The Paste command only has to be consulted for
-    /// payloads that need a destination, or when the action explicitly declared one. Keyboard-copy
-    /// apps have no AX editability to read, so their Paste command also decides a text paste.
-    private func needsPasteboardProbe(_ result: ActionResult, delivery: DeliveryContext) -> Bool {
-        // OCR text has no destination; its captured no-paste answer is the final word.
-        guard delivery.selection?.source != .ocr else { return false }
-        if delivery.requirements?.requiresPasteTarget == true { return true }
-        let requirement = ActionEligibility.requirement(for: result)
-        if requirement == .pasteboardPaste { return true }
-        return requirement == .textInsertion
-            && delivery.capabilities.standardEditingSurface == .available
-            && delivery.capabilities.pasteboardPaste == .unknown
-    }
-
-    private func isText(_ result: ActionResult) -> Bool {
-        switch result {
-        case .text, .presentedText: return true
-        default: return false
-        }
-    }
-
-    /// Top-level dismissal: the popup stays open only when the resolved outcome is `.text` (preview) or `.file`. Mirrors the resolver's
-    /// Select step so dismissal matches the delivered outcome. `canPaste` does not matter here.
-    private func shouldDismiss(_ result: ActionResult, delivery: DeliveryContext) -> Bool {
-        let (effectiveResult, effectiveDelivery) = delivery.consumeDeclaredSecondary(for: result)
-        let resolved = ActionResultDelivery.resolve(
-            raw: effectiveResult,
-            clickIntent: effectiveDelivery.clickIntent,
-            capabilities: .unknown,
-            delivery: effectiveDelivery.delivery ?? .none,
-            preference: effectiveDelivery.userOverride,
-            recommendedResult: effectiveDelivery.recommendedResult,
-            outputKind: effectiveDelivery.outputKind
-        ).result
-        if isText(resolved) { return false }
-        if case .file = resolved { return false }
-        return resolved.dismissesPopup
-    }
-
-    /// Runs a leaf action from a per-action hotkey. Reuses the on-screen session if up; otherwise opens on the selection so paste and preview have a delivery context.
-    func runBoundAction(_ action: any Action, with context: ActionContext, pasteAvailable: Bool? = nil) {
-        guard canPerformAction(action, in: context) else { return }
-        if panel?.isVisible != true {
-            show(for: context.selection, pasteAvailable: pasteAvailable)
-        } else if let pasteAvailable {
-            modeStore.canPaste = pasteAvailable
-        }
-        if ActionIdentity.isAIPreset(action) {
-            guard let preset = AIServiceManager.shared.preset(forActionID: action.id) else { return }
-            runAIPreset(prompt: AIServiceManager.shared.promptForPreset(preset), title: preset.title, presetID: preset.id)
-            return
-        }
-        runAction(action, with: context, isSecondaryClick: false)
-    }
-
-    /// Perform-time gate for clicks, group actions, and hotkeys. Visibility is recomputed from the captured context; source-bound
-    /// requirements also check the selection generation and target app.
-    private func canPerformAction(_ action: any Action, in context: ActionContext) -> Bool {
-        guard !action.chrome.displayOnly else { return false }
-        guard action.isEnabled(for: context) else { return false }
-        guard let ruledAction = action as? any ActionWithRules else { return true }
-        let requirements = ruledAction.rules?.requirements ?? ActionRequirements()
-        let selection = context.selection
-        var capabilities = context.capabilities
-        capabilities.targetIsLive = selectionIsCurrent(selection) && isTargetApplicationActive(previousFrontmostApp)
-            ? .available : .unavailable
-        return ActionEligibility.isSatisfied(
-            requirements: requirements,
-            selection: selection,
-            capabilities: capabilities
-        )
-    }
-
-    /// Performs an action directly for the right-click path, which the SwiftUI button never fires. Builds the delivery context
-    /// from `isSecondaryClick`.
-    func runAction(_ action: any Action, with context: ActionContext, isSecondaryClick: Bool) {
-        guard canPerformAction(action, in: context) else { return }
-        if action.chrome.showsLoading {
-            runLoadingAction(action, with: context, isSecondaryClick: isSecondaryClick)
-            return
-        }
-        let clickIntent: ActionResultDelivery.ClickIntent = isSecondaryClick ? .secondary : .primary
-        pendingClickIntent = clickIntent
-        // Snapshot the declared delivery and title into the DeliveryContext. Pending state stays untouched: no onWillPerformAction precedes this path.
-        let delivery = deliverySnapshot(for: action, clickIntent: clickIntent)
-        inFlightDeliveryContext = delivery
-        recordActionPerformed(action.id)
-        let match = action.matchInfo(for: context)
-        let performContext = ActionContext(
-            selection: context.selection,
-            modifiers: context.modifiers,
-            isSecondaryClick: isSecondaryClick,
-            match: match,
-            visibilityMemo: context.visibilityMemo
-        )
-        Task { @MainActor in
-            do {
-                let result: ActionResult
-                if action.chrome.isInlineResult {
-                    if let cached = self.modeStore.inlineResults[action.id] {
-                        result = cached.inlineActionResult
-                    } else if let activated = await InlineResultActivation.invoke(
-                        action: action,
-                        context: performContext,
-                        sessionID: self.aiSessionID
-                    ) {
-                        result = activated
-                    } else {
-                        // A failed or invalid preview never falls back to unrestricted execution.
-                        self.inFlightDeliveryContext = nil
-                        return
-                    }
-                } else {
-                    result = try await action.perform(performContext)
-                }
-                let (effectiveResult, effectiveDelivery) = delivery.consumeDeclaredSecondary(for: result)
-                if self.shouldDismiss(effectiveResult, delivery: effectiveDelivery) {
-                    self.hide()
-                }
-                self.handleActionResult(effectiveResult, delivery: effectiveDelivery, suppressDeliveryToast: effectiveResult.containsToast)
-                self.inFlightDeliveryContext = nil
-            } catch {
-                Log.presentation.error("Action failed (id \(action.id, privacy: .public)): \(error.localizedDescription)")
-                self.handleActionResult(.toast(StatusFeedback(error: error)))
-                self.inFlightDeliveryContext = nil
-            }
-        }
-    }
-
-    /// Performs a `showsLoading` action with early close: the popup hides, a spinner toast attaches to its last frame, and the
-    /// result settles the toast.
-    func runLoadingAction(_ action: any Action, with context: ActionContext, isSecondaryClick: Bool) {
-        guard canPerformAction(action, in: context) else { return }
-        let clickIntent: ActionResultDelivery.ClickIntent = isSecondaryClick ? .secondary : .primary
-        pendingClickIntent = clickIntent
-        // Snapshot the declared delivery and title into the DeliveryContext; pending state stays untouched.
-        let delivery = deliverySnapshot(for: action, clickIntent: clickIntent)
-        inFlightDeliveryContext = delivery
-        recordActionPerformed(action.id)
-        let match = action.matchInfo(for: context)
-        let performContext = ActionContext(
-            selection: context.selection,
-            modifiers: context.modifiers,
-            isSecondaryClick: isSecondaryClick,
-            match: match,
-            visibilityMemo: context.visibilityMemo
-        )
-        // Capture before the early hide so the spinner attaches to where the popup actually was.
-        let anchorFrame = panel?.frame ?? lastPopupFrame
-        if lastToastFocusX == nil {
-            captureToastFocusXIfPointerTriggered()
-        }
-        let focusX = lastToastFocusX
-        hide()
-        let message = action.chrome.loadingMessage ?? String(localized: "Opening \(action.title)…")
-        toastController.showLoading(message: message, anchorFrame: anchorFrame, placement: anchorFrame != nil ? .overlay : nil, preferredX: focusX) { [weak self] in
-            self?.cancelActiveTasks()
-        }
-        let runID = UUID()
-        activeLoadingID = runID
-        let loadingTask = Task { @MainActor in
-            defer {
-                if self.activeLoadingID == runID {
-                    self.activeLoadingTask = nil
-                    self.activeLoadingID = nil
-                }
-            }
-            do {
-                let result = try await action.perform(performContext)
-                guard !Task.isCancelled else {
-                    self.toastController.hide()
-                    return
-                }
-                let (effectiveResult, effectiveDelivery) = delivery.consumeDeclaredSecondary(for: result)
-                await self.settleLoadingResult(effectiveResult, delivery: effectiveDelivery, suppressDeliveryToast: effectiveResult.containsToast, completionActionID: action.id)
-            } catch is CancellationError {
-                Log.presentation.info("Loading action cancelled (id \(action.id, privacy: .public))")
-                self.toastController.hide()
-            } catch {
-                guard !Task.isCancelled else {
-                    self.toastController.hide()
-                    return
-                }
-                Log.presentation.error("Action failed (id \(action.id, privacy: .public)): \(error.localizedDescription)")
-                await self.settleLoadingResult(.toast(StatusFeedback(error: error)), delivery: delivery)
-            }
-        }
-        activeLoadingTask = loadingTask
-    }
-
-    /// Settles a loading action's spinner toast from its result: `.toast` swaps in, a delivery toast swaps in, and other
-    /// results fade the spinner. With `suppressDeliveryToast`, the script toast owns the toast (one per run).
-    private func settleLoadingResult(_ result: ActionResult, delivery: DeliveryContext, suppressDeliveryToast: Bool = false, completionActionID: String? = nil, isFinalStep: Bool = true) async {
-        let (selectedResult, effectiveDelivery) = delivery.consumeDeclaredSecondary(for: result)
-        let effectiveSuppressToast = suppressDeliveryToast || selectedResult.containsToast
-        switch selectedResult {
-        case .toast(var feedback):
-            feedback.keepVisible = false
-            toastController.show(feedback)
-            ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
-        case .openConfiguration(let request):
-            toastController.hide()
-            presentConfiguration(for: request)
-        case .sequence(let items):
-            for (index, item) in items.enumerated() {
-                let isLast = isFinalStep && index == items.count - 1
-                await settleLoadingResult(item, delivery: effectiveDelivery, suppressDeliveryToast: effectiveSuppressToast, completionActionID: completionActionID, isFinalStep: isLast)
-            }
-        default:
-            do {
-                let resolved = await resolveDelivery(selectedResult, delivery: effectiveDelivery, suppressDeliveryToast: effectiveSuppressToast)
-                guard await requiredPasteTargetIsActive(effectiveDelivery) else {
-                    toastController.hide()
-                    return
-                }
-                if let content = resolved.result.textContent {
-                    // Preview on a loading action: hide the spinner and re-show the popup as a card at the original selection, re-probing paste.
-                    toastController.hide()
-                    if let selection = effectiveDelivery.selection {
-                        let canPaste = await pasteProbe.canPaste(in: effectiveDelivery.application, policy: effectiveDelivery.policy) ?? false
-                        guard await requiredPasteTargetIsActive(effectiveDelivery) else {
-                            toastController.hide()
-                            return
-                        }
-                        show(for: selection, pasteAvailable: canPaste)
-                        showResultCard(text: content.text, isError: false, title: effectiveDelivery.actionTitle ?? "Action", icon: effectiveDelivery.actionIcon, session: aiSessionID, canFollowUp: false, presentation: content.presentation ?? effectiveDelivery.presentation)
-                    }
-                    ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
-                    return
-                }
-                if case .file(let filePayload) = resolved.result {
-                    toastController.hide()
-                    if let selection = effectiveDelivery.selection {
-                        let canPaste = await pasteProbe.canPaste(in: effectiveDelivery.application, policy: effectiveDelivery.policy) ?? false
-                        show(for: selection, pasteAvailable: canPaste)
-                        showResultCard(
-                            text: filePayload.displayName,
-                            isError: false,
-                            title: effectiveDelivery.actionTitle ?? filePayload.displayName,
-                            icon: effectiveDelivery.actionIcon,
-                            session: aiSessionID,
-                            canFollowUp: false,
-                            file: filePayload
-                        )
-                    }
-                    ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
-                    return
-                }
-                try await resultHandler.handle(resolved.result, in: panel?.contentView, targetApp: effectiveDelivery.application)
-                ActionSoundPolicy.play(owner: completionActionID, result: resolved.result, isFinalStep: isFinalStep)
-                let toastToShow: StatusFeedback? = {
-                    if let toast = resolved.toast {
-                        if case .saveFile = resolved.result {
-                            let saveDir = settingsStore.get(.fileSaveLocation)
-                            let folderName = !saveDir.isEmpty ? URL(fileURLWithPath: (saveDir as NSString).expandingTildeInPath).lastPathComponent : "Downloads"
-                            return StatusFeedback(message: String(localized: "Saved to \(folderName)"), style: .success, symbolName: "arrow.down.circle")
-                        }
-                        return toast
-                    }
-                    return nil
-                }()
-                if let toast = toastToShow, !effectiveSuppressToast {
-                    toastController.swapTo(toast)
-                } else if !effectiveSuppressToast {
-                    toastController.finishLoading()
-                }
-            } catch {
-                await settleLoadingResult(.toast(StatusFeedback(error: error)), delivery: effectiveDelivery)
-            }
-        }
-    }
-
-    private func captureToastFocusXIfPointerTriggered() {
+    func captureToastFocusXIfPointerTriggered() {
         guard !modeStore.keyboardNavigation.isActive else {
             lastToastFocusX = nil
             return
@@ -3367,7 +2108,7 @@ public class PopupWindowController {
         lastToastFocusX = (inMain || inSubBar) ? pointer.x : nil
     }
 
-    private var openWindowToastAnchor: (frame: NSRect, placement: ToastPlacement, avoidance: [CGRect], preferredX: CGFloat?)? {
+    var openWindowToastAnchor: (frame: NSRect, placement: ToastPlacement, avoidance: [CGRect], preferredX: CGFloat?)? {
         if let panel, panel.isVisible {
             let avoidance = subBarController.isShowing ? [subBarController.panelFrame] : []
             return (panel.frame, .anchored, avoidance, lastToastFocusX)
@@ -3416,455 +2157,26 @@ public class PopupWindowController {
     }
 
     /// Status feedback uses its own cursor-relative window even after the popup has hidden.
-    private func presentToast(_ feedback: StatusFeedback) {
+    func presentToast(_ feedback: StatusFeedback) {
         showToast(feedback)
     }
 
     /// Config-open: posts the configuration notification so Preferences presents the action's editor.
-    private func presentConfiguration(for request: ConfigurationRequest) {
+    func presentConfiguration(for request: ConfigurationRequest) {
         NotificationCenter.default.post(
             name: .openClipOpenActionConfiguration,
             object: nil,
             userInfo: ["request": request]
         )
     }
+}
 
-    // MARK: - Bar Keyboard Navigation
-
-    /// Gives the Action Bar key focus on the first navigable action (typically from a double-tap).
-    @discardableResult
-    public func enterBarKeyboardNavigation() -> Bool {
-        guard isVisible, modeStore.mode == .actions else { return false }
-        let layout = ensureMainBarNavigationLayout()
-        guard !layout.isEmpty else { return false }
-
-        freezePointerHoverForKeyboardNavigation()
-        clearPendingGroupAim()
-        subBarController.cancelDwell(startGrace: false)
-        subBarController.cancelGrace()
-
-        guard modeStore.keyboardNavigation.focusFirst(in: layout, currentPage: lastVisibleMainBarPage) else {
-            return false
+extension NSView {
+    func firstDescendant<T: NSView>(ofType type: T.Type = T.self, where predicate: (T) -> Bool = { _ in true }) -> T? {
+        if let match = self as? T, predicate(match) { return match }
+        for subview in subviews {
+            if let found = subview.firstDescendant(ofType: type, where: predicate) { return found }
         }
-        enterKeyMode()
-        syncKeyboardPresentation()
-        return true
-    }
-
-    func updateBarNavigationContext(
-        layout: PopupBarNavigationLayout,
-        frames: [PopupHoverTarget: CGRect],
-        visiblePage: Int
-    ) {
-        lastVisibleMainBarPage = visiblePage
-        let modeChanged = modeStore.mainBarNavigationLayout.inCompletionMode != layout.inCompletionMode
-        modeStore.mainBarNavigationLayout = layout
-        barHoverFrames = frames
-        guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
-        if modeStore.keyboardNavigation.zone == .mainBar && (modeChanged || visiblePage != modeStore.keyboardNavigation.mainBarPage) {
-            modeStore.keyboardNavigation.selectMainBarPage(visiblePage, in: layout)
-            syncKeyboardPresentation()
-            return
-        }
-        syncKeyboardSubBarIfNeeded()
-    }
-
-    private func syncKeyboardSelectionFromPointer(target: PopupHoverTarget, currentPage: Int) {
-        guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
-        let layout = modeStore.mainBarNavigationLayout
-        guard let index = layout.linearIndex(for: target, currentPage: currentPage) else { return }
-        if modeStore.keyboardNavigation.zone == .mainBar && modeStore.keyboardNavigation.mainBarLinearIndex == index {
-            return
-        }
-        modeStore.keyboardNavigation.zone = .mainBar
-        modeStore.keyboardNavigation.suppressAutoSubBarForGroupID = nil
-        modeStore.keyboardNavigation.subBarLinearIndex = 0
-        modeStore.keyboardNavigation.subBarPage = 0
-        modeStore.keyboardNavigation.subBarTarget = nil
-        modeStore.keyboardNavigation.focusedSubActionID = nil
-        modeStore.keyboardNavigation.mainBarLinearIndex = index
-        let resolved = layout.resolvedTarget(at: index, currentPage: currentPage)
-        modeStore.keyboardNavigation.mainBarTarget = resolved.target
-        modeStore.keyboardNavigation.mainBarPage = resolved.effectivePage
-        modeStore.keyboardNavigation.focusedMainSlotIndex = resolved.barSlotIndex
-        modeStore.keyboardNavigation.focusedMainActionID = layout.inCompletionMode ? nil : layout.slots[index].actionID
-    }
-
-    private func syncKeyboardSubSelectionFromPointer(target: PopupHoverTarget, page: Int) {
-        guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
-        guard case .subAction(let localIndex) = target else { return }
-        let subLayout = modeStore.subBarNavigationLayout
-        guard let linear = subLayout.slots.firstIndex(where: { $0.page == page && $0.localIndex == localIndex }) else { return }
-        if modeStore.keyboardNavigation.zone == .subBar && modeStore.keyboardNavigation.subBarLinearIndex == linear {
-            return
-        }
-        modeStore.keyboardNavigation.zone = .subBar
-        modeStore.keyboardNavigation.subBarLinearIndex = linear
-        modeStore.keyboardNavigation.subBarPage = page
-        modeStore.keyboardNavigation.subBarTarget = target
-        modeStore.keyboardNavigation.focusedSubActionID = subLayout.slots[linear].actionID
-    }
-
-    func syncKeyboardSubPageFromCursor(_ page: Int) {
-        guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
-        let subLayout = modeStore.subBarNavigationLayout
-        guard modeStore.keyboardNavigation.zone != .subBar || modeStore.keyboardNavigation.subBarPage != page else {
-            return
-        }
-        modeStore.keyboardNavigation.selectSubBarPage(page, in: subLayout)
-    }
-
-    private func ensureMainBarNavigationLayout() -> PopupBarNavigationLayout {
-        if !modeStore.mainBarNavigationLayout.isEmpty {
-            return modeStore.mainBarNavigationLayout
-        }
-        guard let context = currentActionContext else { return PopupBarNavigationLayout() }
-        let catalog = currentActions ?? ActionCoordinator.shared.resolveActions(for: context)
-        currentActions = catalog
-        let resolver = SubActionResolver()
-        let subActionIDs = Set(catalog.flatMap { resolver.subActions(of: $0, in: catalog).map(\.id) })
-        let displayActions = catalog.filter { action in
-            guard !ActionIdentity.isCompletionPseudoAction(action) else { return false }
-            if action.opensSubActions {
-                return !resolver.subActions(of: action, in: catalog).isEmpty
-            }
-            return !subActionIDs.contains(action.id)
-        }
-        let contextualEnabled = settingsStore.get(SettingKey.contextualActionsEnabled)
-        let disabledContextualIDs = Set(settingsStore.get(SettingKey.disabledContextualActionIDs))
-        let contextual = contextualEnabled
-            ? displayActions.filter { !disabledContextualIDs.contains($0.id) && $0.isContextual }
-            : []
-        let standard = contextual.isEmpty
-            ? displayActions
-            : displayActions.filter { disabledContextualIDs.contains($0.id) || !$0.isContextual }
-
-        let scale = PopupMetrics.scaleMultiplier(for: settingsStore.get(SettingKey.popupScale))
-        let screenWidth = (panel?.screen ?? NSScreen.main)?.visibleFrame.width ?? 1440.0
-        let maxBudget = PopupMetrics.maxBarWidth(for: screenWidth)
-        let showSearch = settingsStore.get(SettingKey.showSearchAllActions)
-        let pageSize = max(2, min(24, settingsStore.get(SettingKey.popupPageSize)))
-        let pages = PopupPageLayout.computePages(
-            actions: standard,
-            inlineResults: modeStore.inlineResults,
-            leadingWidth: 0,
-            trailingWidth: showSearch ? PopupMetrics.actionButtonWidth * scale : 0,
-            maxBudget: maxBudget,
-            maxItemsPerPage: pageSize,
-            scale: scale,
-            presenter: ActionCustomizationManager.shared
-        )
-        let contextualPosition = ContextualPillPosition(rawValue: settingsStore.get(SettingKey.contextualPillPosition)) ?? .auto
-        let alignment = PopupBarAlignment(rawValue: settingsStore.get(SettingKey.popupAlignment)) ?? .left
-        let built = PopupBarNavigationLayout.build(
-            contextualActions: contextual,
-            standardPages: pages,
-            contextualIslandTrailing: contextualPosition.isTrailing(for: alignment),
-            showsInlineCompletionChevron: false,
-            showSearchAllActions: showSearch
-        )
-        modeStore.mainBarNavigationLayout = built
-        return built
-    }
-
-    private func updateCommandHints(show: Bool) {
-        guard show else {
-            commandHintsDelayTask?.cancel()
-            commandHintsDelayTask = nil
-            setCommandHintsActive(false)
-            return
-        }
-        guard !modeStore.keyboardNavigation.isCommandHintsActive, commandHintsDelayTask == nil else { return }
-        let delay = commandHintsDelayNanoseconds
-        guard delay > 0 else {
-            setCommandHintsActive(true)
-            return
-        }
-        commandHintsDelayTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(nanoseconds: delay) }
-            catch { return }
-            guard !Task.isCancelled, let self else { return }
-            self.commandHintsDelayTask = nil
-            guard self.modeStore.mode == .actions, self.modeStore.keyboardNavigation.isActive else { return }
-            self.setCommandHintsActive(true)
-        }
-    }
-
-    private func setCommandHintsActive(_ active: Bool) {
-        if modeStore.keyboardNavigation.isCommandHintsActive != active {
-            modeStore.keyboardNavigation.isCommandHintsActive = active
-        }
-        if modeStore.mode == .actions {
-            PaletteRowShortcuts.setActive(active)
-        }
-    }
-
-    private func handleKeyboardNavigationKeyDown(_ event: NSEvent) -> Bool {
-        if modeStore.keyboardNavigation.isCommandHintsActive,
-           let digit = PopupKeyboardDigitResolver.digit(for: event) {
-            return activateKeyboardDigit(digit, isSecondaryClick: event.modifierFlags.contains(.shift))
-        }
-
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags.contains(.command) || flags.contains(.control) || flags.contains(.option) {
-            return false
-        }
-
-        switch event.keyCode {
-        case 53: // Escape
-            if modeStore.keyboardNavigation.zone == .subBar {
-                modeStore.keyboardNavigation.exitSubBar(suppressAutoOpen: true)
-                subBarController.hide()
-                modeStore.isSubBarActive = false
-                modeStore.activeSubGroupID = nil
-                syncKeyboardPresentation()
-                return true
-            }
-            if modeStore.mainBarNavigationLayout.inCompletionMode {
-                modeStore.requestCompletionToggle(show: false)
-                return true
-            }
-            hide(reason: "escape")
-            return true
-        case 123: // Left Arrow
-            stepKeyboardFocus(delta: -1)
-            return true
-        case 124: // Right Arrow
-            stepKeyboardFocus(delta: 1)
-            return true
-        case 48: // Tab / Shift+Tab
-            stepKeyboardFocus(delta: flags.contains(.shift) ? -1 : 1)
-            return true
-        case 125, 126: // Down Arrow / Up Arrow
-            handleKeyboardVerticalNavigation(keyCode: event.keyCode)
-            return true
-        case 36, 76: // Return / Keypad Enter
-            activateFocusedKeyboardItem(isSecondaryClick: flags.contains(.shift))
-            return true
-        default:
-            return false
-        }
-    }
-
-    private func activateKeyboardDigit(_ digit: Int, isSecondaryClick: Bool) -> Bool {
-        freezePointerHoverForKeyboardNavigation()
-        clearPendingGroupAim()
-        subBarController.cancelDwell(startGrace: false)
-
-        if modeStore.keyboardNavigation.zone == .subBar {
-            guard let subIndex = modeStore.subBarNavigationLayout.slotIndex(
-                forVisibleDigit: digit,
-                page: modeStore.keyboardNavigation.subBarPage
-            ) else {
-                return true
-            }
-            activateSubBarSlot(at: subIndex, isSecondaryClick: isSecondaryClick)
-            return true
-        }
-
-        let layout = ensureMainBarNavigationLayout()
-        guard let mainIndex = layout.linearIndex(
-            forVisibleDigit: digit,
-            currentPage: modeStore.keyboardNavigation.mainBarPage
-        ) else {
-            return true
-        }
-        guard modeStore.keyboardNavigation.selectMainBar(linearIndex: mainIndex, in: layout) else { return true }
-        syncKeyboardPresentation()
-        activateMainBarSlot(at: mainIndex, in: layout, isSecondaryClick: isSecondaryClick)
-        return true
-    }
-
-    private func stepKeyboardFocus(delta: Int) {
-        let layout = ensureMainBarNavigationLayout()
-        freezePointerHoverForKeyboardNavigation()
-        clearPendingGroupAim()
-        subBarController.cancelDwell(startGrace: false)
-
-        if modeStore.keyboardNavigation.zone == .subBar {
-            let subLayout = modeStore.subBarNavigationLayout
-            if modeStore.keyboardNavigation.stepSubBar(delta: delta, in: subLayout) {
-                return
-            }
-            modeStore.keyboardNavigation.exitSubBar(suppressAutoOpen: false)
-        }
-
-        guard modeStore.keyboardNavigation.stepMainBar(delta: delta, in: layout) else { return }
-        syncKeyboardPresentation()
-    }
-
-    private func handleKeyboardVerticalNavigation(keyCode: UInt16) {
-        freezePointerHoverForKeyboardNavigation()
-
-        if modeStore.keyboardNavigation.zone == .subBar {
-            let returnsToMainBar = modeStore.subBarAbove ? (keyCode == 125) : (keyCode == 126)
-            if returnsToMainBar {
-                modeStore.keyboardNavigation.exitSubBar(suppressAutoOpen: false)
-                syncKeyboardPresentation()
-            }
-            return
-        }
-
-        let layout = ensureMainBarNavigationLayout()
-        if layout.inCompletionMode {
-            // Up Arrow matches the completion bar's chevron.up ("Back to actions") control.
-            if keyCode == 126 {
-                modeStore.requestCompletionToggle(show: false)
-            }
-            return
-        }
-
-        // In main bar: pressing either Up or Down on a group opens (if closed) and enters its sub-bar.
-        if enterFocusedGroupSubBar() { return }
-
-        // On a non-group row, Down Arrow matches the inline completion chevron.down control.
-        if keyCode == 125 && layout.showsInlineCompletionChevron {
-            modeStore.requestCompletionToggle(show: true)
-        }
-    }
-
-    @discardableResult
-    private func enterFocusedGroupSubBar() -> Bool {
-        let layout = ensureMainBarNavigationLayout()
-        guard !layout.inCompletionMode else { return false }
-        let index = modeStore.keyboardNavigation.mainBarLinearIndex
-        guard layout.slots.indices.contains(index) else { return false }
-        let slot = layout.slots[index]
-        guard slot.isGroup else { return false }
-
-        modeStore.keyboardNavigation.suppressAutoSubBarForGroupID = nil
-        syncKeyboardSubBarIfNeeded(forceOpen: true)
-        guard !modeStore.subBarNavigationLayout.isEmpty else { return false }
-        guard modeStore.keyboardNavigation.enterSubBar(in: modeStore.subBarNavigationLayout) else { return false }
-        hoveredAction = slot.action
-        hoveredBarTargetID = slot.actionID
-        hoveredBarSlotIndex = modeStore.keyboardNavigation.focusedMainSlotIndex
-        return true
-    }
-
-    private func activateFocusedKeyboardItem(isSecondaryClick: Bool) {
-        if modeStore.keyboardNavigation.zone == .subBar {
-            activateSubBarSlot(at: modeStore.keyboardNavigation.subBarLinearIndex, isSecondaryClick: isSecondaryClick)
-            return
-        }
-        let layout = ensureMainBarNavigationLayout()
-        activateMainBarSlot(at: modeStore.keyboardNavigation.mainBarLinearIndex, in: layout, isSecondaryClick: isSecondaryClick)
-    }
-
-    private func activateSubBarSlot(at subIndex: Int, isSecondaryClick: Bool) {
-        let subLayout = modeStore.subBarNavigationLayout
-        guard subLayout.slots.indices.contains(subIndex), let context = currentActionContext else { return }
-        let action = subLayout.slots[subIndex].action
-        guard canPerformAction(action, in: context) else { return }
-        subBarController.hide()
-        modeStore.isSubBarActive = false
-        modeStore.activeSubGroupID = nil
-        executeKeyboardLeafAction(action, context: context, isSecondaryClick: isSecondaryClick)
-    }
-
-    private func activateMainBarSlot(at mainIndex: Int, in layout: PopupBarNavigationLayout, isSecondaryClick: Bool) {
-        if layout.inCompletionMode {
-            guard layout.completions.indices.contains(mainIndex) else { return }
-            let word = layout.completions[mainIndex]
-            deliverResult(isSecondaryClick ? .copy(word) : .paste(word))
-            return
-        }
-
-        guard layout.slots.indices.contains(mainIndex) else { return }
-        let slot = layout.slots[mainIndex]
-        if slot.isGroup {
-            enterFocusedGroupSubBar()
-            return
-        }
-        guard let context = currentActionContext else { return }
-        executeKeyboardLeafAction(slot.action, context: context, isSecondaryClick: isSecondaryClick)
-    }
-
-    private func executeKeyboardLeafAction(_ action: any Action, context: ActionContext, isSecondaryClick: Bool) {
-        guard canPerformAction(action, in: context) else { return }
-        if ActionIdentity.isAIPreset(action) {
-            recordActionPerformed(action.id)
-            guard let preset = AIServiceManager.shared.preset(forActionID: action.id) else { return }
-            runAIPreset(prompt: AIServiceManager.shared.promptForPreset(preset), title: preset.title, presetID: preset.id)
-            return
-        }
-        runAction(action, with: context, isSecondaryClick: isSecondaryClick)
-    }
-
-    private func syncKeyboardPresentation() {
-        let layout = modeStore.mainBarNavigationLayout
-        if layout.inCompletionMode {
-            if subBarController.isShowing || modeStore.isSubBarActive {
-                subBarController.hide()
-                modeStore.isSubBarActive = false
-                modeStore.activeSubGroupID = nil
-            }
-            hoveredAction = nil
-            hoveredBarTargetID = nil
-            hoveredBarSlotIndex = nil
-            return
-        }
-
-        let index = modeStore.keyboardNavigation.mainBarLinearIndex
-        guard layout.slots.indices.contains(index) else { return }
-        let slot = layout.slots[index]
-        hoveredAction = slot.action
-        hoveredBarTargetID = slot.actionID
-        hoveredBarSlotIndex = modeStore.keyboardNavigation.focusedMainSlotIndex
-        syncKeyboardSubBarIfNeeded()
-    }
-
-    private func syncKeyboardSubBarIfNeeded(forceOpen: Bool = false) {
-        guard modeStore.keyboardNavigation.isActive, modeStore.mode == .actions else { return }
-        let layout = modeStore.mainBarNavigationLayout
-        guard !layout.inCompletionMode else {
-            if subBarController.isShowing || modeStore.isSubBarActive {
-                subBarController.hide()
-                modeStore.isSubBarActive = false
-                modeStore.activeSubGroupID = nil
-            }
-            return
-        }
-
-        let index = modeStore.keyboardNavigation.mainBarLinearIndex
-        guard layout.slots.indices.contains(index) else { return }
-        let slot = layout.slots[index]
-
-        guard slot.isGroup else {
-            if subBarController.isShowing || modeStore.isSubBarActive {
-                subBarController.hide()
-                modeStore.isSubBarActive = false
-                modeStore.activeSubGroupID = nil
-            }
-            return
-        }
-
-        if !forceOpen && modeStore.keyboardNavigation.suppressAutoSubBarForGroupID == slot.actionID {
-            return
-        }
-
-        let target = modeStore.keyboardNavigation.mainBarTarget ?? .action(slot.localIndex)
-        let frame = barHoverFrames[target] ?? fallbackKeyboardSlotFrame(slotIndex: modeStore.keyboardNavigation.focusedMainSlotIndex ?? 0)
-        let slotIndex = modeStore.keyboardNavigation.focusedMainSlotIndex ?? slot.localIndex
-
-        if subBarController.isShowing && modeStore.activeSubGroupID == slot.actionID {
-            // Re-anchor if SwiftUI delivered an updated post-pagination frame and the user hasn't moved inside yet.
-            guard barHoverFrames[target] != nil else { return }
-            let expectedScreenFrame = convertHoverFrameToScreen(frame)
-            if subBarController.activeState?.parentButtonFrame != expectedScreenFrame {
-                showSubBar(for: slot.action, index: slotIndex, frame: frame, isPinned: true)
-            }
-            return
-        }
-
-        showSubBar(for: slot.action, index: slotIndex, frame: frame, isPinned: true)
-    }
-
-    private func fallbackKeyboardSlotFrame(slotIndex: Int) -> CGRect {
-        let scale = PopupMetrics.scaleMultiplier(for: settingsStore.get(SettingKey.popupScale))
-        let width = PopupMetrics.actionButtonWidth * scale
-        let height = PopupMetrics.barButtonHeight * scale
-        let inset = PopupMetrics.popupShadowInset
-        return CGRect(x: inset + CGFloat(slotIndex) * width, y: inset, width: width, height: height)
+        return nil
     }
 }

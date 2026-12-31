@@ -15,57 +15,24 @@ public class SubBarPanel: NSPanel {
     public init() {
         super.init(
             contentRect: .zero,
-            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
+            styleMask: FloatingPanelConfig.defaultStyleMask,
             backing: .buffered,
             defer: false
         )
-        self.level = .popUpMenu
-        // Match the popup and toast: eligible for another application's fullscreen Space.
-        self.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        self.backgroundColor = .clear
-        self.isOpaque = false
-        self.hasShadow = false
-        self.ignoresMouseEvents = false
-        self.acceptsMouseMovedEvents = true
-        self.isMovable = false
-        self.hidesOnDeactivate = false
+        FloatingPanelChrome.configure(self, config: FloatingPanelConfig())
     }
 
     override public func setFrame(_ frameRect: NSRect, display flag: Bool) {
         var clamped = frameRect
         let activeScreenFrame = screen?.visibleFrame ?? NSScreen.main?.visibleFrame
-        if let screenFrame = activeScreenFrame {
-            let maxWidth = max(0, screenFrame.width - PopupMetrics.popupPadding * 2)
-            clamped.size.width = min(clamped.size.width, maxWidth)
-        }
-
-        if self.frame.width > 0, horizontalAnchor != .none, clamped.width != self.frame.width {
-            let unconstrainedX: CGFloat
-            switch horizontalAnchor {
-            case .none:
-                unconstrainedX = clamped.origin.x
-            case .center:
-                unconstrainedX = self.frame.midX - clamped.width / 2
-            case .left:
-                unconstrainedX = self.frame.minX
-            case .right:
-                unconstrainedX = self.frame.maxX - clamped.width
-            }
-
-            if let screenFrame = activeScreenFrame {
-                let padding = PopupMetrics.popupPadding
-                let minX = screenFrame.minX + padding
-                let maxX = screenFrame.maxX - clamped.width - padding
-                if maxX >= minX {
-                    clamped.origin.x = max(minX, min(unconstrainedX, maxX))
-                } else {
-                    clamped.origin.x = minX
-                }
-            } else {
-                clamped.origin.x = unconstrainedX
-            }
-        }
-
+        clamped.size.width = HorizontalAnchorClamper.clampedWidth(clamped.size.width, screenFrame: activeScreenFrame)
+        clamped.origin.x = HorizontalAnchorClamper.horizontalOrigin(
+            width: clamped.width,
+            currentFrame: self.frame,
+            proposedMinX: clamped.origin.x,
+            anchor: horizontalAnchor,
+            screenFrame: activeScreenFrame
+        )
         super.setFrame(clamped, display: flag)
     }
 
@@ -73,69 +40,5 @@ public class SubBarPanel: NSPanel {
     public override var canBecomeMain: Bool { false }
 
     /// Root content view of the sub-bar panel. Excludes the shadow inset ring from mouse clicks.
-    public final class ContentView: NSHostingView<AnyView> {
-        private var trackingAreaRef: NSTrackingArea?
-
-        /// See `PopupPanel.ContentView.onMouseMoved`: an `.activeAlways` tracking area is the only
-        /// source of hover events while the app is inactive over another app's fullscreen Space.
-        var onMouseMoved: (() -> Void)?
-
-        public static func isInsideClickableRegion(point: NSPoint, bounds: NSRect) -> Bool {
-            bounds.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset).contains(point)
-        }
-
-        public override func isMousePoint(_ point: NSPoint, in rect: NSRect) -> Bool {
-            Self.isInsideClickableRegion(point: point, bounds: bounds)
-        }
-
-        public override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            if let existing = trackingAreaRef {
-                removeTrackingArea(existing)
-            }
-            let area = NSTrackingArea(
-                rect: bounds,
-                options: [.cursorUpdate, .activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
-                owner: self,
-                userInfo: nil
-            )
-            addTrackingArea(area)
-            self.trackingAreaRef = area
-        }
-
-        public override func cursorUpdate(with event: NSEvent) {
-            guard isOverCard(event) else { return }
-            NSCursor.arrow.set()
-        }
-
-        public override func mouseEntered(with event: NSEvent) {
-            super.mouseEntered(with: event)
-            if isOverCard(event) {
-                NSCursor.arrow.set()
-            }
-            onMouseMoved?()
-        }
-
-        private func isOverCard(_ event: NSEvent) -> Bool {
-            Self.isInsideClickableRegion(point: convert(event.locationInWindow, from: nil), bounds: bounds)
-        }
-
-        public override func mouseMoved(with event: NSEvent) {
-            super.mouseMoved(with: event)
-            onMouseMoved?()
-        }
-
-        public override func mouseExited(with event: NSEvent) {
-            super.mouseExited(with: event)
-            onMouseMoved?()
-        }
-
-        public override func resetCursorRects() {
-            super.resetCursorRects()
-            let clickable = bounds.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset)
-            if !clickable.isEmpty {
-                addCursorRect(clickable, cursor: .arrow)
-            }
-        }
-    }
+    public typealias ContentView = ShadowInsetHostingView<AnyView>
 }

@@ -82,10 +82,8 @@ final class CoachMarkController {
 
     /// Centred below the anchor, clamped to the visible frame.
     private func place(at size: CGSize, anchoredTo anchorFrame: NSRect?) {
-        let screen = anchorFrame.flatMap { anchor in
-            NSScreen.screens.first { $0.frame.intersects(anchor) }
-        } ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
+        let screen = anchorFrame.flatMap { ScreenGeometry.screen(containingOrIntersecting: $0) } ?? NSScreen.main
+        let visible = ScreenGeometry.visibleFrame(for: screen)
         let gap: CGFloat = 6
         var origin: CGPoint
         if let anchorFrame {
@@ -95,8 +93,7 @@ final class CoachMarkController {
             origin = CGPoint(x: visible.midX - size.width / 2,
                              y: visible.maxY - size.height - 8)
         }
-        origin.x = min(max(origin.x, visible.minX), max(visible.minX, visible.maxX - size.width))
-        origin.y = min(max(origin.y, visible.minY), max(visible.minY, visible.maxY - size.height))
+        origin = ScreenGeometry.clampedOrigin(for: origin, size: size, on: visible)
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
     }
 }
@@ -104,15 +101,23 @@ final class CoachMarkController {
 /// Non-activating panel that never becomes key, so clicks do not activate OpenClip.
 final class CoachPanel: NSPanel {
     init() {
+        let styleMask: NSWindow.StyleMask = [.borderless, .nonactivatingPanel]
         super.init(contentRect: .zero,
-                   styleMask: [.borderless, .nonactivatingPanel],
+                   styleMask: styleMask,
                    backing: .buffered,
                    defer: false)
-        isOpaque = false
-        backgroundColor = .clear
-        level = .statusBar
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        isReleasedWhenClosed = false
+        FloatingPanelChrome.configure(
+            self,
+            config: FloatingPanelConfig(
+                styleMask: styleMask,
+                level: .statusBar,
+                collectionBehavior: [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle],
+                acceptsMouseMovedEvents: false,
+                hidesOnDeactivate: nil,
+                hasShadow: nil,
+                isReleasedWhenClosed: false
+            )
+        )
     }
 }
 

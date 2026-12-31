@@ -17,12 +17,7 @@ public class PopupPanel: NSPanel {
     public var releasesBottomPinAfterGrowth: Bool = false
     /// Height cap applied in `setFrame`; the controller raises it for the result card and palette.
     public var heightCap: CGFloat = PopupMetrics.popupMaxHeight
-    public enum HorizontalAnchor: Sendable {
-        case none
-        case center
-        case left
-        case right
-    }
+    public typealias HorizontalAnchor = FloatingPanelHorizontalAnchor
 
     /// Controls how horizontal width changes anchor the window:
     /// - `.none`: preserve requested origin.x
@@ -43,18 +38,17 @@ public class PopupPanel: NSPanel {
     public init() {
         super.init(
             contentRect: .zero,
-            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
+            styleMask: FloatingPanelConfig.defaultStyleMask,
             backing: .buffered,
             defer: false
         )
-        self.level = .popUpMenu
-        // Explicitly eligible to join another app's fullscreen Space (macOS 13+).
-        self.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        self.backgroundColor = .clear
-        self.isOpaque = false
-        self.hasShadow = false   // SwiftUI draws its own shadow; panel shadow causes double artifacts
-        self.acceptsMouseMovedEvents = true
-        self.isMovable = true    // borderless; SwiftUI header gestures move the panel
+        FloatingPanelChrome.configure(
+            self,
+            config: FloatingPanelConfig(
+                isMovable: true,
+                hidesOnDeactivate: nil
+            )
+        )
     }
 
     /// The move is driven by `PopupWindowController.handleCardDrag`, since `NSHostingView` swallows
@@ -72,93 +66,7 @@ public class PopupPanel: NSPanel {
     override public var canBecomeMain: Bool { allowsKey }
 
     /// Root view. The transparent shadow ring is excluded from hit-testing so clicks there reach the window beneath.
-    public final class ContentView: NSHostingView<PopupView> {
-        private var trackingAreaRef: NSTrackingArea?
-
-        /// Hover tracking for when OpenClip is inactive (e.g. over another app's fullscreen Space): event
-        /// monitors and `.onHover` do not fire there. The controller recomputes from the live pointer,
-        /// since relayouts emit spurious exits.
-        var onMouseMoved: (() -> Void)?
-
-        /// Only the area inside the shadow ring belongs to the popup. Pure, so it is unit-testable.
-        public nonisolated static func isInsideClickableRegion(point: NSPoint, bounds: NSRect) -> Bool {
-            bounds.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset).contains(point)
-        }
-
-        public nonisolated override func isMousePoint(_ point: NSPoint, in rect: NSRect) -> Bool {
-            guard Thread.isMainThread else { return false }
-            return MainActor.assumeIsolated {
-                Self.isInsideClickableRegion(point: point, bounds: self.bounds)
-            }
-        }
-
-        /// Accessibility hit-testing resolves elements on a helper thread, so this override must not
-        /// assert the main actor: a background caller gets no view, which keeps the overlay out of the
-        /// AX tree instead of trapping.
-        public nonisolated override func hitTest(_ point: NSPoint) -> NSView? {
-            guard Thread.isMainThread else { return nil }
-            return MainActor.assumeIsolated { self.hitTestOnMainThread(point) }
-        }
-
-        private func hitTestOnMainThread(_ point: NSPoint) -> NSView? {
-            guard Self.isInsideClickableRegion(point: point, bounds: bounds) else {
-                return nil
-            }
-            return super.hitTest(point)
-        }
-
-        public override func updateTrackingAreas() {
-            super.updateTrackingAreas()
-            if let existing = trackingAreaRef {
-                removeTrackingArea(existing)
-            }
-            let area = NSTrackingArea(
-                rect: bounds,
-                options: [.cursorUpdate, .activeAlways, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
-                owner: self,
-                userInfo: nil
-            )
-            addTrackingArea(area)
-            self.trackingAreaRef = area
-        }
-
-        public override func cursorUpdate(with event: NSEvent) {
-            // The tracking area spans the shadow ring; only the card owns the arrow. Leaving the
-            // cursor alone over the ring keeps the app's I-beam while selecting.
-            guard isOverCard(event) else { return }
-            NSCursor.arrow.set()
-        }
-
-        public override func mouseEntered(with event: NSEvent) {
-            super.mouseEntered(with: event)
-            if isOverCard(event) {
-                NSCursor.arrow.set()
-            }
-            onMouseMoved?()
-        }
-
-        private func isOverCard(_ event: NSEvent) -> Bool {
-            Self.isInsideClickableRegion(point: convert(event.locationInWindow, from: nil), bounds: bounds)
-        }
-
-        public override func mouseMoved(with event: NSEvent) {
-            super.mouseMoved(with: event)
-            onMouseMoved?()
-        }
-
-        public override func mouseExited(with event: NSEvent) {
-            super.mouseExited(with: event)
-            onMouseMoved?()
-        }
-
-        public override func resetCursorRects() {
-            super.resetCursorRects()
-            let clickable = bounds.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset)
-            if !clickable.isEmpty {
-                addCursorRect(clickable, cursor: .arrow)
-            }
-        }
-    }
+    public typealias ContentView = ShadowInsetHostingView<PopupView>
 
     /// SwiftUI resizes the panel top-anchored with no callback, so every resize is clamped and its
     /// anchored edge re-pinned here. Origin-only moves and the first placement pass through.
@@ -166,10 +74,7 @@ public class PopupPanel: NSPanel {
         var clamped = frameRect
         let heightWasClamped = clamped.size.height > heightCap
         let activeScreenFrame = screen?.visibleFrame ?? NSScreen.main?.visibleFrame
-        if let screenFrame = activeScreenFrame {
-            let maxWidth = max(0, screenFrame.width - PopupMetrics.popupPadding * 2)
-            clamped.size.width = min(clamped.size.width, maxWidth)
-        }
+        clamped.size.width = HorizontalAnchorClamper.clampedWidth(clamped.size.width, screenFrame: activeScreenFrame)
         clamped.size.height = min(clamped.size.height, heightCap)
 
         // Keep the requested top edge (maxY) when height clamping changed the height.
@@ -177,32 +82,13 @@ public class PopupPanel: NSPanel {
             clamped.origin.y = frameRect.maxY - clamped.height
         }
 
-        if self.frame.width > 0, horizontalAnchor != .none, clamped.width != self.frame.width {
-            let unconstrainedX: CGFloat
-            switch horizontalAnchor {
-            case .none:
-                unconstrainedX = clamped.origin.x
-            case .center:
-                unconstrainedX = self.frame.midX - clamped.width / 2
-            case .left:
-                unconstrainedX = self.frame.minX
-            case .right:
-                unconstrainedX = self.frame.maxX - clamped.width
-            }
-
-            if let screenFrame = activeScreenFrame {
-                let padding = PopupMetrics.popupPadding
-                let minX = screenFrame.minX + padding
-                let maxX = screenFrame.maxX - clamped.width - padding
-                if maxX >= minX {
-                    clamped.origin.x = max(minX, min(unconstrainedX, maxX))
-                } else {
-                    clamped.origin.x = minX
-                }
-            } else {
-                clamped.origin.x = unconstrainedX
-            }
-        }
+        clamped.origin.x = HorizontalAnchorClamper.horizontalOrigin(
+            width: clamped.width,
+            currentFrame: self.frame,
+            proposedMinX: clamped.origin.x,
+            anchor: horizontalAnchor,
+            screenFrame: activeScreenFrame
+        )
 
         // Re-anchor after a size change or height clamp; otherwise the clamped delta leaks into the origin and the pinned edge drifts.
         let sizeChangedOrClamped = frame.height > 0 && horizontalAnchor != .none

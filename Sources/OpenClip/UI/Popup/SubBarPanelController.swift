@@ -29,9 +29,9 @@ public final class SubBarPanelController {
     /// Main bar's screen frame for the current show; sub-bar tooltips avoid it.
     private var mainBarScreenFrame: NSRect?
     /// Invalidates a Space check when the sub-bar hides or shows again.
-    private(set) var spacePresentationID = UUID()
-    private var spaceRecoveryTask: Task<Void, Never>?
-    private var didAttemptSpaceRecovery = false
+    private let spaceRecovery = PanelSpaceRecovery<SubBarPanel>(label: "sub-bar")
+    private var fallbackPresentationID = UUID()
+    var spacePresentationID: UUID { spaceRecovery.presentationID ?? fallbackPresentationID }
 
     public init(panel: SubBarPanel = SubBarPanel(),
                 tooltipController: TooltipPanelController = .shared) {
@@ -74,10 +74,7 @@ public final class SubBarPanelController {
             return false
         }
 
-        spaceRecoveryTask?.cancel()
-        spacePresentationID = UUID()
-        didAttemptSpaceRecovery = false
-        let spaceAttempt = spacePresentationID
+        let spaceAttempt = spaceRecovery.beginPresentation()
 
         let state = ActiveSubGroupState(
             groupID: groupAction.id,
@@ -88,7 +85,7 @@ public final class SubBarPanelController {
         )
         self.activeState = state
         self.mainBarScreenFrame = mainBarScreenFrame
-        let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: parentButtonScreenFrame.midX, y: parentButtonScreenFrame.midY)) } ?? NSScreen.main
+        let screen = ScreenGeometry.screen(containing: CGPoint(x: parentButtonScreenFrame.midX, y: parentButtonScreenFrame.midY))
         let screenWidth = screen?.visibleFrame.width ?? 1440.0
         let pageSize = settingsStore.get(SettingKey.popupPageSize)
         let subPages = GroupSubActionBarView.resolvePages(
@@ -173,10 +170,7 @@ public final class SubBarPanelController {
         }
 
         let panelX = contentX - shadowInset
-        let screenBounds = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
-        let minX = screenBounds.minX + PopupMetrics.popupPadding
-        let maxX = max(minX, screenBounds.maxX - panelWidth - PopupMetrics.popupPadding)
-        let clampedX = max(minX, min(panelX, maxX))
+        let screenBounds = ScreenGeometry.visibleFrame(for: screen)
 
         let placement = Self.verticalPlacement(
             parentButtonFrame: parentButtonScreenFrame,
@@ -185,49 +179,42 @@ public final class SubBarPanelController {
             preferAbove: mainBarAbove ?? searchResultsAbove,
             screenBounds: screenBounds
         )
-        panel.setFrame(NSRect(x: clampedX, y: placement.y, width: panelWidth, height: panelHeight), display: true)
+        let clampedOrigin = ScreenGeometry.clampedOrigin(
+            for: CGPoint(x: panelX, y: placement.y),
+            size: CGSize(width: panelWidth, height: panelHeight),
+            on: screenBounds,
+            padding: PopupMetrics.popupPadding
+        )
+        panel.setFrame(NSRect(x: clampedOrigin.x, y: placement.y, width: panelWidth, height: panelHeight), display: true)
         _isShowing = true
         if NSClassFromString("XCTestCase") == nil {
             panel.orderFront(nil)
-            scheduleSpaceRecovery(for: spaceAttempt)
+            spaceRecovery.scheduleCheck(for: spaceAttempt) { [weak self] id in
+                self?.recoverSubBarSpaceIfNeeded(for: id)
+            }
         }
         return placement.isAbove
-    }
-
-    private func scheduleSpaceRecovery(for id: UUID) {
-        guard NSClassFromString("XCTestCase") == nil else { return }
-        spaceRecoveryTask?.cancel()
-        spaceRecoveryTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(150)) }
-            catch { return }
-            self?.recoverSubBarSpaceIfNeeded(for: id)
-        }
     }
 
     /// A reused window can keep stale Space membership; swap in a fresh panel once, keeping content and frame.
     @discardableResult
     func recoverSubBarSpaceIfNeeded(for id: UUID, makePanel: () -> SubBarPanel = { SubBarPanel() }) -> Bool {
-        guard spacePresentationID == id, activeState != nil, !didAttemptSpaceRecovery,
-              !panel.isKeyWindow, !panel.isVisible || !panel.isOnActiveSpace else { return false }
-        didAttemptSpaceRecovery = true
-        Log.presentation.notice("Recovering sub-bar window visible=\(panel.isVisible, privacy: .public) activeSpace=\(panel.isOnActiveSpace, privacy: .public)")
-        let frame = panel.frame
-        let content = panel.contentView
-        let anchor = panel.horizontalAnchor
-        let appearance = panel.appearance
-        let replacement = makePanel()
-        replacement.horizontalAnchor = anchor
-        replacement.appearance = appearance
-        // Click-through is momentary hover state. A fresh window accepts clicks, like a new show.
-        replacement.ignoresMouseEvents = false
-        panel.orderOut(nil)
-        panel.contentView = nil
-        panel = replacement
-        replacement.contentView = content
-        replacement.setFrame(frame, display: false)
-        content?.updateTrackingAreas()
-        replacement.orderFront(nil)
-        return true
+        spaceRecovery.recoverIfNeeded(
+            for: id,
+            currentPanel: panel,
+            isShowing: activeState != nil,
+            makePanel: makePanel,
+            prepareReplacement: { current, replacement in
+                replacement.horizontalAnchor = current.horizontalAnchor
+                // Click-through is momentary hover state. A fresh window accepts clicks, like a new show.
+                replacement.ignoresMouseEvents = false
+            },
+            assignPanel: { self.panel = $0 },
+            orderFront: { replacement in
+                replacement.contentView?.updateTrackingAreas()
+                replacement.orderFront(nil)
+            }
+        )
     }
 
     /// Places the child row outside the parent surface, flipping when the preferred side cannot fit.
@@ -248,22 +235,18 @@ public final class SubBarPanelController {
 
     /// Shows a sub-bar hover tooltip in the screen-space window, avoiding the main bar so it flips instead of covering the sub-bar's buttons.
     private func presentTooltip(text: String, localFrame: CGRect, effectiveTheme: String, isDark: Bool) {
-        guard panel.isVisible, let contentView = panel.contentView else { return }
-        let viewRect = NSRect(x: localFrame.minX, y: localFrame.minY, width: localFrame.width, height: localFrame.height)
-        let windowRect = contentView.convert(viewRect, to: nil)
-        let targetScreenFrame = panel.convertToScreen(windowRect)
-        guard !targetScreenFrame.isEmpty else { return }
         var avoidanceRects: [CGRect] = []
         if let mainBarScreenFrame, mainBarScreenFrame.width > 0, mainBarScreenFrame.height > 0 {
             avoidanceRects.append(mainBarScreenFrame)
         }
-        tooltipController.show(
+        PopupTooltipCoordinator.present(
             text: text,
-            targetScreenFrame: targetScreenFrame,
+            localFrame: localFrame,
+            in: panel,
+            tooltipController: tooltipController,
             avoidanceRects: avoidanceRects,
             effectiveTheme: effectiveTheme,
-            isDark: isDark,
-            maxWidth: panel.frame.width - 32
+            isDark: isDark
         )
     }
 
@@ -331,9 +314,8 @@ public final class SubBarPanelController {
         dwellTask?.cancel()
         dwellTask = nil
         cancelGrace()
-        spaceRecoveryTask?.cancel()
-        spaceRecoveryTask = nil
-        spacePresentationID = UUID()
+        spaceRecovery.reset()
+        fallbackPresentationID = UUID()
         guard isShowing || activeState != nil else { return }
         _isShowing = false
         activeState = nil
