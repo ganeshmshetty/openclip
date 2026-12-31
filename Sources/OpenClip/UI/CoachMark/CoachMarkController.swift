@@ -16,7 +16,7 @@ final class CoachMarkController {
     private let settingsStore: any SettingsStore
     private let accessibilityGranted: Bool
     private let onSetupAction: () -> Void
-    private var autoDismissTask: Task<Void, Never>?
+    nonisolated(unsafe) private var autoDismissTask: Task<Void, Never>?
     private(set) var isShowing = false
 
     init(settingsStore: any SettingsStore = DefaultSettingsStore.shared,
@@ -25,6 +25,10 @@ final class CoachMarkController {
         self.settingsStore = settingsStore
         self.accessibilityGranted = accessibilityGranted
         self.onSetupAction = onSetupAction
+    }
+
+    deinit {
+        autoDismissTask?.cancel()
     }
 
     /// Anchored below `anchorFrame`, or top-center when nil. No-op once seen.
@@ -144,7 +148,7 @@ private struct CoachMarkCard: View {
             }
 
             if !accessibilityGranted {
-                Button("Open Preferences", action: onSetup)
+                Button("Open Settings", action: onSetup)
                     .controlSize(.small)
             }
 

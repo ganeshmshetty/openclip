@@ -18,9 +18,7 @@ public struct GroupEditorPage: View {
     @State private var memberIDs: [String] = []
     @State private var memberIconOverrides: [String: String] = [:]
     @State private var displayMode: Int = 0 // 0 = Icon, 1 = Text, 2 = Both
-    @State private var isConfirmingUngroup = false
     @State private var loaded = false
-    @State private var isIconPickerPresented = false
 
     public init(groupID: String) {
         self.groupID = groupID
@@ -44,55 +42,17 @@ public struct GroupEditorPage: View {
             VStack(alignment: .leading, spacing: 14) {
                 SettingsCard {
                     HStack(alignment: .center, spacing: 14) {
-                        Button {
-                            isIconPickerPresented = true
-                        } label: {
-                            ZStack(alignment: .bottomTrailing) {
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(Color.primary.opacity(0.05))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            .stroke(Color.primary.opacity(0.10), lineWidth: 1)
-                                    )
-                                    .frame(width: 48, height: 48)
-
-                                ActionIconView(icon: ActionIcon.resolve(from: iconName.isEmpty ? "folder" : iconName), size: 16)
-                                    .frame(width: 48, height: 48)
-
-                                Image(systemName: "pencil.circle.fill")
-                                    .font(.system(size: 17))
-                                    .foregroundStyle(.secondary)
-                                    .background(Circle().fill(Color(nsColor: .windowBackgroundColor)).padding(1))
-                                    .offset(x: 2, y: 2)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .help(String(localized: "Choose icon"))
-                        .accessibilityLabel(String(localized: "Choose icon"))
-                        .popover(isPresented: $isIconPickerPresented, arrowEdge: .bottom) {
-                            IconPickerPopover(selectedSymbol: $iconName) {
-                                isIconPickerPresented = false
-                            }
-                        }
+                        HeroIconPickerButton(
+                            selectedSymbol: $iconName,
+                            previewIcon: ActionIcon.resolve(from: iconName.isEmpty ? "folder" : iconName),
+                            iconSize: 16
+                        )
 
                         VStack(alignment: .leading, spacing: 6) {
                             TextField("Group Name", text: $title)
                                 .font(.system(size: 13, weight: .medium))
                                 .textFieldStyle(.roundedBorder)
-                            HStack(spacing: 8) {
-                                Text("Show as:")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-
-                                Picker("", selection: $displayMode) {
-                                    Text("Icon").tag(0)
-                                    Text("Text").tag(1)
-                                    Text("Both").tag(2)
-                                }
-                                .pickerStyle(.segmented)
-                                .labelsHidden()
-                                .frame(width: 195)
-                            }
+                            BarDisplayPicker(displayMode: $displayMode)
                             Text(isCustomGroup
                                  ? "Shown in the popup bar; its actions open in a second row."
                                  : "The extension's actions open behind this icon in the popup bar.")
@@ -157,40 +117,29 @@ public struct GroupEditorPage: View {
                 }
             }
         } footer: {
-            HStack(spacing: 12) {
-                if isCustomGroup {
-                    if isConfirmingUngroup {
-                        Text("Ungroup? The actions return to the list.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Button("Keep") { isConfirmingUngroup = false }
-                        Button("Ungroup", role: .destructive) {
-                            coordinator.ungroup(groupID: groupID)
-                            router.pop()
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                    } else {
-                        Button("Ungroup…", role: .destructive) {
-                            isConfirmingUngroup = true
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(.red)
-                    }
-                }
-
-                Spacer()
-
-                Button("Cancel") { router.pop() }
-                    .keyboardShortcut(.cancelAction)
-
-                Button("Save") {
+            SettingsFooterBar(
+                primaryTitle: "Save",
+                primaryDisabled: saveDisabled,
+                onCancel: { router.pop() },
+                onPrimary: {
                     save()
                     router.pop()
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(saveDisabled)
-                .keyboardShortcut(.defaultAction)
+            ) {
+                if isCustomGroup {
+                    Button("Ungroup…", role: .destructive) {
+                        router.confirmDestructive(
+                            title: String(localized: "Ungroup? The actions return to the list."),
+                            message: "",
+                            confirmTitle: String(localized: "Ungroup")
+                        ) {
+                            coordinator.ungroup(groupID: groupID)
+                            router.pop()
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.red)
+                }
             }
         }
         .onAppear {
@@ -207,18 +156,17 @@ public struct GroupEditorPage: View {
     }
 
     private func load() {
+        let override = ActionCustomizationManager.shared.override(for: groupID)
         if let groupDef {
-            let override = ActionCustomizationManager.shared.override(for: groupID)
             title = groupDef.title
             iconName = groupDef.iconName.isEmpty ? "folder" : groupDef.iconName
             memberIDs = groupDef.memberActionIDs
-            displayMode = ActionEditorPage.initialDisplayMode(
+            displayMode = ActionEditorModel.initialDisplayMode(
                 override: override,
                 actionIcon: .symbol(iconName),
                 barDisplay: .icon
             )
         } else {
-            let override = ActionCustomizationManager.shared.override(for: groupID)
             let groupAction = coordinator.actions.first(where: { $0.id == groupID })
             title = override?.customTitle ?? groupAction?.title ?? ""
             if let customSymbol = override?.customIconSymbol {
@@ -229,7 +177,7 @@ public struct GroupEditorPage: View {
                 iconName = "folder"
             }
             memberIDs = coordinator.memberActionIDs(for: groupID)
-            displayMode = ActionEditorPage.initialDisplayMode(
+            displayMode = ActionEditorModel.initialDisplayMode(
                 override: override,
                 actionIcon: groupAction?.icon ?? .symbol("folder"),
                 barDisplay: groupAction?.chrome.barDisplay ?? .icon
@@ -245,7 +193,7 @@ public struct GroupEditorPage: View {
     private func save() {
         let trimmedTitle = title.trimmingCharacters(in: .whitespaces)
         let effectiveIcon = iconName.isEmpty ? "folder" : iconName
-        let selectedDisplay = ActionEditorPage.barDisplay(forTag: displayMode)
+        let selectedDisplay = BarDisplayPicker.barDisplay(forTag: displayMode)
         if isCustomGroup {
             coordinator.updateGroup(
                 groupID: groupID,
@@ -301,7 +249,6 @@ private struct GroupMemberRowView: View {
 
     @ObservedObject private var coordinator = ActionCoordinator.shared
     @ObservedObject private var customizationManager = ActionCustomizationManager.shared
-    @ObservedObject private var router = SettingsRouter.shared
     @State private var isIconPickerPresented = false
 
     private var resolvedAction: (any Action)? {

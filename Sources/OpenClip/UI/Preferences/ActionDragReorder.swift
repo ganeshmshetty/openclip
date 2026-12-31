@@ -163,12 +163,6 @@ final class ActionDragSession: NSObject {
         let node: OutlineNode
     }
 
-    private enum ExtensionScope {
-        case none
-        case confined(String)
-        case invalid
-    }
-
     private struct DwellResolution {
         let liveTarget: ActionDragTarget?
         let dwellCandidate: ActionDragTarget?
@@ -191,7 +185,7 @@ final class ActionDragSession: NSObject {
     private let rootNodes: [OutlineNode]
     private let movableIDs: Set<String>
     private let uniformChildParentID: String?
-    private let extensionScope: ExtensionScope
+    private let extensionScope: OutlineExtensionScope
     private let grabOffset: NSPoint
     private let snapshotView: DragSnapshotView
     private let indicatorView = InsertionIndicatorView()
@@ -239,13 +233,8 @@ final class ActionDragSession: NSObject {
         let byID = Dictionary(uniqueKeysWithValues: builtRows.map { ($0.nodeID, $0) })
         let roots = coordinator.rootNodes
 
-        let owners = payload.ids.map { coordinator.extensionGroupID(ofSubActionWithID: $0) }
-        let scope: ExtensionScope
-        if !owners.isEmpty, owners.allSatisfy({ $0 != nil }) {
-            let unique = Set(owners.compactMap { $0 })
-            scope = unique.count == 1 ? .confined(unique.first!) : .invalid
-        } else {
-            scope = .none
+        let scope = OutlineDragRules.extensionScope(for: payload.ids) {
+            coordinator.extensionGroupID(ofSubActionWithID: $0)
         }
         let movable: Set<String>
         if case .none = scope {
@@ -599,9 +588,9 @@ final class ActionDragSession: NSObject {
             guard point.y >= header.frame.minY, point.y <= last.frame.maxY else {
                 return empty
             }
-            let childRows = rows.filter { $0.parentID == owner }
-            guard !childRows.isEmpty else { return empty }
-            let gap = childRows.filter { point.y > $0.frame.midY }.count
+            let childFrames = rows.filter { $0.parentID == owner }.map(\.frame)
+            guard !childFrames.isEmpty else { return empty }
+            let gap = OutlineDragRules.childDropIndex(childFrames: childFrames, pointY: point.y)
             return DwellResolution(liveTarget: .childGap(parentID: owner, index: gap), dwellCandidate: nil)
         case .none:
             break
@@ -628,7 +617,7 @@ final class ActionDragSession: NSObject {
                     let childContentMinX = lastRowIndex.map {
                         outlineView.frameOfCell(atColumn: 0, row: $0).minX + 30
                     } ?? lastChild.frame.minX
-                    if ActionsOutlineCoordinator.isRootGapAfterGroup(
+                    if OutlineDragRules.isRootGapAfterGroup(
                         point: point,
                         lastRow: lastChild.frame,
                         childContentMinX: childContentMinX
@@ -636,7 +625,7 @@ final class ActionDragSession: NSObject {
                         return DwellResolution(liveTarget: .rootGap(rootIndex + 1), dwellCandidate: nil)
                     }
                 }
-                let gap = childRows.filter { point.y > $0.frame.midY }.count
+                let gap = OutlineDragRules.childDropIndex(childFrames: childRows.map(\.frame), pointY: point.y)
                 return DwellResolution(liveTarget: .childGap(parentID: parentID, index: gap), dwellCandidate: nil)
             }
         }
@@ -653,41 +642,43 @@ final class ActionDragSession: NSObject {
         let ids = payload.ids
         guard let rootNode = rootNodes.first(where: { $0.id == hovered.rootID }) else { return nil }
 
-        if rootNode.action?.chrome.launchesAI == true {
-            let allPresets = ids.allSatisfy { id in
-                coordinator.parent.coordinator.actions.contains { $0.id == id && ActionIdentity.isAIPreset($0) }
-            }
-            if allPresets {
-                let childRows = rows.filter { $0.parentID == rootNode.id }
-                let index: Int
-                if hovered.parentID == rootNode.id, !childRows.isEmpty {
-                    index = childRows.filter { point.y > $0.frame.midY }.count
-                } else {
-                    index = -1
-                }
-                return .intoGroup(groupID: rootNode.id, childIndex: index)
-            }
+        if rootNode.action?.chrome.launchesAI == true,
+           OutlineDragRules.canDropIntoAIGroup(draggedIDs: ids, actions: coordinator.parent.coordinator.actions) {
+            let childFrames = rows.filter { $0.parentID == rootNode.id }.map(\.frame)
+            let index = OutlineDragRules.childDropIndex(
+                hoveringChild: hovered.parentID == rootNode.id,
+                childFrames: childFrames,
+                pointY: point.y
+            )
+            return .intoGroup(groupID: rootNode.id, childIndex: index)
         }
 
         if rootNode.isCustomGroup {
             let def = rootNode.groupDef ?? coordinator.parent.coordinator.actionGroupDefs.first { $0.id == rootNode.id }
             if let def {
-                let candidates = ids.filter { def.memberActionIDs.contains($0) || coordinator.couldJoinGroup($0, def: def) }
+                let candidates = OutlineDragRules.customGroupJoinCandidates(
+                    draggedIDs: ids,
+                    def: def,
+                    couldJoinGroup: coordinator.couldJoinGroup
+                )
                 if !candidates.isEmpty {
-                    let childRows = rows.filter { $0.parentID == rootNode.id }
-                    let index: Int
-                    if hovered.parentID == rootNode.id, !childRows.isEmpty {
-                        index = childRows.filter { point.y > $0.frame.midY }.count
-                    } else {
-                        index = -1
-                    }
+                    let childFrames = rows.filter { $0.parentID == rootNode.id }.map(\.frame)
+                    let index = OutlineDragRules.childDropIndex(
+                        hoveringChild: hovered.parentID == rootNode.id,
+                        childFrames: childFrames,
+                        pointY: point.y
+                    )
                     return .intoGroup(groupID: rootNode.id, childIndex: index)
                 }
             }
         }
 
         if case .standaloneAction = hovered.node.kind, ids.count == 1, let draggedID = ids.first,
-           let outcome = coordinator.dropOntoOutcome(draggedID: draggedID, target: hovered.node),
+           let outcome = OutlineDragRules.dropOntoOutcome(
+               draggedID: draggedID,
+               target: hovered.node,
+               coordinator: coordinator.parent.coordinator
+           ),
            case .makeGroup(let targetID) = outcome {
             return .makeGroup(targetID: targetID)
         }

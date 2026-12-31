@@ -129,7 +129,7 @@ private struct ExtensionUpdatesPopover: View {
                     ExtensionUpdateRow(
                         updatable: extensionItem,
                         installedInfo: InstalledExtensionInfo.info(for: extensionItem.packageID, in: coordinator.actions),
-                        isUpdating: updateManager.updatingPackageIDs.contains(extensionItem.packageID),
+                        isUpdating: ExtensionInstallActions.isUpdating(packageID: extensionItem.packageID, in: updateManager.updatingPackageIDs),
                         isDisabled: updateManager.isUpdatingAll,
                         onUpdate: { update(packageID: extensionItem.packageID) }
                     )
@@ -145,10 +145,14 @@ private struct ExtensionUpdatesPopover: View {
     }
 
     private func update(packageID: String) {
+        let installedInfo = InstalledExtensionInfo.info(for: packageID, in: coordinator.actions)
         Task {
             do {
-                try await updateManager.update(packageID: packageID)
-                NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
+                if let installedInfo {
+                    try await ExtensionInstallActions.update(installedInfo: installedInfo)
+                } else {
+                    try await ExtensionInstallActions.update(packageID: packageID)
+                }
             } catch {
                 router.notifyError(
                     title: String(localized: "Update Failed"),

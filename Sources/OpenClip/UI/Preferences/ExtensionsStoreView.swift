@@ -417,10 +417,12 @@ public final class ExtensionsStoreViewModel: ObservableObject {
 
 private struct StoreSectionRow: Identifiable {
     let id: String
+    let index: Int
     let item: ExtensionItem
 
-    init(section: String, item: ExtensionItem) {
+    init(section: String, index: Int, item: ExtensionItem) {
         self.id = "\(section):\(item.id.lowercased())"
+        self.index = index
         self.item = item
     }
 }
@@ -435,22 +437,8 @@ public struct ExtensionStoreView: View {
         self.viewModel = viewModel
     }
 
-    /// Lowercased package/action IDs and their dotted prefixes, computed once per list render.
     private var installedPackageIDs: Set<String> {
-        var ids = Set<String>()
-        for action in coordinator.actions {
-            let actionID = action.id.lowercased()
-            ids.insert(actionID)
-            if let packageID = ActionIdentity.extensionPackageID(of: action) {
-                ids.insert(packageID.lowercased())
-            }
-            var prefix = ""
-            for component in actionID.split(separator: ".") {
-                prefix = prefix.isEmpty ? String(component) : "\(prefix).\(component)"
-                ids.insert(prefix)
-            }
-        }
-        return ids
+        ExtensionInstallActions.installedPackageIDs(in: coordinator.actions)
     }
 
     private var updatablePackageIDs: Set<String> {
@@ -629,14 +617,14 @@ public struct ExtensionStoreView: View {
                 if !viewModel.newSectionItems.isEmpty {
                     sectionHeader(String(localized: "New"))
                     // New may repeat a Featured item; namespace row IDs so SwiftUI doesn't drop the duplicate.
-                    let newItems = viewModel.newSectionItems
-                    ForEach(newItems.map { StoreSectionRow(section: "new", item: $0) }) { row in
-                        let ext = row.item
-                        let index = newItems.firstIndex { $0.id == ext.id } ?? 0
-                        if index > 0 {
+                    let newRows = viewModel.newSectionItems.enumerated().map {
+                        StoreSectionRow(section: "new", index: $0.offset, item: $0.element)
+                    }
+                    ForEach(newRows) { row in
+                        if row.index > 0 {
                             rowDivider
                         }
-                        storeRow(ext, installedIDs: installedIDs, updatableIDs: updatableIDs)
+                        storeRow(row.item, installedIDs: installedIDs, updatableIDs: updatableIDs)
                     }
                 }
 
@@ -734,52 +722,10 @@ public struct ExtensionStoreView: View {
                             .padding(.leading, 60)
                             .padding(.trailing, 14)
                     }
-                    ExtensionCardSkeletonRow()
+                    ExtensionSkeletonRow(style: .card)
                 }
             }
             .padding(.horizontal, 12)
-        }
-    }
-}
-
-// MARK: - Extension Card Skeleton Row
-
-private struct ExtensionCardSkeletonRow: View {
-    @State private var isPulsing = false
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 14) {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.primary.opacity(0.07))
-                .frame(width: 32, height: 32)
-
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.primary.opacity(0.10))
-                        .frame(width: 110, height: 12)
-                    RoundedRectangle(cornerRadius: 4, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                        .frame(width: 60, height: 10)
-                }
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(Color.primary.opacity(0.06))
-                    .frame(width: 220, height: 11)
-            }
-
-            Spacer()
-
-            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                .fill(Color.primary.opacity(0.07))
-                .frame(width: 26, height: 26)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .opacity(isPulsing ? 0.35 : 0.85)
-        .onAppear {
-            withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
-                isPulsing = true
-            }
         }
     }
 }
