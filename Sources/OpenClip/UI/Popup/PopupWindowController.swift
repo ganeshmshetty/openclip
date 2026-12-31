@@ -1626,7 +1626,7 @@ public class PopupWindowController {
         return nil
     }
 
-    private func isOverBarForSwipe(_ screenLocation: CGPoint, isSubBar: Bool) -> Bool {
+    func isOverBarForSwipe(_ screenLocation: CGPoint, isSubBar: Bool) -> Bool {
         if isSubBar {
             if subBarController.isOverContent(screenLocation) { return true }
             return subBarController.widthMorph.isMorphing
@@ -1636,6 +1636,12 @@ public class PopupWindowController {
         guard let panel, panel.isVisible else { return false }
         return widthMorph.isMorphing
             && PopupMetrics.visibleCardFrame(for: panel.frame).contains(screenLocation)
+    }
+
+    func shouldDismissOnSwipe(at pointerLocation: CGPoint) -> Bool {
+        let overBar = isOverBarForSwipe(pointerLocation, isSubBar: false)
+            || (subBarController.isShowing && isOverBarForSwipe(pointerLocation, isSubBar: true))
+        return !cardIsModal && !overBar
     }
 
     nonisolated static func gesturePhase(_ phase: NSEvent.Phase) -> PopupPageSwipeRecognizer.Phase {
@@ -1772,9 +1778,7 @@ public class PopupWindowController {
                 modeStore.requestPageStep(step, on: surface)
                 return true
             }
-            let overBar = isOverBarForSwipe(pointerLocation, isSubBar: false)
-                || (subBarController.isShowing && isOverBarForSwipe(pointerLocation, isSubBar: true))
-            if !cardIsModal && !overBar {
+            if shouldDismissOnSwipe(at: pointerLocation) {
                 hide(reason: "swipe")
             }
             return false
@@ -1848,7 +1852,10 @@ public class PopupWindowController {
                 guard let self else { return }
                 self.keepPanelOnScreen()
                 self.updateToastPlacement()
-                self.updatePopupHover(at: self.pointerLocationProvider())
+                let location = self.pointerLocationProvider()
+                if !self.shouldIgnoreStationaryPointerDuringKeyboardNav(location) {
+                    self.updatePopupHover(at: location)
+                }
             }
         )
     }
