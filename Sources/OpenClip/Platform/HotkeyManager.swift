@@ -124,7 +124,7 @@ public final class HotkeyManager {
         KeyboardShortcuts.onKeyDown(for: .captureText) { [weak self] in
             MainActor.assumeIsolated { self?.captureTextController?.toggleCapture() }
         }
-        KeyboardShortcuts.onKeyDown(for: .pasteLastResult) { [weak self] in
+        KeyboardShortcuts.onKeyUp(for: .pasteLastResult) { [weak self] in
             MainActor.assumeIsolated { self?.handlePasteLastResult() }
         }
         KeyboardShortcuts.onKeyDown(for: .cancelCaptureText) { [weak self] in
