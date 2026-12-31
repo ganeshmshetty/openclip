@@ -4,6 +4,31 @@ All notable user-facing changes to OpenClip.
 
 ---
 
+## v1.14.0 - 2026-12-31
+
+OpenClip 1.14.0 adds pagination animations for the popup bar and group sub-bars, loads the extension store from GitHub Pages, and fixes swipe and dismissal bugs.
+
+### Popup and navigation
+- The main bar and group sub-bars animate between pages and resize around their anchor (#430).
+- Reduce Motion switches pagination to an opacity fade (#430).
+- Swiping keeps the same relative position of the bar under the cursor when page widths change (#430).
+- Diagonal trackpad swipes lock horizontally at a 1.15 ratio after 10 pt of travel (#430).
+- Vertical scrolling over the main bar or a group sub-bar no longer closes the popup (#430).
+- The command palette measures its height before opening, so it no longer flashes at bar height (#430).
+- Mouse-away dismissal measures 80 pt from the visible card instead of the outer panel frame (#425).
+
+### Extension store
+- The store loads extensions from the static GitHub Pages catalog and verifies file checksums (#426).
+- Clicking an extension opens an in-app details page with update status (#426).
+
+### Fixes
+- Settings and onboarding keep permission monitoring active (#429).
+- `ActionEditorPage` keys its state by action ID (#429).
+- AI builder retry tasks continue if the error view disappears (#429).
+- Deleting a reloaded custom package removes its saved custom actions (#428).
+
+---
+
 ## v1.13.3 - 2026-12-29
 
 - Result previews now support RTL direction; code and diff blocks stay LTR (#422).
