@@ -352,6 +352,8 @@ public final class SubBarPanelController {
         return contentView.bounds.contains(contentPoint)
     }
 
+    var pointerLocationProvider: @MainActor () -> CGPoint = { NSEvent.mouseLocation }
+
     private func makeWidthMorphHost() -> FloatingBarMorphHost {
         FloatingBarMorphHost(
             currentFrame: { [weak self] in self?.panel.frame ?? .zero },
@@ -372,6 +374,9 @@ public final class SubBarPanelController {
                     width: max(fit.width, PopupMetrics.actionButtonWidth),
                     height: max(fit.height, 30)
                 )
+            },
+            currentPointerX: { [weak self] in
+                self?.pointerLocationProvider().x
             },
             onDidSettle: { [weak self] in
                 self?.updateHoverLocation()
@@ -654,7 +659,8 @@ struct SubBarContentView: View {
         to targetPage: Int,
         anchor: PopupPanel.HorizontalAnchor,
         direction explicitDirection: Int? = nil,
-        notifyPageChanged: Bool = true
+        notifyPageChanged: Bool = true,
+        pinUnderCursor: Bool = false
     ) {
         let pages = liveSubPages
         guard !pages.isEmpty else { return }
@@ -671,7 +677,7 @@ struct SubBarContentView: View {
         if morph === FloatingBarMorph.detached {
             onPaginationAnchor?(anchor)
         }
-        morph.paginate(to: target, anchor: anchor) {
+        morph.paginate(to: target, anchor: anchor, pinUnderCursor: pinUnderCursor) {
             tooltipPresenter.reset { onHideTooltip() }
             withAnimation(PopupMetrics.pageTransitionAnimation) {
                 currentPage = clamped
@@ -694,7 +700,8 @@ struct SubBarContentView: View {
             to: target,
             anchor: .center,
             direction: delta > 0 ? 1 : -1,
-            notifyPageChanged: true
+            notifyPageChanged: true,
+            pinUnderCursor: true
         )
     }
 
