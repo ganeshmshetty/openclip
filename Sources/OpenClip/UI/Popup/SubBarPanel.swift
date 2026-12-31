@@ -9,8 +9,20 @@ import Core
 
 @MainActor
 public class SubBarPanel: NSPanel {
+    weak var widthMorph: FloatingBarMorph?
+    private var fallbackHorizontalAnchor: PopupPanel.HorizontalAnchor = .none
+
     /// Controls how horizontal width changes anchor the sub-bar window (e.g. .right for pagination).
-    public var horizontalAnchor: PopupPanel.HorizontalAnchor = .none
+    public var horizontalAnchor: PopupPanel.HorizontalAnchor {
+        get { widthMorph?.anchor ?? fallbackHorizontalAnchor }
+        set {
+            if let widthMorph {
+                widthMorph.setAnchor(newValue)
+            } else {
+                fallbackHorizontalAnchor = newValue
+            }
+        }
+    }
 
     public init() {
         super.init(
@@ -25,14 +37,22 @@ public class SubBarPanel: NSPanel {
     override public func setFrame(_ frameRect: NSRect, display flag: Bool) {
         var clamped = frameRect
         let activeScreenFrame = screen?.visibleFrame ?? NSScreen.main?.visibleFrame
-        clamped.size.width = HorizontalAnchorClamper.clampedWidth(clamped.size.width, screenFrame: activeScreenFrame)
-        clamped.origin.x = HorizontalAnchorClamper.horizontalOrigin(
-            width: clamped.width,
-            currentFrame: self.frame,
-            proposedMinX: clamped.origin.x,
-            anchor: horizontalAnchor,
-            screenFrame: activeScreenFrame
-        )
+        if let widthMorph {
+            clamped = widthMorph.constrainFrame(
+                clamped,
+                currentFrame: self.frame,
+                screenFrame: activeScreenFrame
+            )
+        } else {
+            clamped.size.width = HorizontalAnchorClamper.clampedWidth(clamped.size.width, screenFrame: activeScreenFrame)
+            clamped.origin.x = HorizontalAnchorClamper.horizontalOrigin(
+                width: clamped.width,
+                currentFrame: self.frame,
+                proposedMinX: clamped.origin.x,
+                anchor: horizontalAnchor,
+                screenFrame: activeScreenFrame
+            )
+        }
         super.setFrame(clamped, display: flag)
     }
 

@@ -41,6 +41,17 @@ public enum PopupMetrics {
     public static var inlineSpring: Animation {
         springOrImmediate(response: inlineSpringResponse, dampingFraction: inlineSpringDamping)
     }
+
+    /// Interruptible, non-overshooting curve for bar pagination, falling back under Reduce Motion.
+    public static var pageTransitionAnimation: Animation {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            return .linear(duration: 0.05)
+        }
+        return .easeOut(duration: 0.18)
+    }
+
+    /// Settle delay after a pagination width morph, covering `pageTransitionAnimation` with margin.
+    public static let pageMorphSettleDelay: Duration = .milliseconds(240)
     /// Hard execution timeout for inline evaluation; covers p99 heavy JS with margin.
     public static let inlineEvaluationTimeout: TimeInterval = 0.90
     /// Maximum width (pt at 1.0 scale) for the trailing inline accessory in the search palette.
