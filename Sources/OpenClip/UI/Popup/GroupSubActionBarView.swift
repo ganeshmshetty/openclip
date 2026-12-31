@@ -31,8 +31,6 @@ public struct GroupSubActionBarView: View {
 
     @Namespace private var hoverHighlightNamespace
 
-    private var buttonWidth: CGFloat { PopupMetrics.actionButtonWidth * scale }
-    private var barButtonHeight: CGFloat { PopupMetrics.barButtonHeight * scale }
     private var cornerRadius: CGFloat { PopupMetrics.popupCornerRadius * scale }
 
     public let screenWidth: CGFloat?
@@ -191,168 +189,74 @@ public struct GroupSubActionBarView: View {
 
     @ViewBuilder
     private func subActionButton(action: any Action, index: Int, isHovered: Bool, shortcutDigit: Int? = nil) -> some View {
-        let restForeground = PopupThemeModel.restForeground(for: effectiveTheme)
-        let foregroundColor: Color = (isHovered && !action.chrome.displayOnly) ? .white : restForeground
-        let backgroundColor: Color = (isHovered && !action.chrome.displayOnly) ? PopupThemeModel.barHoverFill : Color.clear
-        let outerInset = 3 - PopupMetrics.subBarEndInset
-        let leadingEdge = index == 0
-        let trailingEdge = index == pagedSubActions.count - 1 && !hasLeftChevron && !hasRightChevron
-        let barDisplay = action.barDisplay(using: presenter)
-        let resolvedIcon = action.displayIcon(using: presenter)
-        let resolvedTitle = action.displayTitle(using: presenter)
-        let isPillLabel = PopupBarActionLabel.isWidePill(icon: resolvedIcon, title: resolvedTitle, display: barDisplay)
-        let iconHighlightInsets = PopupBarHighlightInsets.resolve(
-            isText: isPillLabel,
-            leadingEdge: leadingEdge,
-            trailingEdge: trailingEdge,
-            outerInset: outerInset
-        )
-        let inlineHighlightInsets = PopupBarHighlightInsets.resolve(
-            isText: true,
-            leadingEdge: leadingEdge,
-            trailingEdge: trailingEdge,
-            outerInset: outerInset
-        )
-
-        // Inline results replace the icon once InlineResultEvaluator publishes a typed value.
-        let labelView = Group {
-            if action.chrome.isInlineResult, let resolved = modeStore.inlineResults[action.id] {
-                InlineResultLabel(
-                    value: resolved,
-                    surface: .bar,
-                    scale: scale,
-                    foreground: (isHovered && !action.chrome.displayOnly) ? .white : restForeground
-                )
-                    .padding(.horizontal, PopupMetrics.inlineResultHorizontalPadding * scale)
-                    .offset(x: inlineHighlightInsets.contentOffset * scale)
-                    .frame(minWidth: buttonWidth, minHeight: barButtonHeight)
-                    .popupBarHighlight(backgroundColor, scale: scale, isText: true, leadingEdge: leadingEdge, trailingEdge: trailingEdge, outerInset: outerInset, isHovered: isHovered, namespace: hoverHighlightNamespace)
-                    .helpIfPresent(action.chrome.displayOnly ? resolved.rawValue : nil)
-                    .transition(.opacity)
-            } else {
-                PopupBarActionLabel(
-                    icon: resolvedIcon,
-                    title: resolvedTitle,
-                    display: barDisplay,
-                    scale: scale,
-                    textHorizontalPadding: 11.5
-                )
-                    .foregroundColor(foregroundColor)
-                    .offset(x: iconHighlightInsets.contentOffset * scale)
-                    .frame(minWidth: buttonWidth, maxWidth: 168 * scale, minHeight: barButtonHeight)
-                    .popupBarHighlight(backgroundColor, scale: scale, isText: isPillLabel, leadingEdge: leadingEdge, trailingEdge: trailingEdge, outerInset: outerInset, isHovered: isHovered, namespace: hoverHighlightNamespace)
-                    .transition(.opacity)
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if let shortcutDigit, !action.chrome.displayOnly {
-                KeyboardShortcutHintBadge(
-                    digit: shortcutDigit,
-                    scale: scale,
-                    isHovered: isHovered,
-                    colorScheme: effectiveColorScheme
-                )
-            }
-        }
-        .contentShape(Rectangle())
-
-        Button {
-            guard action.isEnabled(for: context) else { return }
-            // Informational items never execute, deliver, record usage, or close the sub-bar.
-            guard !action.chrome.displayOnly else { return }
-            // Capture intent once, synchronously, so perform context and delivery agree.
-            let clickIntent = onClickIntent()
-            if ActionIdentity.isAIPreset(action) {
-                onRunAI(action.id)
-                return
-            }
-            if action.chrome.showsLoading {
-                onRunLoadingAction(action, clickIntent)
-                return
-            }
-            if action.chrome.isInlineResult {
-                guard onWillPerformAction(action, clickIntent) else { return }
-                onActionPerformed(action.id)
-                if let resolved = modeStore.inlineResults[action.id] {
-                    onResult(resolved.inlineActionResult)
-                    return
-                }
-                Task { @MainActor in
-                    if let result = await InlineResultActivation.invoke(
-                        action: action,
-                        context: context
-                    ) {
-                        onResult(result)
-                    }
-                }
-                return
-            }
-            Task {
-                do {
-                    guard onWillPerformAction(action, clickIntent) else { return }
-                    onActionPerformed(action.id)
-                    let match = action.matchInfo(for: context)
-                    let performContext = ActionContext(
-                        selection: context.selection,
-                        modifiers: context.modifiers,
-                        isSecondaryClick: clickIntent == .secondary,
-                        match: match,
-                        visibilityMemo: context.visibilityMemo
+        PopupBarActionItemView(
+            action: action,
+            target: .subAction(index),
+            presenter: presenter,
+            inlineResult: modeStore.inlineResults[action.id],
+            effectiveTheme: effectiveTheme,
+            colorScheme: effectiveColorScheme,
+            scale: scale,
+            isHovered: isHovered,
+            leadingEdge: index == 0,
+            trailingEdge: index == pagedSubActions.count - 1 && !hasLeftChevron && !hasRightChevron,
+            outerInset: 3 - PopupMetrics.subBarEndInset,
+            textHorizontalPadding: 11.5,
+            labelMaxWidth: 168 * scale,
+            showsDisplayOnlyHelp: true,
+            shortcutDigit: shortcutDigit,
+            hoverNamespace: hoverHighlightNamespace,
+            onTap: {
+                PopupActionExecution.perform(
+                    action: action,
+                    context: context,
+                    inlineResults: modeStore.inlineResults,
+                    failureLogPrefix: "Sub-bar action",
+                    handlers: .init(
+                        onResult: onResult,
+                        onRunAI: onRunAI,
+                        onRunLoadingAction: onRunLoadingAction,
+                        onWillPerformAction: onWillPerformAction,
+                        onActionPerformed: onActionPerformed,
+                        onClickIntent: onClickIntent
                     )
-                    let result = try await action.perform(performContext)
-                    onResult(result)
-                } catch {
-                    Log.presentation.error("Sub-bar action failed (id \(action.id, privacy: .public)): \(error.localizedDescription)")
-                    onResult(.toast(StatusFeedback(error: error)))
-                }
-            }
-        } label: {
-            labelView
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel({
-            let title = action.displayTitle(using: presenter)
-            if action.chrome.isInlineResult, let resolved = modeStore.inlineResults[action.id] {
-                return InlineResultLayout.accessibilityLabel(
-                    title: title,
-                    value: resolved,
-                    displayOnly: action.chrome.displayOnly
                 )
+            },
+            onHoverChange: { isHovering in
+                useLocalHoverFallback(for: .subAction(index), isHovering: isHovering)
             }
-            return title
-        }())
-        .popupHoverTarget(.subAction(index))
-        .onHover { isHovering in
-            useLocalHoverFallback(for: .subAction(index), isHovering: isHovering)
-        }
-        .animation(
-            PopupMetrics.inlineSpring,
-            value: modeStore.inlineResults[action.id]
         )
     }
 
     @ViewBuilder
-    private func chevronButton(systemImage: String, targetKey: String, label: String, isHovered: Bool, action: @escaping () -> Void) -> some View {
-        let restForeground = PopupThemeModel.restForeground(for: effectiveTheme)
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 12.5 * scale, weight: .semibold))
-                .foregroundColor(isHovered ? .white : restForeground)
-                .frame(width: PopupPageLayout.chevronWidth * scale, height: barButtonHeight)
-                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, trailingEdge: systemImage == "chevron.right" || !hasRightChevron, outerInset: 3 - PopupMetrics.subBarEndInset, isHovered: isHovered, namespace: hoverHighlightNamespace)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .popupHoverTarget(.chevron(targetKey))
-        .onHover { isHovering in
-            useLocalHoverFallback(for: .chevron(targetKey), isHovering: isHovering)
-        }
+    private func chevronButton(systemImage: String, targetKey: String, label: LocalizedStringKey, isHovered: Bool, action: @escaping () -> Void) -> some View {
+        PopupBarChevronButton(
+            systemImage: systemImage,
+            target: .chevron(targetKey),
+            label: label,
+            effectiveTheme: effectiveTheme,
+            scale: scale,
+            fontSize: 12.5,
+            fontWeight: .semibold,
+            trailingEdge: systemImage == "chevron.right" || !hasRightChevron,
+            outerInset: 3 - PopupMetrics.subBarEndInset,
+            isHovered: isHovered,
+            hoverNamespace: hoverHighlightNamespace,
+            action: action,
+            onHoverChange: { isHovering in
+                useLocalHoverFallback(for: .chevron(targetKey), isHovering: isHovering)
+            }
+        )
     }
 
     private func useLocalHoverFallback(for target: PopupHoverTarget, isHovering: Bool) {
-        guard !hoverState.usesGlobalMouseMonitoring else { return }
-        if modeStore.keyboardNavigation.isActive, hoverState.location == nil { return }
-        onHoverTarget(target, isHovering)
+        PopupBarHover.useLocalFallback(
+            for: target,
+            isHovering: isHovering,
+            usesGlobalMouseMonitoring: hoverState.usesGlobalMouseMonitoring,
+            isKeyboardNavigationActive: modeStore.keyboardNavigation.isActive,
+            hoverLocation: hoverState.location,
+            onUpdate: onHoverTarget
+        )
     }
 }

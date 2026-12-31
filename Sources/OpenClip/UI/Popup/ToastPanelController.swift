@@ -21,7 +21,7 @@ public enum ToastPlacement: Sendable, Equatable {
 
 @MainActor
 public final class ToastPanelController {
-    private(set) var presentationID: UUID?
+    var presentationID: UUID? { spaceRecovery.presentationID }
     private let cursorLocation: @MainActor () -> CGPoint
     public private(set) var currentPlacement: ToastPlacement = .overlay
     private var avoidanceRects: [CGRect] = []
@@ -45,10 +45,10 @@ public final class ToastPanelController {
     var rootFeedback: StatusFeedback { hostingView.rootView.feedback }
 
     private var panel: ToastPanel
-    private var visibilityCheckTask: Task<Void, Never>?
-    private var didAttemptSpaceRecovery = false
+    private let spaceRecovery = PanelSpaceRecovery<ToastPanel>(label: "toast")
     private let autoDismissNanoseconds: UInt64
     private let minimumLoadingNanoseconds: UInt64
+    private let settingsStore: any SettingsStore
     private let copyToPasteboard: @MainActor (String) -> Void
     /// Whether an auto-dismiss is pending (nil once it fires, is cancelled by hover, or cleared by `hide`).
     var hasPendingDismissal: Bool { dismissTask != nil }
@@ -65,11 +65,13 @@ public final class ToastPanelController {
     public init(panel: ToastPanel = ToastPanel(),
                 autoDismissNanoseconds: UInt64 = PopupMetrics.toastDurationNanoseconds,
                 minimumLoadingNanoseconds: UInt64 = PopupMetrics.toastMinimumLoadingNanoseconds,
+                settingsStore: any SettingsStore = DefaultSettingsStore.shared,
                 cursorLocation: @escaping @MainActor () -> CGPoint = { NSEvent.mouseLocation },
                 copyToPasteboard: (@MainActor (String) -> Void)? = nil) {
         self.panel = panel
         self.autoDismissNanoseconds = autoDismissNanoseconds
         self.minimumLoadingNanoseconds = minimumLoadingNanoseconds
+        self.settingsStore = settingsStore
         self.cursorLocation = cursorLocation
         self.copyToPasteboard = copyToPasteboard ?? Self.defaultCopyToPasteboard
         let view = ToastHostingView(rootView: ToastView(feedback: StatusFeedback(message: "", style: .info)))
@@ -110,10 +112,7 @@ public final class ToastPanelController {
         let resolvedPreferredX = preferredX ?? (finishesLoading ? currentPreferredX : nil)
         dismissTask?.cancel()
         dismissTask = nil
-        visibilityCheckTask?.cancel()
-        visibilityCheckTask = nil
-        didAttemptSpaceRecovery = false
-        presentationID = UUID()
+        let presentationID = spaceRecovery.beginPresentation()
         currentFeedback = feedback
         currentPlacement = resolvedPlacement
         self.avoidanceRects = avoidanceRects
@@ -137,7 +136,7 @@ public final class ToastPanelController {
         let copyRelay: (() -> Void)? = isCopyable ? { [weak self] in self?.handleCopy() } : nil
         let fit: CGSize
         if isInteractive {
-            let scale = PopupMetrics.scaleMultiplier(for: DefaultSettingsStore.shared.get(SettingKey.popupScale))
+            let scale = PopupMetrics.scaleMultiplier(for: settingsStore.get(SettingKey.popupScale))
             let font = NSFont.systemFont(ofSize: 11 * scale, weight: .regular)
             let formattedMessage = ToastView.formatMessage(feedback.message)
             let normalTextWidth = (formattedMessage as NSString).size(withAttributes: [.font: font]).width
@@ -171,7 +170,9 @@ public final class ToastPanelController {
         _isShowing = true
         if NSClassFromString("XCTestCase") == nil {
             panel.orderFrontRegardless()
-            scheduleVisibilityCheck()
+            spaceRecovery.scheduleCheck(for: presentationID) { [weak self] id in
+                self?.recoverToastSpaceIfNeeded(for: id)
+            }
         }
         if !feedback.isLoading && !feedback.keepVisible {
             startDismissal()
@@ -214,13 +215,11 @@ public final class ToastPanelController {
         loadingSettleTask?.cancel()
         loadingSettleTask = nil
         loadingMinimumDeadline = nil
-        visibilityCheckTask?.cancel()
-        visibilityCheckTask = nil
+        spaceRecovery.reset()
         dismissTask?.cancel()
         dismissTask = nil
         dismissalDeadline = nil
         currentFeedback = nil
-        presentationID = nil
         currentPlacement = .overlay
         avoidanceRects = []
         currentPreferredX = nil
@@ -231,34 +230,19 @@ public final class ToastPanelController {
         hostingView.rootView = ToastView(feedback: StatusFeedback(message: "", style: .info))
     }
 
-    private func scheduleVisibilityCheck() {
-        guard let id = presentationID else { return }
-        visibilityCheckTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(150)) }
-            catch { return }
-            self?.recoverToastSpaceIfNeeded(for: id)
-        }
-    }
-
     /// A reused window can keep stale Space membership; swap in a fresh panel once, keeping content and frame.
     @discardableResult
     func recoverToastSpaceIfNeeded(for id: UUID, makePanel: () -> ToastPanel = { ToastPanel() }) -> Bool {
-        guard presentationID == id, _isShowing, !didAttemptSpaceRecovery,
-              !panel.isKeyWindow, !panel.isVisible || !panel.isOnActiveSpace else { return false }
-        didAttemptSpaceRecovery = true
-        Log.presentation.notice("Recovering toast window visible=\(panel.isVisible, privacy: .public) activeSpace=\(panel.isOnActiveSpace, privacy: .public)")
-        let frame = panel.frame
-        let content = panel.contentView
-        let replacement = makePanel()
-        replacement.appearance = panel.appearance
-        replacement.ignoresMouseEvents = panel.ignoresMouseEvents
-        panel.orderOut(nil)
-        panel.contentView = nil
-        panel = replacement
-        replacement.contentView = content
-        replacement.setFrame(frame, display: false)
-        replacement.orderFrontRegardless()
-        return true
+        spaceRecovery.recoverIfNeeded(
+            for: id,
+            currentPanel: panel,
+            isShowing: _isShowing,
+            makePanel: makePanel,
+            prepareReplacement: { old, replacement in
+                replacement.ignoresMouseEvents = old.ignoresMouseEvents
+            },
+            assignPanel: { self.panel = $0 }
+        )
     }
 
     /// Starts a fresh auto-dismiss window from `autoDismissNanoseconds`.
@@ -335,14 +319,14 @@ public final class ToastPanelController {
     private func place(at size: CGSize, inset: CGFloat) {
         let screen: NSScreen?
         if case .nearCursor(let cursor) = currentPlacement {
-            screen = NSScreen.screens.first { $0.frame.contains(cursor) } ?? NSScreen.main
+            screen = ScreenGeometry.screen(containing: cursor)
         } else if let anchor = _lastAnchorFrame {
-            screen = NSScreen.screens.first { $0.frame.contains(anchor.origin) || $0.frame.intersects(anchor) } ?? NSScreen.main
+            screen = ScreenGeometry.screen(containingOrIntersecting: anchor)
         } else {
             centerOnScreen(size: size, inset: inset)
             return
         }
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
+        let visible = ScreenGeometry.visibleFrame(for: screen)
         let origin = Self.contentOrigin(size: size, anchor: _lastAnchorFrame ?? .zero, visible: visible,
                                        placement: currentPlacement, avoidanceRects: avoidanceRects,
                                        preferredX: currentPreferredX)
@@ -380,9 +364,7 @@ public final class ToastPanelController {
                 }
             }
         }
-        origin.x = min(max(origin.x, bounds.minX), max(bounds.minX, bounds.maxX - size.width))
-        origin.y = min(max(origin.y, bounds.minY), max(bounds.minY, bounds.maxY - size.height))
-        return origin
+        return ScreenGeometry.clampedOrigin(for: origin, size: size, on: bounds)
     }
 
     /// Attaches centered along the anchor's top edge (or `preferredX` when provided), flipping below when clipped.
@@ -395,7 +377,7 @@ public final class ToastPanelController {
             .filter { !$0.isEmpty && !$0.isNull }
             .map { $0.insetBy(dx: PopupMetrics.popupShadowInset, dy: PopupMetrics.popupShadowInset) }
         let targetMidX = preferredX ?? anchorCard.midX
-        let x = min(max(targetMidX - size.width / 2, bounds.minX), max(bounds.minX, bounds.maxX - size.width))
+        let x = ScreenGeometry.clampedOrigin(for: CGPoint(x: targetMidX - size.width / 2, y: 0), size: size, on: bounds).x
 
         var yAbove = anchorCard.maxY + gap
         for obstacle in obstacles.sorted(by: { $0.minY < $1.minY }) {
@@ -414,11 +396,10 @@ public final class ToastPanelController {
             }
         }
         if yBelow >= bounds.minY {
-            return CGPoint(x: x, y: min(yBelow, max(bounds.minY, bounds.maxY - size.height)))
+            return ScreenGeometry.clampedOrigin(for: CGPoint(x: x, y: yBelow), size: size, on: bounds)
         }
 
-        let clampedY = min(max(yAbove, bounds.minY), max(bounds.minY, bounds.maxY - size.height))
-        return CGPoint(x: x, y: clampedY)
+        return ScreenGeometry.clampedOrigin(for: CGPoint(x: x, y: yAbove), size: size, on: bounds)
     }
 
     /// Prefer just above the captured pointer position, then the nearest clear side.
@@ -431,8 +412,7 @@ public final class ToastPanelController {
                 .insetBy(dx: -4, dy: -4)
         }
         func clamp(_ point: CGPoint) -> CGPoint {
-            CGPoint(x: min(max(point.x, bounds.minX), max(bounds.minX, bounds.maxX - size.width)),
-                    y: min(max(point.y, bounds.minY), max(bounds.minY, bounds.maxY - size.height)))
+            ScreenGeometry.clampedOrigin(for: point, size: size, on: bounds)
         }
         func isClear(_ point: CGPoint) -> Bool {
             let frame = CGRect(origin: point, size: size)
@@ -476,9 +456,7 @@ public final class ToastPanelController {
     }
 
     private func centerOnScreen(size: CGSize, inset: CGFloat) {
-        let mouseLocation = NSEvent.mouseLocation
-        let screen = NSScreen.screens.first { $0.frame.contains(mouseLocation) } ?? NSScreen.main
-        let visible = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
+        let visible = ScreenGeometry.visibleFrame(for: ScreenGeometry.screen(containing: NSEvent.mouseLocation))
         let origin = CGPoint(x: visible.midX - size.width / 2, y: visible.midY - size.height / 2)
         setPanelFrame(contentOrigin: origin, contentSize: size, inset: inset)
     }

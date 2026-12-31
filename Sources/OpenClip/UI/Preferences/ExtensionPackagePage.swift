@@ -25,13 +25,15 @@ struct ExtensionPackagePage: View {
     @Binding var disabledPackages: Set<String>
 
     @ObservedObject private var coordinator = ActionCoordinator.shared
-    @ObservedObject private var customizationManager = ActionCustomizationManager.shared
     @ObservedObject private var updateManager = ExtensionUpdateManager.shared
     @ObservedObject private var router = SettingsRouter.shared
 
-    @State private var isUpdating = false
     /// Why an alias typed in the table below was refused.
     @State private var aliasError: String?
+
+    private var isUpdating: Bool {
+        ExtensionInstallActions.isUpdating(packageID: packageID, in: updateManager.updatingPackageIDs)
+    }
 
     init(
         packageID: String,
@@ -143,13 +145,13 @@ struct ExtensionPackagePage: View {
                             .buttonStyle(.plain)
                             .settingsGlassCapsule(tint: SettingsDesignTokens.glassButtonBlue.opacity(0.16), interactive: true)
                             .contentShape(Capsule())
-                            .disabled(isUpdating)
+                            .disabled(isUpdating || updateManager.isUpdatingAll)
                         } else {
                             Button(isUpdating ? String(localized: "Updating…") : String(localized: "Update")) {
                                 update()
                             }
                             .buttonStyle(.borderedProminent)
-                            .disabled(isUpdating)
+                            .disabled(isUpdating || updateManager.isUpdatingAll)
                         }
                     }
                 } footer: {
@@ -232,23 +234,23 @@ struct ExtensionPackagePage: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    // MARK: - Actions
-
     // MARK: - Work
 
     private func update() {
-        isUpdating = true
+        let installedInfo = info
         Task {
             do {
-                try await updateManager.update(packageID: packageID)
+                if let installedInfo {
+                    try await ExtensionInstallActions.update(installedInfo: installedInfo)
+                } else {
+                    try await ExtensionInstallActions.update(packageID: packageID)
+                }
             } catch {
                 router.notifyError(
                     title: String(localized: "Update Failed"),
                     message: error.localizedDescription
                 )
             }
-            isUpdating = false
-            NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
         }
     }
 }

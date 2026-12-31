@@ -19,10 +19,9 @@ public final class TooltipPanelController {
     private let hostingView: TooltipHostingView
     public private(set) var isShowing = false
     /// Set when a hidden tooltip is ordered front. Hide clears it so a late Space check cannot bring it back.
-    private(set) var presentationID: UUID?
+    var presentationID: UUID? { spaceRecovery.presentationID }
+    private let spaceRecovery = PanelSpaceRecovery<TooltipPanel>(label: "tooltip")
     private var hideGeneration = 0
-    private var visibilityCheckTask: Task<Void, Never>?
-    private var didAttemptSpaceRecovery = false
     var panelFrame: NSRect { panel.frame }
 
     public init(panel: TooltipPanel = TooltipPanel()) {
@@ -61,10 +60,9 @@ public final class TooltipPanelController {
         hostingView.layoutSubtreeIfNeeded()
         let fit = Self.resolvedTooltipSize(measured: hostingView.fittingSize, text: text, maxWidth: cappedWidth)
 
-        let screen = NSScreen.screens.first { $0.frame.contains(CGPoint(x: targetScreenFrame.midX, y: targetScreenFrame.midY)) }
-            ?? NSScreen.screens.first { $0.frame.intersects(targetScreenFrame) }
-            ?? NSScreen.main
-        let screenBounds = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
+        let screenBounds = ScreenGeometry.visibleFrame(
+            for: ScreenGeometry.screen(containingOrIntersecting: targetScreenFrame)
+        )
 
         let placement = TooltipPlacer.place(
             targetScreenFrame: targetScreenFrame,
@@ -94,10 +92,11 @@ public final class TooltipPanelController {
 
         hideGeneration += 1
         isShowing = true
-        if presentationID == nil {
-            presentationID = UUID()
-            didAttemptSpaceRecovery = false
-            scheduleVisibilityCheck()
+        if spaceRecovery.presentationID == nil {
+            let id = spaceRecovery.beginPresentation()
+            spaceRecovery.scheduleCheck(for: id) { [weak self] checkID in
+                self?.recoverTooltipSpaceIfNeeded(for: checkID)
+            }
         }
         setAlpha(0, on: panel)
         if NSClassFromString("XCTestCase") == nil {
@@ -116,10 +115,7 @@ public final class TooltipPanelController {
         hideGeneration += 1
         let generation = hideGeneration
         let hidingPanel = panel
-        visibilityCheckTask?.cancel()
-        visibilityCheckTask = nil
-        presentationID = nil
-        didAttemptSpaceRecovery = false
+        spaceRecovery.reset()
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.08
             hidingPanel.animator().alphaValue = 0
@@ -145,38 +141,23 @@ public final class TooltipPanelController {
         return CGSize(width: width + 14, height: max(1, ceil(measuredText.height)) + 6)
     }
 
-    private func scheduleVisibilityCheck() {
-        guard let id = presentationID else { return }
-        guard NSClassFromString("XCTestCase") == nil else { return }
-        visibilityCheckTask?.cancel()
-        visibilityCheckTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(150)) }
-            catch { return }
-            self?.recoverTooltipSpaceIfNeeded(for: id)
-        }
-    }
-
     /// A reused window can keep stale Space membership; swap in a fresh panel once, keeping content and frame.
     @discardableResult
     func recoverTooltipSpaceIfNeeded(for id: UUID, makePanel: () -> TooltipPanel = { TooltipPanel() }) -> Bool {
-        guard presentationID == id, isShowing, !didAttemptSpaceRecovery,
-              !panel.isKeyWindow, !panel.isVisible || !panel.isOnActiveSpace else { return false }
-        didAttemptSpaceRecovery = true
-        Log.presentation.notice("Recovering tooltip window visible=\(panel.isVisible, privacy: .public) activeSpace=\(panel.isOnActiveSpace, privacy: .public)")
-        let frame = panel.frame
-        let content = panel.contentView
-        let appearance = panel.appearance
-        let replacement = makePanel()
-        replacement.appearance = appearance
-        replacement.ignoresMouseEvents = true
-        panel.orderOut(nil)
-        panel.contentView = nil
-        panel = replacement
-        replacement.contentView = content
-        replacement.setFrame(frame, display: false)
-        setAlpha(1, on: replacement)
-        replacement.orderFrontRegardless()
-        return true
+        spaceRecovery.recoverIfNeeded(
+            for: id,
+            currentPanel: panel,
+            isShowing: isShowing,
+            makePanel: makePanel,
+            prepareReplacement: { _, replacement in
+                replacement.ignoresMouseEvents = true
+            },
+            assignPanel: { self.panel = $0 },
+            orderFront: { replacement in
+                self.setAlpha(1, on: replacement)
+                replacement.orderFrontRegardless()
+            }
+        )
     }
 
     private func setAlpha(_ value: CGFloat, on window: NSWindow) {

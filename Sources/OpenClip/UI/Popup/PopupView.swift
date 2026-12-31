@@ -8,6 +8,184 @@ import AppKit
 import CoreGraphics
 import Core
 
+// MARK: - Popup View Configuration
+
+@MainActor
+public struct PopupViewConfiguration {
+    public struct ActionCallbacks {
+        public var onResult: @MainActor (ActionResult) -> Void
+        public var onActionPerformed: (@MainActor (String) -> Void)?
+        public var onWillPerformAction: (@MainActor (any Action, ActionResultDelivery.ClickIntent) -> Bool)?
+        public var onRunLoadingAction: (@MainActor (any Action, ActionResultDelivery.ClickIntent) -> Void)?
+        public var onRunAI: (@MainActor (String) -> Void)?
+        public var onRunAIPrompt: (@MainActor (String, Bool, Bool) -> Void)?
+        public var onSaveAIPrompt: (@MainActor (String, Bool) -> Void)?
+        public var onClickIntent: @MainActor () -> ActionResultDelivery.ClickIntent
+
+        public init(
+            onResult: @escaping @MainActor (ActionResult) -> Void,
+            onActionPerformed: (@MainActor (String) -> Void)? = nil,
+            onWillPerformAction: (@MainActor (any Action, ActionResultDelivery.ClickIntent) -> Bool)? = nil,
+            onRunLoadingAction: (@MainActor (any Action, ActionResultDelivery.ClickIntent) -> Void)? = nil,
+            onRunAI: (@MainActor (String) -> Void)? = nil,
+            onRunAIPrompt: (@MainActor (String, Bool, Bool) -> Void)? = nil,
+            onSaveAIPrompt: (@MainActor (String, Bool) -> Void)? = nil,
+            onClickIntent: @escaping @MainActor () -> ActionResultDelivery.ClickIntent = { .primary }
+        ) {
+            self.onResult = onResult
+            self.onActionPerformed = onActionPerformed
+            self.onWillPerformAction = onWillPerformAction
+            self.onRunLoadingAction = onRunLoadingAction
+            self.onRunAI = onRunAI
+            self.onRunAIPrompt = onRunAIPrompt
+            self.onSaveAIPrompt = onSaveAIPrompt
+            self.onClickIntent = onClickIntent
+        }
+    }
+
+    public struct ContentCallbacks {
+        public var onContentSizeChange: (@MainActor (CGSize) -> Void)?
+        public var onEnterSearch: @MainActor (CGRect?) -> Void
+        public var onExitSearch: @MainActor () -> Void
+        public var onEnteredScopedSearch: (@MainActor (any Action, CGRect?) -> Void)?
+        public var onExitContent: @MainActor () -> Void
+        public var onDismissContent: (@MainActor () -> Void)?
+        public var onCardDrag: (@MainActor (ResultCardDragPhase) -> Void)?
+        public var onResize: (@MainActor (PopupResizeEdge, ResultCardDragPhase) -> Void)?
+        public var onPinCard: (@MainActor () -> Void)?
+        public var onCardEffect: @MainActor (ActionResult) -> Void
+        public var onAIStateChange: (@MainActor (Bool, Bool) -> Void)?
+        public var onAIResult: (@MainActor (String, Bool, String, Bool) -> Void)?
+        public var registerStreamingTask: @MainActor (Task<Void, Never>?) -> Void
+        public var onFollowUp: (@MainActor (String) -> Void)?
+        public var onCancelFollowUp: (@MainActor () -> Void)?
+        public var onStepVersion: (@MainActor (Int) -> Void)?
+
+        public init(
+            onContentSizeChange: (@MainActor (CGSize) -> Void)? = nil,
+            onEnterSearch: @escaping @MainActor (CGRect?) -> Void = { _ in },
+            onExitSearch: @escaping @MainActor () -> Void = {},
+            onEnteredScopedSearch: (@MainActor (any Action, CGRect?) -> Void)? = nil,
+            onExitContent: @escaping @MainActor () -> Void = {},
+            onDismissContent: (@MainActor () -> Void)? = nil,
+            onCardDrag: (@MainActor (ResultCardDragPhase) -> Void)? = nil,
+            onResize: (@MainActor (PopupResizeEdge, ResultCardDragPhase) -> Void)? = nil,
+            onPinCard: (@MainActor () -> Void)? = nil,
+            onCardEffect: @escaping @MainActor (ActionResult) -> Void = { _ in },
+            onAIStateChange: (@MainActor (Bool, Bool) -> Void)? = nil,
+            onAIResult: (@MainActor (String, Bool, String, Bool) -> Void)? = nil,
+            registerStreamingTask: @escaping @MainActor (Task<Void, Never>?) -> Void = { _ in },
+            onFollowUp: (@MainActor (String) -> Void)? = nil,
+            onCancelFollowUp: (@MainActor () -> Void)? = nil,
+            onStepVersion: (@MainActor (Int) -> Void)? = nil
+        ) {
+            self.onContentSizeChange = onContentSizeChange
+            self.onEnterSearch = onEnterSearch
+            self.onExitSearch = onExitSearch
+            self.onEnteredScopedSearch = onEnteredScopedSearch
+            self.onExitContent = onExitContent
+            self.onDismissContent = onDismissContent
+            self.onCardDrag = onCardDrag
+            self.onResize = onResize
+            self.onPinCard = onPinCard
+            self.onCardEffect = onCardEffect
+            self.onAIStateChange = onAIStateChange
+            self.onAIResult = onAIResult
+            self.registerStreamingTask = registerStreamingTask
+            self.onFollowUp = onFollowUp
+            self.onCancelFollowUp = onCancelFollowUp
+            self.onStepVersion = onStepVersion
+        }
+    }
+
+    public struct InteractionCallbacks {
+        public var onSubBarActiveChanged: (@MainActor (Bool) -> Void)?
+        public var onRequestSubBarToggle: (@MainActor (any Action, Int, CGRect) -> Void)?
+        public var onRequestSubBarDwell: (@MainActor (any Action, Int, CGRect) -> Void)?
+        public var onCancelSubBarDwell: (@MainActor () -> Void)?
+        public var onHoveredActionChanged: (@MainActor ((any Action)?, String?, Int?) -> Void)?
+        public var onBarNavigationContextChanged: (@MainActor (PopupBarNavigationLayout, [PopupHoverTarget: CGRect], Int) -> Void)?
+        public var onPointerSelectedTarget: (@MainActor (PopupHoverTarget, Int) -> Void)?
+        public var onPaginationAnchor: (@MainActor (PopupPanel.HorizontalAnchor) -> Void)?
+        public var onShowTooltip: (@MainActor (String, CGRect, String, Bool) -> Void)?
+        public var onHideTooltip: (@MainActor () -> Void)?
+
+        public init(
+            onSubBarActiveChanged: (@MainActor (Bool) -> Void)? = nil,
+            onRequestSubBarToggle: (@MainActor (any Action, Int, CGRect) -> Void)? = nil,
+            onRequestSubBarDwell: (@MainActor (any Action, Int, CGRect) -> Void)? = nil,
+            onCancelSubBarDwell: (@MainActor () -> Void)? = nil,
+            onHoveredActionChanged: (@MainActor ((any Action)?, String?, Int?) -> Void)? = nil,
+            onBarNavigationContextChanged: (@MainActor (PopupBarNavigationLayout, [PopupHoverTarget: CGRect], Int) -> Void)? = nil,
+            onPointerSelectedTarget: (@MainActor (PopupHoverTarget, Int) -> Void)? = nil,
+            onPaginationAnchor: (@MainActor (PopupPanel.HorizontalAnchor) -> Void)? = nil,
+            onShowTooltip: (@MainActor (String, CGRect, String, Bool) -> Void)? = nil,
+            onHideTooltip: (@MainActor () -> Void)? = nil
+        ) {
+            self.onSubBarActiveChanged = onSubBarActiveChanged
+            self.onRequestSubBarToggle = onRequestSubBarToggle
+            self.onRequestSubBarDwell = onRequestSubBarDwell
+            self.onCancelSubBarDwell = onCancelSubBarDwell
+            self.onHoveredActionChanged = onHoveredActionChanged
+            self.onBarNavigationContextChanged = onBarNavigationContextChanged
+            self.onPointerSelectedTarget = onPointerSelectedTarget
+            self.onPaginationAnchor = onPaginationAnchor
+            self.onShowTooltip = onShowTooltip
+            self.onHideTooltip = onHideTooltip
+        }
+    }
+
+    public var settingsStore: SettingsStore
+    public var actions: [any Action]
+    public var allActions: [any Action]?
+    public var context: ActionContext
+    public var searchCatalog: [any Action]?
+    public var screenWidth: CGFloat
+    public var initialAICardAboveBar: Bool
+    public var hoverState: PopupHoverState
+    public var presenter: any ActionPresenting
+    public var isStatic: Bool
+    public var modeStore: PopupModeStore
+    public var sessionID: UUID
+    public var actionCallbacks: ActionCallbacks
+    public var contentCallbacks: ContentCallbacks
+    public var interactionCallbacks: InteractionCallbacks
+
+    public init(
+        settingsStore: SettingsStore = DefaultSettingsStore.shared,
+        actions: [any Action],
+        allActions: [any Action]? = nil,
+        context: ActionContext,
+        searchCatalog: [any Action]? = nil,
+        screenWidth: CGFloat = NSScreen.main?.visibleFrame.width ?? 1440.0,
+        initialAICardAboveBar: Bool = false,
+        hoverState: PopupHoverState = .shared,
+        presenter: any ActionPresenting = ActionCustomizationManager.shared,
+        isStatic: Bool = false,
+        modeStore: PopupModeStore = PopupModeStore(),
+        sessionID: UUID = UUID(),
+        actionCallbacks: ActionCallbacks,
+        contentCallbacks: ContentCallbacks = ContentCallbacks(),
+        interactionCallbacks: InteractionCallbacks = InteractionCallbacks()
+    ) {
+        self.settingsStore = settingsStore
+        self.actions = actions
+        self.allActions = allActions
+        self.context = context
+        self.searchCatalog = searchCatalog
+        self.screenWidth = screenWidth
+        self.initialAICardAboveBar = initialAICardAboveBar
+        self.hoverState = hoverState
+        self.presenter = presenter
+        self.isStatic = isStatic
+        self.modeStore = modeStore
+        self.sessionID = sessionID
+        self.actionCallbacks = actionCallbacks
+        self.contentCallbacks = contentCallbacks
+        self.interactionCallbacks = interactionCallbacks
+    }
+}
+
 // MARK: - Popup View
 
 struct PopupBarLayoutKey: Equatable {
@@ -168,7 +346,7 @@ public struct PopupView: View {
     private let sessionID: UUID
     /// Hands the streaming task to the controller so hide() cancels it immediately.
     private let registerStreamingTask: @MainActor (Task<Void, Never>?) -> Void
-    @ObservedObject private var aiManager = AIServiceManager.shared
+    private var aiManager: AIServiceManager { AIServiceManager.shared }
     @State private var hoveredTarget: PopupHoverTarget?
     @State private var hoverFrames: [PopupHoverTarget: CGRect] = [:]
     @State private var isShowingCompletions: Bool
@@ -179,7 +357,7 @@ public struct PopupView: View {
     /// Computed once per show and cached, so NSSpellChecker never runs inside `body`.
     @State private var cachedCompletions: [String]
     @State private var tooltipPresenter = TooltipPresenter()
-    private let layoutCache = PopupBarLayoutCache()
+    @State private var layoutCache = PopupBarLayoutCache()
 
     private var scale: CGFloat { PopupMetrics.scaleMultiplier(for: popupScale) }
     @Namespace private var hoverHighlightNamespace
@@ -189,6 +367,76 @@ public struct PopupView: View {
     private var barButtonHeight: CGFloat { PopupMetrics.barButtonHeight * scale }
     private var cornerRadius: CGFloat { PopupMetrics.popupCornerRadius * scale }
     private var islandGap: CGFloat { PopupMetrics.splitIslandGap * scale }
+
+    @MainActor
+    public init(configuration: PopupViewConfiguration) {
+        let settingsStore = configuration.settingsStore
+        let actionCallbacks = configuration.actionCallbacks
+        let contentCallbacks = configuration.contentCallbacks
+        let interactionCallbacks = configuration.interactionCallbacks
+
+        _selectedTheme = Setting(SettingKey.popupTheme, store: settingsStore)
+        _themeColor = Setting(SettingKey.popupThemeColor, store: settingsStore)
+        _popupScale = Setting(SettingKey.popupScale, store: settingsStore)
+        _pageSize = Setting(SettingKey.popupPageSize, store: settingsStore)
+        _showSearchAllActions = Setting(SettingKey.showSearchAllActions, store: settingsStore)
+        _contextualActionsEnabled = Setting(SettingKey.contextualActionsEnabled, store: settingsStore)
+        _disabledContextualIDs = Setting(SettingKey.disabledContextualActionIDs, store: settingsStore)
+        _contextualPillPosition = Setting(SettingKey.contextualPillPosition, store: settingsStore)
+        _popupAlignment = Setting(SettingKey.popupAlignment, store: settingsStore)
+        _completionCopyToClipboard = Setting(SettingKey.completionCopyToClipboard, store: settingsStore)
+        _completionDisplayModeRaw = Setting(SettingKey.completionDisplayMode, store: settingsStore)
+
+        self.actions = configuration.actions
+        self.allActions = configuration.allActions ?? configuration.actions
+        self.displayActions = Self.resolveDisplayActions(actions: configuration.actions, isStatic: configuration.isStatic)
+        self.context = configuration.context
+        self.precomputedSearchCatalog = configuration.searchCatalog
+        self.onResult = actionCallbacks.onResult
+        self.onContentSizeChange = contentCallbacks.onContentSizeChange
+        self.onAIStateChange = contentCallbacks.onAIStateChange
+        self.onAIResult = contentCallbacks.onAIResult
+        self.onSubBarActiveChanged = interactionCallbacks.onSubBarActiveChanged
+        self.onRequestSubBarToggle = interactionCallbacks.onRequestSubBarToggle
+        self.onRequestSubBarDwell = interactionCallbacks.onRequestSubBarDwell
+        self.onCancelSubBarDwell = interactionCallbacks.onCancelSubBarDwell
+        self.onExitContent = contentCallbacks.onExitContent
+        self.onDismissContent = contentCallbacks.onDismissContent ?? contentCallbacks.onExitContent
+        self.onCardDrag = contentCallbacks.onCardDrag
+        self.onResize = contentCallbacks.onResize
+        self.onPinCard = contentCallbacks.onPinCard
+        self.onCardEffect = contentCallbacks.onCardEffect
+        self.onHoveredActionChanged = interactionCallbacks.onHoveredActionChanged
+        self.onBarNavigationContextChanged = interactionCallbacks.onBarNavigationContextChanged
+        self.onPointerSelectedTarget = interactionCallbacks.onPointerSelectedTarget
+        self.onEnteredScopedSearch = contentCallbacks.onEnteredScopedSearch
+        self.onPaginationAnchor = interactionCallbacks.onPaginationAnchor
+        self.onActionPerformed = actionCallbacks.onActionPerformed
+        self.onWillPerformAction = actionCallbacks.onWillPerformAction
+        self.onRunLoadingAction = actionCallbacks.onRunLoadingAction
+        self.onRunAI = actionCallbacks.onRunAI
+        self.onRunAIPrompt = actionCallbacks.onRunAIPrompt
+        self.onSaveAIPrompt = actionCallbacks.onSaveAIPrompt
+        self.onFollowUp = contentCallbacks.onFollowUp
+        self.onCancelFollowUp = contentCallbacks.onCancelFollowUp
+        self.onStepVersion = contentCallbacks.onStepVersion
+        self.onClickIntent = actionCallbacks.onClickIntent
+        self.onShowTooltip = interactionCallbacks.onShowTooltip
+        self.onHideTooltip = interactionCallbacks.onHideTooltip
+        self.isStatic = configuration.isStatic
+        self.screenWidth = configuration.screenWidth
+        self.hoverState = configuration.hoverState
+        self.presenter = configuration.presenter
+        self.sessionID = configuration.sessionID
+        self.registerStreamingTask = contentCallbacks.registerStreamingTask
+        self._modeStore = ObservedObject(wrappedValue: configuration.modeStore)
+        self.onEnterSearch = contentCallbacks.onEnterSearch
+        self.onExitSearch = contentCallbacks.onExitSearch
+        self._aiCardAboveBar = State(initialValue: configuration.initialAICardAboveBar)
+        let presentation = CompletionDisplayMode(rawValue: settingsStore.get(.completionDisplayMode)) ?? .inline
+        self._isShowingCompletions = State(initialValue: presentation.opensWithSuggestionsVisible)
+        self._cachedCompletions = State(initialValue: Self.resolveCompletions(actions: configuration.actions, context: configuration.context))
+    }
 
     @MainActor
     public init(
@@ -239,66 +487,62 @@ public struct PopupView: View {
         onShowTooltip: (@MainActor (String, CGRect, String, Bool) -> Void)? = nil,
         onHideTooltip: (@MainActor () -> Void)? = nil
     ) {
-        _selectedTheme = Setting(SettingKey.popupTheme, store: settingsStore)
-        _themeColor = Setting(SettingKey.popupThemeColor, store: settingsStore)
-        _popupScale = Setting(SettingKey.popupScale, store: settingsStore)
-        _pageSize = Setting(SettingKey.popupPageSize, store: settingsStore)
-        _showSearchAllActions = Setting(SettingKey.showSearchAllActions, store: settingsStore)
-        _contextualActionsEnabled = Setting(SettingKey.contextualActionsEnabled, store: settingsStore)
-        _disabledContextualIDs = Setting(SettingKey.disabledContextualActionIDs, store: settingsStore)
-        _contextualPillPosition = Setting(SettingKey.contextualPillPosition, store: settingsStore)
-        _popupAlignment = Setting(SettingKey.popupAlignment, store: settingsStore)
-        _completionCopyToClipboard = Setting(SettingKey.completionCopyToClipboard, store: settingsStore)
-        _completionDisplayModeRaw = Setting(SettingKey.completionDisplayMode, store: settingsStore)
-        self.actions = actions
-        self.allActions = allActions ?? actions
-        self.displayActions = Self.resolveDisplayActions(actions: actions, isStatic: isStatic)
-        self.context = context
-        self.precomputedSearchCatalog = searchCatalog
-        self.onResult = onResult
-        self.onContentSizeChange = onContentSizeChange
-        self.onAIStateChange = onAIStateChange
-        self.onAIResult = onAIResult
-        self.onSubBarActiveChanged = onSubBarActiveChanged
-        self.onRequestSubBarToggle = onRequestSubBarToggle
-        self.onRequestSubBarDwell = onRequestSubBarDwell
-        self.onCancelSubBarDwell = onCancelSubBarDwell
-        self.onExitContent = onExitContent
-        self.onDismissContent = onDismissContent ?? onExitContent
-        self.onCardDrag = onCardDrag
-        self.onResize = onResize
-        self.onPinCard = onPinCard
-        self.onCardEffect = onCardEffect
-        self.onHoveredActionChanged = onHoveredActionChanged
-        self.onBarNavigationContextChanged = onBarNavigationContextChanged
-        self.onPointerSelectedTarget = onPointerSelectedTarget
-        self.onEnteredScopedSearch = onEnteredScopedSearch
-        self.onPaginationAnchor = onPaginationAnchor
-        self.onActionPerformed = onActionPerformed
-        self.onWillPerformAction = onWillPerformAction
-        self.onRunLoadingAction = onRunLoadingAction
-        self.onRunAI = onRunAI
-        self.onRunAIPrompt = onRunAIPrompt
-        self.onSaveAIPrompt = onSaveAIPrompt
-        self.onFollowUp = onFollowUp
-        self.onCancelFollowUp = onCancelFollowUp
-        self.onStepVersion = onStepVersion
-        self.onClickIntent = onClickIntent
-        self.onShowTooltip = onShowTooltip
-        self.onHideTooltip = onHideTooltip
-        self.isStatic = isStatic
-        self.screenWidth = screenWidth
-        self.hoverState = hoverState
-        self.presenter = presenter
-        self.sessionID = sessionID
-        self.registerStreamingTask = registerStreamingTask
-        self._modeStore = ObservedObject(wrappedValue: modeStore)
-        self.onEnterSearch = onEnterSearch
-        self.onExitSearch = onExitSearch
-        self._aiCardAboveBar = State(initialValue: initialAICardAboveBar)
-        let presentation = CompletionDisplayMode(rawValue: settingsStore.get(.completionDisplayMode)) ?? .inline
-        self._isShowingCompletions = State(initialValue: presentation.opensWithSuggestionsVisible)
-        self._cachedCompletions = State(initialValue: Self.resolveCompletions(actions: actions, context: context))
+        self.init(
+            configuration: PopupViewConfiguration(
+                settingsStore: settingsStore,
+                actions: actions,
+                allActions: allActions,
+                context: context,
+                searchCatalog: searchCatalog,
+                screenWidth: screenWidth,
+                initialAICardAboveBar: initialAICardAboveBar,
+                hoverState: hoverState,
+                presenter: presenter,
+                isStatic: isStatic,
+                modeStore: modeStore,
+                sessionID: sessionID,
+                actionCallbacks: .init(
+                    onResult: onResult,
+                    onActionPerformed: onActionPerformed,
+                    onWillPerformAction: onWillPerformAction,
+                    onRunLoadingAction: onRunLoadingAction,
+                    onRunAI: onRunAI,
+                    onRunAIPrompt: onRunAIPrompt,
+                    onSaveAIPrompt: onSaveAIPrompt,
+                    onClickIntent: onClickIntent
+                ),
+                contentCallbacks: .init(
+                    onContentSizeChange: onContentSizeChange,
+                    onEnterSearch: onEnterSearch,
+                    onExitSearch: onExitSearch,
+                    onEnteredScopedSearch: onEnteredScopedSearch,
+                    onExitContent: onExitContent,
+                    onDismissContent: onDismissContent,
+                    onCardDrag: onCardDrag,
+                    onResize: onResize,
+                    onPinCard: onPinCard,
+                    onCardEffect: onCardEffect,
+                    onAIStateChange: onAIStateChange,
+                    onAIResult: onAIResult,
+                    registerStreamingTask: registerStreamingTask,
+                    onFollowUp: onFollowUp,
+                    onCancelFollowUp: onCancelFollowUp,
+                    onStepVersion: onStepVersion
+                ),
+                interactionCallbacks: .init(
+                    onSubBarActiveChanged: onSubBarActiveChanged,
+                    onRequestSubBarToggle: onRequestSubBarToggle,
+                    onRequestSubBarDwell: onRequestSubBarDwell,
+                    onCancelSubBarDwell: onCancelSubBarDwell,
+                    onHoveredActionChanged: onHoveredActionChanged,
+                    onBarNavigationContextChanged: onBarNavigationContextChanged,
+                    onPointerSelectedTarget: onPointerSelectedTarget,
+                    onPaginationAnchor: onPaginationAnchor,
+                    onShowTooltip: onShowTooltip,
+                    onHideTooltip: onHideTooltip
+                )
+            )
+        )
     }
 
     @MainActor
@@ -1004,229 +1248,82 @@ public struct PopupView: View {
 
     @ViewBuilder
     private func actionButton(action: any Action, index: Int, isHovered: Bool, isActiveParent: Bool = false, leadingEdge: Bool = false, trailingEdge: Bool = false, shortcutDigit: Int? = nil) -> some View {
-        let restForeground = PopupThemeModel.restForeground(for: effectiveTheme)
-
-        let backgroundColor: Color = {
-            if action.chrome.displayOnly {
-                return Color.clear
-            }
-            if isHovered {
-                return PopupThemeModel.barHoverFill
-            } else if isActiveParent {
-                return effectiveColorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08)
-            } else {
-                return Color.clear
-            }
-        }()
-
-        let foregroundColor: Color = (isHovered && !action.chrome.displayOnly) ? .white : restForeground
-
         let isGroup = action.gesturePolicy.singleClick == .openSubActions || action.chrome.launchesAI
-        let subBarAbove = modeStore.subBarAbove
-        let barDisplay = action.barDisplay(using: presenter)
-        let resolvedIcon = action.displayIcon(using: presenter)
-        let resolvedTitle = action.displayTitle(using: presenter)
-        let isPillLabel = PopupBarActionLabel.isWidePill(icon: resolvedIcon, title: resolvedTitle, display: barDisplay)
-        let iconHighlightInsets = PopupBarHighlightInsets.resolve(
-            isText: isPillLabel,
+        PopupBarActionItemView(
+            action: action,
+            target: .action(index),
+            presenter: presenter,
+            inlineResult: modeStore.inlineResults[action.id],
+            effectiveTheme: effectiveTheme,
+            colorScheme: effectiveColorScheme,
+            scale: scale,
+            isHovered: isHovered,
+            isActiveParent: isActiveParent,
+            showsGroupIndicator: isGroup,
+            isActiveGroup: modeStore.activeSubGroupID == action.id,
+            subBarAbove: modeStore.subBarAbove,
             leadingEdge: leadingEdge,
-            trailingEdge: trailingEdge
-        )
-        let inlineHighlightInsets = PopupBarHighlightInsets.resolve(
-            isText: true,
-            leadingEdge: leadingEdge,
-            trailingEdge: trailingEdge
-        )
-
-        let labelView = Group {
-            if action.chrome.isInlineResult, let resolved = modeStore.inlineResults[action.id] {
-                InlineResultLabel(
-                    value: resolved,
-                    surface: .bar,
-                    scale: scale,
-                    foreground: foregroundColor
-                )
-                    .padding(.horizontal, PopupMetrics.inlineResultHorizontalPadding * scale)
-                    .offset(x: inlineHighlightInsets.contentOffset * scale)
-                    .frame(minWidth: buttonWidth, minHeight: barButtonHeight)
-                    .popupBarHighlight(backgroundColor, scale: scale, isText: true, leadingEdge: leadingEdge, trailingEdge: trailingEdge, isHovered: isHovered, namespace: hoverHighlightNamespace)
-                    .transition(.opacity)
-            } else {
-                PopupBarActionLabel(
-                    icon: resolvedIcon,
-                    title: resolvedTitle,
-                    display: barDisplay,
-                    scale: scale,
-                    textHorizontalPadding: 7.0
-                )
-                    .foregroundColor(foregroundColor)
-                    .offset(x: iconHighlightInsets.contentOffset * scale)
-                    .frame(minWidth: buttonWidth, minHeight: barButtonHeight)
-                    .popupBarHighlight(backgroundColor, scale: scale, isText: isPillLabel, leadingEdge: leadingEdge, trailingEdge: trailingEdge, isHovered: isHovered, namespace: hoverHighlightNamespace)
-                    .overlay(alignment: subBarAbove ? .top : .bottom) {
-                        // Triangle shows only while the sub-bar is closed and the button isn't hovered.
-                        if isGroup && !isHovered && modeStore.activeSubGroupID != action.id {
-                            GroupIndicatorTriangle(pointingUp: subBarAbove)
-                                .fill(foregroundColor.opacity(0.65))
-                                .frame(width: 4.6 * scale, height: 2.9 * scale)
-                                .padding(subBarAbove ? .top : .bottom, 2.1 * scale)
-                        }
-                    }
-                    .transition(.opacity)
-            }
-        }
-        .overlay(alignment: .topTrailing) {
-            if let shortcutDigit, !action.chrome.displayOnly {
-                KeyboardShortcutHintBadge(
-                    digit: shortcutDigit,
-                    scale: scale,
-                    isHovered: isHovered,
-                    colorScheme: effectiveColorScheme
-                )
-            }
-        }
-        .contentShape(Rectangle())
-
-        Group {
-            switch action.gesturePolicy.singleClick {
-            case .openSubActions:
-                // Group rows open scoped search palette on click; sub-bar opens on hover dwell
-                Button {
+            trailingEdge: trailingEdge,
+            shortcutDigit: shortcutDigit,
+            hoverNamespace: hoverHighlightNamespace,
+            onTap: {
+                switch action.gesturePolicy.singleClick {
+                case .openSubActions:
+                    // Group rows open scoped search palette on click; sub-bar opens on hover dwell
                     onCancelSubBarDwell?()
-                    let frame = hoverFrames[.action(index)]
-                    onEnteredScopedSearch?(action, frame)
-                } label: {
-                    labelView
-                }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel({
-                        let title = action.displayTitle(using: presenter)
-                        if action.chrome.isInlineResult, let resolved = modeStore.inlineResults[action.id] {
-                            return InlineResultLayout.accessibilityLabel(
-                                title: title,
-                                value: resolved,
-                                displayOnly: action.chrome.displayOnly
-                            )
-                        }
-                        return title
-                    }())
-                    .popupHoverTarget(.action(index))
-                .onHover { isHovering in
-                    useLocalHoverFallback(for: .action(index), isHovering: isHovering)
-                }
-            case .perform:
-                if action.chrome.launchesAI {
-                    // AI Tools launcher opens scoped search palette on click; sub-bar opens on hover dwell
-                    Button {
+                    onEnteredScopedSearch?(action, hoverFrames[.action(index)])
+                case .perform:
+                    if action.chrome.launchesAI {
+                        // AI Tools launcher opens scoped search palette on click; sub-bar opens on hover dwell
                         guard action.isEnabled(for: context) else { return }
                         onCancelSubBarDwell?()
-                        let frame = hoverFrames[.action(index)]
-                        onEnteredScopedSearch?(action, frame)
-                    } label: {
-                        labelView
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(action.displayTitle(using: presenter))
-                    .popupHoverTarget(.action(index))
-                    .onHover { isHovering in
-                        useLocalHoverFallback(for: .action(index), isHovering: isHovering)
-                    }
-                } else {
-                    // Leaf actions use their existing execution flow.
-                    Button {
+                        onEnteredScopedSearch?(action, hoverFrames[.action(index)])
+                    } else {
                         onCancelSubBarDwell?()
-                        // Informational items never execute, deliver, record usage, or dismiss.
-                        guard !action.chrome.displayOnly else { return }
-                        if ActionIdentity.isAIPreset(action) {
-                            runAIAction(action.id)
-                            return
-                        }
-                        // Capture the click intent synchronously so the perform context and delivery snapshot agree.
-                        let clickIntent = onClickIntent()
-                        if action.chrome.showsLoading {
-                            onRunLoadingAction?(action, clickIntent)
-                            return
-                        }
-                        guard onWillPerformAction?(action, clickIntent) ?? true else { return }
-                        onActionPerformed?(action.id)
-                        if action.chrome.isInlineResult {
-                            if let resolved = modeStore.inlineResults[action.id] {
-                                onResult(resolved.inlineActionResult)
-                                return
-                            }
-                            // Reuse/join the bounded evaluation, never the unrestricted perform path.
-                            Task { @MainActor in
-                                if let result = await InlineResultActivation.invoke(
-                                    action: action,
-                                    context: context,
-                                    sessionID: sessionID
-                                ) {
-                                    onResult(result)
-                                }
-                            }
-                            return
-                        }
-                        Task {
-                            do {
-                                let match = action.matchInfo(for: context)
-                                let performContext = ActionContext(
-                                    selection: context.selection,
-                                    modifiers: context.modifiers,
-                                    isSecondaryClick: clickIntent == .secondary,
-                                    match: match,
-                                    visibilityMemo: context.visibilityMemo
-                                )
-                                let result = try await action.perform(performContext)
-                                onResult(result)
-                            } catch {
-                                Log.presentation.error("Action failed (id \(action.id, privacy: .public)): \(error.localizedDescription)")
-                                onResult(.toast(StatusFeedback(error: error)))
-                            }
-                        }
-                    } label: {
-                        labelView
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel({
-                        let title = action.displayTitle(using: presenter)
-                        if action.chrome.isInlineResult, let resolved = modeStore.inlineResults[action.id] {
-                            return InlineResultLayout.accessibilityLabel(
-                                title: title,
-                                value: resolved,
-                                displayOnly: action.chrome.displayOnly
+                        PopupActionExecution.perform(
+                            action: action,
+                            context: context,
+                            inlineResults: modeStore.inlineResults,
+                            sessionID: sessionID,
+                            checksEnabled: false,
+                            failureLogPrefix: "Action",
+                            handlers: .init(
+                                onResult: onResult,
+                                onRunAI: { runAIAction($0) },
+                                onRunLoadingAction: onRunLoadingAction,
+                                onWillPerformAction: onWillPerformAction,
+                                onActionPerformed: onActionPerformed,
+                                onClickIntent: onClickIntent
                             )
-                        }
-                        return title
-                    }())
-                    .popupHoverTarget(.action(index))
-                    .onHover { isHovering in
-                        useLocalHoverFallback(for: .action(index), isHovering: isHovering)
+                        )
                     }
                 }
+            },
+            onHoverChange: { isHovering in
+                useLocalHoverFallback(for: .action(index), isHovering: isHovering)
             }
-        }
-        .animation(PopupMetrics.inlineSpring, value: modeStore.inlineResults[action.id])
+        )
     }
 
     @ViewBuilder
     private func chevronButton(systemImage: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         // Each chevron has its own hover target, so none highlights another.
         let target: PopupHoverTarget = .chevron(systemImage)
-        let isHovered = hoveredTarget == target
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .font(.system(size: 14 * scale, weight: .medium))
-                .foregroundColor(isHovered ? .white : PopupThemeModel.restForeground(for: effectiveTheme))
-                .frame(width: chevronWidth, height: barButtonHeight)
-                .popupBarHighlight(isHovered ? PopupThemeModel.barHoverFill : .clear, scale: scale, leadingEdge: systemImage == "chevron.up" || systemImage == "chevron.down", trailingEdge: !showSearchAllActions && (systemImage == "chevron.right" || (systemImage == "chevron.left" && !hasRightChevron)), isHovered: isHovered, namespace: hoverHighlightNamespace)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .popupHoverTarget(target)
-        .onHover { isHovering in
-            useLocalHoverFallback(for: target, isHovering: isHovering)
-        }
+        PopupBarChevronButton(
+            systemImage: systemImage,
+            target: target,
+            label: label,
+            effectiveTheme: effectiveTheme,
+            scale: scale,
+            leadingEdge: systemImage == "chevron.up" || systemImage == "chevron.down",
+            trailingEdge: !showSearchAllActions && (systemImage == "chevron.right" || (systemImage == "chevron.left" && !hasRightChevron)),
+            isHovered: hoveredTarget == target,
+            hoverNamespace: hoverHighlightNamespace,
+            action: action,
+            onHoverChange: { isHovering in
+                useLocalHoverFallback(for: target, isHovering: isHovering)
+            }
+        )
     }
 
     private var syncedNavigationPage: Int {
@@ -1370,13 +1467,19 @@ public struct PopupView: View {
     }
 
     func useLocalHoverFallback(for target: PopupHoverTarget, isHovering: Bool) {
-        // The location-driven path owns highlights and dwell; SwiftUI can emit a spurious exit during relayout.
-        guard !isStatic, !hoverState.usesGlobalMouseMonitoring else { return }
-        if modeStore.keyboardNavigation.isActive, hoverState.location == nil { return }
-        if isHovering {
-            setHoveredTarget(target)
-        } else if hoveredTarget == target {
-            setHoveredTarget(nil)
+        PopupBarHover.useLocalFallback(
+            for: target,
+            isHovering: isHovering,
+            isStatic: isStatic,
+            usesGlobalMouseMonitoring: hoverState.usesGlobalMouseMonitoring,
+            isKeyboardNavigationActive: modeStore.keyboardNavigation.isActive,
+            hoverLocation: hoverState.location
+        ) { target, hovering in
+            if hovering {
+                setHoveredTarget(target)
+            } else if hoveredTarget == target {
+                setHoveredTarget(nil)
+            }
         }
     }
 
@@ -1474,25 +1577,5 @@ private struct WordCompletionCandidateAction: Action {
     @MainActor
     func perform(_ context: ActionContext) async throws -> ActionResult {
         return .paste(word)
-    }
-}
-
-/// A compact custom triangle shape used as a subtle group sub-bar indicator.
-private struct GroupIndicatorTriangle: Shape {
-    var pointingUp: Bool = false
-
-    func path(in rect: CGRect) -> Path {
-        var path = Path()
-        if pointingUp {
-            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
-        } else {
-            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
-        }
-        path.closeSubpath()
-        return path
     }
 }

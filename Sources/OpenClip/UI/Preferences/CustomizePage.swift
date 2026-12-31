@@ -45,15 +45,15 @@ struct CustomizePage: View {
     }
 
     private var hasNoMatches: Bool {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let needle = ActionSearchMatcher.normalizedNeedle(query)
         guard !needle.isEmpty else { return false }
         let matchingActions = coordinator.actions.contains { action in
-            if customizationManager.presented(action, surface: .table).title.lowercased().contains(needle) { return true }
-            if (ActionBindingStore.shared.alias(for: action.id) ?? "").lowercased().contains(needle) { return true }
-            return action.keywords.contains { $0.lowercased().contains(needle) }
+            ActionSearchMatcher.matches(action, needle: needle, customization: customizationManager)
         }
         if matchingActions { return false }
-        let matchingGroups = coordinator.actionGroupDefs.contains { $0.title.lowercased().contains(needle) }
+        let matchingGroups = coordinator.actionGroupDefs.contains {
+            ActionSearchMatcher.matchesGroupTitle($0.title, needle: needle)
+        }
         return !matchingGroups
     }
 
@@ -254,16 +254,7 @@ struct PackageHeaderRowView: View {
             confirmTitle: String(localized: "Uninstall")
         ) {
             Task {
-                do {
-                    let actionID = InstalledExtensionInfo.info(for: packageID, in: ActionCoordinator.shared.actions)?.uninstallActionID ?? packageID
-                    try await ExtensionManager.shared.uninstallExtension(actionID: actionID)
-                    NotificationCenter.default.post(name: .openClipExtensionsDidChange, object: nil)
-                } catch {
-                    SettingsRouter.shared.notifyError(
-                        title: String(localized: "Remove Failed"),
-                        message: String(localized: "OpenClip could not remove extension: \(error.localizedDescription)")
-                    )
-                }
+                await ActionDeletion.uninstallPackage(packageID: packageID)
             }
         }
     }
