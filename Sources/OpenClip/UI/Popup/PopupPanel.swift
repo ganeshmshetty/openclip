@@ -19,12 +19,24 @@ public class PopupPanel: NSPanel {
     public var heightCap: CGFloat = PopupMetrics.popupMaxHeight
     public typealias HorizontalAnchor = FloatingPanelHorizontalAnchor
 
+    weak var widthMorph: FloatingBarMorph?
+    private var fallbackHorizontalAnchor: HorizontalAnchor = .none
+
     /// Controls how horizontal width changes anchor the window:
     /// - `.none`: preserve requested origin.x
     /// - `.center`: preserve frame.midX (re-center)
     /// - `.left`: preserve frame.minX (grow/shrink from right)
     /// - `.right`: preserve frame.maxX (grow/shrink from left, chevrons stay under cursor)
-    public var horizontalAnchor: HorizontalAnchor = .none
+    public var horizontalAnchor: HorizontalAnchor {
+        get { widthMorph?.anchor ?? fallbackHorizontalAnchor }
+        set {
+            if let widthMorph {
+                widthMorph.setAnchor(newValue)
+            } else {
+                fallbackHorizontalAnchor = newValue
+            }
+        }
+    }
 
     /// Backwards-compatible property for `.center` anchoring.
     public var recenterXOnResize: Bool {
@@ -54,7 +66,11 @@ public class PopupPanel: NSPanel {
     /// The move is driven by `PopupWindowController.handleCardDrag`, since `NSHostingView` swallows
     /// `mouseDown` and AppKit's `performDrag` is unreachable. A user-placed panel turns off re-centering until `hide()`.
     public func prepareForUserDrag() {
-        horizontalAnchor = .none
+        if let widthMorph {
+            widthMorph.reset(anchor: .none)
+        } else {
+            fallbackHorizontalAnchor = .none
+        }
         isUserDragging = true
     }
 
@@ -74,7 +90,6 @@ public class PopupPanel: NSPanel {
         var clamped = frameRect
         let heightWasClamped = clamped.size.height > heightCap
         let activeScreenFrame = screen?.visibleFrame ?? NSScreen.main?.visibleFrame
-        clamped.size.width = HorizontalAnchorClamper.clampedWidth(clamped.size.width, screenFrame: activeScreenFrame)
         clamped.size.height = min(clamped.size.height, heightCap)
 
         // Keep the requested top edge (maxY) when height clamping changed the height.
@@ -82,13 +97,24 @@ public class PopupPanel: NSPanel {
             clamped.origin.y = frameRect.maxY - clamped.height
         }
 
-        clamped.origin.x = HorizontalAnchorClamper.horizontalOrigin(
-            width: clamped.width,
-            currentFrame: self.frame,
-            proposedMinX: clamped.origin.x,
-            anchor: horizontalAnchor,
-            screenFrame: activeScreenFrame
-        )
+        if let widthMorph {
+            let horizontallyConstrained = widthMorph.constrainFrame(
+                clamped,
+                currentFrame: self.frame,
+                screenFrame: activeScreenFrame
+            )
+            clamped.size.width = horizontallyConstrained.size.width
+            clamped.origin.x = horizontallyConstrained.origin.x
+        } else {
+            clamped.size.width = HorizontalAnchorClamper.clampedWidth(clamped.size.width, screenFrame: activeScreenFrame)
+            clamped.origin.x = HorizontalAnchorClamper.horizontalOrigin(
+                width: clamped.width,
+                currentFrame: self.frame,
+                proposedMinX: clamped.origin.x,
+                anchor: horizontalAnchor,
+                screenFrame: activeScreenFrame
+            )
+        }
 
         // Re-anchor after a size change or height clamp; otherwise the clamped delta leaks into the origin and the pinned edge drifts.
         let sizeChangedOrClamped = frame.height > 0 && horizontalAnchor != .none

@@ -56,9 +56,9 @@ public struct PopupPageSwipeRecognizer: Equatable, Sendable {
     }
 
     /// Minimum travel before the gesture is classified horizontally or vertically.
-    public static let axisLockDistance: CGFloat = 6.0
+    public static let axisLockDistance: CGFloat = 10.0
     /// How much one axis must dominate the other before it claims the gesture.
-    public static let horizontalDominanceRatio: CGFloat = 1.35
+    public static let horizontalDominanceRatio: CGFloat = 1.15
     /// Total diagonal travel after which an ambiguous gesture falls back to vertical dismissal.
     public static let ambiguousLockDistance: CGFloat = 18.0
     /// Horizontal travel required before one page step fires.

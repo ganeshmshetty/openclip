@@ -79,6 +79,7 @@ struct PopupBarActionItemView: View {
     var showsDisplayOnlyHelp: Bool = false
     var shortcutDigit: Int? = nil
     let hoverNamespace: Namespace.ID
+    var hoverMatchedID: String? = "barHover"
     let onTap: () -> Void
     let onHoverChange: (Bool) -> Void
 
@@ -155,7 +156,8 @@ struct PopupBarActionItemView: View {
                     trailingEdge: trailingEdge,
                     outerInset: outerInset,
                     isHovered: isHovered,
-                    namespace: hoverNamespace
+                    namespace: hoverNamespace,
+                    matchedID: hoverMatchedID
                 )
                 .helpIfPresent((showsDisplayOnlyHelp && action.chrome.displayOnly) ? resolved.rawValue : nil)
                 .transition(.opacity)
@@ -178,7 +180,8 @@ struct PopupBarActionItemView: View {
                     trailingEdge: trailingEdge,
                     outerInset: outerInset,
                     isHovered: isHovered,
-                    namespace: hoverNamespace
+                    namespace: hoverNamespace,
+                    matchedID: hoverMatchedID
                 )
                 .overlay(alignment: subBarAbove ? .top : .bottom) {
                     if showsGroupIndicator && !isHovered && !isActiveGroup {
@@ -228,6 +231,7 @@ struct PopupBarChevronButton: View {
     var outerInset: CGFloat = 3
     let isHovered: Bool
     let hoverNamespace: Namespace.ID
+    var hoverMatchedID: String? = "barHover"
     let action: () -> Void
     let onHoverChange: (Bool) -> Void
 
@@ -235,6 +239,8 @@ struct PopupBarChevronButton: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: fontSize * scale, weight: fontWeight))
+                .contentTransition(.identity)
+                .animation(nil, value: systemImage)
                 .foregroundColor(isHovered ? .white : PopupThemeModel.restForeground(for: effectiveTheme))
                 .frame(width: PopupPageLayout.chevronWidth * scale, height: PopupMetrics.barButtonHeight * scale)
                 .popupBarHighlight(
@@ -244,9 +250,13 @@ struct PopupBarChevronButton: View {
                     trailingEdge: trailingEdge,
                     outerInset: outerInset,
                     isHovered: isHovered,
-                    namespace: hoverNamespace
+                    namespace: hoverNamespace,
+                    matchedID: hoverMatchedID
                 )
                 .contentShape(Rectangle())
+                // Isolate the parent HStack's animated position from the inner glyph identity cut
+                // so swapping chevron directions stays instant without stripping the button's frame spring.
+                .geometryGroup()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

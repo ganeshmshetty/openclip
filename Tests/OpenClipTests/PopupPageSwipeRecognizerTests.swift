@@ -65,6 +65,41 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
         XCTAssertEqual(recognizer.handle(.init(deltaX: 4, deltaY: 4, phase: .changed, timestamp: 1.01)), .vertical)
     }
 
+    func testSlightlyDiagonalHorizontalSwipeLocksHorizontalInsteadOfVertical() {
+        var recognizer = PopupPageSwipeRecognizer()
+        XCTAssertEqual(recognizer.handle(.init(deltaX: 0, deltaY: 0, phase: .began, timestamp: 1)), .undecided)
+        XCTAssertEqual(recognizer.handle(.init(deltaX: -14, deltaY: 11, phase: .changed, timestamp: 1.01)), .horizontal(step: nil))
+        XCTAssertEqual(recognizer.handle(.init(deltaX: -32, deltaY: 8, phase: .changed, timestamp: 1.02)), .horizontal(step: .next))
+    }
+
+    @MainActor
+    func testControllerVerticalFallbackOverBarIgnoresHorizontalDeltaForDismissal() {
+        let coordinator = ActionCoordinator.shared
+        let originalActions = coordinator.actions
+        defer { coordinator.replaceActions(matching: { _ in true }, with: originalActions) }
+        coordinator.replaceActions(
+            matching: { _ in true },
+            with: (0..<5).map { SwipeMockAction(id: "diag.item\($0)", title: "Item \($0)") }
+        )
+
+        let controller = PopupWindowController(
+            resultHandler: SwipeMockResultHandler(),
+            pasteProbe: SwipeImmediatePasteProbe(),
+            settingsStore: MemorySettingsStore()
+        )
+        defer { controller.hide() }
+        controller.show(for: SwipeTestSupport.selection(text: "diag"), pasteAvailable: true)
+        controller.pagedBarSurfaceOverride = { _ in .mainBar }
+        controller.pointerLocationProvider = { .zero }
+
+        // Starts vertical enough to lock `.vertical`, and must neither dismiss nor leak over the bar.
+        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, dy: 0, phase: 1)))
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, dy: -11, phase: 2)))
+        XCTAssertTrue(controller.isVisible)
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: -20, dy: 0, phase: 2)))
+        XCTAssertTrue(controller.isVisible, "scrolling over a bar must not dismiss the popup")
+    }
+
     func testDiscreteWheelStepsAfterAccumulatedTravelAndResetsAfterIdleGap() {
         var recognizer = PopupPageSwipeRecognizer()
         XCTAssertEqual(recognizer.handle(.init(deltaX: -20, timestamp: 1.0)), .horizontal(step: nil))
@@ -215,7 +250,7 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
     }
 
     @MainActor
-    func testControllerVerticalScrollOverBarStillDismisses() {
+    func testControllerVerticalScrollOverBarDoesNotDismiss() {
         let coordinator = ActionCoordinator.shared
         let originalActions = coordinator.actions
         defer { coordinator.replaceActions(matching: { _ in true }, with: originalActions) }
@@ -235,8 +270,8 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
         controller.pointerLocationProvider = { .zero }
 
         XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dy: 0, phase: 1)))
-        XCTAssertFalse(controller.handleEventAndShouldSwallow(makeScrollEvent(dy: -15, phase: 2)))
-        XCTAssertFalse(controller.isVisible)
+        XCTAssertTrue(controller.handleEventAndShouldSwallow(makeScrollEvent(dy: -15, phase: 2)))
+        XCTAssertTrue(controller.isVisible, "vertical scroll directly over the bar must not dismiss the popup")
     }
 
     @MainActor
