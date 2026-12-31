@@ -196,7 +196,7 @@ final class PasteLastResultHotkeyTests: XCTestCase {
 
     func testRecordingFromHandleEffectAndExclusions() async {
         let handler = StubResultHandler()
-        let popup = PopupWindowController(resultHandler: handler)
+        let popup = PopupWindowController(resultHandler: handler, settingsStore: MemorySettingsStore())
         let selection = SelectionContext(text: "input", sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit"))
         let delivery = popup.deliverySnapshot()
 
@@ -218,7 +218,7 @@ final class PasteLastResultHotkeyTests: XCTestCase {
     }
 
     func testFailedEffectDoesNotOverwriteStore() async {
-        let popup = PopupWindowController(resultHandler: StubFailingHandler())
+        let popup = PopupWindowController(resultHandler: StubFailingHandler(), settingsStore: MemorySettingsStore())
         LastActionResultStore.shared.record(.plain("previous"))
 
         await popup.handleEffect(.paste("new attempt"), delivery: nil).value
@@ -229,20 +229,42 @@ final class PasteLastResultHotkeyTests: XCTestCase {
         let manager = HotkeyManager.shared
         let handler = StubResultHandler()
         manager.actionResultHandler = handler
-        let popup = SpyPopupWindowController(resultHandler: handler)
+        let popup = SpyPopupWindowController(resultHandler: handler, settingsStore: MemorySettingsStore())
         popup.simulatedVisible = true
-        manager.setup(popupController: popup, selectionMonitor: nil, captureTextController: nil)
+        let monitor = SpySelectionMonitor()
+        manager.setup(popupController: popup, selectionMonitor: monitor, captureTextController: nil)
         LastActionResultStore.shared.record(.plain("after hide"))
 
         let app = MockTargetApp(bundleID: "com.apple.TextEdit")
         manager.handlePasteLastResult(frontmostApp: app, settingsStore: MemorySettingsStore())
+        XCTAssertTrue(monitor.didCancelPendingSelection)
         XCTAssertTrue(popup.didHide)
         await manager.pasteLastResultTask?.value
         XCTAssertEqual(handler.results.count, 1)
     }
 
+    func testFloatingAppOverDisabledAppStillPastes() async {
+        let manager = HotkeyManager.shared
+        let handler = StubResultHandler()
+        manager.actionResultHandler = handler
+        LastActionResultStore.shared.record(.plain("floating text"))
+
+        let disabledHost = MockTargetApp(bundleID: "com.example.disabledhost", pid: 4242)
+        let floatingApp = MockTargetApp(bundleID: "com.example.floating", pid: 7777, activationPolicy: .accessory)
+        RuleEngine.shared.addOrUpdateRule(
+            UserAppRule(bundleIdentifiers: ["com.example.disabledhost"], disabled: true),
+            saveURL: tempRulesURL
+        )
+        manager.frontmostPIDProvider = { 4242 }
+        manager.focusedAppProvider = { floatingApp }
+
+        manager.handlePasteLastResult(frontmostApp: disabledHost, settingsStore: MemorySettingsStore())
+        await manager.pasteLastResultTask?.value
+        XCTAssertEqual(handler.results.count, 1)
+    }
+
     func testAISettledResponseAndStepVersionRecordWithoutChunksOrErrors() async {
-        let popup = PopupWindowController(resultHandler: StubResultHandler())
+        let popup = PopupWindowController(resultHandler: StubResultHandler(), settingsStore: MemorySettingsStore())
         let selection = SelectionContext(text: "orig", sourceApp: TargetApp(bundleID: "com.apple.TextEdit", name: "TextEdit"))
         popup.show(for: selection, pasteAvailable: true)
 
@@ -362,17 +384,20 @@ final class PasteLastResultHotkeyTests: XCTestCase {
 private final class MockTargetApp: NSRunningApplication, @unchecked Sendable {
     private let mockBundleID: String
     private let mockPID: pid_t
+    private let mockActivationPolicy: NSApplication.ActivationPolicy
 
-    init(bundleID: String, pid: pid_t = 4242) {
+    init(bundleID: String, pid: pid_t = 4242, activationPolicy: NSApplication.ActivationPolicy = .regular) {
         self.mockBundleID = bundleID
         self.mockPID = pid
+        self.mockActivationPolicy = activationPolicy
         super.init()
     }
 
     override var bundleIdentifier: String? { mockBundleID }
     override var localizedName: String? { mockBundleID }
     override var processIdentifier: pid_t { mockPID }
-    override var activationPolicy: NSApplication.ActivationPolicy { .regular }
+    override var activationPolicy: NSApplication.ActivationPolicy { mockActivationPolicy }
+    override var isTerminated: Bool { false }
 }
 
 @MainActor
@@ -403,6 +428,22 @@ private final class StubCancellingHandler: ActionResultHandler, Sendable {
         throw CancellationError()
     }
     func handleWithoutDismissal(_ result: ActionResult, in view: NSView?) async {}
+}
+
+@MainActor
+private final class SpySelectionMonitor: SelectionMonitoring {
+    private(set) var didCancelPendingSelection = false
+    var onSelection: ((SelectionContext, Bool?) -> Void)?
+    var selectionGeneration: UInt64? { 0 }
+    var latestSelection: (context: SelectionContext, canPaste: Bool?)? { nil }
+    func currentSelection(for bundleID: String?) async -> (context: SelectionContext, canPaste: Bool?)? { nil }
+    func synchronousSelection(for bundleID: String?) -> (context: SelectionContext, canPaste: Bool?)? { nil }
+    func currentSelection(for app: TargetApp) async -> (context: SelectionContext, canPaste: Bool?)? { nil }
+    func synchronousSelection(for app: TargetApp) -> (context: SelectionContext, canPaste: Bool?)? { nil }
+    func clearSelection() {}
+    func cancelPendingSelection() { didCancelPendingSelection = true }
+    func start() {}
+    func stop() {}
 }
 
 @MainActor

@@ -147,8 +147,9 @@ public final class HotkeyManager {
         settingsStore: SettingsStore = DefaultSettingsStore.shared
     ) {
         guard KeyboardShortcuts.isEnabled else { return }
-        guard Self.triggerAllowed(frontmost: frontmostApp, settingsStore: settingsStore) else { return }
+        guard settingsStore.get(.pauseUntilTimestamp) <= Date().timeIntervalSince1970 else { return }
         if let popupController, popupController.isVisible {
+            selectionMonitor?.cancelPendingSelection()
             popupController.hide()
         }
         let mousePoint = NSEvent.mouseLocation
