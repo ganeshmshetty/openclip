@@ -9,6 +9,7 @@ private final class FakeMorphHost {
     var frame: NSRect
     var screenFrame: NSRect?
     var fittingSize: CGSize?
+    var pointerX: CGFloat?
     var appliedFrames: [(frame: NSRect, display: Bool)] = []
     var settleCount = 0
     /// Simulates a backing store that rounds `origin.x` on every `setFrame` call.
@@ -17,11 +18,13 @@ private final class FakeMorphHost {
     init(
         frame: NSRect = NSRect(x: 300, y: 200, width: 200, height: 80),
         screenFrame: NSRect? = NSRect(x: 0, y: 0, width: 1000, height: 800),
-        fittingSize: CGSize? = nil
+        fittingSize: CGSize? = nil,
+        pointerX: CGFloat? = nil
     ) {
         self.frame = frame
         self.screenFrame = screenFrame
         self.fittingSize = fittingSize
+        self.pointerX = pointerX
     }
 
     func makeHost() -> FloatingBarMorphHost {
@@ -38,6 +41,7 @@ private final class FakeMorphHost {
                 self.appliedFrames.append((next, display))
             },
             measureFittingSize: { [weak self] in self?.fittingSize },
+            currentPointerX: { [weak self] in self?.pointerX },
             onDidSettle: { [weak self] in self?.settleCount += 1 }
         )
     }
@@ -702,6 +706,158 @@ final class FloatingBarMorphTests: XCTestCase {
         XCTAssertTrue(subController.recoverSubBarSpaceIfNeeded(for: subController.spacePresentationID, makePanel: { subReplacement }))
         XCTAssertTrue(subReplacement.widthMorph === subController.widthMorph)
         XCTAssertEqual(subReplacement.horizontalAnchor, .right)
+    }
+
+    // MARK: - Fractional Cursor Pinning
+
+    func testCursorPinKeepsSameRelativeSpotUnderPointerAcrossBackAndForthSwipes() {
+        let shadowInset: CGFloat = 28
+        let initial = NSRect(x: 200, y: 200, width: 500, height: 100) // card [228, 672], w=444
+        let pointerX: CGFloat = 240 // near left edge
+        let expectedFraction = (pointerX - 228) / 444
+        let fakeHost = FakeMorphHost(frame: initial, pointerX: pointerX)
+        fakeHost.roundsOriginX = true
+        let clock = ManualMorphClock()
+        let morph = FloatingBarMorph(
+            host: fakeHost.makeHost(),
+            clock: clock.makeClock(),
+            reduceMotion: { false },
+            shadowInset: shadowInset,
+            screenPadding: 8
+        )
+
+        // Shrink 500 -> 200 (card 144) pinned at pointerX=240.
+        morph.paginate(to: .panel(200), anchor: .right, pinUnderCursor: true) {}
+        XCTAssertEqual(morph.activeLayout?.anchorFraction ?? -1, expectedFraction, accuracy: 0.0001)
+
+        // clickableRect matches the fractional alignment inside the 500pt held container.
+        let bounds = NSRect(x: 0, y: 0, width: 500, height: 100)
+        let click = morph.clickableRect(in: bounds)
+        let expectedOuterX = (500 - 200) * expectedFraction
+        XCTAssertEqual(click.minX, expectedOuterX + shadowInset, accuracy: 0.001)
+        XCTAssertEqual(click.width, 144, accuracy: 0.001)
+
+        // Settle keeps pointerX right inside the narrow card.
+        morph.contentDidMeasure(CGSize(width: 200, height: 100))
+        clock.flushDelayed()
+        let narrowCard = fakeHost.frame.insetBy(dx: shadowInset, dy: 0)
+        XCTAssertTrue(narrowCard.minX <= pointerX && pointerX <= narrowCard.maxX,
+                      "pointer \(pointerX) must remain inside narrow card \(narrowCard)")
+
+        // Repeat 50 back-and-forth cycles with rounding enabled: zero drift.
+        for _ in 0..<50 {
+            morph.paginate(to: .panel(500), anchor: .center, pinUnderCursor: true) {}
+            clock.flushNextTurns()
+            morph.contentDidMeasure(CGSize(width: 500, height: 100))
+            clock.flushDelayed()
+
+            morph.paginate(to: .panel(200), anchor: .center, pinUnderCursor: true) {}
+            morph.contentDidMeasure(CGSize(width: 200, height: 100))
+            clock.flushDelayed()
+        }
+        XCTAssertEqual(fakeHost.frame.minX, (pointerX - expectedFraction * 144 - shadowInset).rounded(.down), accuracy: 1.0)
+        XCTAssertEqual(fakeHost.frame.width, 200, accuracy: 0.001)
+    }
+
+    func testCursorPinReLatchesWhenPointerMovesAndFallsBackWhenFarAway() {
+        let shadowInset: CGFloat = 28
+        let initial = NSRect(x: 200, y: 200, width: 500, height: 100) // card [228, 672]
+        let fakeHost = FakeMorphHost(frame: initial, pointerX: 240)
+        let clock = ManualMorphClock()
+        let morph = FloatingBarMorph(
+            host: fakeHost.makeHost(),
+            clock: clock.makeClock(),
+            reduceMotion: { false },
+            shadowInset: shadowInset,
+            screenPadding: 8
+        )
+
+        morph.paginate(to: .panel(200), anchor: .center, pinUnderCursor: true) {}
+        morph.contentDidMeasure(CGSize(width: 200, height: 100))
+        clock.flushDelayed()
+        let leftSideMaxX = fakeHost.frame.maxX
+
+        // Move pointer to the far right side of the current card and grow back to 500.
+        fakeHost.pointerX = fakeHost.frame.maxX - 30
+        morph.paginate(to: .panel(500), anchor: .center, pinUnderCursor: true) {}
+        clock.flushNextTurns()
+        morph.contentDidMeasure(CGSize(width: 500, height: 100))
+        clock.flushDelayed()
+        XCTAssertTrue(fakeHost.frame.maxX < leftSideMaxX + 100, "right-side cursor pin must grow leftward near pointer")
+
+        // Pointer far away (>60pt outside) falls back to normal anchor instead of pinning.
+        fakeHost.pointerX = 950
+        morph.paginate(to: .panel(200), anchor: .center, pinUnderCursor: true) {}
+        XCTAssertNil(morph.activeLayout?.anchorFraction)
+
+        // Explicit non-cursor pagination (e.g. chevron click) clears pin and restores .right anchoring.
+        morph.contentDidMeasure(CGSize(width: 200, height: 100))
+        clock.flushDelayed()
+        fakeHost.pointerX = fakeHost.frame.minX + 32
+        morph.paginate(to: .panel(500), anchor: .center, pinUnderCursor: true) {}
+        XCTAssertNotNil(morph.activeLayout?.anchorFraction)
+        morph.paginate(to: .panel(200), anchor: .right, pinUnderCursor: false) {}
+        XCTAssertNil(morph.activeLayout?.anchorFraction)
+    }
+
+    func testCursorPinNearEdgeClampsOnScreenAndClampsFraction() {
+        let shadowInset: CGFloat = 28
+        let screen = NSRect(x: 0, y: 0, width: 1000, height: 600)
+        // Pointer at x=900 near right edge, bar currently 200pt wide [780, 980] (card [808, 952], ~64% across).
+        let fakeHost = FakeMorphHost(
+            frame: NSRect(x: 780, y: 200, width: 200, height: 100),
+            screenFrame: screen,
+            pointerX: 900
+        )
+        let clock = ManualMorphClock()
+        let morph = FloatingBarMorph(
+            host: fakeHost.makeHost(),
+            clock: clock.makeClock(),
+            reduceMotion: { false },
+            shadowInset: shadowInset,
+            screenPadding: 8
+        )
+
+        // Growing to 600pt exceeds right headroom at 64%, so it clamps fully inside [8, 992]
+        // without clipping AND updates fraction so x=900 stays inside the visible card.
+        morph.paginate(to: .panel(600), anchor: .center, pinUnderCursor: true) {}
+        XCTAssertEqual(fakeHost.frame.width, 600, accuracy: 0.001)
+        XCTAssertEqual(fakeHost.frame.maxX, 992, accuracy: 0.001)
+        let expandedCard = fakeHost.frame.insetBy(dx: shadowInset, dy: 0)
+        XCTAssertTrue(expandedCard.minX <= 900 && 900 <= expandedCard.maxX)
+        let clampedFraction = morph.activeLayout?.anchorFraction ?? -1
+        XCTAssertEqual(clampedFraction, (900 - expandedCard.minX) / expandedCard.width, accuracy: 0.001)
+        XCTAssertGreaterThan(clampedFraction, 0.8)
+        XCTAssertLessThanOrEqual(clampedFraction, 1.0)
+    }
+
+    func testCursorPinWorksUnderReduceMotion() {
+        let shadowInset: CGFloat = 28
+        let fakeHost = FakeMorphHost(
+            frame: NSRect(x: 200, y: 200, width: 500, height: 100),
+            pointerX: 240
+        )
+        let clock = ManualMorphClock()
+        let morph = FloatingBarMorph(
+            host: fakeHost.makeHost(),
+            clock: clock.makeClock(),
+            reduceMotion: { true },
+            shadowInset: shadowInset,
+            screenPadding: 8
+        )
+
+        var committed = false
+        morph.paginate(to: .panel(200), anchor: .right, pinUnderCursor: true) { committed = true }
+        XCTAssertTrue(committed)
+        XCTAssertNil(morph.activeLayout)
+        XCTAssertEqual(clock.pendingDelayedCount, 0)
+        let constrained = morph.constrainFrame(
+            NSRect(x: 500, y: 200, width: 200, height: 100),
+            currentFrame: fakeHost.frame,
+            screenFrame: fakeHost.screenFrame
+        )
+        let card = constrained.insetBy(dx: shadowInset, dy: 0)
+        XCTAssertTrue(card.minX <= 240 && 240 <= card.maxX)
     }
 }
 

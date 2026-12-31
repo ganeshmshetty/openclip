@@ -818,9 +818,18 @@ public class PopupWindowController {
         guard let panel, panel.isVisible else { return }
         // Fresh palette: drop the intent of the click that opened it, so a keyboard run isn't delivered as secondary.
         pendingClickIntent = .primary
-        if preSearchFrame == nil {
-            preSearchFrame = panel.frame
+        let capturedBarFrame: NSRect
+        if let existing = preSearchFrame {
+            capturedBarFrame = existing
+        } else if widthMorph.isMorphing, let hosting = panel.contentView as? PopupPanel.ContentView {
+            let inset = PopupMetrics.popupShadowInset
+            let activeCard = hosting.clickableRect().insetBy(dx: -inset, dy: -inset)
+            let windowRect = hosting.convert(activeCard, to: nil)
+            capturedBarFrame = panel.convertToScreen(windowRect)
+        } else {
+            capturedBarFrame = panel.frame
         }
+        preSearchFrame = capturedBarFrame
         subBarController.hide()
         resetPaginationGesture()
         widthMorph.reset()
@@ -845,22 +854,36 @@ public class PopupWindowController {
         lastVisibleMainBarPage = 0
         keyboardPointerFreezeOrigin = nil
 
+        // Measure the palette synchronously before making the panel key so macOS never flashes
+        // an intermediate bar-height window before SwiftUI's preference pass resizes it.
+        var measuredSize = panel.frame.size
+        if let contentView = panel.contentView {
+            contentView.invalidateIntrinsicContentSize()
+            contentView.layoutSubtreeIfNeeded()
+            let fit = sanitizedPopupSize(contentView.fittingSize)
+            if fit.width > 0, fit.height > 0 {
+                measuredSize = fit
+            }
+        }
+
         if let buttonLocalFrame {
             panel.horizontalAnchor = .none
-            let barFrame = preSearchFrame ?? panel.frame
-            preSearchFrame = barFrame
-            let buttonScreenMidX = barFrame.minX + buttonLocalFrame.midX
-            let searchPanelWidth = currentSearchPanelWidth
+            let barFrame = preSearchFrame ?? capturedBarFrame
+            let buttonScreenMidX = panel.frame.minX + buttonLocalFrame.midX
+            let targetWidth = max(currentSearchPanelWidth, measuredSize.width)
             let screen = panel.screen ?? NSScreen.main
             let screenBounds = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
             let clampedMidX = PopupPositioner.searchPaletteMidX(
                 buttonScreenMidX: buttonScreenMidX,
-                searchWidth: searchPanelWidth,
+                searchWidth: targetWidth,
                 barMaxX: barFrame.maxX,
                 screenBounds: screenBounds
             )
-
-            panel.setFrame(CGRect(x: clampedMidX - searchPanelWidth / 2, y: panel.frame.origin.y, width: searchPanelWidth, height: panel.frame.height), display: false)
+            let originY = panel.pinBottomEdgeOnResize ? panel.frame.minY : (panel.frame.maxY - measuredSize.height)
+            panel.setFrame(CGRect(x: clampedMidX - targetWidth / 2, y: originY, width: targetWidth, height: measuredSize.height), display: true)
+        } else if measuredSize.height > panel.frame.height + 0.5 || abs(measuredSize.width - panel.frame.width) > 0.5 {
+            let originY = panel.pinBottomEdgeOnResize ? panel.frame.minY : (panel.frame.maxY - measuredSize.height)
+            panel.setFrame(CGRect(x: panel.frame.minX, y: originY, width: measuredSize.width, height: measuredSize.height), display: true)
         }
         panel.horizontalAnchor = .center
 
@@ -1847,6 +1870,9 @@ public class PopupWindowController {
                 contentView.invalidateIntrinsicContentSize()
                 contentView.layoutSubtreeIfNeeded()
                 return self?.sanitizedPopupSize(contentView.fittingSize)
+            },
+            currentPointerX: { [weak self] in
+                self?.pointerLocationProvider().x
             },
             onDidSettle: { [weak self] in
                 guard let self else { return }

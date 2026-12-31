@@ -31,10 +31,17 @@ public enum WidthTarget: Sendable, Equatable {
 public struct FloatingBarMorphLayout: Equatable, Sendable {
     public let containerWidth: CGFloat
     public let anchor: FloatingPanelHorizontalAnchor
+    /// Optional 0...1 fractional alignment across the card while pinned under the cursor.
+    public let anchorFraction: CGFloat?
 
-    public init(containerWidth: CGFloat, anchor: FloatingPanelHorizontalAnchor) {
+    public init(
+        containerWidth: CGFloat,
+        anchor: FloatingPanelHorizontalAnchor,
+        anchorFraction: CGFloat? = nil
+    ) {
         self.containerWidth = containerWidth
         self.anchor = anchor
+        self.anchorFraction = anchorFraction
     }
 }
 
@@ -57,6 +64,7 @@ public struct FloatingBarMorphHost {
     public var screenFrame: @MainActor () -> NSRect?
     public var applyFrame: @MainActor (NSRect, _ display: Bool) -> Void
     public var measureFittingSize: @MainActor () -> CGSize?
+    public var currentPointerX: @MainActor () -> CGFloat?
     public var onDidSettle: @MainActor () -> Void
 
     public init(
@@ -64,12 +72,14 @@ public struct FloatingBarMorphHost {
         screenFrame: @escaping @MainActor () -> NSRect?,
         applyFrame: @escaping @MainActor (NSRect, _ display: Bool) -> Void,
         measureFittingSize: @escaping @MainActor () -> CGSize?,
+        currentPointerX: @escaping @MainActor () -> CGFloat? = { nil },
         onDidSettle: @escaping @MainActor () -> Void = {}
     ) {
         self.currentFrame = currentFrame
         self.screenFrame = screenFrame
         self.applyFrame = applyFrame
         self.measureFittingSize = measureFittingSize
+        self.currentPointerX = currentPointerX
         self.onDidSettle = onDidSettle
     }
 }
@@ -144,11 +154,20 @@ public final class FloatingBarMorph: ObservableObject {
     @Published public private(set) var activeLayout: FloatingBarMorphLayout?
     public var isMorphing: Bool { activeLayout != nil }
 
+    private struct CursorPin: Equatable, Sendable {
+        let screenX: CGFloat
+        let fraction: CGFloat
+    }
+
     private var generation: UInt64 = 0
     private var commitHandle: FloatingBarMorphCancellable?
     private var settleHandle: FloatingBarMorphCancellable?
     /// Unrounded anchor edge/center in panel coordinates, latched to prevent cumulative 1 pt rounding drift.
     private var anchorCoordinate: CGFloat?
+    /// Latched cursor screen-X and 0...1 fractional card position during cursor-pinned swipes.
+    private var cursorPin: CursorPin?
+    private static let cursorPinReLatchTolerance: CGFloat = 1.0
+    private static let cursorPinMaxOutsideSlack: CGFloat = 60.0
     private var visibleContentWidth: CGFloat?
     private var latestMeasuredWidth: CGFloat?
     private var lastObservedContentWidth: CGFloat?
@@ -182,6 +201,7 @@ public final class FloatingBarMorph: ObservableObject {
     public func paginate(
         to target: WidthTarget,
         anchor newAnchor: FloatingPanelHorizontalAnchor,
+        pinUnderCursor: Bool = false,
         commit: @escaping @MainActor () -> Void
     ) {
         generation &+= 1
@@ -197,7 +217,12 @@ public final class FloatingBarMorph: ObservableObject {
 
         let currentFrame = host.currentFrame()
         let screenFrame = host.screenFrame()
-        updateAnchorForTransition(newAnchor, frame: currentFrame)
+        if pinUnderCursor, let pointerX = host.currentPointerX(), pointerX.isFinite, currentFrame.width > 0 {
+            updateCursorPin(for: pointerX, currentFrame: currentFrame, fallbackAnchor: newAnchor)
+        } else {
+            cursorPin = nil
+            updateAnchorForTransition(newAnchor, frame: currentFrame)
+        }
 
         if reduceMotion() {
             clearMorphState()
@@ -224,7 +249,17 @@ public final class FloatingBarMorph: ObservableObject {
 
         let delta = clampedTargetWidth - currentFrame.width
         if delta > 0.5 {
-            let maxAllowed = maxAnchoredWidth(for: currentFrame, anchor: newAnchor, in: screenFrame)
+            let maxAllowed: CGFloat
+            if let pin = cursorPin {
+                maxAllowed = Self.maxCursorPinnedWidth(
+                    pin: pin,
+                    in: screenFrame,
+                    shadowInset: shadowInset,
+                    padding: screenPadding
+                )
+            } else {
+                maxAllowed = maxAnchoredWidth(for: currentFrame, anchor: newAnchor, in: screenFrame)
+            }
             let exceededAnchorHeadroom = clampedTargetWidth > maxAllowed + 0.5
             // When the incoming page cannot fit at the current anchor without sliding on screen,
             // pre-expand to the full clamped target at its final screen-clamped origin instead of
@@ -240,7 +275,11 @@ public final class FloatingBarMorph: ObservableObject {
             visibleContentWidth = min(previousVisible, preExpandedWidth)
             latestMeasuredWidth = nil
             pendingTargetWidth = preExpandedWidth
-            activeLayout = FloatingBarMorphLayout(containerWidth: preExpandedWidth, anchor: newAnchor)
+            activeLayout = FloatingBarMorphLayout(
+                containerWidth: preExpandedWidth,
+                anchor: newAnchor,
+                anchorFraction: cursorPin?.fraction
+            )
 
             let proposed = NSRect(
                 x: currentFrame.origin.x,
@@ -256,7 +295,21 @@ public final class FloatingBarMorph: ObservableObject {
             )
             applyFrameInternally(constrained, display: false, using: host)
             if exceededAnchorHeadroom {
-                anchorCoordinate = Self.coordinate(for: constrained, anchor: newAnchor)
+                if let pin = cursorPin {
+                    let inset = (shadowInset.isFinite && shadowInset > 0) ? shadowInset : 0
+                    let card = Self.safeInsetRect(constrained, inset: inset)
+                    if card.width > 0 {
+                        let clampedFraction = min(max((pin.screenX - card.minX) / card.width, 0), 1)
+                        cursorPin = CursorPin(screenX: pin.screenX, fraction: clampedFraction)
+                        activeLayout = FloatingBarMorphLayout(
+                            containerWidth: preExpandedWidth,
+                            anchor: newAnchor,
+                            anchorFraction: clampedFraction
+                        )
+                    }
+                } else {
+                    anchorCoordinate = Self.coordinate(for: constrained, anchor: newAnchor)
+                }
             }
 
             commitHandle = clock.nextTurn { [weak self] in
@@ -272,7 +325,11 @@ public final class FloatingBarMorph: ObservableObject {
             visibleContentWidth = clampedTargetWidth
             latestMeasuredWidth = nil
             pendingTargetWidth = clampedTargetWidth
-            activeLayout = FloatingBarMorphLayout(containerWidth: currentFrame.width, anchor: newAnchor)
+            activeLayout = FloatingBarMorphLayout(
+                containerWidth: currentFrame.width,
+                anchor: newAnchor,
+                anchorFraction: cursorPin?.fraction
+            )
 
             commit()
 
@@ -298,6 +355,7 @@ public final class FloatingBarMorph: ObservableObject {
     }
 
     public func setAnchor(_ newAnchor: FloatingPanelHorizontalAnchor) {
+        cursorPin = nil
         if newAnchor == .none {
             anchor = .none
             anchorCoordinate = nil
@@ -318,6 +376,7 @@ public final class FloatingBarMorph: ObservableObject {
         clearMorphState()
         lastObservedContentWidth = nil
         anchorCoordinate = nil
+        cursorPin = nil
         anchor = newAnchor
     }
 
@@ -340,15 +399,12 @@ public final class FloatingBarMorph: ObservableObject {
         }
 
         let clampedVisible = min(visible, bounds.width)
-        let alignedX: CGFloat
-        switch anchor {
-        case .left:
-            alignedX = bounds.minX
-        case .right:
-            alignedX = bounds.maxX - clampedVisible
-        case .center, .none:
-            alignedX = bounds.minX + (bounds.width - clampedVisible) / 2
-        }
+        let alignedX = alignedOriginX(
+            containerWidth: bounds.width,
+            containerMinX: bounds.minX,
+            visibleWidth: clampedVisible,
+            alignedBy: anchor
+        )
         let activeOuter = NSRect(
             x: max(bounds.minX, min(alignedX, bounds.maxX - clampedVisible)),
             y: bounds.minY,
@@ -453,21 +509,84 @@ public final class FloatingBarMorph: ObservableObject {
             return frame
         }
         let clampedVisible = min(visible, frame.width)
-        let alignedX: CGFloat
-        switch currentAnchor {
-        case .left:
-            alignedX = frame.minX
-        case .right:
-            alignedX = frame.maxX - clampedVisible
-        case .center, .none:
-            alignedX = frame.minX + (frame.width - clampedVisible) / 2
-        }
+        let alignedX = alignedOriginX(
+            containerWidth: frame.width,
+            containerMinX: frame.minX,
+            visibleWidth: clampedVisible,
+            alignedBy: currentAnchor
+        )
         return NSRect(
             x: max(frame.minX, min(alignedX, frame.maxX - clampedVisible)),
             y: frame.minY,
             width: clampedVisible,
             height: frame.height
         )
+    }
+
+    private func alignedOriginX(
+        containerWidth: CGFloat,
+        containerMinX: CGFloat,
+        visibleWidth: CGFloat,
+        alignedBy currentAnchor: FloatingPanelHorizontalAnchor
+    ) -> CGFloat {
+        if let fraction = activeLayout?.anchorFraction {
+            return containerMinX + max(0, containerWidth - visibleWidth) * fraction
+        }
+        switch currentAnchor {
+        case .left:
+            return containerMinX
+        case .right:
+            return containerMinX + containerWidth - visibleWidth
+        case .center, .none:
+            return containerMinX + (containerWidth - visibleWidth) / 2
+        }
+    }
+
+    private func updateCursorPin(
+        for pointerX: CGFloat,
+        currentFrame: NSRect,
+        fallbackAnchor: FloatingPanelHorizontalAnchor
+    ) {
+        let withinRange = pointerX >= currentFrame.minX - Self.cursorPinMaxOutsideSlack
+            && pointerX <= currentFrame.maxX + Self.cursorPinMaxOutsideSlack
+        guard withinRange else {
+            cursorPin = nil
+            updateAnchorForTransition(fallbackAnchor, frame: currentFrame)
+            return
+        }
+        if let existing = cursorPin, abs(pointerX - existing.screenX) <= Self.cursorPinReLatchTolerance {
+            anchor = fallbackAnchor
+            return
+        }
+        let inset = (shadowInset.isFinite && shadowInset > 0) ? shadowInset : 0
+        let visibleOuter = visibleOuterRect(in: currentFrame, alignedBy: anchor)
+        let visibleCard = Self.safeInsetRect(visibleOuter, inset: inset)
+        let fraction: CGFloat
+        if visibleCard.width > 0 {
+            fraction = min(max((pointerX - visibleCard.minX) / visibleCard.width, 0), 1)
+        } else {
+            fraction = 0.5
+        }
+        anchor = fallbackAnchor
+        cursorPin = CursorPin(screenX: pointerX, fraction: fraction)
+        anchorCoordinate = Self.coordinate(for: visibleOuter, anchor: fallbackAnchor)
+    }
+
+    private nonisolated static func maxCursorPinnedWidth(
+        pin: CursorPin,
+        in screenFrame: NSRect?,
+        shadowInset: CGFloat,
+        padding: CGFloat
+    ) -> CGFloat {
+        guard let screenFrame else { return .greatestFiniteMagnitude }
+        let inset = (shadowInset.isFinite && shadowInset > 0) ? shadowInset : 0
+        let leftRoom = max(0, pin.screenX - (screenFrame.minX + padding + inset))
+        let rightRoom = max(0, (screenFrame.maxX - padding - inset) - pin.screenX)
+        let maxCardLeft = pin.fraction > 0 ? leftRoom / pin.fraction : .greatestFiniteMagnitude
+        let maxCardRight = pin.fraction < 1 ? rightRoom / (1 - pin.fraction) : .greatestFiniteMagnitude
+        let maxCard = min(maxCardLeft, maxCardRight)
+        guard maxCard.isFinite else { return .greatestFiniteMagnitude }
+        return maxCard + 2 * inset
     }
 
     private func updateAnchorForTransition(_ newAnchor: FloatingPanelHorizontalAnchor, frame: NSRect) {
@@ -512,7 +631,11 @@ public final class FloatingBarMorph: ObservableObject {
         }
 
         let unconstrainedX: CGFloat
-        if let anchorCoordinate {
+        if let pin = cursorPin {
+            let inset = (shadowInset.isFinite && shadowInset > 0) ? shadowInset : 0
+            let targetCardWidth = max(0, targetWidth - 2 * inset)
+            unconstrainedX = pin.screenX - pin.fraction * targetCardWidth - inset
+        } else if let anchorCoordinate {
             switch anchor {
             case .none:
                 unconstrainedX = proposed.origin.x
@@ -617,11 +740,31 @@ public final class FloatingBarMorph: ObservableObject {
     }
 }
 
+private struct FloatingBarMorphAlignmentLayout: Layout {
+    let fraction: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let childSize = child.sizeThatFits(.unspecified)
+        return CGSize(
+            width: proposal.width ?? childSize.width,
+            height: proposal.height ?? childSize.height
+        )
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let childSize = child.sizeThatFits(.unspecified)
+        let x = bounds.minX + max(0, bounds.width - childSize.width) * fraction
+        child.place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+    }
+}
+
 private struct FloatingBarMorphContainerModifier: ViewModifier {
     @ObservedObject var morph: FloatingBarMorph
 
     func body(content: Content) -> some View {
-        content
+        let measured = content
             .background(
                 GeometryReader { proxy in
                     Color.clear
@@ -633,11 +776,21 @@ private struct FloatingBarMorphContainerModifier: ViewModifier {
                         }
                 }
             )
-            .frame(
-                width: morph.activeLayout?.containerWidth,
-                alignment: morph.activeLayout?.anchor.swiftUIAlignment ?? .center
-            )
-            .coordinateSpace(name: "popupHoverSpace")
+        Group {
+            if let layout = morph.activeLayout, let fraction = layout.anchorFraction {
+                FloatingBarMorphAlignmentLayout(fraction: fraction) {
+                    measured
+                }
+                .frame(width: layout.containerWidth)
+            } else {
+                measured
+                    .frame(
+                        width: morph.activeLayout?.containerWidth,
+                        alignment: morph.activeLayout?.anchor.swiftUIAlignment ?? .center
+                    )
+            }
+        }
+        .coordinateSpace(name: "popupHoverSpace")
     }
 }
 

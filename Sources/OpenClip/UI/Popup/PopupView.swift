@@ -737,7 +737,8 @@ public struct PopupView: View {
     private func transitionMainBarPage(
         to targetPage: Int,
         anchor: PopupPanel.HorizontalAnchor? = nil,
-        direction explicitDirection: Int? = nil
+        direction explicitDirection: Int? = nil,
+        pinUnderCursor: Bool = false
     ) {
         let clamped = max(0, min(targetPage, totalPages - 1))
         guard clamped != currentPage else { return }
@@ -747,7 +748,7 @@ public struct PopupView: View {
         if morph === FloatingBarMorph.detached {
             onPaginationAnchor?(resolvedAnchor)
         }
-        morph.paginate(to: target, anchor: resolvedAnchor) {
+        morph.paginate(to: target, anchor: resolvedAnchor, pinUnderCursor: pinUnderCursor) {
             tooltipPresenter.reset { onHideTooltip?() }
             withAnimation(PopupMetrics.pageTransitionAnimation) {
                 currentPage = clamped
@@ -778,7 +779,7 @@ public struct PopupView: View {
         guard !isStatic, !inCompletionMode, delta != 0 else { return }
         let target = PopupPageLayout.steppedPage(currentPage: currentPage, delta: delta, pageCount: totalPages)
         guard target != currentPage else { return }
-        transitionMainBarPage(to: target, anchor: nil, direction: delta > 0 ? 1 : -1)
+        transitionMainBarPage(to: target, anchor: nil, direction: delta > 0 ? 1 : -1, pinUnderCursor: true)
     }
 
     private func computeContextualIslandTrailing() -> Bool {
