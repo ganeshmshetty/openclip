@@ -484,10 +484,6 @@ public struct AICustomActionBuilderCard: View {
             .padding(.top, 4)
         }
         .padding(.vertical, 4)
-        .onDisappear {
-            generationTask?.cancel()
-            generationTask = nil
-        }
     }
 
     // MARK: - Logic
