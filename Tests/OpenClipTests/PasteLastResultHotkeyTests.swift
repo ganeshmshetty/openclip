@@ -324,6 +324,25 @@ final class PasteLastResultHotkeyTests: XCTestCase {
         await secondTask?.value
         XCTAssertNil(manager.pasteLastResultTask)
     }
+
+    func testPauseDuringDocumentURLLookupCancelsPaste() async {
+        let manager = HotkeyManager.shared
+        let handler = StubResultHandler()
+        manager.actionResultHandler = handler
+        let store = MemorySettingsStore()
+        LastActionResultStore.shared.record(.plain("web text"))
+        RuleEngine.shared.setWebsite("blocked.example", mode: .disabled, saveURL: tempRulesURL)
+
+        manager.documentURLProvider = { _ in
+            store.set(.pauseUntilTimestamp, value: Date().timeIntervalSince1970 + 600)
+            return URL(string: "https://allowed.example/page")
+        }
+
+        let browser = MockTargetApp(bundleID: "com.apple.Safari", pid: 4242)
+        manager.handlePasteLastResult(frontmostApp: browser, settingsStore: store)
+        await manager.pasteLastResultTask?.value
+        XCTAssertTrue(handler.results.isEmpty)
+    }
 }
 
 private final class MockTargetApp: NSRunningApplication, @unchecked Sendable {

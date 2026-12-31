@@ -187,7 +187,8 @@ public final class HotkeyManager {
                 let url = await self.documentURLProvider(targetApp)
                 guard !Task.isCancelled,
                       KeyboardShortcuts.isEnabled,
-                      self.frontmostPIDProvider() == initialFrontPID else { return }
+                      self.frontmostPIDProvider() == initialFrontPID,
+                      Self.triggerAllowed(frontmost: targetApp, settingsStore: settingsStore) else { return }
                 if targetApp.processIdentifier != initialFrontPID {
                     guard (await self.focusedAppProvider())?.processIdentifier == targetApp.processIdentifier else { return }
                 }
