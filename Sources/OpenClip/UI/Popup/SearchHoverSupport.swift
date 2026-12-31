@@ -7,7 +7,7 @@ import SwiftUI
 import Core
 
 /// Hover targets within the action-search palette.
-enum SearchHoverTarget: Hashable {
+enum SearchHoverTarget: Hashable, Sendable {
     case searchBar
     case dragHandle
     case bottomDock
@@ -24,13 +24,8 @@ struct SearchHoverFramePreferenceKey: PreferenceKey {
 
 extension View {
     func searchHoverTarget(_ target: SearchHoverTarget) -> some View {
-        background {
-            GeometryReader { proxy in
-                Color.clear.preference(
-                    key: SearchHoverFramePreferenceKey.self,
-                    value: [target: proxy.frame(in: .named("popupHoverSpace"))]
-                )
-            }
+        hoverTargetFrame(target: target, key: SearchHoverFramePreferenceKey.self) { target, frame in
+            [target: frame]
         }
     }
 }

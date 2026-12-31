@@ -173,114 +173,28 @@ private struct PopupInWindowGlassKey: EnvironmentKey {
 
 // MARK: - Shared Card Chrome
 
-/// Shared footer control surface. Glass uses Liquid Glass on macOS 26+; classic keeps its tinted fill.
-struct PopupFooterButtonChrome: ViewModifier {
+/// Shared button chrome for popup controls. Glass uses Liquid Glass on macOS 26+; classic keeps its tinted fill.
+private struct PopupControlChromeModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
     let effectiveTheme: String
     let colorScheme: ColorScheme
     let isHovered: Bool
     var tint: Color? = nil
+    var solidTintInLightMode: Bool = false
 
-    private let shape = Capsule()
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
         Group {
             if PopupThemeModel.isTranslucent(effectiveTheme),
                #available(macOS 26.0, *),
-               !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+               !reduceTransparency {
                 if let tint {
+                    let opaqueInLight = solidTintInLightMode && colorScheme == .light
                     content
-                        .background(shape.fill(tint.opacity(colorScheme == .light ? 1.0 : (isHovered ? 0.38 : 0.28))))
+                        .background(shape.fill(tint.opacity(opaqueInLight ? 1.0 : (isHovered ? 0.38 : 0.28))))
                         .background(.ultraThinMaterial, in: shape)
-                        .glassEffect(.regular.tint(tint.opacity(colorScheme == .light ? 1.0 : 0.42)).interactive(), in: shape)
-                        .overlay(shape.stroke(Color.white.opacity(0.24), lineWidth: 0.5))
-                } else {
-                    content
-                        .background(shape.fill(Color.primary.opacity(isHovered ? 0.14 : 0.08)))
-                        .background(.ultraThinMaterial, in: shape)
-                        .glassEffect(.regular.interactive(), in: shape)
-                        .overlay(
-                            shape.stroke(
-                                colorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.10),
-                                lineWidth: 0.5
-                            )
-                        )
-                }
-            } else {
-                content
-                    .background(
-                        shape.fill(
-                        tint?.opacity(isHovered ? 0.85 : 1.0)
-                            ?? Color.primary.opacity(isHovered
-                                ? (colorScheme == .dark ? 0.18 : 0.12)
-                                : (colorScheme == .dark ? 0.12 : 0.07))
-                        )
-                    )
-                    .overlay(
-                        shape.stroke(
-                            tint == nil
-                                ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.08))
-                                : Color.white.opacity(0.20),
-                            lineWidth: 0.5
-                        )
-                    )
-            }
-        }
-    }
-}
-
-extension View {
-    func popupFooterButtonChrome(
-        effectiveTheme: String,
-        colorScheme: ColorScheme,
-        isHovered: Bool,
-        tint: Color? = nil
-    ) -> some View {
-        modifier(
-            PopupFooterButtonChrome(
-                effectiveTheme: effectiveTheme,
-                colorScheme: colorScheme,
-                isHovered: isHovered,
-                tint: tint
-            )
-        )
-    }
-
-    func popupHeaderButtonChrome(
-        effectiveTheme: String,
-        colorScheme: ColorScheme,
-        isHovered: Bool,
-        tint: Color? = nil
-    ) -> some View {
-        modifier(
-            PopupHeaderButtonChrome(
-                effectiveTheme: effectiveTheme,
-                colorScheme: colorScheme,
-                isHovered: isHovered,
-                tint: tint
-            )
-        )
-    }
-}
-
-/// Compact circular chrome for the result card's header controls.
-private struct PopupHeaderButtonChrome: ViewModifier {
-    let effectiveTheme: String
-    let colorScheme: ColorScheme
-    let isHovered: Bool
-    var tint: Color? = nil
-
-    private let shape = Circle()
-
-    func body(content: Content) -> some View {
-        Group {
-            if PopupThemeModel.isTranslucent(effectiveTheme),
-               #available(macOS 26.0, *),
-               !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-                if let tint {
-                    content
-                        .background(shape.fill(tint.opacity(isHovered ? 0.38 : 0.28)))
-                        .background(.ultraThinMaterial, in: shape)
-                        .glassEffect(.regular.tint(tint.opacity(0.42)).interactive(), in: shape)
+                        .glassEffect(.regular.tint(tint.opacity(opaqueInLight ? 1.0 : 0.42)).interactive(), in: shape)
                         .overlay(shape.stroke(Color.white.opacity(0.24), lineWidth: 0.5))
                 } else {
                     content
@@ -317,20 +231,67 @@ private struct PopupHeaderButtonChrome: ViewModifier {
     }
 }
 
+extension View {
+    func popupFooterButtonChrome(
+        effectiveTheme: String,
+        colorScheme: ColorScheme,
+        isHovered: Bool,
+        tint: Color? = nil
+    ) -> some View {
+        modifier(
+            PopupControlChromeModifier(
+                shape: Capsule(),
+                effectiveTheme: effectiveTheme,
+                colorScheme: colorScheme,
+                isHovered: isHovered,
+                tint: tint,
+                solidTintInLightMode: true
+            )
+        )
+    }
+
+    func popupHeaderButtonChrome(
+        effectiveTheme: String,
+        colorScheme: ColorScheme,
+        isHovered: Bool,
+        tint: Color? = nil
+    ) -> some View {
+        modifier(
+            PopupControlChromeModifier(
+                shape: Circle(),
+                effectiveTheme: effectiveTheme,
+                colorScheme: colorScheme,
+                isHovered: isHovered,
+                tint: tint
+            )
+        )
+    }
+}
+
 public struct PopupCardChromeModifier: ViewModifier {
     public let cornerRadius: CGFloat
     public let effectiveTheme: String
     public let colorScheme: ColorScheme
+    public let glassTint: Color?
+    public let sideHighlightOpacity: Double?
+    public let compactShadow: Bool
     @Environment(\.popupInWindowGlass) private var inWindowGlass
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     public init(
         cornerRadius: CGFloat = PopupMetrics.cardCornerRadius,
         effectiveTheme: String,
-        colorScheme: ColorScheme
+        colorScheme: ColorScheme,
+        glassTint: Color? = nil,
+        sideHighlightOpacity: Double? = nil,
+        compactShadow: Bool = false
     ) {
         self.cornerRadius = cornerRadius
         self.effectiveTheme = effectiveTheme
         self.colorScheme = colorScheme
+        self.glassTint = glassTint
+        self.sideHighlightOpacity = sideHighlightOpacity
+        self.compactShadow = compactShadow
     }
 
     @ViewBuilder
@@ -338,19 +299,32 @@ public struct PopupCardChromeModifier: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         if effectiveTheme == "glass",
            #available(macOS 26.0, *),
-           !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-            if inWindowGlass {
+           !reduceTransparency {
+            // `glassTint` opts into SwiftUI `.glassEffect` even when `inWindowGlass` is false (e.g. search palette).
+            if inWindowGlass || glassTint != nil {
                 content
                     .clipShape(shape)
-                    .glassEffect(.regular, in: shape)
-                    .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
+                    .glassEffect(glassTint.map { .regular.tint($0) } ?? .regular, in: shape)
+                    .overlay(
+                        NativeGlassBorder(
+                            cornerRadius: cornerRadius,
+                            colorScheme: colorScheme,
+                            sideHighlightOpacity: sideHighlightOpacity
+                        )
+                    )
             } else {
                 content
                     .background(NativeGlassBackground(cornerRadius: cornerRadius, colorScheme: colorScheme))
                     .clipShape(shape)
-                    .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
+                    .overlay(
+                        NativeGlassBorder(
+                            cornerRadius: cornerRadius,
+                            colorScheme: colorScheme,
+                            sideHighlightOpacity: sideHighlightOpacity
+                        )
+                    )
             }
-        } else if PopupThemeModel.isTranslucent(effectiveTheme) && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
+        } else if PopupThemeModel.isTranslucent(effectiveTheme) && !reduceTransparency {
             content
                 .background {
                     if inWindowGlass {
@@ -371,6 +345,18 @@ public struct PopupCardChromeModifier: ViewModifier {
                     radius: 3.0,
                     x: 0,
                     y: 1
+                )
+        } else if compactShadow {
+            // Fits inside smaller shadow rings such as `ToastPanelController`'s `toastShadowInset`.
+            content
+                .background(PopupThemeModel.classicSurfaceBackground(for: colorScheme, in: shape))
+                .clipShape(shape)
+                .overlay(NativeGlassBorder(cornerRadius: cornerRadius, colorScheme: colorScheme))
+                .shadow(
+                    color: .black.opacity(colorScheme == .dark ? 0.28 : 0.12),
+                    radius: 4,
+                    x: 0,
+                    y: 1.5
                 )
         } else {
             content
@@ -409,9 +395,21 @@ public extension View {
     func popupCardChrome(
         cornerRadius: CGFloat = PopupMetrics.cardCornerRadius,
         effectiveTheme: String,
-        colorScheme: ColorScheme
+        colorScheme: ColorScheme,
+        glassTint: Color? = nil,
+        sideHighlightOpacity: Double? = nil,
+        compactShadow: Bool = false
     ) -> some View {
-        modifier(PopupCardChromeModifier(cornerRadius: cornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme))
+        modifier(
+            PopupCardChromeModifier(
+                cornerRadius: cornerRadius,
+                effectiveTheme: effectiveTheme,
+                colorScheme: colorScheme,
+                glassTint: glassTint,
+                sideHighlightOpacity: sideHighlightOpacity,
+                compactShadow: compactShadow
+            )
+        )
     }
 }
 

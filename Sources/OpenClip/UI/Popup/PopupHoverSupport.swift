@@ -57,14 +57,25 @@ struct PopupContentSizePreferenceKey: PreferenceKey {
 }
 
 extension View {
-    func popupHoverTarget(_ target: PopupHoverTarget) -> some View {
+    func hoverTargetFrame<Target: Equatable & Sendable, Key: PreferenceKey>(
+        target: Target,
+        in coordinateSpace: String = "popupHoverSpace",
+        key: Key.Type,
+        makeValue: @escaping @Sendable (Target, CGRect) -> Key.Value
+    ) -> some View {
         background {
             GeometryReader { proxy in
                 Color.clear.preference(
-                    key: PopupHoverFramePreferenceKey.self,
-                    value: [target: proxy.frame(in: .named("popupHoverSpace"))]
+                    key: key,
+                    value: makeValue(target, proxy.frame(in: .named(coordinateSpace)))
                 )
             }
+        }
+    }
+
+    func popupHoverTarget(_ target: PopupHoverTarget) -> some View {
+        hoverTargetFrame(target: target, key: PopupHoverFramePreferenceKey.self) { target, frame in
+            [target: frame]
         }
     }
 }

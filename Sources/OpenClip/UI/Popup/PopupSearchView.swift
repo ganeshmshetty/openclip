@@ -55,6 +55,7 @@ public struct PopupSearchView: View {
     @Setting(SettingKey.contextualActionsEnabled) private var contextualActionsEnabled
     @Setting(SettingKey.disabledContextualActionIDs) private var disabledContextualIDs
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     /// Hover uses the AX global-mouse location (instant), falling back to `.onHover`.
     /// Not `@ObservedObject`: `location` publishes per mouse move, so observing the whole object re-renders the palette each time.
@@ -63,7 +64,6 @@ public struct PopupSearchView: View {
     private let presenter: any ActionPresenting
     @State private var hoverFrames: [SearchHoverTarget: CGRect] = [:]
     @State private var hoveredTarget: SearchHoverTarget?
-    @State private var isFooterButtonHovered = false
     @State private var isDraggingSearch = false
     @State private var lastClickedRowIndex: Int?
     @State private var lastClickTimestamp: TimeInterval = 0
@@ -92,16 +92,16 @@ public struct PopupSearchView: View {
     private var windowScale: CGFloat { PopupMetrics.paletteWindowScale(for: scale) }
     private var textScale: CGFloat { PopupMetrics.paletteTextScale(for: scale) }
 
-    private static var usesFixedPaletteWidth: Bool {
-        PopupMetrics.searchPaletteMinWidth >= PopupMetrics.searchPanelContentWidth
-    }
-
     private var cardWidth: CGFloat {
-        if Self.usesFixedPaletteWidth {
+        if ActionSearchCatalog.usesFixedPaletteWidth {
             return PopupMetrics.searchPanelContentWidth * windowScale
         }
         let needed = max(PopupMetrics.searchPanelContentWidth * windowScale, naturalRowWidth)
-        return Self.bounded(needed, min: PopupMetrics.searchPaletteMinWidth * windowScale, max: PopupMetrics.searchPanelContentWidth * windowScale)
+        return PopupResizeGeometry.bounded(
+            needed,
+            min: PopupMetrics.searchPaletteMinWidth * windowScale,
+            max: PopupMetrics.searchPanelContentWidth * windowScale
+        )
     }
 
     static let searchHeaderHeight: CGFloat = 39.5
@@ -142,19 +142,16 @@ public struct PopupSearchView: View {
     }
 
     static func suggestionsCount(in results: [ActionSearchIndex], enabled: Bool, disabledIDs: Set<String>) -> Int {
-        guard enabled else { return 0 }
-        return results.prefix { $0.action.isContextual && !disabledIDs.contains($0.id) }.count
+        ActionSearchCatalog.suggestionsCount(in: results, enabled: enabled, disabledIDs: disabledIDs)
     }
 
     static func contextualBoundary(in results: [ActionSearchIndex], enabled: Bool, disabledIDs: Set<String>) -> Int? {
-        let count = suggestionsCount(in: results, enabled: enabled, disabledIDs: disabledIDs)
-        guard count > 0, count < results.count else { return nil }
-        return count
+        ActionSearchCatalog.contextualBoundary(in: results, enabled: enabled, disabledIDs: disabledIDs)
     }
 
     private var visibleSuggestionsCount: Int {
         guard scope == nil, query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return 0 }
-        return Self.suggestionsCount(in: results, enabled: contextualActionsEnabled, disabledIDs: disabledContextualIDs)
+        return ActionSearchCatalog.suggestionsCount(in: results, enabled: contextualActionsEnabled, disabledIDs: disabledContextualIDs)
     }
 
     private static func resultsMinHeight(scale: CGFloat = 1.0) -> CGFloat {
@@ -170,91 +167,9 @@ public struct PopupSearchView: View {
     /// Widest row among the current results. Measured once per result set, never per body evaluation.
     @State private var naturalRowWidth: CGFloat = 0
 
-    static func naturalRowWidth(for results: [ActionSearchIndex], scale: CGFloat = 1.0) -> CGFloat {
-        let wScale = PopupMetrics.paletteWindowScale(for: scale)
-        let tScale = PopupMetrics.paletteTextScale(for: scale)
-        let titleFont = NSFont.systemFont(ofSize: 13 * tScale, weight: .regular)
-        let shortcutFont = NSFont.monospacedDigitSystemFont(ofSize: 11 * tScale, weight: .medium)
-        // Must match the row chrome: paddings, icon column, spacing and shortcut hint.
-        let shortcutWidth = ceil(("⌘9" as NSString).size(withAttributes: [.font: shortcutFont]).width)
-        var widest: CGFloat = 0
-        for (index, item) in results.enumerated() {
-            let title = ceil((item.title as NSString).size(withAttributes: [.font: titleFont]).width)
-            var width = (16 + 20 + 18 + 10 + 8) * wScale + title
-            if shortcutHint(forRow: index) != nil {
-                width += 10 * wScale + shortcutWidth
-            }
-            widest = max(widest, width)
-        }
-        // A point of slack so SwiftUI's own layout never truncates the measured title.
-        return widest + 1
-    }
-
-    private static func measuredRowWidth(for results: [ActionSearchIndex], scale: CGFloat) -> CGFloat {
-        usesFixedPaletteWidth ? 0 : naturalRowWidth(for: results, scale: scale)
-    }
-
-    private static func bounded(_ value: CGFloat, min minimum: CGFloat, max maximum: CGFloat) -> CGFloat {
-        min(max(value, minimum), max(maximum, minimum))
-    }
-
-    private struct PrewarmedIndexCache {
-        let catalogIDs: [String]
-        let catalogFingerprint: [String]
-        let usageRecency: [String: Int]
-        let aliases: [String: String]
-        let displayTitles: [String]
-        let index: [ActionSearchIndex]
-    }
-
-    private static var prewarmedIndexCache: PrewarmedIndexCache?
-
-    private static func displayTitles(for catalog: [any Action], presenter: any ActionPresenting) -> [String] {
-        catalog.map { $0.displayTitle(using: presenter) }
-    }
-
-    /// `Action` has no Equatable requirement, so reflect stored properties to catch same-ID edits
-    /// to content such as a custom action's snippet, URL, or script.
-    private static func catalogFingerprint(for catalog: [any Action]) -> [String] {
-        catalog.map { String(reflecting: $0) }
-    }
-
     @discardableResult
     public static func prewarmIndex(catalog: [any Action]) -> [ActionSearchIndex] {
-        let recency = ActionUsageStore.shared.recency
-        let aliases = ActionBindingStore.shared.aliases
-        let catalogIDs = catalog.map(\.id)
-        let fingerprint = catalogFingerprint(for: catalog)
-        let presenter = ActionCustomizationManager.shared
-        var currentTitles: [String]?
-        if let cached = prewarmedIndexCache,
-           cached.catalogIDs == catalogIDs,
-           cached.catalogFingerprint == fingerprint,
-           cached.usageRecency == recency,
-           cached.aliases == aliases {
-            let titles = displayTitles(for: catalog, presenter: presenter)
-            if cached.displayTitles == titles {
-                return cached.index
-            }
-            currentTitles = titles
-        }
-        let index = buildIndex(
-            catalog: catalog,
-            scope: nil,
-            usageRecency: recency,
-            presenter: presenter,
-            aliases: aliases
-        )
-        let titles = currentTitles ?? displayTitles(for: catalog, presenter: presenter)
-        prewarmedIndexCache = PrewarmedIndexCache(
-            catalogIDs: catalogIDs,
-            catalogFingerprint: fingerprint,
-            usageRecency: recency,
-            aliases: aliases,
-            displayTitles: titles,
-            index: index
-        )
-        return index
+        ActionSearchCatalog.prewarmIndex(catalog: catalog)
     }
 
     public init(
@@ -266,6 +181,7 @@ public struct PopupSearchView: View {
         scope: SearchScope? = nil,
         scale: CGFloat = 1.0,
         usageRecency: [String: Int] = [:],
+        settingsStore: any SettingsStore = DefaultSettingsStore.shared,
         onResult: @escaping @MainActor (ActionResult) -> Void,
         onExit: @escaping @MainActor () -> Void,
         onDrag: @escaping @MainActor (ResultCardDragPhase) -> Void = { _ in },
@@ -300,37 +216,22 @@ public struct PopupSearchView: View {
         self.onRunLoadingAction = onRunLoadingAction
         self.onClickIntent = onClickIntent
         _activeSelectionContext = State(initialValue: context.selection)
-        // Index once at entry; reuse a prewarmed index when the catalog content, recency, aliases and display titles still match.
-        let initialIndex: [ActionSearchIndex]
-        let aliases = ActionBindingStore.shared.aliases
-        let catalogIDs = catalog.map(\.id)
-        if scope == nil,
-           let prewarmed = Self.prewarmedIndexCache,
-           prewarmed.catalogIDs == catalogIDs,
-           prewarmed.catalogFingerprint == Self.catalogFingerprint(for: catalog),
-           prewarmed.usageRecency == usageRecency,
-           prewarmed.aliases == aliases,
-           prewarmed.displayTitles == Self.displayTitles(for: catalog, presenter: presenter) {
-            initialIndex = prewarmed.index
-        } else {
-            initialIndex = Self.buildIndex(
-                catalog: catalog,
-                scope: scope,
-                usageRecency: usageRecency,
-                presenter: presenter,
-                aliases: aliases
-            )
-        }
+        let initialIndex = ActionSearchCatalog.initialIndex(
+            catalog: catalog,
+            scope: scope,
+            usageRecency: usageRecency,
+            presenter: presenter
+        )
         _searchIndex = State(initialValue: initialIndex)
         _results = State(initialValue: initialIndex)
-        _naturalRowWidth = State(initialValue: Self.measuredRowWidth(for: initialIndex, scale: scale))
-        let initialBoundary = scope == nil && Self.contextualBoundary(
+        _naturalRowWidth = State(initialValue: ActionSearchCatalog.measuredRowWidth(for: initialIndex, scale: scale))
+        let initialBoundary = scope == nil && ActionSearchCatalog.contextualBoundary(
             in: initialIndex,
-            enabled: DefaultSettingsStore.shared.get(.contextualActionsEnabled),
-            disabledIDs: DefaultSettingsStore.shared.get(.disabledContextualActionIDs)
+            enabled: settingsStore.get(.contextualActionsEnabled),
+            disabledIDs: settingsStore.get(.disabledContextualActionIDs)
         ) != nil
         let contextualExtra = initialBoundary ? Self.contextualGroupSpacing * PopupMetrics.paletteWindowScale(for: scale) : 0
-        _resultsCardHeight = State(initialValue: Self.bounded(
+        _resultsCardHeight = State(initialValue: PopupResizeGeometry.bounded(
             Self.resultsHeight(forRows: initialIndex.count, scale: scale) + contextualExtra,
             min: Self.resultsMinHeight(scale: scale),
             max: Self.resultsHeight(forRows: PopupMetrics.searchMaxRows, scale: scale) + contextualExtra
@@ -343,42 +244,34 @@ public struct PopupSearchView: View {
 
     private var usesUnifiedSwiftUIGlass: Bool {
         if #available(macOS 26.0, *) {
-            return effectiveTheme == "glass" && !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+            return effectiveTheme == "glass" && !reduceTransparency
         }
         return false
     }
 
     @ViewBuilder
-    private func paletteCardChrome<Content: View>(_ card: Content, cornerRadius: CGFloat) -> some View {
-        if #available(macOS 26.0, *), usesUnifiedSwiftUIGlass {
-            let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            card
-                .clipShape(shape)
-                .glassEffect(.regular.tint(searchPaletteGlassTint), in: shape)
-                .overlay(
-                    NativeGlassBorder(
-                        cornerRadius: cornerRadius,
-                        colorScheme: colorScheme,
-                        sideHighlightOpacity: colorScheme == .dark ? 0.58 : 0.82
-                    )
-                )
-        } else {
-            card.popupCardChrome(cornerRadius: cornerRadius, effectiveTheme: effectiveTheme, colorScheme: colorScheme)
-        }
-    }
-
-    @ViewBuilder
     private var paletteStack: some View {
+        let sideHighlight = colorScheme == .dark ? 0.58 : 0.82
         let cards = VStack(spacing: islandGap) {
-            paletteCardChrome(
-                searchFieldRow.frame(width: cardWidth, height: headerHeight),
-                cornerRadius: headerCornerRadius
-            )
+            searchFieldRow
+                .frame(width: cardWidth, height: headerHeight)
+                .popupCardChrome(
+                    cornerRadius: headerCornerRadius,
+                    effectiveTheme: effectiveTheme,
+                    colorScheme: colorScheme,
+                    glassTint: searchPaletteGlassTint,
+                    sideHighlightOpacity: sideHighlight
+                )
 
-            paletteCardChrome(
-                resultsList.frame(width: cardWidth, height: resultsCardHeight),
-                cornerRadius: cardCornerRadius
-            )
+            resultsList
+                .frame(width: cardWidth, height: resultsCardHeight)
+                .popupCardChrome(
+                    cornerRadius: cardCornerRadius,
+                    effectiveTheme: effectiveTheme,
+                    colorScheme: colorScheme,
+                    glassTint: searchPaletteGlassTint,
+                    sideHighlightOpacity: sideHighlight
+                )
         }
 
         if #available(macOS 26.0, *), usesUnifiedSwiftUIGlass {
@@ -404,7 +297,7 @@ public struct PopupSearchView: View {
         }
         .onChange(of: query) { _, newValue in
             results = ActionSearch.search(newValue, in: searchIndex)
-            naturalRowWidth = Self.measuredRowWidth(for: results, scale: scale)
+            naturalRowWidth = ActionSearchCatalog.measuredRowWidth(for: results, scale: scale)
             selectedIndex = 0
         }
         .onChange(of: scope?.parent.id) { _, _ in
@@ -440,22 +333,6 @@ public struct PopupSearchView: View {
     }
 
 
-
-    private var selectionHighlightFill: Color {
-        Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.11)
-    }
-
-    private var selectionHighlightBorder: Color {
-        Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-    }
-
-    private var hoverHighlightFill: Color {
-        Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05)
-    }
-
-    private var hoverHighlightBorder: Color {
-        Color.primary.opacity(colorScheme == .dark ? 0.05 : 0.03)
-    }
 
     private func handleRowClick(at index: Int) {
         let now = ProcessInfo.processInfo.systemUptime
@@ -640,15 +517,15 @@ public struct PopupSearchView: View {
         .animation(.easeInOut(duration: Self.dragHandleCrossFadeDuration), value: isDragHandleActive)
     }
 
+    @ViewBuilder
     private var restSearchIcon: some View {
         if let parent = scope?.parent {
-            return AnyView(actionIcon(parent).foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.82)))
+            actionIcon(parent)
+                .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.82))
         } else {
-            return AnyView(
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14 * textScale, weight: .medium))
-                    .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.82))
-            )
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14 * textScale, weight: .medium))
+                .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme).opacity(0.82))
         }
     }
 
@@ -732,178 +609,52 @@ public struct PopupSearchView: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    @ViewBuilder
     private func resultRow(item: ActionSearchIndex, index: Int) -> some View {
-        let isSelected = index == selectedIndex
-        let isHovered = hoveredTarget == .row(index)
-        let rowShape = RoundedRectangle(cornerRadius: rowCornerRadius, style: .continuous)
-
-        Button {
-            handleRowClick(at: index)
-        } label: {
-            HStack(spacing: 12 * windowScale) {
-                iconView(for: rowIcon(for: item.action))
-                    .font(.system(size: 13 * textScale, weight: .regular))
-                    .frame(width: 20 * windowScale, alignment: .center)
-                    .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme))
-
-                Text(item.title)
-                    .font(.system(size: 13 * textScale, weight: .regular))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundColor(PopupThemeModel.restForeground(for: effectiveTheme))
-
-                Spacer(minLength: 8 * windowScale)
-
-                if let badge = badgeText(for: item.action) {
-                    Text(badge)
-                        .font(.system(size: 10 * textScale, weight: .medium))
-                        .foregroundColor(
-                            (isSelected || isHovered)
-                                ? PopupThemeModel.restForeground(for: effectiveTheme)
-                                : PopupThemeModel.restSecondary(for: effectiveTheme)
-                        )
-                }
-
-                if item.action.chrome.isInlineResult,
-                   let result = modeStore.inlineResults[item.action.id],
-                   (!isCommandPressed || item.action.chrome.displayOnly) {
-                    InlineResultLabel(
-                        value: result,
-                        surface: .search,
-                        scale: textScale,
-                        foreground: (isSelected || isHovered)
-                            ? PopupThemeModel.restForeground(for: effectiveTheme)
-                            : PopupThemeModel.restSecondary(for: effectiveTheme)
-                    )
-                    .helpIfPresent(item.action.chrome.displayOnly ? result.rawValue : nil)
-                    .transition(.opacity)
-                } else if isCommandPressed,
-                          let shortcut = Self.shortcutHint(forRow: index, action: item.action) {
-                    Text(shortcut)
-                        .font(.system(size: 11 * textScale, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundColor(
-                            (isSelected || isHovered)
-                                ? PopupThemeModel.restForeground(for: effectiveTheme)
-                                : PopupThemeModel.restSecondary(for: effectiveTheme)
-                        )
-                        .padding(.horizontal, 5 * windowScale)
-                        .padding(.vertical, 2 * windowScale)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
-                            in: RoundedRectangle(cornerRadius: 4 * windowScale, style: .continuous)
-                        )
-                        .transition(.opacity)
-                        .accessibilityLabel("Command \(index + 1)")
-                }
-            }
-            .padding(.horizontal, 10 * windowScale)
-            .frame(height: rowHeight)
-            .animation(.easeInOut(duration: PopupMetrics.inlineCrossFadeDuration), value: isCommandPressed)
-            .background(
-                Group {
-                    if isSelected {
-                        rowShape
-                            .fill(isSelected && isHovered
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.19 : 0.13)
-                                : selectionHighlightFill)
-                            .overlay(
-                                rowShape.stroke(selectionHighlightBorder, lineWidth: 0.5)
-                            )
-                    } else if isHovered {
-                        rowShape
-                            .fill(hoverHighlightFill)
-                            .overlay(
-                                rowShape.stroke(hoverHighlightBorder, lineWidth: 0.5)
-                            )
-                    } else {
-                        Color.clear
-                    }
-                }
-            )
-            .contentShape(rowShape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(accessibilityValue(for: item.action))
-        .searchHoverTarget(.row(index))
-        .onHover { hovering in
-            useLocalHoverFallback(for: .row(index), isHovering: hovering)
+        SearchPaletteRow(
+            index: index,
+            title: item.title,
+            isSelected: index == selectedIndex,
+            isHovered: hoveredTarget == .row(index),
+            isCommandPressed: isCommandPressed,
+            effectiveTheme: effectiveTheme,
+            colorScheme: colorScheme,
+            windowScale: windowScale,
+            textScale: textScale,
+            rowHeight: rowHeight,
+            rowCornerRadius: rowCornerRadius,
+            badge: badgeText(for: item.action),
+            inlineResult: item.action.chrome.isInlineResult ? modeStore.inlineResults[item.action.id] : nil,
+            displayOnlyInlineResult: item.action.chrome.displayOnly,
+            shortcutHint: ActionSearchCatalog.shortcutHint(forRow: index, action: item.action),
+            accessibilityValueText: accessibilityValue(for: item.action),
+            onClick: { handleRowClick(at: index) },
+            onLocalHover: { useLocalHoverFallback(for: .row(index), isHovering: $0) }
+        ) {
+            iconView(for: rowIcon(for: item.action))
         }
     }
 
     /// One AI fallback row, drawn with the result-row chrome so it reads as one more runnable item.
-    @ViewBuilder
     private func promptRow(_ row: PaletteAIPromptRow, index: Int) -> some View {
-        let isSelected = index == selectedIndex
-        let isHovered = hoveredTarget == .row(index)
-        let rowShape = RoundedRectangle(cornerRadius: rowCornerRadius, style: .continuous)
-        let foreground = PopupThemeModel.restForeground(for: effectiveTheme)
         let title = PaletteAIPrompt.rowTitle(row, query: query)
-
-        Button {
-            handleRowClick(at: index)
-        } label: {
-            HStack(spacing: 12 * windowScale) {
-                Image(systemName: PaletteAIPrompt.rowSymbol(row))
-                    .font(.system(size: 13 * textScale, weight: .regular))
-                    .frame(width: 20 * windowScale, alignment: .center)
-                    .foregroundColor(foreground)
-
-                Text(title)
-                    .font(.system(size: 13 * textScale, weight: .regular))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .foregroundColor(foreground)
-
-                Spacer(minLength: 8 * windowScale)
-
-                if isCommandPressed, let shortcut = Self.shortcutHint(forRow: index) {
-                    Text(shortcut)
-                        .font(.system(size: 11 * textScale, weight: .medium, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundColor(
-                            (isSelected || isHovered)
-                                ? PopupThemeModel.restForeground(for: effectiveTheme)
-                                : PopupThemeModel.restSecondary(for: effectiveTheme)
-                        )
-                        .padding(.horizontal, 5 * windowScale)
-                        .padding(.vertical, 2 * windowScale)
-                        .background(
-                            Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
-                            in: RoundedRectangle(cornerRadius: 4 * windowScale, style: .continuous)
-                        )
-                        .transition(.opacity)
-                        .accessibilityLabel("Command \(index + 1)")
-                }
-            }
-            .padding(.horizontal, 10 * windowScale)
-            .frame(height: rowHeight)
-            .animation(.easeInOut(duration: PopupMetrics.inlineCrossFadeDuration), value: isCommandPressed)
-            .background(
-                Group {
-                    if isSelected {
-                        rowShape
-                            .fill(isSelected && isHovered
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.19 : 0.13)
-                                : selectionHighlightFill)
-                            .overlay(rowShape.stroke(selectionHighlightBorder, lineWidth: 0.5))
-                    } else if isHovered {
-                        rowShape
-                            .fill(hoverHighlightFill)
-                            .overlay(rowShape.stroke(hoverHighlightBorder, lineWidth: 0.5))
-                    } else {
-                        Color.clear
-                    }
-                }
-            )
-            .contentShape(rowShape)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .searchHoverTarget(.row(index))
-        .onHover { hovering in
-            useLocalHoverFallback(for: .row(index), isHovering: hovering)
+        return SearchPaletteRow(
+            index: index,
+            title: title,
+            isSelected: index == selectedIndex,
+            isHovered: hoveredTarget == .row(index),
+            isCommandPressed: isCommandPressed,
+            effectiveTheme: effectiveTheme,
+            colorScheme: colorScheme,
+            windowScale: windowScale,
+            textScale: textScale,
+            rowHeight: rowHeight,
+            rowCornerRadius: rowCornerRadius,
+            shortcutHint: ActionSearchCatalog.shortcutHint(forRow: index),
+            accessibilityLabelText: title,
+            onClick: { handleRowClick(at: index) },
+            onLocalHover: { useLocalHoverFallback(for: .row(index), isHovering: $0) }
+        ) {
+            Image(systemName: PaletteAIPrompt.rowSymbol(row))
         }
     }
 
@@ -957,11 +708,17 @@ public struct PopupSearchView: View {
             if selectedIsDisplayOnly {
                 informationalFooter
             } else {
-                footerButton(
+                let paddingRatio = textScale > 0 ? windowScale / textScale : 1
+                PopupActionPillButton(
                     title: isSelectedAI
                         ? PaletteAIPrompt.primaryActionTitle()
                         : (selectedIsColor ? String(localized: "Show") : String(localized: "Run")),
-                    shortcut: "⏎"
+                    shortcut: "⏎",
+                    isPrimary: true,
+                    effectiveTheme: effectiveTheme,
+                    scale: textScale,
+                    horizontalPadding: 12 * paddingRatio,
+                    verticalPadding: 5 * paddingRatio
                 ) {
                     runSelected(replace: false)
                 }
@@ -985,41 +742,11 @@ public struct PopupSearchView: View {
                 .help(value.rawValue)
                 .accessibilityLabel(
                     InlineResultLayout.accessibilityLabel(
-                        title: selectedAction.displayTitle(using: ActionCustomizationManager.shared),
+                        title: selectedAction.displayTitle(using: presenter),
                         value: value,
                         displayOnly: true
                     )
                 )
-        }
-    }
-
-    private func footerButton(
-        title: String,
-        shortcut: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4 * windowScale) {
-                Text(title)
-                    .font(.system(size: 11.5 * textScale, weight: .semibold))
-                    .foregroundColor(.white)
-                Text(shortcut)
-                    .font(.system(size: 11 * textScale, weight: .semibold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.95))
-            }
-            .padding(.horizontal, 12 * windowScale)
-            .padding(.vertical, 5 * windowScale)
-            .popupFooterButtonChrome(
-                effectiveTheme: effectiveTheme,
-                colorScheme: colorScheme,
-                isHovered: isFooterButtonHovered,
-                tint: .accentColor
-            )
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovering in
-            isFooterButtonHovered = isHovering
         }
     }
 
@@ -1031,30 +758,18 @@ public struct PopupSearchView: View {
         selectedIndex = newIndex
     }
 
-    /// Rows past the ninth have no shortcut; ⌘0 is unhandled.
-    static let maxShortcutRows = 9
+    static let maxShortcutRows = ActionSearchCatalog.maxShortcutRows
 
-    /// The 1-based row a ⌘-digit event points at, or nil. Only plain Command counts; ⌥/⇧/⌃ combos belong to others.
     static func commandDigitRow(for event: NSEvent, layout: KeyboardCommandLayout? = nil) -> Int? {
-        let modifiers = event.modifierFlags
-            .intersection(.deviceIndependentFlagsMask)
-            .subtracting([.capsLock, .function, .numericPad, .help])
-        guard modifiers == .command else { return nil }
-        guard let digit = PopupKeyboardDigitResolver.digit(for: event, layout: layout),
-              (1...maxShortcutRows).contains(digit) else { return nil }
-        return digit
+        ActionSearchCatalog.commandDigitRow(for: event, layout: layout)
     }
 
-    /// The shortcut label for a row, or nil past the ninth.
     static func shortcutHint(forRow index: Int) -> String? {
-        guard index >= 0, index < maxShortcutRows else { return nil }
-        return "⌘\(index + 1)"
+        ActionSearchCatalog.shortcutHint(forRow: index)
     }
 
-    /// Display-only rows keep their position in the digit map but advertise no execution shortcut.
     static func shortcutHint(forRow index: Int, action: any Action) -> String? {
-        guard !action.chrome.displayOnly else { return nil }
-        return shortcutHint(forRow: index)
+        ActionSearchCatalog.shortcutHint(forRow: index, action: action)
     }
 
     /// Returns false when there is no such row, so the keystroke falls through to the field instead of being swallowed.
@@ -1081,62 +796,24 @@ public struct PopupSearchView: View {
         }
         guard results.indices.contains(selectedIndex) else { return }
         let action = results[selectedIndex].action
-        let activeContext = activeActionContext
-        // Display-only rows stay selectable for inspection, but activation does nothing at all.
-        guard !action.chrome.displayOnly else { return }
-        guard action.isEnabled(for: activeContext) else { return }
-        // Resolve the intent once so the perform context and delivery snapshot agree; ⇧⏎ never reaches the mouse monitor.
-        let clickIntent: ActionResultDelivery.ClickIntent = replace ? .secondary : onClickIntent()
-        // AI presets render in the popup's AI card, so route them there instead of `perform`.
-        if ActionIdentity.isAIPreset(action) {
-            onRunAI(action.id)
-            return
-        }
-        if action.chrome.showsLoading {
-            if let onRunLoadingAction {
-                onRunLoadingAction(action, clickIntent)
-                return
-            }
-            // No loading callback wired up (e.g. a preview): fall through to the inline perform path.
-        }
-        guard onWillPerformAction?(action, clickIntent) ?? true else { return }
-        onActionPerformed?(action.id)
-        if action.chrome.isInlineResult {
-            if let result = modeStore.inlineResults[action.id] {
-                onResult(result.inlineActionResult)
-                return
-            }
-            // Reuse/join the bounded evaluation, never the unrestricted perform path.
-            Task { @MainActor in
-                if let result = await InlineResultActivation.invoke(
-                    action: action,
-                    context: activeContext
-                ) {
-                    onResult(result)
-                }
-            }
-            return
-        }
-        Task { @MainActor in
-            do {
-                // Thread the visibility match into the perform context so placeholders see the match that enabled the row.
-                let match = action.matchInfo(for: activeContext)
-                let performContext = ActionContext(
-                    selection: activeContext.selection,
-                    modifiers: activeContext.modifiers,
-                    isSecondaryClick: clickIntent == .secondary,
-                    match: match,
-                    visibilityMemo: activeContext.visibilityMemo
-                )
-                let result = try await action.perform(performContext)
-                onResult(result)
-            } catch {
-                onResult(.toast(StatusFeedback(error: error)))
-            }
-        }
+        PopupActionExecution.perform(
+            action: action,
+            context: activeActionContext,
+            inlineResults: modeStore.inlineResults,
+            clickIntent: replace ? .secondary : nil,
+            failureLogPrefix: "Palette action",
+            handlers: .init(
+                onResult: onResult,
+                onRunAI: onRunAI,
+                onRunLoadingAction: onRunLoadingAction,
+                onWillPerformAction: onWillPerformAction,
+                onActionPerformed: onActionPerformed,
+                onClickIntent: onClickIntent,
+                fallThroughWhenLoadingHandlerMissing: true
+            )
+        )
     }
 
-    /// Indexes the candidates once per palette entry; re-runs only when catalog or scope inputs change.
     static func buildIndex(
         catalog: [any Action],
         scope: SearchScope?,
@@ -1144,80 +821,22 @@ public struct PopupSearchView: View {
         presenter: any ActionPresenting,
         aliases: [String: String] = ActionBindingStore.shared.aliases
     ) -> [ActionSearchIndex] {
-        let candidates = scope?.children ?? catalog
-        // Unscoped palettes list leaf actions only: group rows would perform `.none`. Their children are indexed
-        // directly, with the group name folded into their keywords.
-        let containerIDs = scope == nil
-            ? Set(catalog.filter { $0.chrome.popupBehavior == .showSubActions }.map(\.id))
-            : []
-        let groupKeywordsByChildID = groupKeywordsByChildID(in: catalog, candidates: candidates)
-        return candidates
-            .filter { !containerIDs.contains($0.id) }
-            .map { action in
-                ActionSearchIndex(
-                    id: action.id,
-                    title: action.displayTitle(using: presenter),
-                    keywords: Self.searchKeywords(for: action, groupKeywords: groupKeywordsByChildID[action.id] ?? []),
-                    action: action,
-                    usageRecency: usageRecency[action.id] ?? 0,
-                    alias: aliases[action.id] ?? ""
-                )
-            }
-    }
-
-    /// Resolves each container group once and fans its searchable terms out to its children.
-    private static func groupKeywordsByChildID(
-        in catalog: [any Action],
-        candidates: [any Action]
-    ) -> [String: [String]] {
-        var keywordsByChildID: [String: [String]] = [:]
-        for group in catalog where group.chrome.popupBehavior == .showSubActions {
-            var groupParts = [group.title]
-            groupParts.append(contentsOf: group.keywords)
-            groupParts.append(contentsOf: ActionSearchKeywords.keywords(for: group.id, actionTitle: group.title))
-            if case .extensionPkg(let packageName) = group.chrome.badge {
-                groupParts.append(packageName)
-            }
-
-            if let provider = group as? any SubActionProviding {
-                var seenChildren: Set<String> = []
-                for child in provider.subActions(in: catalog)
-                where child.id != group.id && seenChildren.insert(child.id).inserted {
-                    keywordsByChildID[child.id, default: []].append(contentsOf: groupParts)
-                }
-            } else {
-                let prefix = group.id + "."
-                for candidate in candidates
-                where candidate.id != group.id && candidate.id.hasPrefix(prefix) {
-                    keywordsByChildID[candidate.id, default: []].append(contentsOf: groupParts)
-                }
-            }
-        }
-        return keywordsByChildID
+        ActionSearchCatalog.buildIndex(
+            catalog: catalog,
+            scope: scope,
+            usageRecency: usageRecency,
+            presenter: presenter,
+            aliases: aliases
+        )
     }
 
     /// Defensive guard for scope changes while `.search` stays mounted; normally the view is recreated per entry.
     private func rebuildSearchIndex() {
-        let index = Self.buildIndex(catalog: catalog, scope: scope, usageRecency: usageRecency, presenter: presenter)
+        let index = ActionSearchCatalog.buildIndex(catalog: catalog, scope: scope, usageRecency: usageRecency, presenter: presenter)
         searchIndex = index
         results = ActionSearch.search(query, in: index)
-        naturalRowWidth = Self.measuredRowWidth(for: results, scale: scale)
+        naturalRowWidth = ActionSearchCatalog.measuredRowWidth(for: results, scale: scale)
         selectedIndex = 0
-    }
-
-    private static func searchKeywords(for action: any Action, groupKeywords: [String]) -> String {
-        var parts = [action.title]
-        if let packageID = ActionIdentity.extensionPackageID(of: action) {
-            parts.append(packageID)
-        }
-        if case .extensionPkg(let packageID) = action.chrome.badge {
-            parts.append(packageID)
-        }
-        parts.append(contentsOf: action.keywords)
-        // Multi-lingual search synonyms dictionary (EN, ZH-Hans, ZH-Hant, FR, JA)
-        parts.append(contentsOf: ActionSearchKeywords.keywords(for: action.id, actionTitle: action.title))
-        parts.append(contentsOf: groupKeywords)
-        return parts.joined(separator: " ")
     }
 
     // Rows are [icon | text], so use the table presentation icon, even when the bar shows the title as text.
@@ -1370,7 +989,7 @@ struct CommandDigitCatcher: NSViewRepresentable {
         }
 
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
-            guard let row = PopupSearchView.commandDigitRow(for: event) else {
+            guard let row = ActionSearchCatalog.commandDigitRow(for: event) else {
                 return super.performKeyEquivalent(with: event)
             }
             // Claimed even with no such row: while the palette is open, ⌘1…⌘9 never reach the app underneath.

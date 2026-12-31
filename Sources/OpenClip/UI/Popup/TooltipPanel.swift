@@ -18,20 +18,18 @@ public class TooltipPanel: NSPanel {
     public init() {
         super.init(
             contentRect: .zero,
-            styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
+            styleMask: FloatingPanelConfig.defaultStyleMask,
             backing: .buffered,
             defer: false
         )
-        self.level = Self.windowLevel
-        // Match the popup and toast: eligible for another application's fullscreen Space.
-        self.collectionBehavior = [.canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        self.backgroundColor = .clear
-        self.isOpaque = false
-        self.hasShadow = false   // SwiftUI draws its own shadow inside the inset ring
-        self.ignoresMouseEvents = true
-        self.acceptsMouseMovedEvents = false
-        self.isMovable = false
-        self.hidesOnDeactivate = false
+        FloatingPanelChrome.configure(
+            self,
+            config: FloatingPanelConfig(
+                level: Self.windowLevel,
+                ignoresMouseEvents: true,
+                acceptsMouseMovedEvents: false
+            )
+        )
     }
 
     public override var canBecomeKey: Bool { false }

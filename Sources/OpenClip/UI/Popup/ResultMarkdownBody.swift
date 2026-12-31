@@ -10,6 +10,7 @@ import MarkdownUI
 
 struct ResultMarkdownBody: View {
     let text: String
+    var layoutDirection: LayoutDirection? = nil
 
     var body: some View {
         Markdown(text)
@@ -20,7 +21,7 @@ struct ResultMarkdownBody: View {
                 FontSize(13.5)
             }
             .textSelection(.enabled)
-            .environment(\.layoutDirection, ResultTextDirection.layoutDirection(forMarkdown: text))
+            .environment(\.layoutDirection, layoutDirection ?? ResultTextDirection.layoutDirection(forMarkdown: text))
     }
 
     /// Model output is untrusted: a result must never fetch a remote image.
