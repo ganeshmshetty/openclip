@@ -108,7 +108,11 @@ public struct OnboardingView: View {
         .background {
             FrostedWindowBackground()
         }
+        .onAppear {
+            PermissionManager.shared.startMonitoring()
+        }
         .onDisappear {
+            PermissionManager.shared.stopMonitoring()
             finishTask?.cancel()
             finishTask = nil
         }
@@ -473,8 +477,6 @@ private struct OnboardingPermissionStep: View {
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: permissionManager.accessibilityGrantScope)
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: permissionManager.isScreenRecordingGranted)
-        .onAppear { permissionManager.startMonitoring() }
-        .onDisappear { permissionManager.stopMonitoring() }
     }
 
     /// One permission, one row. Both permissions share this layout; `isProminent` only changes how

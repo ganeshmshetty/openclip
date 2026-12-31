@@ -892,6 +892,7 @@ public struct PreferencesView: View {
                     disabledActionIDs: $disabledActionIDs,
                     disabledPackages: $disabledPackages
                 )
+                .id(singleAction.id)
             } else {
                 ExtensionPackagePage(
                     packageID: id,
@@ -909,6 +910,7 @@ public struct PreferencesView: View {
                     disabledActionIDs: $disabledActionIDs,
                     disabledPackages: $disabledPackages
                 )
+                .id(action.id)
             } else {
                 Color.clear.onAppear { router.select(.customize) }
             }
@@ -933,6 +935,7 @@ public struct PreferencesView: View {
                     disabledActionIDs: $disabledActionIDs,
                     disabledPackages: $disabledPackages
                 )
+                .id(AIAction(presetID: id, title: preset.title).id)
             } else {
                 Color.clear.onAppear { router.pop() }
             }
@@ -954,6 +957,7 @@ public struct PreferencesView: View {
                     disabledActionIDs: $disabledActionIDs,
                     disabledPackages: $disabledPackages
                 )
+                .id(action.id)
             }
         } else {
             Color.clear.onAppear { router.pop() }
