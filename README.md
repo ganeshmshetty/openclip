@@ -1,20 +1,31 @@
 <div align="center">
-  <img src="./assets/app-icon.png" alt="OpenClip" width="80" height="80" />
-  <h1>OpenClip</h1>
-  <p>The open-source text action popup for macOS.</p>
 
-  <p>
-    <a href="https://github.com/ganeshmshetty/openclip/releases"><img src="https://img.shields.io/badge/macOS-14.0+-black?style=flat-square&logo=apple&logoColor=white" alt="macOS 14+" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL_3.0-blue?style=flat-square" alt="License" /></a>
-    <a href="https://github.com/ganeshmshetty/homebrew-tap"><img src="https://img.shields.io/badge/brew-openclip-ffcc00?style=flat-square&logo=homebrew&logoColor=black" alt="Homebrew" /></a>
-    <a href="https://discord.gg/acYYdzM7jR"><img src="https://img.shields.io/badge/discord-join-5865F2?style=flat-square&logo=discord&logoColor=white" alt="Discord" /></a>
-  </p>
+<img src="./assets/app-icon.png" width="96" height="96" alt="OpenClip" />
 
-  <p>
-    <a href="https://github.com/sponsors/ganeshmshetty"><img src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white" alt="GitHub Sponsors" /></a>
-    <a href="https://buymeacoffee.com/ganeshmshetty"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" /></a>
-    <a href="https://ko-fi.com/ganeshmshetty"><img src="https://img.shields.io/badge/Ko--fi-FF5E5B?style=flat-square&logo=kofi&logoColor=white" alt="Ko-fi" /></a>
-  </p>
+<br />
+
+<img src="./assets/title.png" height="48" alt="OpenClip" />
+
+<p>The open-source text action popup for macOS.</p>
+
+<br />
+
+<img src="https://github.com/user-attachments/assets/1a7762da-2d48-4d2e-af08-af7e3f088143" alt="OpenClip in action" width="640" />
+
+<br />
+<br />
+
+<p align="center">
+  <a href="https://github.com/ganeshmshetty/openclip/releases"><img src="https://img.shields.io/badge/macOS%2014%2B-212124?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 14+" /></a>
+  <a href="https://github.com/ganeshmshetty/homebrew-tap"><img src="https://img.shields.io/badge/Homebrew-212124?style=for-the-badge&logo=homebrew&logoColor=white" alt="Homebrew" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/AGPL%203.0-212124?style=for-the-badge&logo=gnu&logoColor=white" alt="AGPL 3.0" /></a>
+</p>
+<p align="center">
+  <a href="https://getopenclip.app/docs"><img src="https://img.shields.io/badge/Read%20the%20Docs-212124?style=for-the-badge&logo=readme&logoColor=white" alt="Read the Docs" /></a>
+  <a href="https://discord.gg/acYYdzM7jR"><img src="https://img.shields.io/badge/Discord-212124?style=for-the-badge&logo=discord&logoColor=white" alt="Discord" /></a>
+  <a href="https://github.com/sponsors/ganeshmshetty"><img src="https://img.shields.io/badge/Sponsor%20OpenClip-212124?style=for-the-badge&logo=githubsponsors&logoColor=EA4AAA" alt="Sponsor OpenClip" /></a>
+</p>
+
 </div>
 
 <br />
