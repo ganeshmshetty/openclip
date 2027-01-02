@@ -3,9 +3,39 @@ name: Build & Tests
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - 'appcast.xml'
+      - 'skills-lock.json'
+      - 'assets/title.png'
+      - 'assets/menubar-icon.png'
+      - 'assets/*.svg'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+      - '.github/workflows/intake.yml'
+      - '.github/workflows/issue-intake.yml'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'LICENSE'
+      - 'appcast.xml'
+      - 'skills-lock.json'
+      - 'assets/title.png'
+      - 'assets/menubar-icon.png'
+      - 'assets/*.svg'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE.md'
+      - '.github/workflows/intake.yml'
+      - '.github/workflows/issue-intake.yml'
   workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-test:

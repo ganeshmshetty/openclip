@@ -1,0 +1,187 @@
+name: Issue Intake
+
+# Issue-only intake bookkeeping: welcome first-time filers, check for duplicates, and handle /claim.
+# Kept separate from `intake.yml` so PRs never show permanently skipped issue jobs.
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  welcome:
+    name: Welcome
+    if: >-
+      github.event_name == 'issues' &&
+      github.event.action == 'opened' &&
+      (github.event.issue.author_association == 'FIRST_TIME_CONTRIBUTOR' ||
+       github.event.issue.author_association == 'FIRST_TIMER')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Greet first-time contributors
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET: ${{ github.event.issue.html_url }}
+        run: |
+          set -euo pipefail
+
+          # Piped rather than `--body "$(cat <<'EOF' …)"` so apostrophes in the message stay literal.
+          cat <<'EOF' | gh issue comment --repo "$REPO" "$TARGET" --body-file -
+          Welcome — thanks for filing this. A maintainer will take a look.
+
+          A few things that will speed it up:
+
+          - **Logs can help diagnose bugs.** You can export them from Preferences → About
+            and attach them to the issue.
+          - **Extension bugs belong elsewhere.** Issues about a specific community extension go to
+            [openclip-extensions](https://github.com/ganeshmshetty/openclip-extensions/issues).
+          - **Want to help?** Say so in a comment. You can also use `/claim` on an issue to
+            request assignment.
+
+          Working on the code? The architecture rules are in
+          [AGENTS.md](https://github.com/ganeshmshetty/openclip/blob/main/AGENTS.md) and the
+          contributor guide is in
+          [CONTRIBUTING.md](https://github.com/ganeshmshetty/openclip/blob/main/CONTRIBUTING.md).
+          EOF
+
+  duplicate-check:
+    name: Duplicate Check
+    if: github.event_name == 'issues' && github.event.action == 'opened'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Look for likely duplicates
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          TITLE: ${{ github.event.issue.title }}
+        run: |
+          set -euo pipefail
+
+          # Drop the "[Bug]: " / "[Feature]: " prefix, punctuation, and short or stopword
+          # tokens, then keep only the distinctive words.
+          # `tokens=(...)` rather than `read -r -a tokens <<< "$(...)"`: read consumes a single
+          # line, so the herestring form would keep only the first word and leave `total` at 1 —
+          # which makes the job skip every issue and quietly never find a duplicate.
+          # shellcheck disable=SC2206
+          tokens=($(
+            printf '%s' "$TITLE" \
+              | tr '[:upper:]' '[:lower:]' \
+              | sed -e 's/^[[][^]]*[]][[:space:]]*//' -e 's/[^a-z0-9[:space:]]/ /g' \
+              | tr ' ' '\n' \
+              | grep -vxF -e the -e and -e with -e that -e this -e from -e when -e then -e not \
+                            -e you -e your -e for -e but -e are -e was -e has -e have -e had \
+                            -e does -e dont -e doesnt -e cant -e cannot -e will -e would -e should \
+                            -e could -e about -e into -e out -e off -e its -e it -e of -e to -e in \
+                            -e on -e at -e is -e be -e as -e an -e or -e if -e do -e did -e my \
+              | awk 'length($0) >= 4' \
+              | sort -u
+          ))
+
+          total="${#tokens[@]}"
+          if [ "$total" -lt 2 ]; then
+            echo "Title has fewer than 2 distinctive words; skipping."
+            exit 0
+          fi
+
+          tokens_json="$(printf '%s\n' "${tokens[@]}" | jq -R . | jq -s .)"
+
+          matches="$(gh issue list --repo "$REPO" --state open --limit 100 --json number,title \
+            | jq -c --argjson toks "$tokens_json" --argjson self "$ISSUE_NUMBER" --argjson total "$total" '
+                [ .[]
+                  | select(.number != $self)
+                  | (.title | ascii_downcase) as $t
+                  | ([ $toks[] as $tok
+                       | select($t | test("(^|[^a-z0-9])" + $tok + "([^a-z0-9]|$)")) ]
+                     | length) as $hits
+                  | { number: .number, title: .title, hits: $hits }
+                ]
+                | map(select(.hits >= 2 and (.hits * 2 >= $total)))
+                | sort_by(-.hits) | .[0:3]
+              ')"
+
+          count="$(printf '%s' "$matches" | jq 'length')"
+          if [ "$count" -eq 0 ]; then
+            echo "No likely duplicates."
+            exit 0
+          fi
+
+          {
+            echo "Checked for existing reports before filing — these may already cover this:"
+            echo
+            printf '%s' "$matches" | jq -r --arg total "$total" '.[] | "- #\(.number) — \(.title) (\(.hits)/\($total) keywords in common)"'
+            echo
+            echo "If one of these is the same problem, add a comment there and this one can be closed."
+            echo "Otherwise, no action needed — a maintainer will pick this up."
+          } | gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file -
+
+  claim:
+    name: Claim
+    if: github.event_name == 'issue_comment' && github.event.action == 'created' && !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    steps:
+      - name: Handle /claim
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          STATE: ${{ github.event.issue.state }}
+          ACTOR: ${{ github.event.comment.user.login }}
+          BODY: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+
+          if [ "$ACTOR" = "github-actions[bot]" ]; then
+            exit 0
+          fi
+
+          if ! printf '%s' "$BODY" | tr '[:upper:]' '[:lower:]' | grep -qE '^[[:space:]]*/?claim([[:space:]]|$)'; then
+            exit 0
+          fi
+
+          if [ "$STATE" != "open" ]; then
+            echo "Issue is closed; not claiming."
+            exit 0
+          fi
+
+          issue="$(gh api "repos/${REPO}/issues/${ISSUE_NUMBER}")"
+          assignee="$(printf '%s' "$issue" | jq -r '.assignees | length')"
+          if [ "$assignee" -gt 0 ]; then
+            already="$(printf '%s' "$issue" | jq -r '.assignees[0].login')"
+            gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body \
+              "@${ACTOR} — this one is already claimed by @${already}. Comment here if you'd like to pair on it."
+            exit 0
+          fi
+          if printf '%s' "$issue" | jq -e '[.labels[].name] | index("status:claimed")' >/dev/null; then
+            echo "Already labelled status:claimed."
+            exit 0
+          fi
+
+          gh issue edit "$ISSUE_NUMBER" --repo "$REPO" --add-assignee "$ACTOR" --add-label "status:claimed"
+
+          cat <<EOF | gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file -
+          @${ACTOR} — this one is yours.
+
+          Worth knowing before you start:
+
+          - Claiming is optional. For substantial work, coordinate in the issue before starting
+            so contributors do not duplicate effort.
+          - Set up with \`git clone\` + \`xcodegen generate\`. The Xcode project is generated from
+            \`project.yml\` — never edit \`OpenClip.xcodeproj\` by hand.
+          - Before pushing: \`./scripts/test.sh core\` for a sub-second gate, then
+            \`./scripts/test.sh\` for the full suite. Both must pass with 0 failures.
+          - The architecture hard rules are in
+            [AGENTS.md](https://github.com/ganeshmshetty/openclip/blob/main/AGENTS.md) — especially
+            Core purity, \`SettingsStore\` over \`UserDefaults\`, and the logging rules.
+          - If you stop working on this, leave a comment so a maintainer can release the assignment.
+            Maintainers may check in and release inactive assignments.
+
+          Issue links are optional. Use \`Fixes #${ISSUE_NUMBER}\` if the PR resolves the issue,
+          or \`Related to #${ISSUE_NUMBER}\` if it addresses only part of it.
+          EOF
