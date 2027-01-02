@@ -15,10 +15,6 @@
     <a href="https://buymeacoffee.com/ganeshmshetty"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black" alt="Buy Me a Coffee" /></a>
     <a href="https://ko-fi.com/ganeshmshetty"><img src="https://img.shields.io/badge/Ko--fi-FF5E5B?style=flat-square&logo=kofi&logoColor=white" alt="Ko-fi" /></a>
   </p>
-
-  <br />
-
-  <img src="./assets/all.gif" alt="OpenClip in action" width="480" />
 </div>
 
 <br />
