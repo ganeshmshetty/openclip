@@ -477,6 +477,7 @@ final class PopupPageSwipeRecognizerTests: XCTestCase {
         XCTAssertTrue(controller.handleEventAndShouldSwallow(makeScrollEvent(dx: 0, phase: 3)))
 
         // Shrinking morph leaves a held transparent margin that still belongs to the bar for back-to-back swipes.
+        controller.reduceMotionProvider = { false }
         let preShrinkFrame = panel.frame
         controller.widthMorph.paginate(to: .panel(200), anchor: .right) {}
         XCTAssertTrue(controller.widthMorph.isMorphing)

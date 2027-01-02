@@ -16,8 +16,12 @@ import OpenSelection
 @MainActor
 public class PopupWindowController {
     var panel: PopupPanel?
+    var reduceMotionProvider: @MainActor () -> Bool = {
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
     lazy var widthMorph = FloatingBarMorph(
         host: makeWidthMorphHost(),
+        reduceMotion: { [weak self] in self?.reduceMotionProvider() ?? false },
         settleDelay: PopupMetrics.pageMorphSettleDelay
     )
     // Re-shows keep the AI session but invalidate pending Space recovery from an earlier presentation.
