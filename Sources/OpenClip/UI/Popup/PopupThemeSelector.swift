@@ -100,10 +100,10 @@ struct PopupThemeSelector: View {
     }
 
     private static let scaleOptions: [(level: Int, label: String)] = [
-        (1, "S"),
-        (2, "M"),
-        (3, "L"),
-        (4, "XL")
+        (1, "Compact"),
+        (2, "Default"),
+        (3, "Large"),
+        (4, "Larger")
     ]
 
     var body: some View {
@@ -172,7 +172,7 @@ struct PopupThemeSelector: View {
                         )
                     ) {
                         ForEach(Self.scaleOptions, id: \.level) { option in
-                            Text(option.label).tag(option.level)
+                            Text(LocalizedStringKey(option.label)).tag(option.level)
                         }
                     }
                     .labelsHidden()
