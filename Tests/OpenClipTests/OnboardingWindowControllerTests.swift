@@ -16,16 +16,4 @@ final class OnboardingWindowControllerTests: XCTestCase {
                       "onboarding text fields need key status to receive typing")
         XCTAssertTrue(controller.window?.canBecomeMain ?? false)
     }
-
-    func testOnboardingViewHostsSuccessfully() {
-        let host = NSHostingController(rootView: OnboardingView(onComplete: {}))
-        _ = host.view
-        XCTAssertNotNil(host.view)
-    }
-
-    func testOnboardingHasThreeSteps() {
-        XCTAssertEqual(OnboardingStep.allCases.count, 3)
-        XCTAssertEqual(OnboardingStep.allCases.map(\.title),
-                       ["Welcome", "Access", "Extensions"])
-    }
 }

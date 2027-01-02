@@ -6,7 +6,7 @@ import OpenSelectionDiagnostics
 @testable import OpenClip
 
 @MainActor
-final class SelectionRetrievalCoordinatorTests: XCTestCase {
+final class OpenClipDiagnosticsSinkTests: XCTestCase {
 
     func testRuleEngineSelectionRulesLayerUserOverridesOntoBuiltInCatalog() {
         TestIsolation.reset()

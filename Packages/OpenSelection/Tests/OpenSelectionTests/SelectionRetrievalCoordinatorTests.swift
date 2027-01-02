@@ -99,6 +99,14 @@ private extension SelectionRetrievalCoordinator {
     }
 }
 
+private final class TestCallCounter: @unchecked Sendable {
+    var value = 0
+}
+
+private final class TestEvidenceBox: @unchecked Sendable {
+    var evidence: CopyEvidence?
+}
+
 final class SelectionRetrievalCoordinatorTests: XCTestCase {
 
     private static func textFieldTarget(
@@ -324,8 +332,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     }
 
     func testAXWebAreaSettleRetryReInspectsUntilTextSettles() async {
-        final class InspectCallCount: @unchecked Sendable { var value = 0 }
-        let calls = InspectCallCount()
+        let calls = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: {
                 calls.value += 1
@@ -540,17 +547,15 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     /// until the lagging read turns into strong `ax-selected-text` evidence. Regression: the first
     /// selection after idle in a terminal/copy app produced no popup, immediate repeats worked.
     func testLaggingTextControlEvidenceSettlesIntoStrongEvidence() async {
-        final class InspectCounter: @unchecked Sendable { var calls = 0 }
-        let counter = InspectCounter()
-        final class EvidenceBox: @unchecked Sendable { var evidence: CopyEvidence? }
-        let box = EvidenceBox()
+        let counter = TestCallCounter()
+        let box = TestEvidenceBox()
         let configuration = SelectionConfiguration(evidenceSettleInterval: 0.001, evidenceSettleMaxRetries: 4)
         let coordinator = SelectionRetrievalCoordinator(
             configuration: configuration,
             inspect: { _, _ in
-                counter.calls += 1
+                counter.value += 1
                 // Cold on the first inspect (role resolved, selection not yet), warm afterwards.
-                return counter.calls == 1
+                return counter.value == 1
                     ? Self.textFieldTarget(role: "AXTextArea")
                     : Self.textFieldTarget(selectedText: "settled text", role: "AXTextArea")
             },
@@ -568,21 +573,19 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         XCTAssertEqual(result?.text, "captured settled text")
         XCTAssertEqual(box.evidence?.kind.rawValue, "ax-selected-text")
         XCTAssertEqual(box.evidence?.strength, .strong)
-        XCTAssertEqual(counter.calls, 2, "the settle retry must stop at the first stronger verdict")
+        XCTAssertEqual(counter.value, 2, "the settle retry must stop at the first stronger verdict")
     }
 
     /// A target whose AX state never confirms the selection keeps the original weak verdict after
     /// a bounded number of settle retries — no infinite polling, and no downgrade to refusal.
     func testUnconfirmedTextControlEvidenceKeepsWeakVerdictAfterBoundedRetries() async {
-        final class InspectCounter: @unchecked Sendable { var calls = 0 }
-        let counter = InspectCounter()
-        final class EvidenceBox: @unchecked Sendable { var evidence: CopyEvidence? }
-        let box = EvidenceBox()
+        let counter = TestCallCounter()
+        let box = TestEvidenceBox()
         let configuration = SelectionConfiguration(evidenceSettleInterval: 0.001, evidenceSettleMaxRetries: 2)
         let coordinator = SelectionRetrievalCoordinator(
             configuration: configuration,
             inspect: { _, _ in
-                counter.calls += 1
+                counter.value += 1
                 return Self.textFieldTarget(role: "AXTextArea")
             },
             copyCapture: { request in
@@ -599,23 +602,21 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         XCTAssertEqual(result?.text, "captured anyway")
         XCTAssertEqual(box.evidence?.kind.rawValue, "ax-text-control")
         XCTAssertEqual(box.evidence?.strength, .weak)
-        XCTAssertEqual(counter.calls, 3, "one initial inspect plus exactly evidenceSettleMaxRetries retries")
+        XCTAssertEqual(counter.value, 3, "one initial inspect plus exactly evidenceSettleMaxRetries retries")
     }
 
     func testNestedEditableCellCanSettleSelectionInsideCollection() async {
-        final class InspectCounter: @unchecked Sendable { var calls = 0 }
-        final class EvidenceBox: @unchecked Sendable { var evidence: CopyEvidence? }
-        let counter = InspectCounter()
-        let box = EvidenceBox()
+        let counter = TestCallCounter()
+        let box = TestEvidenceBox()
         let configuration = SelectionConfiguration(evidenceSettleInterval: 0.001, evidenceSettleMaxRetries: 1)
         let coordinator = SelectionRetrievalCoordinator(
             configuration: configuration,
             inspect: { _, _ in
-                counter.calls += 1
+                counter.value += 1
                 return AXElementInspector.Target(
                     role: "AXTextField",
                     containedInRoles: ["AXTable", "AXCollection"],
-                    selectedText: counter.calls > 1 ? "cell text" : nil
+                    selectedText: counter.value > 1 ? "cell text" : nil
                 )
             },
             copyCapture: { request in
@@ -631,7 +632,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
 
         XCTAssertEqual(result?.text, "captured cell text")
-        XCTAssertEqual(counter.calls, 2, "nested editable control should be re-inspected for lagging selection")
+        XCTAssertEqual(counter.value, 2, "nested editable control should be re-inspected for lagging selection")
         XCTAssertEqual(box.evidence?.kind.rawValue, "ax-selected-text")
         XCTAssertEqual(box.evidence?.strength, .strong)
     }
@@ -749,12 +750,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     /// Electron/Chromium apps are copy-classified but should read AX first (non-destructively)
     /// before posting ⌘C: accessibility usually sees the selection once it is active.
     func testElectronKeyboardCopyPrefersAXTextOverCopy() async {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "electron ax text") },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return SelectionResult(text: "captured keyboard copy")
             }
         )
@@ -766,16 +766,15 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             allowCopyFallback: false
         )
         XCTAssertEqual(result?.text, "electron ax text")
-        XCTAssertEqual(counter.calls, 0, "AX read must win over the synthetic copy")
+        XCTAssertEqual(counter.value, 0, "AX read must win over the synthetic copy")
     }
 
     func testKeyboardCopyHasNoFallbackBelowIt() async {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return nil
             }
         )
@@ -786,16 +785,15 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .unknown
         )
         XCTAssertNil(result)
-        XCTAssertEqual(counter.calls, 1)
+        XCTAssertEqual(counter.value, 1)
     }
 
     func testMenuCopyHasNoFallbackToKeyboardCopy() async {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return nil
             }
         )
@@ -806,7 +804,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .unknown
         )
         XCTAssertNil(result)
-        XCTAssertEqual(counter.calls, 1)
+        XCTAssertEqual(counter.value, 1)
     }
 
     func testCopyCaptureNilReturnsNil() async {
@@ -902,12 +900,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     // MARK: - Copy evidence gate
 
     func testCopySkippedOnCanvasDragWithoutTextEvidence() async {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.opaqueTarget(containedInRoles: ["AXWebArea"]) },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return SelectionResult(text: "copied object")
             }
         )
@@ -918,12 +915,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .arrow
         )
         XCTAssertNil(result)
-        XCTAssertEqual(counter.calls, 0, "A canvas drag must never post a synthetic ⌘C")
+        XCTAssertEqual(counter.value, 0, "A canvas drag must never post a synthetic ⌘C")
     }
 
     func testBeamCursorProvidesOnlyWeakCopyEvidence() async {
-        final class EvidenceBox: @unchecked Sendable { var evidence: CopyEvidence? }
-        let box = EvidenceBox()
+        let box = TestEvidenceBox()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.opaqueTarget() },
             copyCapture: { request in
@@ -943,12 +939,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     }
 
     func testCopySkippedForAXWebAreaAncestorWithoutSelection() async {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.opaqueTarget(containedInRoles: ["AXWebArea", "AXGroup"]) },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return SelectionResult(text: "copied object")
             }
         )
@@ -959,7 +954,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .pointingHand
         )
         XCTAssertNil(result)
-        XCTAssertEqual(counter.calls, 0, "AXWebArea ancestry alone is not text evidence")
+        XCTAssertEqual(counter.value, 0, "AXWebArea ancestry alone is not text evidence")
     }
 
     /// Text-control role can authorize only a weak fallback; the real automatic capture requires
@@ -1002,12 +997,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     }
 
     func testCollapsedCaretRangeIsNotTextEvidence() async {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.rangeTarget(length: 0) },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return SelectionResult(text: "should not copy")
             }
         )
@@ -1017,7 +1011,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .arrow
         )
         XCTAssertNil(result)
-        XCTAssertEqual(counter.calls, 0, "A zero-length caret range must not justify ⌘C")
+        XCTAssertEqual(counter.value, 0, "A zero-length caret range must not justify ⌘C")
     }
 
     func testNonEmptyRangeIsTextEvidence() async {
@@ -1034,12 +1028,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     }
 
     func testMarkerRangeAloneIsNotTextEvidence() async {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.markerRangeTarget() },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return SelectionResult(text: "should not copy")
             }
         )
@@ -1049,18 +1042,17 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .arrow
         )
         XCTAssertNil(result)
-        XCTAssertEqual(counter.calls, 0, "A marker range alone must not justify ⌘C")
+        XCTAssertEqual(counter.value, 0, "A marker range alone must not justify ⌘C")
     }
 
     /// Figma's canvas reports `cursor = .unknown` (a custom move cursor) alongside an empty marker
     /// range. `.unknown` must NOT count as copy evidence, or an object drag would post ⌘C again.
     func testUnknownCursorOnCanvasIsNotTextEvidence() async {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.markerRangeTarget() },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return SelectionResult(text: "should not copy")
             }
         )
@@ -1070,7 +1062,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .unknown
         )
         XCTAssertNil(result)
-        XCTAssertEqual(counter.calls, 0, ".unknown cursor must not justify ⌘C on a canvas")
+        XCTAssertEqual(counter.value, 0, ".unknown cursor must not justify ⌘C on a canvas")
     }
 
     // MARK: - Selection-gesture evidence
@@ -1177,12 +1169,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     }
 
     func testMarkerTextIsTextEvidence() async {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.markerTextTarget("resolved web text") },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return SelectionResult(text: "copied")
             }
         )
@@ -1194,7 +1185,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         // A marker range that resolves to text is sufficient to return the selection directly;
         // Electron/Chromium apps must not be sent a synthetic ⌘C when AX already has the text.
         XCTAssertEqual(result?.text, "resolved web text")
-        XCTAssertEqual(counter.calls, 0, "resolved marker text must not trigger a synthetic copy")
+        XCTAssertEqual(counter.value, 0, "resolved marker text must not trigger a synthetic copy")
     }
 
     func testObjectReplacementMarkerTextIsNotEvidence() {
@@ -1324,12 +1315,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     }
 
     func testStrictlyNativeAppDoesNotFallbackToKeyboardCopy() async throws {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return SelectionResult(text: "unexpected copy")
             }
         )
@@ -1341,7 +1331,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             cursor: .unknown
         )
         XCTAssertNil(result)
-        XCTAssertEqual(counter.calls, 0)
+        XCTAssertEqual(counter.value, 0)
     }
 
     func testNotesResolvesKeyboardCopyFallback() async {
@@ -1390,12 +1380,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     /// The default configuration disables enrichment: a successful AX read must not fire the
     /// synthetic ⌘C that captures HTML/RTF/flavors, even for a web area.
     func testDefaultConfigurationSkipsRichEnrichment() async {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.webAreaTarget(selectedText: "plain selection") },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return SelectionResult(text: "rich selection", html: "<b>rich</b> selection")
             }
         )
@@ -1407,7 +1396,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
         XCTAssertEqual(result?.text, "plain selection")
         XCTAssertNil(result?.html)
-        XCTAssertEqual(counter.calls, 0, "the default configuration must not post a synthetic copy")
+        XCTAssertEqual(counter.value, 0, "the default configuration must not post a synthetic copy")
     }
 
     func testExplicitPullPrefersMenuCopyBeforeKeyboardCopyAndFallsBack() async {
@@ -1453,13 +1442,12 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
             [.axTextControl, .menuCopy, .keyboardCopy]
         )
 
-        final class AttemptBox: @unchecked Sendable { var count = 0 }
-        let attempts = AttemptBox()
+        let attempts = TestCallCounter()
         let fallbackCoordinator = SelectionRetrievalCoordinator(
             inspect: { Self.opaqueTarget() },
             detailedCopyCapture: { _ in
-                attempts.count += 1
-                if attempts.count == 1 {
+                attempts.value += 1
+                if attempts.value == 1 {
                     return InternalReadResponse(status: .noSelection)
                 }
                 return InternalReadResponse(result: SelectionResult(text: "keyboard fallback", strategy: .keyboardCopy), status: .selection)
@@ -1472,7 +1460,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
         XCTAssertEqual(response.result?.text, "keyboard fallback")
         XCTAssertEqual(response.result?.strategy, .keyboardCopy)
-        XCTAssertEqual(attempts.count, 2)
+        XCTAssertEqual(attempts.value, 2)
     }
 
     func testWaitForConflictingModifiersToReleaseWaitsForReleaseAndIgnoresCommandOnly() async {
@@ -1512,12 +1500,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     }
 
     func testNativeAppTextOnlyWinDoesNotFireCopyCapture() async throws {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: "native text") },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return SelectionResult(text: "unexpected", html: "<b>unexpected</b>")
             }
         )
@@ -1531,16 +1518,15 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
         XCTAssertEqual(result?.text, "native text")
         XCTAssertNil(result?.html)
-        XCTAssertEqual(counter.calls, 0)
+        XCTAssertEqual(counter.value, 0)
     }
 
     func testKeyboardCopySkipsEnrichmentCapture() async {
-        final class Counter: @unchecked Sendable { var calls = 0 }
-        let counter = Counter()
+        let counter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in
-                counter.calls += 1
+                counter.value += 1
                 return SelectionResult(text: "captured", html: "<b>captured</b>")
             }
         )
@@ -1552,7 +1538,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
         XCTAssertEqual(result?.text, "captured")
         XCTAssertEqual(result?.html, "<b>captured</b>")
-        XCTAssertEqual(counter.calls, 1)
+        XCTAssertEqual(counter.value, 1)
     }
 
     func testEnrichmentKeepsOriginalWhenCaptureYieldsNoRichContent() async {
@@ -1818,12 +1804,11 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
     // MARK: - Microsoft Office & Copy Guarding (Issue #90)
 
     func testMicrosoftOfficeCascadesToOfficeScriptAndDoesNotCopy() async {
-        final class CopyCounter: @unchecked Sendable { var count = 0 }
-        let copyCounter = CopyCounter()
+        let copyCounter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in
-                copyCounter.count += 1
+                copyCounter.value += 1
                 return SelectionResult(text: "clobbered copy")
             },
             scriptRunner: { script in
@@ -1839,16 +1824,15 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
 
         XCTAssertEqual(result?.text, "text from word selection")
-        XCTAssertEqual(copyCounter.count, 0, "Office must be retrieved via AppleScript without firing copy")
+        XCTAssertEqual(copyCounter.value, 0, "Office must be retrieved via AppleScript without firing copy")
     }
 
     func testMicrosoftOfficeWithMissingValueReturnsNilWithoutFallback() async {
-        final class CopyCounter: @unchecked Sendable { var count = 0 }
-        let copyCounter = CopyCounter()
+        let copyCounter = TestCallCounter()
         let coordinator = SelectionRetrievalCoordinator(
             inspect: { Self.textFieldTarget(selectedText: nil) },
             copyCapture: { _ in
-                copyCounter.count += 1
+                copyCounter.value += 1
                 return SelectionResult(text: "clobbered copy")
             },
             scriptRunner: { _ in "missing value" }
@@ -1861,7 +1845,7 @@ final class SelectionRetrievalCoordinatorTests: XCTestCase {
         )
 
         XCTAssertNil(result, "missing value indicates no active selection in Word")
-        XCTAssertEqual(copyCounter.count, 0, "Must never fall back to keyboard copy in Office")
+        XCTAssertEqual(copyCounter.value, 0, "Must never fall back to keyboard copy in Office")
     }
 
     func testMicrosoftOfficeScriptTemplates() {

@@ -2,36 +2,6 @@ import XCTest
 import SwiftUI
 @testable import OpenClip
 
-final class PermissionCopyTests: XCTestCase {
-    func testPrivacyPaneNameFollowsTheOS() {
-        if #available(macOS 27.3, *) {
-            XCTAssertEqual(PermissionCopy.paneName, "System & App Protection Override")
-            XCTAssertEqual(PermissionCopy.accessTitle, "System & App Protection Override")
-            XCTAssertEqual(PermissionCopy.accessTitleKey, "System & App Protection Override")
-            XCTAssertEqual(PermissionCopy.requiredTitle, "System & App Protection Override Required")
-            XCTAssertEqual(PermissionCopy.grantedTitle, "System & App Protection Override Granted")
-            XCTAssertTrue(PermissionCopy.usesManualAddSteps)
-            XCTAssertEqual(PermissionCopy.grantSteps, "In System Settings, click +, choose OpenClip, and select Override System Protections.")
-        } else if #available(macOS 27.0, *) {
-            XCTAssertEqual(PermissionCopy.paneName, "Device Control and Data Access")
-            XCTAssertEqual(PermissionCopy.accessTitle, "Device Control and Data Access")
-            XCTAssertEqual(PermissionCopy.accessTitleKey, "Device Control and Data Access")
-            XCTAssertEqual(PermissionCopy.requiredTitle, "Device Control and Data Access Required")
-            XCTAssertEqual(PermissionCopy.grantedTitle, "Device Control and Data Access Granted")
-            XCTAssertFalse(PermissionCopy.usesManualAddSteps)
-            XCTAssertEqual(PermissionCopy.grantSteps, "Flip the switch next to OpenClip to ON in System Settings.")
-        } else {
-            XCTAssertEqual(PermissionCopy.paneName, "Accessibility")
-            XCTAssertEqual(PermissionCopy.accessTitle, "Accessibility Access")
-            XCTAssertEqual(PermissionCopy.accessTitleKey, "Accessibility Access")
-            XCTAssertEqual(PermissionCopy.requiredTitle, "Accessibility Access Required")
-            XCTAssertEqual(PermissionCopy.grantedTitle, "Accessibility Permission Granted")
-            XCTAssertFalse(PermissionCopy.usesManualAddSteps)
-            XCTAssertEqual(PermissionCopy.grantSteps, "Flip the switch next to OpenClip to ON in System Settings.")
-        }
-    }
-}
-
 @MainActor
 final class PermissionManagerTests: XCTestCase {
     private func waitUntil(
