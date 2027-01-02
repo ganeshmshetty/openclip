@@ -710,7 +710,7 @@ public struct PopupView: View {
         barLayoutSnapshot.pagedStandardActions
     }
 
-    private func expectedCardWidth(forPage pageIndex: Int) -> CGFloat? {
+    func expectedCardWidth(forPage pageIndex: Int) -> CGFloat? {
         let snapshot = barLayoutSnapshot
         guard snapshot.pages.indices.contains(pageIndex) else { return nil }
         let standardWidth = PopupPageLayout.measuredBarWidth(
@@ -723,7 +723,9 @@ public struct PopupView: View {
             scale: scale,
             presenter: presenter
         )
-        var totalContentWidth = standardWidth
+        let hasStandardActions = !snapshot.pages[pageIndex].isEmpty
+        let hasTrailingControls = pageIndex > 0 || pageIndex < snapshot.pages.count - 1 || showSearchAllActions
+        var totalContentWidth = standardWidth + (hasStandardActions && hasTrailingControls ? trailingControlsDividerWidth : 0)
         let contextual = pageIndex == 0 ? snapshot.pageZeroContextualIslandActions : []
         if !contextual.isEmpty {
             let contextualWidth = PopupPageLayout.measuredBarWidth(
@@ -1210,6 +1212,19 @@ public struct PopupView: View {
         )
     }
 
+    private var trailingControlsDividerWidth: CGFloat {
+        1 + 6 * scale
+    }
+
+    private var trailingControlsDivider: some View {
+        Capsule()
+            .fill(effectiveColorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.14))
+            .frame(width: 1, height: barButtonHeight * 0.48)
+            .padding(.horizontal, 3 * scale)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     private var standardIsland: some View {
         let digits = visibleKeyboardDigitByActionID
         return HStack(spacing: 0) {
@@ -1246,6 +1261,11 @@ public struct PopupView: View {
                 .transition(.identity)
 
                 // The AI launcher is a normal action row; its click opens AI mode via actionButton.
+
+                if !pagedStandardActions.isEmpty && (hasLeftChevron || hasRightChevron || showSearchAllActions) {
+                    trailingControlsDivider
+                        .transition(.identity)
+                }
 
                 if hasLeftChevron || hasRightChevron {
                     paginationChevrons
