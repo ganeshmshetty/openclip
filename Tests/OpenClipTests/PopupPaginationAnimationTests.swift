@@ -636,4 +636,66 @@ final class PopupPaginationAnimationTests: XCTestCase {
         XCTAssertTrue(clock.delayedQueue.isEmpty)
         window.contentView = nil
     }
+
+    func testPopupViewAddsTrailingControlsDividerWidth() {
+        let store = MemorySettingsStore()
+        store.set(SettingKey.popupPageSize, value: 3)
+        store.set(SettingKey.popupScale, value: 1)
+        store.set(SettingKey.contextualActionsEnabled, value: false)
+        store.set(SettingKey.completionDisplayMode, value: CompletionDisplayMode.contextual.rawValue)
+
+        let shadowInset = PopupMetrics.popupShadowInset
+        let dividerWidth: CGFloat = 1 + 6
+        let buttonWidth = PopupMetrics.actionButtonWidth
+        let chevronWidth = PopupPageLayout.chevronWidth
+
+        func fittedCardWidth(actions: [any Action], showSearch: Bool) -> (fitted: CGFloat, expected: CGFloat?) {
+            store.set(SettingKey.showSearchAllActions, value: showSearch)
+            let view = PopupView(
+                configuration: PopupViewConfiguration(
+                    settingsStore: store,
+                    actions: actions,
+                    context: ActionContext(selection: SelectionContext(text: "hello")),
+                    screenWidth: 1440,
+                    hoverState: PopupHoverState(),
+                    presenter: PaginationTestPresenter(),
+                    modeStore: PopupModeStore(),
+                    morph: .detached,
+                    actionCallbacks: .init(onResult: { _ in })
+                )
+            )
+            let hosting = NSHostingView(rootView: view)
+            let fitted = hosting.fittingSize.width - 2 * shadowInset
+            return (fitted, view.expectedCardWidth(forPage: 0))
+        }
+
+        let singlePageActions: [any Action] = [
+            PaginationTestAction(id: "s1", title: "One"),
+            PaginationTestAction(id: "s2", title: "Two")
+        ]
+        let singleNoSearch = fittedCardWidth(actions: singlePageActions, showSearch: false)
+        XCTAssertEqual(singleNoSearch.expected ?? -1, 2 * buttonWidth, accuracy: 0.5)
+        XCTAssertEqual(singleNoSearch.fitted, 2 * buttonWidth, accuracy: 0.5)
+
+        let singleWithSearch = fittedCardWidth(actions: singlePageActions, showSearch: true)
+        let expectedSingleWithSearch = 2 * buttonWidth + dividerWidth + buttonWidth
+        XCTAssertEqual(singleWithSearch.expected ?? -1, expectedSingleWithSearch, accuracy: 0.5)
+        XCTAssertEqual(singleWithSearch.fitted, expectedSingleWithSearch, accuracy: 0.5)
+
+        let multiPageActions: [any Action] = [
+            PaginationTestAction(id: "m1", title: "One"),
+            PaginationTestAction(id: "m2", title: "Two"),
+            PaginationTestAction(id: "m3", title: "Three"),
+            PaginationTestAction(id: "m4", title: "Four")
+        ]
+        let multiWithSearch = fittedCardWidth(actions: multiPageActions, showSearch: true)
+        let expectedMultiWithSearch = 3 * buttonWidth + dividerWidth + chevronWidth + buttonWidth
+        XCTAssertEqual(multiWithSearch.expected ?? -1, expectedMultiWithSearch, accuracy: 0.5)
+        XCTAssertEqual(multiWithSearch.fitted, expectedMultiWithSearch, accuracy: 0.5)
+
+        let multiNoSearch = fittedCardWidth(actions: multiPageActions, showSearch: false)
+        let expectedMultiNoSearch = 3 * buttonWidth + dividerWidth + chevronWidth
+        XCTAssertEqual(multiNoSearch.expected ?? -1, expectedMultiNoSearch, accuracy: 0.5)
+        XCTAssertEqual(multiNoSearch.fitted, expectedMultiNoSearch, accuracy: 0.5)
+    }
 }

@@ -676,6 +676,7 @@ public struct PopupView: View {
                 inlineResults: modeStore.inlineResults,
                 leadingWidth: leadingWidth,
                 trailingWidth: trailingWidth,
+                trailingDividerWidth: trailingControlsDividerWidth,
                 // The contextual island has its own width and does not consume main-bar slots.
                 maxBudget: maxBarBudget,
                 maxItemsPerPage: max(2, min(24, pageSize)),
@@ -710,7 +711,7 @@ public struct PopupView: View {
         barLayoutSnapshot.pagedStandardActions
     }
 
-    private func expectedCardWidth(forPage pageIndex: Int) -> CGFloat? {
+    func expectedCardWidth(forPage pageIndex: Int) -> CGFloat? {
         let snapshot = barLayoutSnapshot
         guard snapshot.pages.indices.contains(pageIndex) else { return nil }
         let standardWidth = PopupPageLayout.measuredBarWidth(
@@ -720,6 +721,7 @@ public struct PopupView: View {
             hasRightChevron: pageIndex < snapshot.pages.count - 1,
             leadingWidth: showsInlineCompletionChevron ? chevronWidth : 0,
             trailingWidth: showSearchAllActions ? buttonWidth : 0,
+            trailingDividerWidth: trailingControlsDividerWidth,
             scale: scale,
             presenter: presenter
         )
@@ -1210,6 +1212,19 @@ public struct PopupView: View {
         )
     }
 
+    private var trailingControlsDividerWidth: CGFloat {
+        PopupPageLayout.trailingControlsDividerWidth(scale: scale)
+    }
+
+    private var trailingControlsDivider: some View {
+        Capsule()
+            .fill(effectiveColorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.14))
+            .frame(width: PopupPageLayout.trailingControlsDividerLineWidth, height: barButtonHeight * 0.48)
+            .padding(.horizontal, PopupPageLayout.trailingControlsDividerPadding * scale)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
     private var standardIsland: some View {
         let digits = visibleKeyboardDigitByActionID
         return HStack(spacing: 0) {
@@ -1246,6 +1261,11 @@ public struct PopupView: View {
                 .transition(.identity)
 
                 // The AI launcher is a normal action row; its click opens AI mode via actionButton.
+
+                if !pagedStandardActions.isEmpty && (hasLeftChevron || hasRightChevron || showSearchAllActions) {
+                    trailingControlsDivider
+                        .transition(.identity)
+                }
 
                 if hasLeftChevron || hasRightChevron {
                     paginationChevrons

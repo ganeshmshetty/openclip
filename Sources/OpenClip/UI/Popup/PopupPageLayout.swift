@@ -13,6 +13,14 @@ import Core
 public enum PopupPageLayout {
     /// Chevron button width (normalized baseline at 1.0 scale).
     public static let chevronWidth: CGFloat = 33.5
+    /// Line width of the hairline divider before trailing bar controls.
+    public static let trailingControlsDividerLineWidth: CGFloat = 1.0
+    /// Horizontal padding on each side of the trailing controls divider (normalized baseline at 1.0 scale).
+    public static let trailingControlsDividerPadding: CGFloat = 3.0
+    /// Total width reserved for the trailing controls divider at a given scale.
+    public static func trailingControlsDividerWidth(scale: CGFloat = 1.0) -> CGFloat {
+        trailingControlsDividerLineWidth + 2 * trailingControlsDividerPadding * scale
+    }
     /// Main-bar text pill horizontal padding per side (matches `PopupBarActionItemView` default).
     public static let defaultTextHorizontalPadding: CGFloat = 7.0
     /// Max text width for `.icon`/`.title` pills (matches `ActionIconView`).
@@ -96,6 +104,7 @@ public enum PopupPageLayout {
         inlineResults: [String: InlineResultValue] = [:],
         leadingWidth: CGFloat = 0,
         trailingWidth: CGFloat = 0,
+        trailingDividerWidth: CGFloat = 0,
         maxBudget: CGFloat,
         maxItemsPerPage: Int = Int.max,
         scale: CGFloat = 1.0,
@@ -125,7 +134,8 @@ public enum PopupPageLayout {
         }
 
         // Everything fits on one page: no pagination chevrons needed.
-        if actions.count <= effectiveMaxItems && (leadingWidth + trailingWidth + totalActionsWidth <= maxBudget) {
+        let singlePageTrailingOverhead = trailingWidth + (trailingWidth > 0 ? trailingDividerWidth : 0)
+        if actions.count <= effectiveMaxItems && (leadingWidth + singlePageTrailingOverhead + totalActionsWidth <= maxBudget) {
             return [actions]
         }
 
@@ -145,7 +155,8 @@ public enum PopupPageLayout {
             let hasLeft = !pages.isEmpty
             let remainingAfterThis = actions.count - 1 - index
             let neededChevrons = (hasLeft ? effectiveChevron : 0) + (remainingAfterThis > 0 ? effectiveChevron : 0)
-            let pageFixedOverhead = leadingWidth + trailingWidth + neededChevrons
+            let hasTrailingControls = trailingWidth > 0 || neededChevrons > 0
+            let pageFixedOverhead = leadingWidth + trailingWidth + neededChevrons + (hasTrailingControls ? trailingDividerWidth : 0)
 
             let wouldExceedBudget = currentActionsWidth + itemWidth + pageFixedOverhead > maxBudget
             let wouldExceedCount = currentPage.count >= effectiveMaxItems
@@ -183,6 +194,7 @@ public enum PopupPageLayout {
         hasRightChevron: Bool,
         leadingWidth: CGFloat = 0,
         trailingWidth: CGFloat = 0,
+        trailingDividerWidth: CGFloat = 0,
         scale: CGFloat = 1.0,
         textHorizontalPadding: CGFloat = defaultTextHorizontalPadding,
         presenter: any ActionPresenting = ActionCustomizationManager.shared
@@ -197,6 +209,8 @@ public enum PopupPageLayout {
             )
         }
         let chevronsWidth = (hasLeftChevron ? chevronWidth * scale : 0) + (hasRightChevron ? chevronWidth * scale : 0)
-        return leadingWidth + trailingWidth + actionsWidth + chevronsWidth
+        let hasTrailingControls = hasLeftChevron || hasRightChevron || trailingWidth > 0
+        let dividerWidth = (!actions.isEmpty && hasTrailingControls) ? trailingDividerWidth : 0
+        return leadingWidth + trailingWidth + actionsWidth + chevronsWidth + dividerWidth
     }
 }
