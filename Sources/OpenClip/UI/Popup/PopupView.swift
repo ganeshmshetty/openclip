@@ -513,6 +513,7 @@ public struct PopupView: View {
                 screenWidth: screenWidth,
                 initialAICardAboveBar: initialAICardAboveBar,
                 hoverState: hoverState,
+                viewLifetime: viewLifetime,
                 presenter: presenter,
                 isStatic: isStatic,
                 modeStore: modeStore,
@@ -859,15 +860,8 @@ public struct PopupView: View {
             }
             .onReceive(morph.$activeLayout) { layout in
                 // Re-arm sub-bar dwell when a morph settles with the pointer already resting on a group.
-                guard viewLifetime.isActive, !isStatic, morph.activeLayout != nil, layout == nil,
-                      modeStore.mode == .actions, !modeStore.isSubBarActive else { return }
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated {
-                        guard viewLifetime.isActive, !morph.isMorphing,
-                              modeStore.mode == .actions, !modeStore.isSubBarActive else { return }
-                        scheduleSubBarDwellIfHoveringGroup()
-                    }
-                }
+                guard viewLifetime.isActive, !isStatic, morph.activeLayout != nil, layout == nil else { return }
+                queueSubBarDwellIfHoveringGroup()
             }
             .onChange(of: modeStore.keyboardNavigation) { _, nav in
                 guard !isStatic else { return }
@@ -888,10 +882,13 @@ public struct PopupView: View {
                 publishNavigationContext(visiblePage: syncedNavigationPage)
             }
             .onChange(of: currentPage) { _, _ in
-                guard !isStatic else { return }
+                guard viewLifetime.isActive, !isStatic else { return }
                 publishNavigationContext()
                 if modeStore.keyboardNavigation.isActive {
                     updateTooltip(for: hoveredTarget)
+                }
+                if !morph.isMorphing {
+                    queueSubBarDwellIfHoveringGroup()
                 }
             }
             .onChange(of: hoveredTarget) { _, newTarget in
@@ -1543,6 +1540,17 @@ public struct PopupView: View {
             }
         } else if case .action = oldTarget {
             onCancelSubBarDwell?()
+        }
+    }
+
+    private func queueSubBarDwellIfHoveringGroup() {
+        guard modeStore.mode == .actions, !modeStore.isSubBarActive else { return }
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                guard viewLifetime.isActive, !morph.isMorphing,
+                      modeStore.mode == .actions, !modeStore.isSubBarActive else { return }
+                scheduleSubBarDwellIfHoveringGroup()
+            }
         }
     }
 

@@ -667,6 +667,17 @@ public final class FloatingBarMorph: ObservableObject {
             result.origin.x = unconstrainedX
         }
 
+        if isSettling {
+            let clamped = result.origin.x.rounded()
+            if let screenFrame {
+                let minX = screenFrame.minX + screenPadding
+                let maxX = screenFrame.maxX - targetWidth - screenPadding
+                result.origin.x = maxX >= minX ? max(minX, min(clamped, maxX)) : minX
+            } else {
+                result.origin.x = clamped
+            }
+        }
+
         return result
     }
 
@@ -712,13 +723,12 @@ public final class FloatingBarMorph: ObservableObject {
                 height: currentFrame.height
             )
             isSettling = true
-            var constrained = constrainFrameInternal(
+            let constrained = constrainFrameInternal(
                 proposed,
                 currentFrame: currentFrame,
                 screenFrame: screenFrame,
                 enforceActiveLayout: false
             )
-            constrained.origin.x = constrained.origin.x.rounded()
             applyFrameInternally(constrained, display: true, using: host)
             isSettling = false
         }
