@@ -450,13 +450,7 @@ extension View {
         namespace: Namespace.ID,
         matchedID: String? = "barHover"
     ) -> some View {
-        let shape = UnevenRoundedRectangle(
-            topLeadingRadius: (leadingEdge ? 10 : 7) * scale,
-            bottomLeadingRadius: (leadingEdge ? 10 : 7) * scale,
-            bottomTrailingRadius: (trailingEdge ? 10 : 7) * scale,
-            topTrailingRadius: (trailingEdge ? 10 : 7) * scale,
-            style: .continuous
-        )
+        let shape = Capsule(style: .continuous)
         let insets = PopupBarHighlightInsets.resolve(
             isText: isText,
             leadingEdge: leadingEdge,

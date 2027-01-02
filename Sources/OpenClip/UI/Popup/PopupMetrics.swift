@@ -56,7 +56,7 @@ public enum PopupMetrics {
     public static let inlineEvaluationTimeout: TimeInterval = 0.90
     /// Maximum width (pt at 1.0 scale) for the trailing inline accessory in the search palette.
     public static let inlineSearchAccessoryMaxWidth: CGFloat = 120.0
-    public static let popupCornerRadius: CGFloat = 14.0
+    public static let popupCornerRadius: CGFloat = barButtonHeight / 2
     public static let cardCornerRadius: CGFloat = 22.0
     /// Corner radius for the action-search palette results card.
     public static let searchCornerRadius: CGFloat = 16.0
