@@ -57,6 +57,38 @@ jobs:
       - name: Generate Xcode Project
         run: xcodegen generate
 
+      - name: Determine Whether to Build Release App
+        id: release_build
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR event ($EVENT_NAME): running Release build and signing checks."
+            exit 0
+          fi
+
+          if [ -z "$BASE_SHA" ] || ! git fetch --no-tags --depth=1 origin "$BASE_SHA"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Could not fetch base commit; running Release build as a precaution."
+            exit 0
+          fi
+
+          if ! CHANGED_FILES="$(git diff --name-only "$BASE_SHA" HEAD)"; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Could not diff against base commit $BASE_SHA; running Release build as a precaution."
+            exit 0
+          fi
+
+          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(project\.yml|Sources/OpenClip/OpenClip\.entitlements|Sources/OpenClip/Info\.plist|Packages/OpenSelection/Package\.swift|scripts/(package_app|sign_artifact|signing_config|notarize_artifact|make_dmg|verify_signing|verify_universal|release_update)\.sh|\.github/workflows/(ci|release)\.yml)$|Package\.resolved$'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "Packaging/signing/project config changed: running Release build and signing checks."
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Regular PR without packaging/signing/project config changes: skipping Release build."
+          fi
+
       - name: Run Full Test Suite (0 skips)
         run: ./scripts/test.sh
 
@@ -65,14 +97,11 @@ jobs:
       # silently does nothing on fork PRs is worse than one that runs the same way for everyone.
       # An ad-hoc build still exercises the whole signing path: hardened runtime, the real
       # entitlements, and the inside-out pass over Sparkle's nested helpers.
+      # Runs on every main push / manual dispatch, and on PRs touching packaging, signing, or
+      # project config files; regular PRs skip it to roughly halve CI runtime.
       - name: Build App (Release, ad-hoc signed)
+        if: steps.release_build.outputs.run == 'true'
         run: ./scripts/package_app.sh
-
-      - name: Report App Size
-        run: |
-          mkdir -p /tmp/ci-size && ditto -x -k build/OpenClip.zip /tmp/ci-size
-          hdiutil create -quiet -srcfolder /tmp/ci-size -format ULMO /tmp/size.dmg
-          du -sh build/OpenClip.zip /tmp/size.dmg /tmp/ci-size/OpenClip.app/Contents/MacOS/OpenClip
 
       # package_app.sh already gates this, but asserting it here too keeps the guarantee visible
       # in the workflow and independent of that script's internals. Verifying the app unpacked
@@ -80,8 +109,13 @@ jobs:
       # regression that shipped for months unnoticed: project.yml asked for the hardened runtime,
       # Xcode honoured it, and a `codesign --deep` at packaging time quietly stripped it back off.
       - name: Verify Hardening & Entitlements
+        if: steps.release_build.outputs.run == 'true'
         run: |
           rm -rf /tmp/ci-verify
           mkdir -p /tmp/ci-verify
           ditto -x -k build/OpenClip.zip /tmp/ci-verify
           ./scripts/verify_signing.sh /tmp/ci-verify/OpenClip.app --require any
+
+      - name: Report App Size
+        if: steps.release_build.outputs.run == 'true'
+        run: du -sh build/OpenClip.zip build/OpenClip.dmg /tmp/ci-verify/OpenClip.app/Contents/MacOS/OpenClip
