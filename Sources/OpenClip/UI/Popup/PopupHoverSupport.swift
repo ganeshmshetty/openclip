@@ -9,6 +9,15 @@ import AppKit
 import Core
 
 @MainActor
+public final class PopupViewLifetime {
+    public var isActive = true
+
+    public init(isActive: Bool = true) {
+        self.isActive = isActive
+    }
+}
+
+@MainActor
 public final class PopupHoverState: ObservableObject {
     public static let shared = PopupHoverState()
 

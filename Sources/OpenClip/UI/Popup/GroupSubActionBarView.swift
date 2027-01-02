@@ -86,6 +86,8 @@ public struct GroupSubActionBarView: View {
         self.screenWidth = screenWidth
     }
 
+    static let textHorizontalPadding: CGFloat = 11.5
+
     // MARK: - Width-Budgeted Pagination helpers
 
     public static func computePages(
@@ -95,7 +97,16 @@ public struct GroupSubActionBarView: View {
         scale: CGFloat = 1.0,
         presenter: any ActionPresenting = ActionCustomizationManager.shared
     ) -> [[any Action]] {
-        PopupPageLayout.computePages(actions: actions, inlineResults: inlineResults, leadingWidth: 0, trailingWidth: 0, maxBudget: maxBudget, scale: scale, presenter: presenter)
+        PopupPageLayout.computePages(
+            actions: actions,
+            inlineResults: inlineResults,
+            leadingWidth: 0,
+            trailingWidth: 0,
+            maxBudget: maxBudget,
+            scale: scale,
+            textHorizontalPadding: textHorizontalPadding,
+            presenter: presenter
+        )
     }
 
     public static func totalPages(actionCount: Int, pageSize: Int) -> Int {
@@ -120,6 +131,7 @@ public struct GroupSubActionBarView: View {
             maxBudget: budget,
             maxItemsPerPage: max(2, min(24, pageSize)),
             scale: scale,
+            textHorizontalPadding: textHorizontalPadding,
             presenter: presenter
         )
     }
@@ -141,6 +153,7 @@ public struct GroupSubActionBarView: View {
             leadingWidth: endInset,
             trailingWidth: endInset,
             scale: scale,
+            textHorizontalPadding: textHorizontalPadding,
             presenter: presenter
         )
     }
@@ -207,14 +220,16 @@ public struct GroupSubActionBarView: View {
         let clamped = max(0, min(targetPage, totalPages - 1))
         guard clamped != currentPage else { return }
         let resolvedAnchor = anchor ?? (morph.anchor == .none ? .center : morph.anchor)
-        let target: WidthTarget = Self.expectedCardWidth(
+        let expectedWidth = Self.expectedCardWidth(
             pages: pages,
             pageIndex: clamped,
             inlineResults: modeStore.inlineResults,
             scale: scale,
             presenter: presenter
-        ).map { .card($0) } ?? .measured
-        setPageDirection(explicitDirection ?? (clamped > currentPage ? 1 : -1))
+        )
+        let target: WidthTarget = expectedWidth.map { .card($0) } ?? .measured
+        let resolvedDir = explicitDirection ?? (clamped > currentPage ? 1 : -1)
+        setPageDirection(resolvedDir)
         if morph === FloatingBarMorph.detached {
             onPaginationAnchor?(resolvedAnchor)
         }
@@ -321,7 +336,7 @@ public struct GroupSubActionBarView: View {
             leadingEdge: index == 0,
             trailingEdge: index == pagedSubActions.count - 1 && !hasLeftChevron && !hasRightChevron,
             outerInset: 3 - PopupMetrics.subBarEndInset,
-            textHorizontalPadding: 11.5,
+            textHorizontalPadding: Self.textHorizontalPadding,
             labelMaxWidth: 168 * scale,
             showsDisplayOnlyHelp: true,
             shortcutDigit: shortcutDigit,

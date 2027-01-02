@@ -57,7 +57,9 @@ extension PopupWindowController {
             return
         }
         clearPendingGroupAim()
-        subBarController.startDwell { [weak self] in
+        let remainingCooldown = max(0, suppressSubBarDwellUntil - ProcessInfo.processInfo.systemUptime)
+        let delayNanos = max(150_000_000, UInt64((remainingCooldown * 1_000_000_000).rounded()))
+        subBarController.startDwell(delayNanoseconds: delayNanos) { [weak self] in
             guard let self else { return }
             self.showSubBar(for: action, index: index, frame: frame, isPinned: false)
         }
