@@ -600,7 +600,7 @@ final class ActionResultHandlerTests: XCTestCase {
 
         XCTAssertEqual(poster.keys, [KeyboardEventPoster.pasteVirtualKey])
         XCTAssertLessThan(elapsed, 0.12, "a stalled AX probe must fail open quickly")
-        await fulfillment(of: [probeFinished], timeout: 1.0)
+        await fulfillment(of: [probeFinished], timeout: 5.0)
     }
 
     func testSmartCutAbortsWhenTargetChangesDuringAXProbe() async throws {

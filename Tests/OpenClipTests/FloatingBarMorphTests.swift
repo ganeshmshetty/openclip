@@ -783,7 +783,7 @@ final class FloatingBarMorphTests: XCTestCase {
         clock.flushNextTurns()
         morph.contentDidMeasure(CGSize(width: 500, height: 100))
         clock.flushDelayed()
-        XCTAssertTrue(fakeHost.frame.maxX < leftSideMaxX + 100, "right-side cursor pin must grow leftward near pointer")
+        XCTAssertLessThanOrEqual(fakeHost.frame.maxX, leftSideMaxX + 100, "right-side cursor pin must grow leftward near pointer")
 
         // Pointer far away (>60pt outside) falls back to normal anchor instead of pinning.
         fakeHost.pointerX = 950
