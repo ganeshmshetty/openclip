@@ -52,6 +52,8 @@ public enum PopupMetrics {
 
     /// Settle delay after a pagination width morph, covering `pageTransitionAnimation` with margin.
     public static let pageMorphSettleDelay: Duration = .milliseconds(240)
+    /// Quiet period after a main-bar swipe before a hovered group button auto-opens its sub-bar.
+    static let postSwipeSubBarDwellCooldown: TimeInterval = 0.30
     /// Hard execution timeout for inline evaluation; covers p99 heavy JS with margin.
     public static let inlineEvaluationTimeout: TimeInterval = 0.90
     /// Maximum width (pt at 1.0 scale) for the trailing inline accessory in the search palette.

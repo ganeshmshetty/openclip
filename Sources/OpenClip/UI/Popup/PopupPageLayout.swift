@@ -6,17 +6,26 @@
 // against a configurable max width budget.
 import Foundation
 import CoreGraphics
+import AppKit
 import Core
 
 @MainActor
 public enum PopupPageLayout {
     /// Chevron button width (normalized baseline at 1.0 scale).
     public static let chevronWidth: CGFloat = 33.5
+    /// Main-bar text pill horizontal padding per side (matches `PopupBarActionItemView` default).
+    public static let defaultTextHorizontalPadding: CGFloat = 7.0
+    /// Max text width for `.icon`/`.title` pills (matches `ActionIconView`).
+    private static let maxTextPillContentWidth: CGFloat = 136.0
+    /// Max text width for `.both` pills (matches `PopupBarActionLabel`).
+    private static let maxBothTitleWidth: CGFloat = 120.0
 
-    /// Per-character width estimate at the popup's 15 pt regular label font.
-    private static let estimatedGlyphWidth: CGFloat = 9.0
-    /// CJK, emoji and other full-width characters are about one em wide at 15 pt.
-    private static let estimatedWideGlyphWidth: CGFloat = 15.0
+    private struct TextMeasureKey: Hashable {
+        let text: String
+        let fontSizeTenths: Int
+    }
+
+    private static var textWidthCache: [TextMeasureKey: CGFloat] = [:]
 
     /// Width of one action button. Inline-result actions size to their rendered typed preview (capped), so pages
     /// never overflow once previews land; before a result lands the button packs at icon width.
@@ -24,6 +33,7 @@ public enum PopupPageLayout {
         for action: any Action,
         inlineResult: InlineResultValue? = nil,
         scale: CGFloat = 1.0,
+        textHorizontalPadding: CGFloat = defaultTextHorizontalPadding,
         presenter: any ActionPresenting = ActionCustomizationManager.shared
     ) -> CGFloat {
         if action.chrome.isInlineResult, let inlineResult {
@@ -33,11 +43,12 @@ public enum PopupPageLayout {
         }
         let display = action.barDisplay(using: presenter)
         let icon = action.displayIcon(using: presenter)
+        let pillPadding = 2 * textHorizontalPadding * scale
         switch display {
         case .icon:
             if case .text(let text) = icon, !text.isEmpty, !ActionTextIconStyle.isCompactGlyph(text) {
-                let estimated = estimatedTextWidth(text, scale: scale) + 25.0 * scale
-                return max(PopupMetrics.actionButtonWidth * scale, min(144.0 * scale, estimated))
+                let measured = min(maxTextPillContentWidth * scale, measuredTextWidth(text, fontSize: 15.0 * scale))
+                return max(PopupMetrics.actionButtonWidth * scale, measured + pillPadding)
             }
             return PopupMetrics.actionButtonWidth * scale
         case .title:
@@ -50,25 +61,32 @@ public enum PopupPageLayout {
             if text.isEmpty || ActionTextIconStyle.isCompactGlyph(text) {
                 return PopupMetrics.actionButtonWidth * scale
             }
-            let estimated = estimatedTextWidth(text, scale: scale) + 25.0 * scale
-            return max(PopupMetrics.actionButtonWidth * scale, min(144.0 * scale, estimated))
+            let measured = min(maxTextPillContentWidth * scale, measuredTextWidth(text, fontSize: 15.0 * scale))
+            return max(PopupMetrics.actionButtonWidth * scale, measured + pillPadding)
         case .both:
             let title = action.displayTitle(using: presenter)
             if title.isEmpty {
                 return PopupMetrics.actionButtonWidth * scale
             }
             let iconAndPadding: CGFloat = (14.0 + 5.0 + 18.0) * scale
-            let estimated = iconAndPadding + estimatedTextWidth(title, scale: scale)
-            return max(PopupMetrics.actionButtonWidth * scale, min(164.0 * scale, estimated))
+            let measured = min(maxBothTitleWidth * scale, measuredTextWidth(title, fontSize: 14.0 * scale))
+            return max(PopupMetrics.actionButtonWidth * scale, iconAndPadding + measured)
         }
     }
 
-    /// Estimated intrinsic width of a one-line label at the popup font, before any max-width clamp.
-    private static func estimatedTextWidth(_ text: String, scale: CGFloat) -> CGFloat {
-        let width = text.reduce(CGFloat(0)) { sum, character in
-            sum + (ActionTextIconStyle.rendersFullWidth(character) ? estimatedWideGlyphWidth : estimatedGlyphWidth)
+    /// Measured intrinsic width of a one-line label using the system font matching `PopupBarActionLabel`.
+    private static func measuredTextWidth(_ text: String, fontSize: CGFloat) -> CGFloat {
+        let key = TextMeasureKey(text: text, fontSizeTenths: Int((fontSize * 10).rounded()))
+        if let cached = textWidthCache[key] {
+            return cached
         }
-        return width * scale
+        let font = NSFont.systemFont(ofSize: fontSize, weight: .regular)
+        let width = ceil((text as NSString).size(withAttributes: [.font: font]).width * 10) / 10
+        if textWidthCache.count > 512 {
+            textWidthCache.removeAll(keepingCapacity: true)
+        }
+        textWidthCache[key] = width
+        return width
     }
 
     /// Computes width-budgeted pages. Passing `inlineResults` sizes inline buttons at their rendered width.
@@ -81,6 +99,7 @@ public enum PopupPageLayout {
         maxBudget: CGFloat,
         maxItemsPerPage: Int = Int.max,
         scale: CGFloat = 1.0,
+        textHorizontalPadding: CGFloat = defaultTextHorizontalPadding,
         presenter: any ActionPresenting = ActionCustomizationManager.shared
     ) -> [[any Action]] {
         guard !actions.isEmpty else { return [[]] }
@@ -96,7 +115,13 @@ public enum PopupPageLayout {
 
         let effectiveChevron = chevronWidth * scale
         let totalActionsWidth = actions.reduce(CGFloat(0)) { sum, action in
-            sum + estimatedItemWidth(for: action, inlineResult: inlineResults[action.id], scale: scale, presenter: presenter)
+            sum + estimatedItemWidth(
+                for: action,
+                inlineResult: inlineResults[action.id],
+                scale: scale,
+                textHorizontalPadding: textHorizontalPadding,
+                presenter: presenter
+            )
         }
 
         // Everything fits on one page: no pagination chevrons needed.
@@ -109,7 +134,13 @@ public enum PopupPageLayout {
         var currentActionsWidth: CGFloat = 0
 
         for (index, action) in actions.enumerated() {
-            let itemWidth = estimatedItemWidth(for: action, inlineResult: inlineResults[action.id], scale: scale, presenter: presenter)
+            let itemWidth = estimatedItemWidth(
+                for: action,
+                inlineResult: inlineResults[action.id],
+                scale: scale,
+                textHorizontalPadding: textHorizontalPadding,
+                presenter: presenter
+            )
             let isFirstInPage = currentPage.isEmpty
             let hasLeft = !pages.isEmpty
             let remainingAfterThis = actions.count - 1 - index
@@ -153,10 +184,17 @@ public enum PopupPageLayout {
         leadingWidth: CGFloat = 0,
         trailingWidth: CGFloat = 0,
         scale: CGFloat = 1.0,
+        textHorizontalPadding: CGFloat = defaultTextHorizontalPadding,
         presenter: any ActionPresenting = ActionCustomizationManager.shared
     ) -> CGFloat {
         let actionsWidth = actions.reduce(CGFloat(0)) { sum, action in
-            sum + estimatedItemWidth(for: action, inlineResult: inlineResults[action.id], scale: scale, presenter: presenter)
+            sum + estimatedItemWidth(
+                for: action,
+                inlineResult: inlineResults[action.id],
+                scale: scale,
+                textHorizontalPadding: textHorizontalPadding,
+                presenter: presenter
+            )
         }
         let chevronsWidth = (hasLeftChevron ? chevronWidth * scale : 0) + (hasRightChevron ? chevronWidth * scale : 0)
         return leadingWidth + trailingWidth + actionsWidth + chevronsWidth

@@ -267,8 +267,11 @@ public final class SubBarPanelController {
         return abs(actionIndex - parentIndex) <= 1
     }
 
-    /// Start a 150ms dwell timer before opening a transient sub-bar on hover.
-    public func startDwell(action: @escaping @MainActor () -> Void) {
+    /// Start a dwell timer before opening a transient sub-bar on hover.
+    public func startDwell(
+        delayNanoseconds: UInt64 = 150_000_000,
+        action: @escaping @MainActor () -> Void
+    ) {
         dwellTask?.cancel()
         dwellTask = nil
         cancelGrace()
@@ -281,7 +284,7 @@ public final class SubBarPanelController {
         }
 
         dwellTask = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            try? await Task.sleep(nanoseconds: delayNanoseconds)
             guard !Task.isCancelled else { return }
             self.dwellTask = nil
             action()
@@ -666,14 +669,16 @@ struct SubBarContentView: View {
         guard !pages.isEmpty else { return }
         let clamped = max(0, min(targetPage, pages.count - 1))
         guard clamped != currentPage else { return }
-        let target: WidthTarget = GroupSubActionBarView.expectedCardWidth(
+        let expectedWidth = GroupSubActionBarView.expectedCardWidth(
             pages: pages,
             pageIndex: clamped,
             inlineResults: modeStore.inlineResults,
             scale: scale,
             presenter: presenter
-        ).map { .card($0) } ?? .measured
-        pageDirection = explicitDirection ?? (clamped > currentPage ? 1 : -1)
+        )
+        let target: WidthTarget = expectedWidth.map { .card($0) } ?? .measured
+        let resolvedDir = explicitDirection ?? (clamped > currentPage ? 1 : -1)
+        pageDirection = resolvedDir
         if morph === FloatingBarMorph.detached {
             onPaginationAnchor?(anchor)
         }
@@ -736,6 +741,7 @@ struct SubBarContentView: View {
     }
 
     private func updateHoveredTarget(for location: CGPoint?) {
+        guard !morph.isAwaitingCommit else { return }
         let target = location.flatMap { point in
             hoverFrames.first(where: { $0.value.contains(point) })?.key
         }

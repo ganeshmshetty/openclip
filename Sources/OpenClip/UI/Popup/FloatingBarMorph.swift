@@ -153,6 +153,8 @@ public final class FloatingBarMorph: ObservableObject {
     public private(set) var anchor: FloatingPanelHorizontalAnchor
     @Published public private(set) var activeLayout: FloatingBarMorphLayout?
     public var isMorphing: Bool { activeLayout != nil }
+    /// True during the one-turn gap between pre-expansion and committing the incoming page content.
+    public var isAwaitingCommit: Bool { commitHandle != nil }
 
     private struct CursorPin: Equatable, Sendable {
         let screenX: CGFloat
@@ -626,7 +628,7 @@ public final class FloatingBarMorph: ObservableObject {
 
         result.size.width = targetWidth
 
-        guard currentFrame.width > 0, anchor != .none, targetWidth != currentFrame.width else {
+        guard currentFrame.width > 0, anchor != .none, abs(targetWidth - currentFrame.width) > 0.5 else {
             return result
         }
 
@@ -700,9 +702,7 @@ public final class FloatingBarMorph: ObservableObject {
             candidateWidth,
             screenFrame: screenFrame,
             padding: screenPadding
-        ))
-
-        clearMorphState()
+        )).rounded(.up)
 
         if currentFrame.width > 0, abs(currentFrame.width - settledWidth) > 0.5 {
             let proposed = NSRect(
@@ -712,15 +712,17 @@ public final class FloatingBarMorph: ObservableObject {
                 height: currentFrame.height
             )
             isSettling = true
-            let constrained = constrainFrameInternal(
+            var constrained = constrainFrameInternal(
                 proposed,
                 currentFrame: currentFrame,
                 screenFrame: screenFrame,
                 enforceActiveLayout: false
             )
-            isSettling = false
+            constrained.origin.x = constrained.origin.x.rounded()
             applyFrameInternally(constrained, display: true, using: host)
+            isSettling = false
         }
+        clearMorphState()
 
         host.onDidSettle()
     }

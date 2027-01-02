@@ -143,6 +143,7 @@ public struct PopupViewConfiguration {
     public var screenWidth: CGFloat
     public var initialAICardAboveBar: Bool
     public var hoverState: PopupHoverState
+    public var viewLifetime: PopupViewLifetime
     public var presenter: any ActionPresenting
     public var isStatic: Bool
     public var modeStore: PopupModeStore
@@ -161,6 +162,7 @@ public struct PopupViewConfiguration {
         screenWidth: CGFloat = NSScreen.main?.visibleFrame.width ?? 1440.0,
         initialAICardAboveBar: Bool = false,
         hoverState: PopupHoverState = .shared,
+        viewLifetime: PopupViewLifetime = PopupViewLifetime(),
         presenter: any ActionPresenting = ActionCustomizationManager.shared,
         isStatic: Bool = false,
         modeStore: PopupModeStore = PopupModeStore(),
@@ -178,6 +180,7 @@ public struct PopupViewConfiguration {
         self.screenWidth = screenWidth
         self.initialAICardAboveBar = initialAICardAboveBar
         self.hoverState = hoverState
+        self.viewLifetime = viewLifetime
         self.presenter = presenter
         self.isStatic = isStatic
         self.modeStore = modeStore
@@ -340,6 +343,7 @@ public struct PopupView: View {
     /// Deliberately not `@ObservedObject`: `location` publishes on every mouse move. Subscribing only to
     /// `hoverState.$location` keeps `hoveredTarget` changing only when the hit-test result changes.
     private let hoverState: PopupHoverState
+    private let viewLifetime: PopupViewLifetime
     /// Resolves customized action titles and icons; composition-injected.
     private let presenter: any ActionPresenting
     /// Mode this bar observes; the static preview passes a throwaway store.
@@ -434,6 +438,7 @@ public struct PopupView: View {
         self.isStatic = configuration.isStatic
         self.screenWidth = configuration.screenWidth
         self.hoverState = configuration.hoverState
+        self.viewLifetime = configuration.viewLifetime
         self.presenter = configuration.presenter
         self.sessionID = configuration.sessionID
         self.registerStreamingTask = contentCallbacks.registerStreamingTask
@@ -457,6 +462,7 @@ public struct PopupView: View {
         screenWidth: CGFloat = NSScreen.main?.visibleFrame.width ?? 1440.0,
         initialAICardAboveBar: Bool = false,
         hoverState: PopupHoverState = .shared,
+        viewLifetime: PopupViewLifetime = PopupViewLifetime(),
         presenter: any ActionPresenting = ActionCustomizationManager.shared,
         isStatic: Bool = false,
         modeStore: PopupModeStore = PopupModeStore(),
@@ -744,7 +750,8 @@ public struct PopupView: View {
         guard clamped != currentPage else { return }
         let resolvedAnchor = anchor ?? (morph.anchor == .none ? .center : morph.anchor)
         let target: WidthTarget = expectedCardWidth(forPage: clamped).map { .card($0) } ?? .measured
-        pageDirection = explicitDirection ?? (clamped > currentPage ? 1 : -1)
+        let resolvedDir = explicitDirection ?? (clamped > currentPage ? 1 : -1)
+        pageDirection = resolvedDir
         if morph === FloatingBarMorph.detached {
             onPaginationAnchor?(resolvedAnchor)
         }
@@ -818,6 +825,7 @@ public struct PopupView: View {
             )
             .onPreferenceChange(PopupHoverFramePreferenceKey.self) { frames in
                 MainActor.assumeIsolated {
+                    guard viewLifetime.isActive else { return }
                     hoverFrames = frames
                     updateHoveredTarget(for: hoverState.location)
                     publishNavigationContext(visiblePage: syncedNavigationPage)
@@ -828,6 +836,7 @@ public struct PopupView: View {
             }
             .onPreferenceChange(PopupContentSizePreferenceKey.self) { size in
                 MainActor.assumeIsolated {
+                    guard viewLifetime.isActive else { return }
                     guard size.width > 0, size.height > 0 else { return }
                     onContentSizeChange?(size)
                     if modeStore.keyboardNavigation.isActive {
@@ -836,6 +845,7 @@ public struct PopupView: View {
                 }
             }
             .onAppear {
+                guard viewLifetime.isActive else { return }
                 let targetPage = syncedNavigationPage
                 if targetPage != currentPage {
                     currentPage = targetPage
@@ -844,7 +854,20 @@ public struct PopupView: View {
                 syncKeyboardHighlight()
             }
             .onReceive(hoverState.$location) { location in
+                guard viewLifetime.isActive else { return }
                 updateHoveredTarget(for: location)
+            }
+            .onReceive(morph.$activeLayout) { layout in
+                // Re-arm sub-bar dwell when a morph settles with the pointer already resting on a group.
+                guard viewLifetime.isActive, !isStatic, morph.activeLayout != nil, layout == nil,
+                      modeStore.mode == .actions, !modeStore.isSubBarActive else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        guard viewLifetime.isActive, !morph.isMorphing,
+                              modeStore.mode == .actions, !modeStore.isSubBarActive else { return }
+                        scheduleSubBarDwellIfHoveringGroup()
+                    }
+                }
             }
             .onChange(of: modeStore.keyboardNavigation) { _, nav in
                 guard !isStatic else { return }
@@ -1482,7 +1505,8 @@ public struct PopupView: View {
     }
 
     private func updateHoveredTarget(for location: CGPoint?) {
-        guard !isStatic else { return }
+        guard !isStatic, viewLifetime.isActive else { return }
+        guard !morph.isAwaitingCommit else { return }
         let target = location.flatMap { point in
             hoverFrames.first(where: { $0.value.contains(point) })?.key
         }
@@ -1493,14 +1517,15 @@ public struct PopupView: View {
                 return
             }
             onPointerSelectedTarget?(target, currentPage)
-            setHoveredTarget(target)
+            setHoveredTarget(target, location: location)
             return
         }
-        setHoveredTarget(target)
+        setHoveredTarget(target, location: location)
     }
 
     /// Target transitions own dwell timing; repeated or stale exits must not restart or cancel another target's timer.
-    private func setHoveredTarget(_ target: PopupHoverTarget?) {
+    private func setHoveredTarget(_ target: PopupHoverTarget?, location: CGPoint? = nil) {
+        guard viewLifetime.isActive else { return }
         guard target != hoveredTarget else { return }
         let oldTarget = hoveredTarget
         hoveredTarget = target
@@ -1509,7 +1534,7 @@ public struct PopupView: View {
         if case .action(let index) = target, index < visibleBarActions.count {
             let action = visibleBarActions[index]
             let isGroup = action.gesturePolicy.singleClick == .openSubActions || action.chrome.launchesAI
-            if isGroup {
+            if isGroup, !morph.isMorphing {
                 let frame = hoverFrames[.action(index)] ?? .zero
                 let slotIndex = barSlotIndex(for: .action(index)) ?? index
                 onRequestSubBarDwell?(action, slotIndex, frame)
@@ -1519,6 +1544,16 @@ public struct PopupView: View {
         } else if case .action = oldTarget {
             onCancelSubBarDwell?()
         }
+    }
+
+    private func scheduleSubBarDwellIfHoveringGroup() {
+        guard case .action(let index) = hoveredTarget,
+              index < visibleBarActions.count else { return }
+        let action = visibleBarActions[index]
+        let isGroup = action.gesturePolicy.singleClick == .openSubActions || action.chrome.launchesAI
+        guard isGroup, let frame = hoverFrames[.action(index)] else { return }
+        let slotIndex = barSlotIndex(for: .action(index)) ?? index
+        onRequestSubBarDwell?(action, slotIndex, frame)
     }
 
     /// Left-to-right visual slot index across all main-bar controls (actions, pagination chevrons, and the search button).
@@ -1595,9 +1630,9 @@ public struct PopupView: View {
             hoverLocation: hoverState.location
         ) { target, hovering in
             if hovering {
-                setHoveredTarget(target)
+                setHoveredTarget(target, location: hoverState.location)
             } else if hoveredTarget == target {
-                setHoveredTarget(nil)
+                setHoveredTarget(nil, location: hoverState.location)
             }
         }
     }

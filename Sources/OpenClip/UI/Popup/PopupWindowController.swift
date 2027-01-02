@@ -219,6 +219,8 @@ public class PopupWindowController {
 
     /// Session token for AI streaming, bumped by hide() and show(for:). Chunks from an abandoned stream are dropped on mismatch.
     public private(set) var aiSessionID = UUID()
+    /// Deactivated synchronously on `show()` replacement or `hide()` so superseded `PopupView` instances stop firing callbacks.
+    private var activeViewLifetime: PopupViewLifetime?
 
     /// Live AI stream for the session, cancelled directly by hide() rather than via SwiftUI teardown, which can race AppKit's hide().
     var activeStreamingTask: Task<Void, Never>?
@@ -247,6 +249,8 @@ public class PopupWindowController {
     /// True while a detached interactive surface is open (`ActionResult.suspendsScrollDismissal`). Cleared when the session ends.
     var isScrollDismissalSuspended = false
     private var distanceDismissGraceUntil: TimeInterval?
+    /// Delays sub-bar auto-open right after a main-bar swipe so it doesn't appear while the bar settles.
+    var suppressSubBarDwellUntil: TimeInterval = 0
 
     public init(resultHandler: ActionResultHandler = DefaultActionResultHandler(),
                  pasteProbe: PasteAvailabilityProbing = PasteAvailabilityProbe(),
@@ -459,6 +463,7 @@ public class PopupWindowController {
         modeStore.pageStepRequest = nil
         modeStore.completionToggleRequest = nil
         resetPaginationGesture()
+        suppressSubBarDwellUntil = 0
         var combinedActions = activeActions
         for item in searchCatalog where !combinedActions.contains(where: { $0.id == item.id }) {
             combinedActions.append(item)
@@ -478,6 +483,12 @@ public class PopupWindowController {
             }
         }
 
+        activeViewLifetime?.isActive = false
+        let viewLifetime = PopupViewLifetime()
+        activeViewLifetime = viewLifetime
+        let isCurrentView: @MainActor () -> Bool = { [weak viewLifetime] in
+            viewLifetime?.isActive == true
+        }
         let rootView = PopupView(
             configuration: PopupViewConfiguration(
                 settingsStore: settingsStore,
@@ -487,6 +498,7 @@ public class PopupWindowController {
                 searchCatalog: searchCatalog,
                 screenWidth: screenBounds.width,
                 initialAICardAboveBar: cardAbove,
+                viewLifetime: viewLifetime,
                 isStatic: false,
                 modeStore: modeStore,
                 morph: widthMorph,
@@ -520,21 +532,45 @@ public class PopupWindowController {
                 ),
                 contentCallbacks: .init(
                     onContentSizeChange: { [weak self] size in
+                        guard isCurrentView() else { return }
                         self?.resizePanel(to: size)
                         self?.keepPanelOnScreen()
                         self?.updateToastPlacement()
                     },
-                    onEnterSearch: { [weak self] frame in self?.enterSearch(buttonLocalFrame: frame) },
-                    onExitSearch: { [weak self] in self?.exitSearch() },
+                    onEnterSearch: { [weak self] frame in
+                        guard isCurrentView() else { return }
+                        self?.enterSearch(buttonLocalFrame: frame)
+                    },
+                    onExitSearch: { [weak self] in
+                        guard isCurrentView() else { return }
+                        self?.exitSearch()
+                    },
                     onEnteredScopedSearch: { [weak self] action, frame in
+                        guard isCurrentView() else { return }
                         self?.enterScopedSearch(for: action, buttonLocalFrame: frame)
                     },
-                    onExitContent: { [weak self] in self?.exitContent() },
-                    onDismissContent: { [weak self] in self?.hide() },
-                    onCardDrag: { [weak self] phase in self?.handleCardDrag(phase) },
-                    onResize: { [weak self] edge, phase in self?.handleResize(edge, phase: phase) },
-                    onPinCard: { [weak self] in self?.pinCard() },
+                    onExitContent: { [weak self] in
+                        guard isCurrentView() else { return }
+                        self?.exitContent()
+                    },
+                    onDismissContent: { [weak self] in
+                        guard isCurrentView() else { return }
+                        self?.hide()
+                    },
+                    onCardDrag: { [weak self] phase in
+                        guard isCurrentView() else { return }
+                        self?.handleCardDrag(phase)
+                    },
+                    onResize: { [weak self] edge, phase in
+                        guard isCurrentView() else { return }
+                        self?.handleResize(edge, phase: phase)
+                    },
+                    onPinCard: { [weak self] in
+                        guard isCurrentView() else { return }
+                        self?.pinCard()
+                    },
                     onCardEffect: { [weak self] result in
+                        guard isCurrentView() else { return }
                         self?.performCardEffect(result)
                     },
                     onAIStateChange: { [weak self] active, _ in
@@ -547,41 +583,53 @@ public class PopupWindowController {
                         self?.activeStreamingTask = task
                     },
                     onFollowUp: { [weak self] instruction in
+                        guard isCurrentView() else { return }
                         self?.runFollowUp(instruction)
                     },
                     onCancelFollowUp: { [weak self] in
+                        guard isCurrentView() else { return }
                         self?.cancelFollowUp()
                     },
                     onStepVersion: { [weak self] delta in
+                        guard isCurrentView() else { return }
                         self?.stepVersion(delta)
                     }
                 ),
                 interactionCallbacks: .init(
                     onRequestSubBarToggle: { [weak self] action, index, frame in
+                        guard isCurrentView() else { return }
                         self?.handleSubBarToggle(for: action, index: index, frame: frame)
                     },
                     onRequestSubBarDwell: { [weak self] action, index, frame in
+                        guard isCurrentView() else { return }
                         self?.handleSubBarDwell(for: action, index: index, frame: frame)
                     },
                     onCancelSubBarDwell: { [weak self] in
+                        guard isCurrentView() else { return }
                         self?.handleCancelSubBarDwell()
                     },
                     onHoveredActionChanged: { [weak self] action, targetID, slotIndex in
+                        guard isCurrentView() else { return }
                         self?.updateHoveredAction(action, targetID: targetID, slotIndex: slotIndex)
                     },
                     onBarNavigationContextChanged: { [weak self] layout, frames, visiblePage in
+                        guard isCurrentView() else { return }
                         self?.updateBarNavigationContext(layout: layout, frames: frames, visiblePage: visiblePage)
                     },
                     onPointerSelectedTarget: { [weak self] target, currentPage in
+                        guard isCurrentView() else { return }
                         self?.syncKeyboardSelectionFromPointer(target: target, currentPage: currentPage)
                     },
                     onPaginationAnchor: { [weak self] anchor in
+                        guard isCurrentView() else { return }
                         self?.panel?.horizontalAnchor = anchor
                     },
                     onShowTooltip: { [weak self] text, localFrame, theme, isDark in
+                        guard isCurrentView() else { return }
                         self?.presentTooltip(text: text, localFrame: localFrame, effectiveTheme: theme, isDark: isDark)
                     },
                     onHideTooltip: { [weak self] in
+                        guard isCurrentView() else { return }
                         self?.tooltipController.hide()
                     }
                 )
@@ -1330,6 +1378,8 @@ public class PopupWindowController {
     }
 
     public func hide(reason: String = #function, callerLine: Int = #line) {
+        activeViewLifetime?.isActive = false
+        activeViewLifetime = nil
         _ = spaceRecovery.beginPresentation()
         spaceRecoveryCheckTask?.cancel()
         spaceRecoveryCheckTask = nil
@@ -1371,6 +1421,7 @@ public class PopupWindowController {
         resetPaginationGesture()
         isScrollDismissalSuspended = false
         distanceDismissGraceUntil = nil
+        suppressSubBarDwellUntil = 0
         isRightClickInProgress = false
         modeStore.isProcessingAI = false
         modeStore.mode = .actions
@@ -1594,6 +1645,9 @@ public class PopupWindowController {
             }
             accumulatedScrollDelta = 0
             if let step {
+                if target == .mainBar {
+                    dismissSubBarForMainBarSwipe()
+                }
                 modeStore.requestPageStep(step, on: target)
             }
             return true
@@ -1632,6 +1686,18 @@ public class PopupWindowController {
     private func resetPaginationGesture() {
         pageSwipeRecognizer.reset()
         activePaginationClaim = nil
+    }
+
+    private func dismissSubBarForMainBarSwipe() {
+        clearPendingGroupAim()
+        subBarController.cancelDwell(startGrace: false)
+        subBarController.cancelGrace()
+        if subBarController.isShowing || modeStore.isSubBarActive {
+            subBarController.hide()
+            modeStore.isSubBarActive = false
+            modeStore.activeSubGroupID = nil
+        }
+        suppressSubBarDwellUntil = ProcessInfo.processInfo.systemUptime + PopupMetrics.postSwipeSubBarDwellCooldown
     }
 
     /// Test seam for routing scroll/swipe events to a bar surface without ordering real panels.
@@ -1802,6 +1868,9 @@ public class PopupWindowController {
                let step = PopupPageSwipeRecognizer.swipeStep(deltaX: event.deltaX, deltaY: event.deltaY),
                let surface = pagedBarSurface(for: event, at: pointerLocation, isLocal: true) {
                 accumulatedScrollDelta = 0
+                if surface == .mainBar {
+                    dismissSubBarForMainBarSwipe()
+                }
                 modeStore.requestPageStep(step, on: surface)
                 return true
             }
