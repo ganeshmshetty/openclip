@@ -100,10 +100,10 @@ struct PopupThemeSelector: View {
     }
 
     private static let scaleOptions: [(level: Int, label: String)] = [
-        (1, "S"),
-        (2, "M"),
-        (3, "L"),
-        (4, "XL")
+        (1, "Compact"),
+        (2, "Default"),
+        (3, "Large"),
+        (4, "Larger")
     ]
 
     var body: some View {
@@ -140,11 +140,10 @@ struct PopupThemeSelector: View {
                 SettingsRow(
                     title: "Horizontal Position"
                 ) {
-                    iconPicker(
+                    menuPicker(
                         selection: $popupAlignment,
                         options: alignmentOptions,
-                        label: "Horizontal Position",
-                        width: 170
+                        label: "Horizontal Position"
                     )
                 }
 
@@ -153,11 +152,10 @@ struct PopupThemeSelector: View {
                 SettingsRow(
                     title: "Vertical Position"
                 ) {
-                    segmentedPicker(
+                    menuPicker(
                         selection: $popupVerticalPosition,
                         options: verticalPositionOptions,
-                        label: "Vertical Position",
-                        width: 170
+                        label: "Vertical Position"
                     )
                 }
 
@@ -174,12 +172,12 @@ struct PopupThemeSelector: View {
                         )
                     ) {
                         ForEach(Self.scaleOptions, id: \.level) { option in
-                            Text(option.label).tag(option.level)
+                            Text(LocalizedStringKey(option.label)).tag(option.level)
                         }
                     }
                     .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 170, height: 24, alignment: .trailing)
+                    .pickerStyle(.menu)
+                    .fixedSize()
                     .accessibilityLabel("Popup Scale")
                 }
 
@@ -228,15 +226,14 @@ struct PopupThemeSelector: View {
                     title: "Suggestion Position",
                     info: "Where the suggestions bar sits relative to the main bar. Auto follows the popup's horizontal alignment."
                 ) {
-                    segmentedPicker(
+                    menuPicker(
                         selection: $contextualPillPosition,
                         options: [
                             AppearanceOption(label: "Auto", value: ContextualPillPosition.auto.rawValue),
                             AppearanceOption(label: "Left", value: ContextualPillPosition.left.rawValue),
                             AppearanceOption(label: "Right", value: ContextualPillPosition.right.rawValue),
                         ],
-                        label: "Suggestion Position",
-                        width: 170
+                        label: "Suggestion Position"
                     )
                     .disabled(!contextualActionsEnabled)
                 }
@@ -260,6 +257,22 @@ struct PopupThemeSelector: View {
             }
             .padding(.top, 2)
         }
+    }
+
+    private func menuPicker(
+        selection: Binding<String>,
+        options: [AppearanceOption],
+        label: LocalizedStringKey
+    ) -> some View {
+        Picker("", selection: selection) {
+            ForEach(options) { option in
+                Text(LocalizedStringKey(option.label)).tag(option.value)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .fixedSize()
+        .accessibilityLabel(label)
     }
 
     private func segmentedPicker(
@@ -302,7 +315,7 @@ struct PopupThemeSelector: View {
     }
 
     /// A settings row for the appearance controls: the shared label style (icon tile + title) with
-    /// an info button beside it, and the segmented control on the trailing edge. Mirrors
+    /// an info button beside it, and the control on the trailing edge. Mirrors
     /// `SettingsRow`'s spacing and padding so the section keeps the app's row rhythm.
     private func appearanceControlRow<Control: View>(
         title: LocalizedStringKey,
