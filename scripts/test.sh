@@ -49,6 +49,7 @@ CORE_TEST_FLAGS=(
     -only-testing:OpenClipTests/ExtensionTrustStateTests
     -only-testing:OpenClipTests/ExtensionPackageHashResolverTests
     -only-testing:OpenClipTests/ExtensionUpdatePlannerTests
+    -only-testing:OpenClipTests/LastActionResultTests
 )
 
 run_xcodebuild() {

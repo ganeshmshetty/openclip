@@ -255,6 +255,7 @@ extension PopupWindowController {
                         modeStore.canPaste = await pasteProbe.canPaste(in: delivery?.application, policy: delivery?.policy ?? .default) ?? false
                     }
                     showResultCard(text: content.text, isError: false, title: delivery?.actionTitle ?? "Action", icon: delivery?.actionIcon, session: aiSessionID, canFollowUp: false, presentation: content.presentation ?? delivery?.presentation)
+                    LastActionResultStore.shared.record(from: resolved.result)
                     ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
                     return
                 }
@@ -281,6 +282,7 @@ extension PopupWindowController {
                         canFollowUp: false,
                         color: color
                     )
+                    LastActionResultStore.shared.record(from: resolved.result)
                     ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
                     return
                 }
@@ -290,6 +292,7 @@ extension PopupWindowController {
                                                isSelectionCurrent: { [weak self] selection in
                     self?.selectionIsCurrent(selection) == true
                 })
+                LastActionResultStore.shared.record(from: resolved.result)
                 ActionSoundPolicy.play(owner: completionActionID, result: resolved.result, isFinalStep: isFinalStep)
                 let toastToShow: StatusFeedback? = {
                     if let toast = resolved.toast {
@@ -607,6 +610,7 @@ extension PopupWindowController {
                         }
                         show(for: selection, pasteAvailable: canPaste)
                         showResultCard(text: content.text, isError: false, title: effectiveDelivery.actionTitle ?? "Action", icon: effectiveDelivery.actionIcon, session: aiSessionID, canFollowUp: false, presentation: content.presentation ?? effectiveDelivery.presentation)
+                        LastActionResultStore.shared.record(from: resolved.result)
                     }
                     ActionSoundPolicy.play(owner: completionActionID, isFinalStep: isFinalStep)
                     return
@@ -630,6 +634,7 @@ extension PopupWindowController {
                     return
                 }
                 try await resultHandler.handle(resolved.result, in: panel?.contentView, targetApp: effectiveDelivery.application)
+                LastActionResultStore.shared.record(from: resolved.result)
                 ActionSoundPolicy.play(owner: completionActionID, result: resolved.result, isFinalStep: isFinalStep)
                 let toastToShow: StatusFeedback? = {
                     if let toast = resolved.toast {

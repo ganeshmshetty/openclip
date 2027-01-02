@@ -8,6 +8,7 @@ enum GeneralSearchTarget {
     static let showCommandPalette = "general.showCommandPalette"
     static let captureText = "general.captureText"
     static let captureTextAutoCopy = "general.captureTextAutoCopy"
+    static let pasteLastResult = "general.pasteLastResult"
     static let saveLocation = "general.saveLocation"
     static let browser = "general.browser"
     static let playActionSound = "general.playActionSound"
@@ -17,7 +18,7 @@ enum GeneralSearchTarget {
     static let screenRecordingAccess = "general.screenRecordingAccess"
     static let all = [
         appearAutomatically, holdMouseToTrigger, doubleTapModifier, commandPalette, captureText,
-        captureTextAutoCopy, saveLocation, browser, playActionSound, showMenuBarIcon, showCommandPalette, startAtLogin, accessibilityAccess, screenRecordingAccess
+        captureTextAutoCopy, pasteLastResult, saveLocation, browser, playActionSound, showMenuBarIcon, showCommandPalette, startAtLogin, accessibilityAccess, screenRecordingAccess
     ]
 }
 

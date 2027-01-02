@@ -12,6 +12,7 @@ import OpenSelection
 extension KeyboardShortcuts.Name {
     public static let togglePopup = Self("togglePopup", initial: .init(.c, modifiers: [.command, .option]))
     public static let captureText = Self("captureText", initial: .init(.o, modifiers: [.command, .option]))
+    public static let pasteLastResult = Self("pasteLastResult")
     static let cancelCaptureText = Self("cancelCaptureText", initial: .init(.escape))
 
     static func actionHotkey(_ actionID: String) -> Self {
@@ -61,6 +62,11 @@ public final class HotkeyManager {
         }
     }
     internal private(set) var togglePopupTask: Task<Void, Never>?
+    internal private(set) var pasteLastResultTask: Task<Void, Never>?
+    private var pasteLastResultRequestID: UUID?
+    internal var lastResultStore: LastActionResultStore = .shared
+    internal var actionResultHandler: any ActionResultHandler = DefaultActionResultHandler()
+    internal var toastPresenter: (@MainActor (StatusFeedback, CGPoint) -> Void)?
 
     internal func resetDocumentURLProviders() {
         documentURLProvider = { app in
@@ -118,6 +124,9 @@ public final class HotkeyManager {
         KeyboardShortcuts.onKeyDown(for: .captureText) { [weak self] in
             MainActor.assumeIsolated { self?.captureTextController?.toggleCapture() }
         }
+        KeyboardShortcuts.onKeyUp(for: .pasteLastResult) { [weak self] in
+            MainActor.assumeIsolated { self?.handlePasteLastResult() }
+        }
         KeyboardShortcuts.onKeyDown(for: .cancelCaptureText) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.captureTextController?.isCapturing == true else { return }
@@ -131,6 +140,93 @@ public final class HotkeyManager {
                 self?.registerActionHotkeys(actions)
             }
             .store(in: &cancellables)
+    }
+
+    public func handlePasteLastResult(
+        frontmostApp: NSRunningApplication? = NSWorkspace.shared.frontmostApplication,
+        settingsStore: SettingsStore = DefaultSettingsStore.shared
+    ) {
+        guard KeyboardShortcuts.isEnabled else { return }
+        guard settingsStore.get(.pauseUntilTimestamp) <= Date().timeIntervalSince1970 else { return }
+        if let popupController, popupController.isVisible {
+            selectionMonitor?.cancelPendingSelection()
+            popupController.hide()
+        }
+        let mousePoint = NSEvent.mouseLocation
+        guard let lastResult = lastResultStore.current else {
+            presentPasteLastResultToast(
+                StatusFeedback(
+                    message: String(localized: "No recent result to paste"),
+                    style: .info,
+                    symbolName: "doc.on.clipboard"
+                ),
+                at: mousePoint
+            )
+            return
+        }
+        let initialFrontPID = frontmostApp?.processIdentifier
+        let requestID = UUID()
+        pasteLastResultTask?.cancel()
+        pasteLastResultRequestID = requestID
+        pasteLastResultTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.pasteLastResultRequestID == requestID {
+                    self.pasteLastResultTask = nil
+                    self.pasteLastResultRequestID = nil
+                }
+            }
+            let focused = await self.focusedAppProvider()
+            guard !Task.isCancelled,
+                  KeyboardShortcuts.isEnabled,
+                  self.frontmostPIDProvider() == initialFrontPID else { return }
+            guard let targetApp = ApplicationFocus.preferredActiveApplication(frontmost: frontmostApp, focused: focused),
+                  Self.triggerAllowed(frontmost: targetApp, settingsStore: settingsStore) else { return }
+            let target = TargetApp(targetApp)
+            var policy = RuleEngine.shared.resolvePolicies(for: target)
+            if WebsitePolicyGate.mayCheckDisabledWebsite(bundleID: target.bundleID, policy: policy) {
+                let url = await self.documentURLProvider(targetApp)
+                guard !Task.isCancelled,
+                      KeyboardShortcuts.isEnabled,
+                      self.frontmostPIDProvider() == initialFrontPID,
+                      Self.triggerAllowed(frontmost: targetApp, settingsStore: settingsStore) else { return }
+                if targetApp.processIdentifier != initialFrontPID {
+                    guard (await self.focusedAppProvider())?.processIdentifier == targetApp.processIdentifier else { return }
+                }
+                policy = RuleEngine.shared.resolvePolicies(for: target)
+                guard !policy.disabled,
+                      !WebsitePolicyGate.isDisabled(url: url, policy: policy) else { return }
+            }
+            let actionResult = policy.denyPaste ? lastResult.copyActionResult : lastResult.pasteActionResult
+            do {
+                try await self.actionResultHandler.handle(actionResult, in: nil, targetApp: targetApp)
+                if policy.denyPaste {
+                    self.presentPasteLastResultToast(
+                        StatusFeedback(
+                            message: String(localized: "Copied"),
+                            style: .success,
+                            symbolName: "checkmark",
+                            isCopyable: false
+                        ),
+                        at: mousePoint
+                    )
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                Log.selection.error("Paste Last Result failed (\(String(describing: type(of: error)), privacy: .public)): \(error.localizedDescription)")
+                self.presentPasteLastResultToast(StatusFeedback(error: error), at: mousePoint)
+            }
+        }
+    }
+
+    private func presentPasteLastResultToast(_ feedback: StatusFeedback, at point: CGPoint) {
+        if let toastPresenter {
+            toastPresenter(feedback, point)
+        } else {
+            popupController?.showToast(feedback, at: point)
+        }
     }
 
     func enableCaptureCancellation() { KeyboardShortcuts.enable(.cancelCaptureText) }
