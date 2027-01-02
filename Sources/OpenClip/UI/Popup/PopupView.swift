@@ -676,6 +676,7 @@ public struct PopupView: View {
                 inlineResults: modeStore.inlineResults,
                 leadingWidth: leadingWidth,
                 trailingWidth: trailingWidth,
+                trailingDividerWidth: trailingControlsDividerWidth,
                 // The contextual island has its own width and does not consume main-bar slots.
                 maxBudget: maxBarBudget,
                 maxItemsPerPage: max(2, min(24, pageSize)),
@@ -720,12 +721,11 @@ public struct PopupView: View {
             hasRightChevron: pageIndex < snapshot.pages.count - 1,
             leadingWidth: showsInlineCompletionChevron ? chevronWidth : 0,
             trailingWidth: showSearchAllActions ? buttonWidth : 0,
+            trailingDividerWidth: trailingControlsDividerWidth,
             scale: scale,
             presenter: presenter
         )
-        let hasStandardActions = !snapshot.pages[pageIndex].isEmpty
-        let hasTrailingControls = pageIndex > 0 || pageIndex < snapshot.pages.count - 1 || showSearchAllActions
-        var totalContentWidth = standardWidth + (hasStandardActions && hasTrailingControls ? trailingControlsDividerWidth : 0)
+        var totalContentWidth = standardWidth
         let contextual = pageIndex == 0 ? snapshot.pageZeroContextualIslandActions : []
         if !contextual.isEmpty {
             let contextualWidth = PopupPageLayout.measuredBarWidth(
@@ -1213,14 +1213,14 @@ public struct PopupView: View {
     }
 
     private var trailingControlsDividerWidth: CGFloat {
-        1 + 6 * scale
+        PopupPageLayout.trailingControlsDividerWidth(scale: scale)
     }
 
     private var trailingControlsDivider: some View {
         Capsule()
             .fill(effectiveColorScheme == .dark ? Color.white.opacity(0.18) : Color.black.opacity(0.14))
-            .frame(width: 1, height: barButtonHeight * 0.48)
-            .padding(.horizontal, 3 * scale)
+            .frame(width: PopupPageLayout.trailingControlsDividerLineWidth, height: barButtonHeight * 0.48)
+            .padding(.horizontal, PopupPageLayout.trailingControlsDividerPadding * scale)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

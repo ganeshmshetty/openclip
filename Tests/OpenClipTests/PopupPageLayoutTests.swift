@@ -413,4 +413,76 @@ final class PopupPageLayoutTests: XCTestCase {
         XCTAssertGreaterThan(bothWidth, titleWidth)
         XCTAssertLessThanOrEqual(bothWidth, 164.0)
     }
+
+    func testComputePagesReservesTrailingDividerWidthNearBudgetLimit() {
+        let scale = PopupMetrics.scaleMultiplier(for: 3)
+        let budget = PopupMetrics.maxBarWidth(for: 1440.0)
+        let dividerWidth = PopupPageLayout.trailingControlsDividerWidth(scale: scale)
+        let searchWidth = PopupMetrics.actionButtonWidth * scale
+
+        // 14 icon-only actions + search fit at 713.7 pt, but the divider pushes it to 722.02 pt (> 720 pt).
+        let fourteen = (0..<14).map {
+            StubAction(id: "act.\($0)", title: "Action \($0)", icon: .symbol("star"))
+        }
+        let withSearchPages = PopupPageLayout.computePages(
+            actions: fourteen,
+            trailingWidth: searchWidth,
+            trailingDividerWidth: dividerWidth,
+            maxBudget: budget,
+            scale: scale
+        )
+        XCTAssertEqual(withSearchPages.count, 2, "Divider width must force pagination when single page would exceed budget")
+        XCTAssertEqual(withSearchPages.flatMap { $0.map(\.id) }, fourteen.map(\.id))
+        for (index, page) in withSearchPages.enumerated() {
+            let width = PopupPageLayout.measuredBarWidth(
+                actions: page,
+                hasLeftChevron: index > 0,
+                hasRightChevron: index < withSearchPages.count - 1,
+                trailingWidth: searchWidth,
+                trailingDividerWidth: dividerWidth,
+                scale: scale
+            )
+            XCTAssertLessThanOrEqual(width, budget)
+        }
+
+        // Without search, 15 actions fit on one page with no chevrons and no divider.
+        let fifteen = (0..<15).map {
+            StubAction(id: "act.\($0)", title: "Action \($0)", icon: .symbol("star"))
+        }
+        let singlePageNoSearch = PopupPageLayout.computePages(
+            actions: fifteen,
+            trailingWidth: 0,
+            trailingDividerWidth: dividerWidth,
+            maxBudget: budget,
+            scale: scale
+        )
+        XCTAssertEqual(singlePageNoSearch.count, 1)
+
+        // With search hidden and pagination needed, every page still reserves the divider before chevrons.
+        // Pick a budget where 3 actions + 1 chevron (183.61) fits, but + divider (191.93) overflows.
+        let tightBudget = 3 * PopupMetrics.actionButtonWidth * scale + PopupPageLayout.chevronWidth * scale + 1.0
+        let five = (0..<5).map {
+            StubAction(id: "tight.\($0)", title: "Action \($0)", icon: .symbol("star"))
+        }
+        let paginatedNoSearch = PopupPageLayout.computePages(
+            actions: five,
+            trailingWidth: 0,
+            trailingDividerWidth: dividerWidth,
+            maxBudget: tightBudget,
+            scale: scale
+        )
+        XCTAssertGreaterThan(paginatedNoSearch.count, 1)
+        XCTAssertEqual(paginatedNoSearch.flatMap { $0.map(\.id) }, five.map(\.id))
+        for (index, page) in paginatedNoSearch.enumerated() {
+            let width = PopupPageLayout.measuredBarWidth(
+                actions: page,
+                hasLeftChevron: index > 0,
+                hasRightChevron: index < paginatedNoSearch.count - 1,
+                trailingWidth: 0,
+                trailingDividerWidth: dividerWidth,
+                scale: scale
+            )
+            XCTAssertLessThanOrEqual(width, tightBudget)
+        }
+    }
 }

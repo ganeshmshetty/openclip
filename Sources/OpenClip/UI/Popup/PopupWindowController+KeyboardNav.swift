@@ -142,6 +142,7 @@ extension PopupWindowController {
             inlineResults: modeStore.inlineResults,
             leadingWidth: 0,
             trailingWidth: showSearch ? PopupMetrics.actionButtonWidth * scale : 0,
+            trailingDividerWidth: PopupPageLayout.trailingControlsDividerWidth(scale: scale),
             maxBudget: maxBudget,
             maxItemsPerPage: pageSize,
             scale: scale,
