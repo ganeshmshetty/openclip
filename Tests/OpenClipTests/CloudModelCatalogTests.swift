@@ -10,6 +10,8 @@ final class CloudModelCatalogTests: XCTestCase {
         XCTAssertFalse(CloudModelCatalog.isChatModel("whisper-1"))
         XCTAssertFalse(CloudModelCatalog.isChatModel("gpt-4o-mini-tts"))
         XCTAssertFalse(CloudModelCatalog.isChatModel("gemini-2.5-flash-image"))
+        XCTAssertFalse(CloudModelCatalog.isChatModel("example-video-1"))
+        XCTAssertFalse(CloudModelCatalog.isChatModel("example-voice-1"))
     }
 
     func testOrderingIsNewestFirstAndDeduplicated() {
@@ -63,6 +65,12 @@ final class CloudModelCatalogTests: XCTestCase {
                 XCTAssertNil(provider.replacementForRetiredModel(model), "\(provider.rawValue): \(model)")
             }
         }
+    }
+
+    func testRetiredModelLookupNormalizesInputAndScopesByProvider() throws {
+        let canonical = try XCTUnwrap(CloudServiceProvider.openai.replacementForRetiredModel("gpt-5-mini"))
+        XCTAssertEqual(CloudServiceProvider.openai.replacementForRetiredModel(" GPT-5-MINI "), canonical)
+        XCTAssertNil(CloudServiceProvider.openrouter.replacementForRetiredModel("gpt-5-mini"))
     }
 
     func testPresetsRequireAnAPIKeyBeforeListingModels() async {

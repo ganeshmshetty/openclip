@@ -57,12 +57,21 @@ final class CLIToolCatalogTests: XCTestCase {
         XCTAssertEqual(copilot.invocation.stdin, .none)
 
         let claude = try XCTUnwrap(CLITool.tool(for: .claude))
+        let claudeArgs = arguments(claude, model: "test-model")
         XCTAssertEqual(claude.invocation.stdin, .userText)
-        XCTAssertTrue(arguments(claude, model: "test-model").contains("SYS"))
+        XCTAssertTrue(claudeArgs.contains("SYS"))
+        XCTAssertTrue(hasFlagPair("--tools", "", in: claudeArgs))
 
         let codex = try XCTUnwrap(CLITool.tool(for: .codex))
+        let codexArgs = arguments(codex, model: "test-model")
+        XCTAssertEqual(codexArgs.first, "exec")
+        XCTAssertTrue(codexArgs.contains("--json"))
+        XCTAssertTrue(hasFlagPair("--sandbox", "read-only", in: codexArgs))
         XCTAssertEqual(codex.invocation.stdin, .userText)
         XCTAssertEqual(codex.invocation.output, .codexJSONL)
+
+        let cursor = try XCTUnwrap(CLITool.tool(for: .cursor))
+        XCTAssertTrue(hasFlagPair("--mode", "ask", in: arguments(cursor, model: "test-model")))
 
         let antigravity = try XCTUnwrap(CLITool.tool(for: .antigravity))
         if case .any(let checks) = antigravity.auth {
@@ -328,5 +337,9 @@ final class CLIToolCatalogTests: XCTestCase {
             userContent: "TEXT",
             model: model
         )
+    }
+
+    private func hasFlagPair(_ flag: String, _ value: String, in arguments: [String]) -> Bool {
+        zip(arguments, arguments.dropFirst()).contains { $0 == flag && $1 == value }
     }
 }
