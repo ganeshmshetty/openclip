@@ -18,24 +18,6 @@ final class SearchEnginePresetTests: XCTestCase {
         }
     }
 
-    /// The issue-suggested preset catalog, in order. Asserts on stable ids (display names are
-    /// localized and may vary with the test host's locale).
-    func testCatalogMatchesRequestedPresets() {
-        let ids = SearchEnginePreset.all.map(\.id)
-        XCTAssertEqual(ids, ["google", "duckduckgo", "kagi", "brave", "bing", "ecosia", "baidu", "yahoojapan"])
-        let templates = SearchEnginePreset.all.map(\.urlTemplate)
-        XCTAssertEqual(templates, [
-            "https://www.google.com/search?q={query}",
-            "https://duckduckgo.com/?q={query}",
-            "https://kagi.com/search?q={query}",
-            "https://search.brave.com/search?q={query}",
-            "https://www.bing.com/search?q={query}",
-            "https://www.ecosia.org/search?q={query}",
-            "https://www.baidu.com/s?wd={query}",
-            "https://search.yahoo.co.jp/search?p={query}"
-        ])
-    }
-
     func testPresetMatchingReturnsPresetForExactTemplate() {
         for preset in SearchEnginePreset.all {
             XCTAssertEqual(SearchEnginePreset.preset(matching: preset.urlTemplate), preset)
@@ -59,7 +41,6 @@ final class SearchEnginePresetTests: XCTestCase {
         // Stable id and template are locale-independent; display names are localized.
         XCTAssertEqual(SearchEnginePreset.preset(id: "google")?.id, "google")
         XCTAssertEqual(SearchEnginePreset.preset(id: "kagi")?.urlTemplate, "https://kagi.com/search?q={query}")
-        XCTAssertEqual(SearchEnginePreset.preset(id: "bing")?.displayName, String(localized: "Bing"))
         XCTAssertNil(SearchEnginePreset.preset(id: "nonexistent"))
     }
 

@@ -57,28 +57,43 @@ final class CloudModelCatalogTests: XCTestCase {
         XCTAssertEqual(CloudModelCatalog.choices(live: ["live-1"], cached: nil, provider: .openai, current: "retired").first, "retired")
     }
 
-    func testRetiredModelsMapPerProviderToTheirReplacements() {
-        XCTAssertEqual(CloudServiceProvider.openai.replacementForRetiredModel("gpt-5-mini"), "gpt-6.1-terra")
-        XCTAssertEqual(CloudServiceProvider.openai.replacementForRetiredModel(" GPT-5 "), "gpt-6.2-sol")
-        XCTAssertEqual(CloudServiceProvider.openai.replacementForRetiredModel("gpt-5-nano-2025-08-07"), "gpt-6-luna")
-        XCTAssertNil(CloudServiceProvider.openai.replacementForRetiredModel("gpt-5-pro"))
-        XCTAssertNil(CloudServiceProvider.openai.replacementForRetiredModel("gpt-6.1-terra"))
-        XCTAssertNil(CloudServiceProvider.openrouter.replacementForRetiredModel("gpt-5-mini"))
-
-        XCTAssertEqual(CloudServiceProvider.groq.replacementForRetiredModel("llama-3.3-70b-versatile"), "openai/gpt-oss-120b")
-        XCTAssertNil(CloudServiceProvider.groq.replacementForRetiredModel("openai/gpt-oss-120b"))
-
-        XCTAssertEqual(CloudServiceProvider.deepseek.replacementForRetiredModel("deepseek-chat"), "deepseek-flash")
-        XCTAssertEqual(CloudServiceProvider.deepseek.replacementForRetiredModel("deepseek-coder"), "deepseek-flash")
-        XCTAssertEqual(CloudServiceProvider.deepseek.replacementForRetiredModel("deepseek-reasoner"), "deepseek-flash")
-
-        XCTAssertEqual(CloudServiceProvider.together.replacementForRetiredModel("openai/gpt-oss-120b"), "zai-org/GLM-5.3-Flash")
-
+    func testDefaultModelsAreNeverMarkedRetired() {
         for provider in CloudServiceProvider.allCases {
             for model in provider.defaultModels {
                 XCTAssertNil(provider.replacementForRetiredModel(model), "\(provider.rawValue): \(model)")
             }
         }
+    }
+
+    func testPresetsRequireAnAPIKeyBeforeListingModels() async {
+        for provider in [CloudServiceProvider.mistral, .xai, .cerebras, .together, .fireworks, .opencode, .opencodeGo] {
+            do {
+                _ = try await CloudAPIProvider.fetchAvailableModels(apiKey: "  ", provider: provider)
+                XCTFail("expected a missing API key for \(provider.rawValue)")
+            } catch let error as AIError {
+                XCTAssertEqual(error, .missingAPIKey, provider.rawValue)
+            } catch {
+                XCTFail("unexpected error for \(provider.rawValue): \(error)")
+            }
+        }
+    }
+
+    func testModelQueryFiltersBySubstringAndKeepsTheCurrentSelection() {
+        let models = ["default", "openai/gpt-oss-120b", "meta-llama/llama-3.3-70b", "qwen/qwen3"]
+        XCTAssertEqual(CloudModelCatalog.matching(models, query: "  "), models)
+        XCTAssertEqual(CloudModelCatalog.matching(models, query: "QWEN"), ["qwen/qwen3"])
+        XCTAssertEqual(
+            CloudModelCatalog.matching(models, query: "llama", keeping: "openai/gpt-oss-120b"),
+            ["openai/gpt-oss-120b", "meta-llama/llama-3.3-70b"]
+        )
+        XCTAssertEqual(
+            CloudModelCatalog.matching(models, query: "llama", keeping: "custom"),
+            ["meta-llama/llama-3.3-70b"]
+        )
+        XCTAssertEqual(
+            CloudModelCatalog.matching(models, query: "Default", label: { $0 == "default" ? "Default" : $0 }),
+            ["default"]
+        )
     }
 
     func testUnlistedCheckUsesLiveListOrCachedFallback() {
@@ -95,12 +110,81 @@ final class CloudModelCatalogTests: XCTestCase {
     }
 
     @MainActor
-    func testCloudProviderResolvesRetiredModelOnlyOnDefaultEndpoint() {
+    func testCloudProviderResolvesRetiredModelOnlyOnDefaultEndpoint() throws {
+        let replacement = try XCTUnwrap(CloudServiceProvider.openai.replacementForRetiredModel("gpt-5-mini"))
         let official = CloudAPIProvider(apiKey: "k", model: "gpt-5-mini", serviceProvider: .openai)
-        XCTAssertEqual(official.model, "gpt-6.1-terra")
-        let groqOfficial = CloudAPIProvider(apiKey: "k", model: "llama-3.3-70b-versatile", serviceProvider: .groq)
-        XCTAssertEqual(groqOfficial.model, "openai/gpt-oss-120b")
+        XCTAssertEqual(official.model, replacement)
         let proxied = CloudAPIProvider(apiKey: "k", model: "gpt-5-mini", serviceProvider: .openai, customBaseURL: "http://localhost:8080/v1")
         XCTAssertEqual(proxied.model, "gpt-5-mini")
+    }
+}
+
+final class CloudEndpointSettingsTests: XCTestCase {
+    func testLegacyURLOnlyAppliesToCustom() {
+        let store = MemorySettingsStore()
+        store.set(.aiCloudCustomURL, value: "https://api.inceptionlabs.ai/v1")
+
+        XCTAssertEqual(CloudEndpointSettings.customURL(for: .custom, store: store), "https://api.inceptionlabs.ai/v1")
+        XCTAssertEqual(CloudEndpointSettings.customURL(for: .opencodeGo, store: store), "")
+    }
+
+    func testOverridesAreScopedByProvider() {
+        let store = MemorySettingsStore()
+        CloudEndpointSettings.setCustomURL("https://opencode.ai/zen/go/v1", for: .opencodeGo, store: store)
+
+        XCTAssertEqual(CloudEndpointSettings.customURL(for: .opencodeGo, store: store), "https://opencode.ai/zen/go/v1")
+        XCTAssertEqual(CloudEndpointSettings.customURL(for: .openai, store: store), "")
+        XCTAssertEqual(CloudEndpointSettings.customURL(for: .custom, store: store), "")
+    }
+
+    func testSettingCustomMirrorsLegacyKey() {
+        let store = MemorySettingsStore()
+        CloudEndpointSettings.setCustomURL("https://proxy.example/v1", for: .custom, store: store)
+
+        XCTAssertEqual(store.get(.aiCloudCustomURL), "https://proxy.example/v1")
+        XCTAssertEqual(CloudEndpointSettings.customURL(for: .custom, store: store), "https://proxy.example/v1")
+    }
+
+    func testClearingCustomDoesNotResurrectLegacyValue() {
+        let store = MemorySettingsStore()
+        store.set(.aiCloudCustomURL, value: "https://old.example/v1")
+        CloudEndpointSettings.setCustomURL("", for: .custom, store: store)
+
+        XCTAssertEqual(CloudEndpointSettings.customURL(for: .custom, store: store), "")
+    }
+
+    func testMigrationMovesLegacyURLToCustomAndClearsModelCacheOnce() {
+        let store = MemorySettingsStore()
+        store.set(.aiCloudCustomURL, value: "https://api.inceptionlabs.ai/v1")
+        CloudModelCatalog.save(["mercury"], for: .opencodeGo, store: store)
+
+        CloudEndpointSettings.migrateLegacyCustomURLIfNeeded(store: store)
+
+        XCTAssertEqual(CloudEndpointSettings.customURL(for: .custom, store: store), "https://api.inceptionlabs.ai/v1")
+        XCTAssertEqual(CloudEndpointSettings.customURL(for: .opencodeGo, store: store), "")
+        XCTAssertNil(CloudModelCatalog.cached(for: .opencodeGo, store: store))
+
+        CloudModelCatalog.save(["fresh"], for: .opencodeGo, store: store)
+        CloudEndpointSettings.migrateLegacyCustomURLIfNeeded(store: store)
+        XCTAssertEqual(CloudModelCatalog.cached(for: .opencodeGo, store: store)?.models, ["fresh"])
+    }
+
+    func testMigrationClearsModelCacheWithoutLegacyURL() {
+        let store = MemorySettingsStore()
+        CloudModelCatalog.save(["stale"], for: .opencodeGo, store: store)
+        XCTAssertNil(store.rawObject(forKey: SettingKey.aiCloudCustomURLs.name))
+
+        CloudEndpointSettings.migrateLegacyCustomURLIfNeeded(store: store)
+
+        XCTAssertNil(CloudModelCatalog.cached(for: .opencodeGo, store: store))
+        XCTAssertEqual(CloudEndpointSettings.customURL(for: .custom, store: store), "")
+
+        CloudModelCatalog.save(["fresh"], for: .opencodeGo, store: store)
+        CloudEndpointSettings.migrateLegacyCustomURLIfNeeded(store: store)
+        XCTAssertEqual(CloudModelCatalog.cached(for: .opencodeGo, store: store)?.models, ["fresh"])
+    }
+
+    func testSettingsCatalogIncludesPerProviderOverrides() {
+        XCTAssertTrue(SettingsCatalog.aiKeys.contains { $0.name == "aiCloudCustomURLs" })
     }
 }

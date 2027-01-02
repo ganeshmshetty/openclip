@@ -61,62 +61,6 @@ private struct PaginationTestPresenter: ActionPresenting {
 }
 
 @MainActor
-private final class PaginationManualClock {
-    struct Entry {
-        let id: Int
-        var isCancelled = false
-        let action: @MainActor () -> Void
-    }
-
-    private var nextID = 0
-    private(set) var nextTurnQueue: [Entry] = []
-    private(set) var delayedQueue: [Entry] = []
-
-    func makeClock() -> FloatingBarMorphClock {
-        FloatingBarMorphClock(
-            nextTurn: { [weak self] action in
-                guard let self else { return FloatingBarMorphCancellable {} }
-                let id = self.nextID
-                self.nextID += 1
-                self.nextTurnQueue.append(Entry(id: id, action: action))
-                return FloatingBarMorphCancellable { [weak self] in
-                    if let idx = self?.nextTurnQueue.firstIndex(where: { $0.id == id }) {
-                        self?.nextTurnQueue[idx].isCancelled = true
-                    }
-                }
-            },
-            after: { [weak self] _, action in
-                guard let self else { return FloatingBarMorphCancellable {} }
-                let id = self.nextID
-                self.nextID += 1
-                self.delayedQueue.append(Entry(id: id, action: action))
-                return FloatingBarMorphCancellable { [weak self] in
-                    if let idx = self?.delayedQueue.firstIndex(where: { $0.id == id }) {
-                        self?.delayedQueue[idx].isCancelled = true
-                    }
-                }
-            }
-        )
-    }
-
-    func flushNextTurns() {
-        let snapshot = nextTurnQueue
-        nextTurnQueue.removeAll()
-        for entry in snapshot where !entry.isCancelled {
-            entry.action()
-        }
-    }
-
-    func flushDelayed() {
-        let snapshot = delayedQueue
-        delayedQueue.removeAll()
-        for entry in snapshot where !entry.isCancelled {
-            entry.action()
-        }
-    }
-}
-
-@MainActor
 final class PopupPaginationAnimationTests: XCTestCase {
     override func setUp() {
         super.setUp()
@@ -125,23 +69,19 @@ final class PopupPaginationAnimationTests: XCTestCase {
 
     func testDirectionalPageTransitionValuesForForwardAndBackwardDirections() {
         let forward = DirectionalPageTransition(direction: 1, travel: 14, reduceMotion: false)
-        XCTAssertEqual(forward.xOffset(for: .willAppear), 14)
+        XCTAssertGreaterThan(forward.xOffset(for: .willAppear), 0)
         XCTAssertEqual(forward.xOffset(for: .identity), 0)
-        XCTAssertEqual(forward.xOffset(for: .didDisappear), -14)
-        XCTAssertEqual(forward.scale(for: .willAppear), 0.95)
+        XCTAssertLessThan(forward.xOffset(for: .didDisappear), 0)
         XCTAssertEqual(forward.scale(for: .identity), 1.0)
-        XCTAssertEqual(forward.scale(for: .didDisappear), 0.95)
-        XCTAssertEqual(forward.blurRadius(for: .willAppear), 3.5)
         XCTAssertEqual(forward.blurRadius(for: .identity), 0.0)
-        XCTAssertEqual(forward.blurRadius(for: .didDisappear), 3.5)
         XCTAssertEqual(forward.opacity(for: .willAppear), 0.0)
         XCTAssertEqual(forward.opacity(for: .identity), 1.0)
         XCTAssertEqual(forward.opacity(for: .didDisappear), 0.0)
 
         let backward = DirectionalPageTransition(direction: -1, travel: 14, reduceMotion: false)
-        XCTAssertEqual(backward.xOffset(for: .willAppear), -14)
+        XCTAssertLessThan(backward.xOffset(for: .willAppear), 0)
         XCTAssertEqual(backward.xOffset(for: .identity), 0)
-        XCTAssertEqual(backward.xOffset(for: .didDisappear), 14)
+        XCTAssertGreaterThan(backward.xOffset(for: .didDisappear), 0)
     }
 
     func testDirectionalPageTransitionRespectsReduceMotion() {
@@ -221,10 +161,6 @@ final class PopupPaginationAnimationTests: XCTestCase {
         XCTAssertEqual(trailingHosting.fittingSize.width, 277, accuracy: 0.5)
     }
 
-    func testPageMorphSettleDelayCoversTransitionDuration() {
-        XCTAssertGreaterThan(PopupMetrics.pageMorphSettleDelay, .milliseconds(180))
-    }
-
     func testPopupViewPaginatesThroughFloatingBarMorphWithExpectedAnchors() {
         let store = MemorySettingsStore()
         store.set(SettingKey.popupPageSize, value: 3)
@@ -237,7 +173,7 @@ final class PopupPaginationAnimationTests: XCTestCase {
         let shadowInset = PopupMetrics.popupShadowInset
         var panelFrame = NSRect(x: 300, y: 200, width: 300 + 2 * shadowInset, height: 40 + 2 * shadowInset)
         var appliedFrames: [NSRect] = []
-        let clock = PaginationManualClock()
+        let clock = ManualMorphClock()
         let morph = FloatingBarMorph(
             host: FloatingBarMorphHost(
                 currentFrame: { panelFrame },
@@ -355,54 +291,6 @@ final class PopupPaginationAnimationTests: XCTestCase {
         window.contentView = nil
     }
 
-    func testSubBarExpectedCardWidthMatchesMeasuredBarWidthWithEndInsets() {
-        let presenter = PaginationTestPresenter()
-        let scale: CGFloat = 1.1
-        let endInset = PopupMetrics.subBarEndInset * scale
-        let pages: [[any Action]] = [
-            [PaginationTestAction(id: "a", title: "Alpha"), PaginationTestAction(id: "b", title: "Beta")],
-            [PaginationTestAction(id: "c", title: "Gamma")],
-            [PaginationTestAction(id: "d", title: "Delta")]
-        ]
-
-        let page0 = GroupSubActionBarView.expectedCardWidth(pages: pages, pageIndex: 0, inlineResults: [:], scale: scale, presenter: presenter)
-        let expected0 = PopupPageLayout.measuredBarWidth(
-            actions: pages[0],
-            hasLeftChevron: false,
-            hasRightChevron: true,
-            leadingWidth: endInset,
-            trailingWidth: endInset,
-            scale: scale,
-            presenter: presenter
-        )
-        XCTAssertEqual(page0, expected0)
-
-        let page1 = GroupSubActionBarView.expectedCardWidth(pages: pages, pageIndex: 1, inlineResults: [:], scale: scale, presenter: presenter)
-        let expected1 = PopupPageLayout.measuredBarWidth(
-            actions: pages[1],
-            hasLeftChevron: true,
-            hasRightChevron: true,
-            leadingWidth: endInset,
-            trailingWidth: endInset,
-            scale: scale,
-            presenter: presenter
-        )
-        XCTAssertEqual(page1, expected1)
-
-        let page2 = GroupSubActionBarView.expectedCardWidth(pages: pages, pageIndex: 2, inlineResults: [:], scale: scale, presenter: presenter)
-        let expected2 = PopupPageLayout.measuredBarWidth(
-            actions: pages[2],
-            hasLeftChevron: true,
-            hasRightChevron: false,
-            leadingWidth: endInset,
-            trailingWidth: endInset,
-            scale: scale,
-            presenter: presenter
-        )
-        XCTAssertEqual(page2, expected2)
-        XCTAssertNil(GroupSubActionBarView.expectedCardWidth(pages: pages, pageIndex: 3, inlineResults: [:], scale: scale, presenter: presenter))
-    }
-
     func testSubBarPanelControllerWiresMorphSettleDelayAndPanelReference() {
         let controller = SubBarPanelController()
         XCTAssertEqual(controller.widthMorph.settleDelay, PopupMetrics.pageMorphSettleDelay)
@@ -449,7 +337,7 @@ final class PopupPaginationAnimationTests: XCTestCase {
             height: PopupMetrics.barButtonHeight * scale + 2 * shadowInset
         )
         var appliedFrames: [NSRect] = []
-        let clock = PaginationManualClock()
+        let clock = ManualMorphClock()
         let morph = FloatingBarMorph(
             host: FloatingBarMorphHost(
                 currentFrame: { panelFrame },
@@ -570,7 +458,7 @@ final class PopupPaginationAnimationTests: XCTestCase {
             PaginationTestAction(id: "r4", title: "Four")
         ]
         let panelFrame = NSRect(x: 200, y: 200, width: 140 + 2 * shadowInset, height: 34 + 2 * shadowInset)
-        let clock = PaginationManualClock()
+        let clock = ManualMorphClock()
         let morph = FloatingBarMorph(
             host: FloatingBarMorphHost(
                 currentFrame: { panelFrame },

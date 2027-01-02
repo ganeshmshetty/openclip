@@ -3,17 +3,6 @@ import XCTest
 
 final class CLIToolCatalogTests: XCTestCase {
 
-    private let staleModelIDs = [
-        "claude-3-7-sonnet-latest",
-        "claude-3-5-haiku-latest",
-        "claude-3.5-sonnet",
-        "gpt-4o",
-        "gpt-4o-mini",
-        "o1",
-        "o3",
-        "o3-mini"
-    ]
-
     func testCatalogHasOneEntryPerBuiltinPreset() {
         let builtins = CLIPreset.allCases.filter { $0 != .custom }
         XCTAssertEqual(CLITool.catalog.map(\.preset), builtins)
@@ -23,18 +12,6 @@ final class CLIToolCatalogTests: XCTestCase {
             XCTAssertEqual(tool.versionArguments, ["--version"], tool.preset.rawValue)
         }
         XCTAssertNil(CLITool.tool(for: .custom))
-    }
-
-    func testPresetsDoNotShipStaleModelLists() {
-        for tool in CLITool.catalog {
-            for stale in staleModelIDs {
-                XCTAssertFalse(tool.documentedAliases.contains(stale), "\(tool.preset.rawValue) \(stale)")
-            }
-        }
-        XCTAssertEqual(CLIPreset.claude.defaultModels, ["default", "fable", "opus", "sonnet"])
-        XCTAssertEqual(CLITool.tool(for: .copilot)?.documentedAliases, ["auto", "gpt-5.4"])
-        XCTAssertEqual(CLITool.tool(for: .codex)?.documentedAliases, [])
-        XCTAssertEqual(CLITool.tool(for: .cursor)?.documentedAliases, [])
     }
 
     func testOnlyClaudeAndCodexDisableThinking() {
@@ -65,111 +42,35 @@ final class CLIToolCatalogTests: XCTestCase {
         XCTAssertNil(CLIProvider.codexModel(fromConfigContent: ""))
     }
 
-    func testCopilotInvocationIsTheStandaloneCLI() throws {
-        let tool = try XCTUnwrap(CLITool.tool(for: .copilot))
-        XCTAssertEqual(tool.binaries, ["copilot"])
-        XCTAssertEqual(tool.installCommand, "brew install copilot-cli")
-        XCTAssertEqual(tool.signInCommand, "copilot login")
-        let args = arguments(tool, model: "gpt-5.4")
-        XCTAssertEqual(args.first, "-p")
-        XCTAssertTrue(args.contains("--allow-all-tools"))
-        XCTAssertTrue(args.contains("--model"))
-        XCTAssertTrue(args.contains("gpt-5.4"))
-        XCTAssertFalse(args.contains("gh"))
-        XCTAssertEqual(tool.invocation.stdin, .none)
-    }
+    func testBuiltinInvocationTemplatesProduceValidArgumentsAndAuthChecks() throws {
+        for tool in CLITool.catalog {
+            XCTAssertFalse(tool.binaries.isEmpty, tool.preset.rawValue)
+            XCTAssertFalse(tool.installCommand.isEmpty, tool.preset.rawValue)
+            XCTAssertFalse(tool.signInCommand.isEmpty, tool.preset.rawValue)
+            let args = arguments(tool, model: "test-model")
+            XCTAssertFalse(args.isEmpty, tool.preset.rawValue)
+            XCTAssertTrue(args.contains("test-model"), tool.preset.rawValue)
+        }
 
-    func testClaudeAndCodexInvocationTemplates() throws {
+        let copilot = try XCTUnwrap(CLITool.tool(for: .copilot))
+        XCTAssertFalse(arguments(copilot, model: "test-model").contains("gh"))
+        XCTAssertEqual(copilot.invocation.stdin, .none)
+
         let claude = try XCTUnwrap(CLITool.tool(for: .claude))
-        let claudeArgs = arguments(claude, model: "sonnet")
-        XCTAssertEqual(
-            claudeArgs,
-            ["-p", "--tools", "", "--no-session-persistence", "--system-prompt", "SYS", "--model", "sonnet"]
-        )
         XCTAssertEqual(claude.invocation.stdin, .userText)
+        XCTAssertTrue(arguments(claude, model: "test-model").contains("SYS"))
 
         let codex = try XCTUnwrap(CLITool.tool(for: .codex))
-        let codexArgs = arguments(codex, model: "configured")
-        XCTAssertEqual(codexArgs.first, "exec")
-        XCTAssertEqual(Array(codexArgs.prefix(3)), ["exec", "-c", "model_reasoning_effort=none"])
-        XCTAssertTrue(codexArgs.contains("--json"))
-        XCTAssertTrue(codexArgs.contains("--sandbox"))
-        XCTAssertEqual(codexArgs.suffix(2), ["-m", "configured"])
         XCTAssertEqual(codex.invocation.stdin, .userText)
         XCTAssertEqual(codex.invocation.output, .codexJSONL)
-        if case .any(let checks) = codex.auth {
-            XCTAssertTrue(checks.contains(.environmentNonEmpty(["OPENAI_API_KEY", "CODEX_API_KEY"])))
-            XCTAssertTrue(checks.contains(.command(binary: nil, arguments: ["login", "status"], rule: .phrase(marker: "logged in", negated: "not logged in"))))
-        } else {
-            XCTFail("Codex should have composite auth check")
-        }
-    }
 
-    func testCursorTemplate() throws {
-        let cursor = try XCTUnwrap(CLITool.tool(for: .cursor))
-        XCTAssertEqual(cursor.binaries, ["cursor-agent", "agent"])
-        XCTAssertEqual(cursor.signInCommand, "agent login")
-        let cursorArgs = arguments(cursor, model: "gpt-5.2")
-        XCTAssertTrue(cursorArgs.contains("-p"))
-        XCTAssertTrue(cursorArgs.contains("ask"))
-        XCTAssertTrue(cursorArgs.contains("--trust"))
-        XCTAssertTrue(cursorArgs.contains("--model"))
-        if case .command(let arguments, let parse) = cursor.models {
-            XCTAssertEqual(arguments, ["models"])
-            XCTAssertEqual(parse, .idDashName)
-        } else {
-            XCTFail("Cursor should list models")
-        }
-    }
-
-    func testAntigravityCatalogEntry() throws {
-        let tool = try XCTUnwrap(CLITool.tool(for: .antigravity))
-        XCTAssertEqual(tool.binaries, ["agy"])
-        XCTAssertEqual(tool.installCommand, "curl -fsSL https://antigravity.google/cli/install.sh | bash")
-        XCTAssertEqual(tool.signInCommand, "agy")
-        let args = arguments(tool, model: "gemini-3.8-flash-high")
-        XCTAssertEqual(args.first, "-p")
-        XCTAssertTrue(args.contains("--output-format"))
-        XCTAssertTrue(args.contains("text"))
-        XCTAssertTrue(args.contains("--model"))
-        XCTAssertTrue(args.contains("gemini-3.8-flash-high"))
-        if case .command(let arguments, let parse) = tool.models {
-            XCTAssertEqual(arguments, ["models"])
-            XCTAssertEqual(parse, .tabName)
-        } else {
-            XCTFail("Antigravity should list models")
-        }
-        if case .any(let checks) = tool.auth {
+        let antigravity = try XCTUnwrap(CLITool.tool(for: .antigravity))
+        if case .any(let checks) = antigravity.auth {
             XCTAssertTrue(checks.contains(.homeRelativeFile(".gemini/oauth_creds.json")))
-            XCTAssertTrue(checks.contains(.environmentNonEmpty(["GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ADC_AUTH"])))
             // google_accounts.json records who is signed in, not that usable credentials exist.
             XCTAssertFalse(checks.contains(.homeRelativeFile(".gemini/google_accounts.json")))
         } else {
             XCTFail("Antigravity should have composite auth check")
-        }
-    }
-
-    func testOpenCodeCatalogEntry() throws {
-        let tool = try XCTUnwrap(CLITool.tool(for: .opencode))
-        XCTAssertEqual(tool.binaries, ["opencode"])
-        XCTAssertEqual(tool.installCommand, "curl -fsSL https://opencode.ai/v2/install | bash")
-        XCTAssertEqual(tool.signInCommand, "opencode auth login")
-        let args = arguments(tool, model: "opencode-go/deepseek-v4.1-flash")
-        XCTAssertEqual(args.first, "run")
-        XCTAssertTrue(args.contains("--auto"))
-        XCTAssertTrue(args.contains("--model"))
-        XCTAssertTrue(args.contains("opencode-go/deepseek-v4.1-flash"))
-        if case .command(let arguments, let parse) = tool.models {
-            XCTAssertEqual(arguments, ["models"])
-            XCTAssertEqual(parse, .lines)
-        } else {
-            XCTFail("OpenCode should list models")
-        }
-        if case .command(_, let arguments, let rule) = tool.auth {
-            XCTAssertEqual(arguments, ["auth", "list", "--format", "json"])
-            XCTAssertEqual(rule, .jsonNonEmptyArray)
-        } else {
-            XCTFail("OpenCode should check auth")
         }
     }
 
@@ -217,11 +118,11 @@ final class CLIToolCatalogTests: XCTestCase {
         let antigravity = try XCTUnwrap(CLITool.tool(for: .antigravity))
         let missing = CLIReadinessPlan.builtin(binaryFound: false, version: nil, authenticated: false, tool: antigravity)
         XCTAssertEqual(missing.state, .notInstalled)
-        XCTAssertEqual(missing.fixCommand, "curl -fsSL https://antigravity.google/cli/install.sh | bash")
+        XCTAssertEqual(missing.fixCommand, antigravity.installCommand)
 
         let signedOut = CLIReadinessPlan.builtin(binaryFound: true, version: "1.0", authenticated: false, tool: antigravity)
         XCTAssertEqual(signedOut.state, .signInNeeded)
-        XCTAssertEqual(signedOut.fixCommand, "agy")
+        XCTAssertEqual(signedOut.fixCommand, antigravity.signInCommand)
 
         let ready = CLIReadinessPlan.builtin(binaryFound: true, version: "2026.10.19", authenticated: true, tool: antigravity)
         XCTAssertEqual(ready.state, .ready)

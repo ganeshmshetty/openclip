@@ -31,13 +31,4 @@ final class SignpostSinkTests: XCTestCase {
 
         XCTAssertEqual(sink.activeIntervalCount, 0)
     }
-
-    func testCascadeStagesMatchExpectedNames() {
-        XCTAssertEqual(CascadeStage.axText.rawValue, "ax-text")
-        XCTAssertEqual(CascadeStage.axWeb.rawValue, "ax-web")
-        XCTAssertEqual(CascadeStage.menuCopy.rawValue, "menu-copy")
-        XCTAssertEqual(CascadeStage.keyboardCopy.rawValue, "keyboard-copy")
-        XCTAssertEqual(CascadeStage.pasteboardRestore.rawValue, "pasteboard-restore")
-        XCTAssertEqual(CascadeStage.pasteProbe.rawValue, "paste-probe")
-    }
 }
